@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pytest
+
+from cc_session_tools.lib import prompts
+
+
+@pytest.fixture
+def fake_strict_root(tmp_path, monkeypatch):
+    sr = tmp_path / "strict"
+    sr.mkdir()
+    monkeypatch.setattr(prompts, "strict_root_path", lambda: sr)
+    return sr
+
+
+def test_returns_tag_unchanged_when_not_under_strict_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(prompts, "strict_root_path", lambda: tmp_path / "elsewhere")
+    cwd = tmp_path / "myproj"
+    cwd.mkdir()
+    assert prompts.maybe_correct_tag(cwd, "tag-abc") == "tag-abc"
+
+
+def test_returns_tag_unchanged_when_first_term_matches_project(fake_strict_root):
+    cwd = fake_strict_root / "sandbox"
+    cwd.mkdir()
+    assert prompts.maybe_correct_tag(cwd, "sandbox-fix-bashrc") == "sandbox-fix-bashrc"
+
+
+def test_typo_prompt_when_first_term_within_distance_2_and_user_accepts(fake_strict_root, capsys):
+    cwd = fake_strict_root / "sandbox"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(
+        cwd, "sandbex-fix-bashrc", input_fn=lambda: "y"
+    )
+    assert result == "sandbox-fix-bashrc"
+    err = capsys.readouterr().err
+    assert "looks like a typo" in err
+    assert "sandbox" in err
+
+
+def test_typo_prompt_decline_exits(fake_strict_root):
+    cwd = fake_strict_root / "sandbox"
+    cwd.mkdir()
+    with pytest.raises(SystemExit):
+        prompts.maybe_correct_tag(cwd, "sandbex-foo", input_fn=lambda: "")
+
+
+def test_typo_prompt_decline_with_n_exits(fake_strict_root):
+    cwd = fake_strict_root / "sandbox"
+    cwd.mkdir()
+    with pytest.raises(SystemExit):
+        prompts.maybe_correct_tag(cwd, "sandbex-foo", input_fn=lambda: "n")
+
+
+def test_missing_prefix_prompt_when_first_term_far_from_all_projects_and_user_accepts(
+    fake_strict_root, capsys
+):
+    (fake_strict_root / "sandbox").mkdir()
+    (fake_strict_root / "gardening").mkdir()
+    (fake_strict_root / "gcd").mkdir()
+    cwd = fake_strict_root / "sandbox"
+    result = prompts.maybe_correct_tag(
+        cwd, "fix-bashrc", input_fn=lambda: "y"
+    )
+    assert result == "sandbox-fix-bashrc"
+    err = capsys.readouterr().err
+    assert "not a recognised cc-claude-code project name" in err
+
+
+def test_missing_prefix_prompt_decline_exits(fake_strict_root):
+    (fake_strict_root / "sandbox").mkdir()
+    (fake_strict_root / "gardening").mkdir()
+    cwd = fake_strict_root / "sandbox"
+    with pytest.raises(SystemExit):
+        prompts.maybe_correct_tag(cwd, "fix-bashrc", input_fn=lambda: "")
+
+
+def test_no_prompt_when_first_term_close_to_another_project(fake_strict_root):
+    # "gardenig" is distance 1 from "gardening" (sibling project), but
+    # we're in sandbox/. We don't auto-correct cross-project; just leave the
+    # tag alone (the validator may still complain, but no prompt fires).
+    (fake_strict_root / "sandbox").mkdir()
+    (fake_strict_root / "gardening").mkdir()
+    cwd = fake_strict_root / "sandbox"
+    assert prompts.maybe_correct_tag(cwd, "gardenig-foo") == "gardenig-foo"
+
+
+def test_no_prompt_when_no_other_projects_and_first_term_far(fake_strict_root, capsys):
+    # First term is far from current project (the only project), so the
+    # missing-prefix prompt fires (vacuously true that all 0 others are far).
+    cwd = fake_strict_root / "sandbox"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(cwd, "wildlydifferent", input_fn=lambda: "y")
+    assert result == "sandbox-wildlydifferent"
