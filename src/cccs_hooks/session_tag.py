@@ -32,8 +32,8 @@ def encode_path(path: str) -> str:
     Examples:
         /home/alice          -> -home-alice
         /home/alice/.claude  -> -home-alice--claude   (the '.' also becomes '-')
-        /mnt/c/Users/alice/OneDrive/claude/sandbox
-                             -> -mnt-c-Users-alice-OneDrive-claude-sandbox
+        /mnt/c/Users/alice/repos/myproject
+                             -> -mnt-c-Users-alice-repos-myproject
     """
     return re.sub(r"[^a-zA-Z0-9]", "-", path)
 

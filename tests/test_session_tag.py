@@ -22,9 +22,9 @@ def test_encode_path_replaces_dots_with_dashes():
     assert session_tag.encode_path("/home/alice/.claude") == "-home-alice--claude"
 
 
-def test_encode_path_known_sandbox_path():
-    encoded = session_tag.encode_path("/mnt/c/Users/alice/OneDrive/claude/sandbox")
-    assert encoded == "-mnt-c-Users-alice-OneDrive-claude-sandbox"
+def test_encode_path_known_mnt_path():
+    encoded = session_tag.encode_path("/mnt/c/Users/alice/repos/myproject")
+    assert encoded == "-mnt-c-Users-alice-repos-myproject"
 
 
 def test_encode_path_preserves_alphanumeric():
