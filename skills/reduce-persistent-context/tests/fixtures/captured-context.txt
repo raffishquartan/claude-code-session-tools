@@ -1,0 +1,12 @@
+### DEFERRED_TOOL_NAMES
+WebFetch
+WebSearch
+mcp__opentabs__shop_search_products
+mcp__opentabs__shop_add_to_basket
+mcp__example-shop__search
+
+### SESSIONSTART_HOOKS
+SessionStart hook: shop reminder, sync status, etc.
+
+### MCP_INSTRUCTIONS
+opentabs: interact with web apps through the authenticated browser session.
