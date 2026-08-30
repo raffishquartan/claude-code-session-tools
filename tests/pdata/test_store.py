@@ -26,3 +26,26 @@ def test_db_path_accepts_normal_project_names():
     # Must not raise for the real project names this system deals with.
     for name in ("gcd", "project-alpha", "project-bravo", "sandbox", "claude", "home"):
         store.db_path(name)
+
+
+def test_project_root_default_location(monkeypatch, tmp_path, mocker):
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
+    mocker.patch("pathlib.Path.home", return_value=tmp_path)
+    assert store.project_root("gcd") == tmp_path / "cc" / "gcd"
+
+
+def test_project_root_env_override(monkeypatch, tmp_path):
+    monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "custom"))
+    assert store.project_root("gcd") == tmp_path / "custom" / "gcd"
+
+
+def test_project_root_rejects_unsafe_project_names():
+    with pytest.raises(ValueError, match="project"):
+        store.project_root("../escape")
+
+
+def test_project_root_never_creates_the_directory(monkeypatch, tmp_path):
+    monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path))
+    root = store.project_root("gcd")
+    assert root == tmp_path / "gcd"
+    assert not root.exists()
