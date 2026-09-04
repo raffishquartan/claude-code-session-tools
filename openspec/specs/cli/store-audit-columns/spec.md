@@ -1,3 +1,5 @@
+# cli/store-audit-columns Specification
+
 ## Purpose
 
 Defines the audit-timestamp and compare-and-swap (CAS) guarantees every common-store table (in
@@ -5,7 +7,7 @@ Defines the audit-timestamp and compare-and-swap (CAS) guarantees every common-s
 row's creation and last-modification time are always recoverable and a client can never silently
 overwrite a concurrent update it never saw.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Every common-store table records creation time
 Every table in the five common stores SHALL have a `created_at` column (or an existing

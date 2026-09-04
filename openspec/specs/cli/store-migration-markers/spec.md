@@ -1,10 +1,12 @@
+# cli/store-migration-markers Specification
+
 ## Purpose
 
 Defines how `ccmsg`, `ccsched`, and `sessions` record and check whether their one-shot
 legacy-data migration has run, so `ccst doctor` cannot report "already migrated" for a store that
 has never been migrated but has simply accumulated normal-use rows since installation.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Each store records an explicit, durable migration-completion marker
 The `ccmsg`, `ccsched`, and `sessions` one-shot legacy-data migrations SHALL each record an
