@@ -1,10 +1,12 @@
+# session-cwd-encoding Specification
+
 ## Purpose
 
 Defines the single correct algorithm for encoding an absolute working-directory path into the
 directory name Claude Code uses under `~/.claude/projects/`, and guarantees every part of this
 codebase that needs that encoding uses the same implementation.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: One correct cwd-encoding algorithm
 The system SHALL provide exactly one function that encodes an absolute cwd into a

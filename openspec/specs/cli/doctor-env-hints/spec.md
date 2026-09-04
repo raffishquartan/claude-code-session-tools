@@ -1,9 +1,11 @@
+# cli/doctor-env-hints Specification
+
 ## Purpose
 
 Defines what `ccst doctor`'s environment-variable checks must tell the user when a check does not
 pass, so a WARN/FAIL result is actionable on its own without consulting other documentation.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Environment-variable checks may carry a fix hint
 `ccst doctor`'s environment-variable directory check (`ENV:<var>`) SHALL accept an optional hint

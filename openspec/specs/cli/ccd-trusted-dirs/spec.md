@@ -1,10 +1,12 @@
+# cli/ccd-trusted-dirs Specification
+
 ## Purpose
 
 Defines which directories `ccd` tells Claude Code to trust when it launches a new session, so
 every project under a configured session root is a usable launch target without per-project
 manual configuration.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: `ccd` trusts every project under a configured session root
 When `ccd` launches a new Claude Code session, it SHALL pass every immediate, non-hidden

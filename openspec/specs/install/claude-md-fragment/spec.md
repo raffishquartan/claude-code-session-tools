@@ -1,3 +1,5 @@
+# install/claude-md-fragment Specification
+
 ## Purpose
 
 Defines the content contract of the sentinel-delimited CCST block that `ccst install-everything
@@ -5,7 +7,7 @@ Defines the content contract of the sentinel-delimited CCST block that `ccst ins
 sessions are told about CCST-provided capabilities rather than defaulting to ephemeral-only
 behavior.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: The fragment documents cross-session task tracking
 The CCST-managed CLAUDE.md block SHALL include a section documenting Claude Code's
