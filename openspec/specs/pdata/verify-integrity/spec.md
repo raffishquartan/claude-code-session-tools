@@ -1,10 +1,12 @@
+# pdata/verify-integrity Specification
+
 ## Purpose
 
 Defines how `ccst pdata verify` distinguishes a project that was never migrated from one that was
 migrated and subsequently lost its migration manifest, so the latter is never silently reported
 as healthy.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Verify cross-checks migration-archive evidence independently of the manifest
 When a project's migration manifest is absent, `ccst pdata verify` SHALL check for migration

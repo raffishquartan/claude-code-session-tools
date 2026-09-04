@@ -1,10 +1,12 @@
+# cli/bundled-pm-skills Specification
+
 ## Purpose
 
 Defines which `pm-*` skills this repo bundles and installs via its standard skill-sync mechanism,
 so a skill built and proven useful on one machine becomes available on every machine that
 installs this package, not just the one it was authored on.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: `pm-pdata-audit` and `pm-pdata-migrate` are bundled skills
 The `pm-pdata-audit` and `pm-pdata-migrate` skills SHALL be bundled under this package's skills

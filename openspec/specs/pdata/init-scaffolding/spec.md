@@ -1,10 +1,12 @@
+# pdata/init-scaffolding Specification
+
 ## Purpose
 
 Defines what starting folder structure, if any, `ccst pdata init` creates for a project, so a
 genuinely new project has a visible starting point without imposing structure on an existing or
 differently-organized project.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: A genuinely new project gets starting subfolders
 The first time `ccst pdata init` runs for a project whose root directory does not already exist,

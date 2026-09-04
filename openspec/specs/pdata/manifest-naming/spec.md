@@ -1,9 +1,11 @@
+# pdata/manifest-naming Specification
+
 ## Purpose
 
 Defines the filename and documented permanence of the pdata migration-manifest file, and how the
 system resolves it so a rename never breaks an already-migrated project.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: The manifest filename reflects permanent tool state
 The pdata migration-manifest file SHALL be named `.pdata-migration-manifest.json`, and every
