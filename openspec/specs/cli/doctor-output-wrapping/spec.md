@@ -1,10 +1,12 @@
+# cli/doctor-output-wrapping Specification
+
 ## Purpose
 
 Defines how `ccst doctor` presents a non-OK check result, so a long free-text reason stays
 readable at any terminal width instead of hard-wrapping into what looks like a new, unrelated
 line.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Non-OK results render as a two-line record
 `ccst doctor`'s normal output (`format_results`) and its `--drift` report
