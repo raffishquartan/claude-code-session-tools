@@ -95,17 +95,17 @@ be a poor migration candidate for reasons the classifier has no way to know abou
 - **Does this file live somewhere the project's own docs say only a human should touch?** (e.g. a
   `references/` folder documented as "only the user adds/removes/reorganises files here"). Migrating
   it moves the original out of that folder as part of cutover, which conflicts with the folder's
-  documented purpose. If so, flip the entry to `folder-owned` and flag it explicitly to the user as a
-  real open decision - do not silently include or silently exclude it.
+  documented purpose. If so, flip the entry to `folder-owned` and flag it explicitly to the user as
+  a real open decision - do not silently include or silently exclude it.
 - **How does this source file actually get updated going forward - incrementally appended, or
   periodically replaced wholesale with a fresh full export?** An append-only file (new rows added
   over time, however often) is a good migration candidate regardless of update frequency. A file
   whose maintenance model is "drop in a new full export periodically" is a poor candidate under
   the current tooling even if the CSV itself is clean: `ccst pdata` has no bulk-replace/upsert
   verb, so every future refresh would mean soft-deleting every old record and individually
-  re-adding every new one, one CLI call per row. Flag this distinction explicitly to the user rather
-  than deciding it unilaterally - the append-vs-wholesale-replacement axis, not update frequency,
-  is what actually matters here.
+  re-adding every new one, one CLI call per row. Flag this distinction explicitly to the user
+  rather than deciding it unilaterally - the append-vs-wholesale-replacement axis, not update
+  frequency, is what actually matters here.
 
 ## 4. Hand-edit the proposal to encode overrides
 
@@ -201,7 +201,7 @@ in place.
 
 Archived originals live at `<project-root>/.pdata-migrated/` and are **never auto-deleted** (spec
 §7.1 step 7). `ccst doctor` will keep WARNing about them until the user explicitly deletes them
-himself - that WARN is expected and not urgent. Do not delete the archive without his explicit
+- that WARN is expected and not urgent. Do not delete the archive without the user's explicit
 instruction.
 
 By default, `--write` also leaves a `.md` pointer file at each cut-over entry's original path
@@ -232,7 +232,7 @@ redo it) also requires clearing that entry's `migrated_at` field by hand in the 
 the DB/proposal fixes above - `--write` otherwise skips any entry that already carries one (Step 6),
 by design, so it won't be re-imported until you do.
 
-## Never do without explicit the user approval
+## Never do without explicit user approval
 
 - Invoke `--write` on an unreviewed proposal.
 - Delete anything under `.pdata-migrated/`.

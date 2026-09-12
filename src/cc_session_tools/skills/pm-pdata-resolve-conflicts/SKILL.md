@@ -58,7 +58,7 @@ move on to its next step with the write silently having failed.
 
 ## Cross-machine fork
 
-The user runs Claude Code on two machines (two laptops) that sync `ccst pdata`
+A user running Claude Code on multiple machines syncs `ccst pdata`
 projects automatically via `.pdata-db-dump/latest.sql` (multi-laptop pdata sync design). This is a
 *different* mechanism from the exit-3 case above - a fork can span every record in a project, not
 one row - but resolving it lands on exactly the same principle: **never auto-retry, never
