@@ -1,8 +1,10 @@
+# hooks/reviewed-script-allowlist Specification
+
 ## Purpose
 Skip LLM security review for repeat invocations of scripts that were previously reviewed as safe and
 whose content has not changed, regardless of the arguments passed.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Allowlist is configurable and content-pinned
 The hook SHALL consult a user-manageable allowlist of scripts, each identified by resolved path and

@@ -1,8 +1,10 @@
+# hooks/security-review-slim-call Specification
+
 ## Purpose
 Bound the context cost of the security-review hook's LLM escalation so a one-line command review
 does not load a full interactive session's worth of context.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Review child loads minimal context
 The hook's `claude -p` escalation SHALL NOT load slash commands, MCP servers, or project-level
