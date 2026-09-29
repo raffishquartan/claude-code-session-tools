@@ -1,10 +1,12 @@
+# pdata/post-migration-skills Specification
+
 ## Purpose
 
 Defines the two skills a session runs after `ccst pdata init --write` has migrated a project, so
 that the project's docs and any consuming skills describe and use the pdata-backed store rather than
 the pre-migration flat files.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: `pm-pdata-do-update-project-docs` updates stale flat-file references in project docs
 The bundled skill `pm-pdata-do-update-project-docs` SHALL instruct a session to verify its cwd is a
