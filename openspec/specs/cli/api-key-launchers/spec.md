@@ -1,9 +1,10 @@
-## Purpose
+# cli/api-key-launchers Specification
 
+## Purpose
 Lets the user start or resume a Claude Code session billed to a chosen Anthropic API key rather
 than their subscription, with keys kept in one dedicated file outside the Claude config tree.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: `ccdapi` and `ccrapi` launch with an API key
 `ccdapi` SHALL behave as `ccd` and `ccrapi` SHALL behave as `ccr` in every respect (arguments,
