@@ -1,4 +1,10 @@
-## ADDED Requirements
+# pdata/date-field-warning Specification
+
+## Purpose
+Stops mixed date forms entering a project's data store by warning, without blocking, when a
+non-ISO value is written to a date-like field.
+
+## Requirements
 
 ### Requirement: Non-ISO values written to date-like fields produce a warning
 When `ccst pdata add` or `ccst pdata update` writes a value to an extension field that is

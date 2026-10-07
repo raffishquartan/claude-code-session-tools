@@ -1,4 +1,10 @@
-## ADDED Requirements
+# cli/human-facing-date-format Specification
+
+## Purpose
+Keeps the dates and times CCST prints for a person in the one ISO text form, while stored and
+exchanged machine timestamps stay ISO 8601.
+
+## Requirements
 
 ### Requirement: Human-facing dates and times use the ISO text form
 A date that a CCST command prints for a human reader, outside a filename and outside a machine
