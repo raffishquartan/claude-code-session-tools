@@ -1,4 +1,11 @@
-## ADDED Requirements
+# cli/ccmsg-session-reference Specification
+
+## Purpose
+Lets a session address another session by name or uuid prefix, instead of only by full uuid, and
+shows the sender's full uuid when a message is read, so a session known only from a message or a
+directory name can still be reached.
+
+## Requirements
 
 ### Requirement: `--to-session` accepts a uuid, a session name or a uuid prefix
 `ccmsg send --to-session <ref>` SHALL accept a full session uuid, a session name, or a prefix of
