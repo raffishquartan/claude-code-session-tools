@@ -1,10 +1,10 @@
-# Spec Delta
+# pdata/dump-format-version Specification
 
 ## Purpose
 Defines how a pdata database and the published sync dump identify their format, so a machine never
 silently loads or publishes data in a format it does not understand.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Databases and dumps carry a format version
 A pdata database SHALL record its format (integer ids = format 3, UUID ids = format 4; each format

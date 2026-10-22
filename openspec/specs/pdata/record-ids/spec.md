@@ -1,10 +1,10 @@
-# Spec Delta
+# pdata/record-ids Specification
 
 ## Purpose
 Defines what identifies a pdata record, so two machines can create records independently without
 their ids ever colliding, and how the id appears at every user-visible surface.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: A record id is a UUID string
 Every pdata record SHALL be identified by a UUID in its canonical lowercase hyphenated text form.

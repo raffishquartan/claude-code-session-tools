@@ -1,10 +1,10 @@
-# Spec Delta
+# pdata/uuid-migration Specification
 
 ## Purpose
 Defines how an existing integer-id pdata installation is converted to UUID ids, safely and
 identically on every machine that shares a project through the published dump.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: `ccst pdata migrate-uuid` is a dry run unless `--write` is given
 `ccst pdata migrate-uuid` SHALL take `--project NAME` or `--all-projects`, and `--dry-run` or
