@@ -1,4 +1,9 @@
-## ADDED Requirements
+# cli/claude-dir-paths Specification
+
+## Purpose
+TBD - created by archiving change claude-projects-dir-single-definition. Update Purpose after archive.
+
+## Requirements
 
 ### Requirement: One definition of the Claude Code transcript root
 
