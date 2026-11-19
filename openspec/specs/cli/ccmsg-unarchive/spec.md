@@ -1,8 +1,9 @@
-## Purpose
+# cli/ccmsg-unarchive Specification
 
+## Purpose
 Lets you bring an archived message back to the live set when it was archived without anyone having handled it, so it is listed again at session start.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: ccmsg unarchive restores archived, never-claimed messages
 `ccmsg unarchive <id> [<id> ...]` SHALL restore each named archived message that was never claimed: to status `read` if it had been read, otherwise to `sent`. It SHALL report each id as restored or failed and exit non-zero when any id failed, while still processing the others.
