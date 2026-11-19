@@ -1,8 +1,9 @@
-## Purpose
+# cli/ccmsg-unread-resurface Specification
 
+## Purpose
 Ensures a message nobody has claimed is never silently dropped from view: automatic retention leaves it alone at any age and the session-start digest re-lists it with its age.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Automatic retention archives only claimed messages
 Automatic retention SHALL archive only messages whose status is `claimed` and whose claim time is older than the retention window. A message in status `sent` or `read` SHALL NOT be archived automatically at any age, including a description-addressed message nobody has claimed.
