@@ -1,8 +1,9 @@
-## Purpose
+# pdata/query-where-values Specification
 
+## Purpose
 Defines how `ccst pdata query --where` interprets the value in a `<field> <op> <value>` clause, so callers can quote values the way they would in a shell or SQL without changing what is matched.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Surrounding quotes on a --where value are not part of the value
 When the value of a `--where` clause begins and ends with the same quote character (single or double), the query SHALL compare against the text between the quotes. A value without surrounding quotes SHALL be compared as written.
