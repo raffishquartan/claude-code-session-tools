@@ -1,4 +1,9 @@
-## ADDED Requirements
+# cli/ccmsg-claim-handled Specification
+
+## Purpose
+Gives every message kind (session, project, description) one lifecycle in which `ccmsg claim` records that the message has been dealt with, so an auto-read message stays listed at session start until it is claimed.
+
+## Requirements
 
 ### Requirement: Claim marks a message handled for every address kind
 `ccmsg claim` SHALL accept a message in status `sent` or `read` and move it to `claimed`, whether it is addressed to a session, a project or a description. It SHALL fail with the already-claimed error for a message in status `claimed` or `archived`. Claiming is first-wins: when several sessions race to claim one message, exactly one succeeds.
