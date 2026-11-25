@@ -1,4 +1,9 @@
-## ADDED Requirements
+# cli/ccmsg-status-help Specification
+
+## Purpose
+Defines the message statuses in the CLI help from one source, so sessions do not infer the lifecycle from usage.
+
+## Requirements
 
 ### Requirement: Help defines every message status
 `ccmsg --help` and `ccmsg list --help` SHALL both print the same definition of the statuses `sent`, `read`, `claimed` and `archived`, taken from one definition in the code. The definition SHALL state:
