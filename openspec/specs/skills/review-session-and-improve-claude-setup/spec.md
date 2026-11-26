@@ -1,4 +1,9 @@
-## ADDED Requirements
+# skills/review-session-and-improve-claude-setup Specification
+
+## Purpose
+The interactive half of the self-improvement loop: reviews a session (or, periodically, the accumulated signals) for friction, keeps the cross-session backlog, applies only the changes the user approves, and records each review through CCST so loop health and the nudge see it.
+
+## Requirements
 
 ### Requirement: The interactive review skill is bundled
 CCST SHALL bundle a skill named `review-session-and-improve-claude-setup` under `src/cc_session_tools/skills/`, installed, uninstalled and checked by `ccst skills install`, `ccst skills uninstall` and `ccst doctor` like every other bundled skill. An existing non-symlink directory of that name in the skills target SHALL be left untouched: without `--force` the install SHALL report it and exit 1.
