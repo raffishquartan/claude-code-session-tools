@@ -1,8 +1,9 @@
-## Purpose
+# hooks/bash-hard-deny-command-positions Specification
 
+## Purpose
 Defines where the `bash-hard-deny` hook looks for delete commands: only in positions the shell would execute as a command, so text that merely mentions a delete verb is not blocked while nested and wrapped commands are still caught.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Delete verbs are matched only in command positions
 The hook SHALL treat `rm`, `rmdir`, `unlink`, `shred` (and their `g`-prefixed names) as delete commands only when they are the command word of a simple command, after skipping leading variable assignments and shell keywords. A delete verb inside a quoted argument, an `echo`/`printf` body, a commit message, a comment or a heredoc body that is not fed to an interpreter SHALL NOT cause a block.

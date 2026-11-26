@@ -1,8 +1,9 @@
-## Purpose
+# hooks/bash-hard-deny-scratchpad-deletes Specification
 
+## Purpose
 Defines which file deletions the `bash-hard-deny` PreToolUse hook allows: only deletes whose every target lies strictly inside the calling session's own Claude Code scratchpad directory, with every other delete blocked and pointed at the deletion-list workflow.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Session scratchpad is derived from the hook payload
 The hook SHALL derive the calling session's scratchpad directory as `<temp root>/claude-<uid>/<encoded project dir>/<session id>/scratchpad`, where the temp root is the resolved `CLAUDE_CODE_TMPDIR` (or `/tmp` when unset), the encoded project directory is the name of the directory that holds the payload's `transcript_path`, and the session id is the payload's `session_id`. When `session_id` or `transcript_path` is missing or malformed, the hook SHALL treat the session as having no scratchpad and SHALL allow no delete.
