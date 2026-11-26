@@ -1,8 +1,9 @@
-## Purpose
+# pdata/search Specification
 
+## Purpose
 Defines `ccst pdata search`, the read-only verb for finding records by text, regex, field comparisons and date ranges across one or more record groups of a project, with projection, snippets, sorting and counts.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Search is read-only and sees only live records
 `ccst pdata search` SHALL NOT write to the project's store, create a store that does not exist, or return soft-deleted records. A project with no store SHALL be rejected with an error naming the project.
