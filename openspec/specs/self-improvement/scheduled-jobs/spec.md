@@ -1,8 +1,9 @@
-## Purpose
+# self-improvement/scheduled-jobs Specification
 
+## Purpose
 Runs the self-improvement loop on every CCST install by bundling its two weekly ccsched jobs, keeps an existing registration of the same job ids under the user's control, and gives the user one command to opt in to the loop.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Two self-improvement jobs are bundled and enabled by default
 CCST's bundled ccsched jobs SHALL include:
