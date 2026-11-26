@@ -1,8 +1,9 @@
-## Purpose
+# self-improvement/loop Specification
 
+## Purpose
 Keeps the Claude configuration self-improvement loop running without anyone having to remember it: cheap deterministic signals are counted, a cost-capped headless review proposes findings into a backlog, a review is nudged at session start when the signals warrant one, and loop health is measured, while every configuration change still passes a human checkpoint.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Signals are collected deterministically into a counts-only snapshot
 `ccst self-improvement collect-signals` SHALL make no language-model call. It SHALL replace `signals.env` in `~/.local/share/claude/self-improvement/` atomically with `KEY=value` lines, in this order: `COLLECTED_AT` (UTC ISO 8601 with `Z`), `INBOX_COUNT`, `INBOX_OLDEST_DAYS`, `BACKLOG_OPEN`, `MSGS_UNCLAIMED_14D`, `DENIES_7D`, `DRIFT_PUSH`, `RELIABILITY_OPEN`, `SIGNAL_TOTAL`, `DAYS_SINCE_REVIEW`, `LOOP_HEALTH`, `AUTO_REVIEW_HEALTH`. The counts SHALL be:
