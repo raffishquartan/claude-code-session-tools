@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.16.0] - 2026-12-10
+
+### Changed
+
+- Project directories under the strict root (`CLAUDE_SESSION_TOOLS_PROJ_ROOT`) may now contain single dashes between lowercase letters and digits (`evernote-migration`). The rule is `^[a-z0-9]+(-[a-z0-9]+)*$`: underscores, uppercase, and a leading, trailing or doubled dash are still rejected, so `evernote-migration` and `evernote_migration` can never share an encoded `~/.claude/projects` key. The tag rule is unchanged (`<project>-<label>`); a tag is split by the known project name, never by its first dash.
+- `ccd`'s typo and missing-prefix prompts compare as many leading tag terms as the project name has, so a correct tag for a dashed project no longer triggers a prompt.
+
 ## [4.15.0] - 2026-12-10
 
 ### Added

@@ -120,11 +120,14 @@ class TestValidateStrictProjectName:
 
     def test_rejects_uppercase(self, ms):
         err = ms.validate_strict_project_name("Project")
-        assert "[a-z0-9]+" in err
+        assert "[a-z0-9]" in err
 
-    def test_rejects_dashes(self, ms):
-        err = ms.validate_strict_project_name("my-project")
-        assert "[a-z0-9]+" in err
+    def test_accepts_single_inner_dashes(self, ms):
+        assert ms.validate_strict_project_name("my-project") == ""
+
+    def test_rejects_leading_trailing_and_doubled_dashes(self, ms):
+        for bad in ("-my", "my-", "my--project"):
+            assert "[a-z0-9]" in ms.validate_strict_project_name(bad)
 
     def test_rejects_underscores(self, ms):
         err = ms.validate_strict_project_name("my_project")
@@ -364,6 +367,12 @@ class TestDeriveStrictTag:
         ("20260101-scratch", "scratch", "garden", "20260101-garden"),
         ("20260101-scratch-scratch-x", "scratch", "garden", "20260101-garden-scratch-x"),
         ("20260101-garden", "scratch", "garden", "20260101-garden"),
+        ("20260101-scratch-tidy", "scratch", "evernote-migration", "20260101-evernote-migration-tidy"),
+        ("20260101-evernote-migration-x", "scratch", "evernote-migration", "20260101-evernote-migration-x"),
+        ("20260101-my-app-tidy", "my-app", "garden", "20260101-garden-tidy"),
+        ("20260101-my-app", "my-app", "evernote-migration", "20260101-evernote-migration"),
+        # Only one leading '<src>-' is stripped: src 'my' leaves 'app-x' of 'my-app-x'.
+        ("20260101-my-app-x", "my", "garden", "20260101-garden-app-x"),
     ])
     def test_derivation(self, ms, src_tag, src_project, dst_project, expected):
         assert ms.derive_strict_tag(src_tag, src_project, dst_project) == expected

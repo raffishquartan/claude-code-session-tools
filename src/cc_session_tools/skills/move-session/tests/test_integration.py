@@ -1375,6 +1375,16 @@ class TestStrictRootAutoRename:
         assert dst_jsonl.read_text().splitlines()[-2:] == _picker_label_lines(
             "20260101-garden-tidy-garage", uuid)
 
+    def test_dashed_destination_project_gets_derived_tag(
+            self, tmp_home, roots_file, strict_root, make_session):
+        src_dir, _, uuid = self._src(make_session)
+        dst_cwd = strict_root / "evernote-migration"
+        dst_cwd.mkdir()
+        rc, out, err = _run("--src-session", str(src_dir), "--dst-cwd", str(dst_cwd),
+                            "--uuid", uuid, "--execute", env={"HOME": str(tmp_home)})
+        assert rc == 0, f"{err}\n{out}"
+        assert (dst_cwd / "cc-sessions" / "20260101-evernote-migration-tidy-garage").is_dir()
+
     def test_no_auto_rename_restores_hard_failure(
             self, tmp_home, roots_file, strict_root, make_session):
         src_dir, _, uuid = self._src(make_session)
@@ -1403,7 +1413,7 @@ class TestStrictRootAutoRename:
     def test_other_failure_is_not_masked(
             self, tmp_home, roots_file, strict_root, make_session):
         src_dir, _, uuid = self._src(make_session)
-        dst_cwd = strict_root / "my-garden"
+        dst_cwd = strict_root / "my_garden"
         dst_cwd.mkdir()
         rc, out, err = _run("--src-session", str(src_dir), "--dst-cwd", str(dst_cwd),
                             "--uuid", uuid, env={"HOME": str(tmp_home)})

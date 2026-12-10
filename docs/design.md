@@ -215,7 +215,7 @@ valid tag (no project-name prefix required). Typical value: `$HOME/repos`.
 
 The "strict" session root. Projects in direct subdirectories of this path must use
 a tag of the form `<project>-<descriptor>`, where `<project>` is the directory name
-(must match `^[a-z0-9]+$`) and `<descriptor>` is a non-empty alphanumeric label.
+(must match `^[a-z0-9]+(-[a-z0-9]+)*$`, so `evernote-migration` is valid and `evernote_migration` is not) and `<descriptor>` is a non-empty alphanumeric label.
 Typical value: `$HOME/cc-claude-code`.
 
 ### Mandatory for `--global` operations and new-session validation
