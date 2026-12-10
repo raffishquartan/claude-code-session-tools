@@ -5,9 +5,14 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # `edited` fires when a stacked PR is retargeted to main (the base changes), which the
+    # default types do not cover; the job-level guard below skips title/body-only edits.
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
 
 jobs:
   test:
+    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -31,6 +36,7 @@ jobs:
         run: uv run pytest -q
 
   install-check:
+    if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
