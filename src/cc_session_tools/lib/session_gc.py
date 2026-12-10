@@ -27,8 +27,10 @@ per-uuid minimum-age floor (see the note above ``_uuid_age_hours``).
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -589,3 +591,80 @@ def format_prune_report(report: PruneReport) -> str:
             f"({total_too_young} too young, {total_unknown} age-unknown — both left for next run)."
         )
     return "\n".join(lines)
+
+
+# ---- Sweep of empty session-env directories ----
+
+DEFAULT_SWEEP_MIN_AGE_DAYS = 30.0
+
+
+@dataclass(frozen=True, slots=True)
+class SweepReport:
+    """Outcome of ``sweep_session_env``. ``found`` is the number of old, empty
+    directories; ``deleted`` is how many were removed (always 0 in a dry run)."""
+
+    executed: bool
+    found: int
+    deleted: int
+    failed: int
+    skipped_not_empty: int
+    skipped_too_young: int
+
+
+def sweep_session_env(
+    session_env_dir: Path | None = None,
+    *,
+    older_than_days: float = DEFAULT_SWEEP_MIN_AGE_DAYS,
+    execute: bool = False,
+    now: float | None = None,
+) -> SweepReport:
+    """Remove (``execute=True``) or count empty ``<session_env_dir>/<name>/`` directories
+    older than ``older_than_days``.
+
+    The harness creates one such directory per session and never removes it, so they
+    pile up even for sessions whose transcript still exists (``prune`` only handles
+    orphans). Only a real, empty directory qualifies, and removal is ``os.rmdir``,
+    which refuses a directory that gained a file since it was listed, so nothing with
+    content can be lost. Symlinks and plain files are ignored."""
+    if older_than_days < 0:
+        raise ValueError(f"older_than_days must be >= 0, got {older_than_days}")
+    session_env_dir = session_env_dir if session_env_dir is not None else DEFAULT_SESSION_ENV_DIR
+    cutoff = (now if now is not None else time.time()) - older_than_days * 86400.0
+    found = deleted = failed = not_empty = too_young = 0
+    if session_env_dir.is_dir():
+        for entry in session_env_dir.iterdir():
+            if entry.is_symlink() or not entry.is_dir():
+                continue
+            if any(entry.iterdir()):
+                not_empty += 1
+                continue
+            if entry.stat().st_mtime > cutoff:
+                too_young += 1
+                continue
+            found += 1
+            if not execute:
+                continue
+            try:
+                os.rmdir(entry)
+            except OSError:
+                failed += 1
+            else:
+                deleted += 1
+    return SweepReport(execute, found, deleted, failed, not_empty, too_young)
+
+
+def format_sweep_report(report: SweepReport) -> str:
+    """One status line plus, in a dry run, the command that applies it."""
+    if report.executed:
+        return (
+            f"session-env sweep: deleted {report.deleted} of {report.found} empty "
+            f"directories ({report.failed} failed, {report.skipped_not_empty} not empty, "
+            f"{report.skipped_too_young} too young)"
+        )
+    line = (
+        f"session-env sweep (dry run): {report.found} empty directories older than the "
+        f"cutoff ({report.skipped_not_empty} not empty, {report.skipped_too_young} too young)"
+    )
+    if report.found:
+        line += "\nRun `ccst gc sweep-session-env --execute` to remove them."
+    return line
