@@ -350,12 +350,14 @@ class TestLimitFlag:
     def test_limit_with_start_order_in_list_mode_slices(self, fake_home, fake_repos, monkeypatch, capsys):
         proj = fake_repos / "myproj"
         for i in range(5):
-            _make_session(fake_repos, "myproj", f"20260101-sess-{i:02d}")
+            _make_session(fake_repos, "myproj", f"2026010{i + 1}-sess-{i:02d}")
         monkeypatch.chdir(proj)
         rc = ccs.main(["--order-by", "start", "--limit", "3"])
         assert rc == 0
         lines = [l for l in capsys.readouterr().out.splitlines() if l.strip()]
         assert len(lines) == 3
+        assert all("sess-0" in l for l in lines)
+        assert "sess-04" in lines[0] and "sess-03" in lines[1] and "sess-02" in lines[2]
 
     def test_limit_with_update_order_in_list_mode_slices(self, fake_home, fake_repos, monkeypatch, capsys):
         proj = fake_repos / "myproj"
@@ -366,11 +368,17 @@ class TestLimitFlag:
         assert rc == 0
         lines = [l for l in capsys.readouterr().out.splitlines() if l.strip()]
         assert len(lines) == 2
+        newest = sorted(
+            (fake_repos / "myproj" / "cc-sessions").iterdir(),
+            key=lambda d: max(f.stat().st_mtime for f in d.rglob("*")) if any(d.rglob("*")) else d.stat().st_mtime,
+            reverse=True,
+        )
+        assert [d.name in l for d, l in zip(newest[:2], lines)] == [True, True]
 
     def test_search_limit_without_compatible_order_by_errors(self, fake_home, fake_repos, monkeypatch, capsys):
         rc = ccs.main(["sess", "--order-by", "start", "--limit", "3"])
         assert rc == 2
-        assert "requires --order-by opened or --order-by active" in capsys.readouterr().err
+        assert "--limit in a search requires --order-by opened or --order-by active" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -605,3 +613,73 @@ class TestUpdatedAlias:
         expected = capsys.readouterr().out
         assert ccs.main(["--order-by", "updated"]) == 0
         assert capsys.readouterr().out == expected
+
+
+def _make_n(fake_repos, monkeypatch, n):
+    for i in range(n):
+        _make_session(fake_repos, "myproj", f"20260101-sess-{i:02d}")
+    monkeypatch.chdir(fake_repos / "myproj")
+
+
+class TestListModeLimitNoOrder:
+    def test_limit_without_order_by_slices_default_sort(self, fake_home, fake_repos, monkeypatch, capsys):
+        for i in range(5):
+            _make_session(fake_repos, "myproj", f"2026010{i + 1}-sess-{i:02d}")
+        monkeypatch.chdir(fake_repos / "myproj")
+        assert ccs.main(["--limit", "2"]) == 0
+        lines = [l for l in capsys.readouterr().out.splitlines() if l.strip()]
+        assert len(lines) == 2
+        assert "sess-04" in lines[0] and "sess-03" in lines[1]
+
+
+class TestCclDefaultsViaEnv:
+    """CCS_CCL_DEFAULTS=1 is set only by the ccl shell function."""
+
+    def test_list_mode_applies_active_and_limit_10_with_notices(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+        _make_n(fake_repos, monkeypatch, 12)
+        assert ccs.main([]) == 0
+        cap = capsys.readouterr()
+        assert len([l for l in cap.out.splitlines() if "sess-" in l]) == 10
+        assert "ccl: --order-by not given, defaulting to --order-by active" in cap.err
+        assert "ccl: --limit not given, defaulting to --limit 10" in cap.err
+
+    def test_explicit_order_and_limit_get_no_notices(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+        _make_n(fake_repos, monkeypatch, 5)
+        assert ccs.main(["--order-by", "start", "-n", "2"]) == 0
+        cap = capsys.readouterr()
+        assert len([l for l in cap.out.splitlines() if "sess-" in l]) == 2
+        assert "ccl:" not in cap.err
+
+    def test_abbreviated_flags_count_as_given(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+        _make_n(fake_repos, monkeypatch, 5)
+        assert ccs.main(["--order", "start", "--lim", "2"]) == 0
+        assert "ccl:" not in capsys.readouterr().err
+
+    def test_explicit_sort_alpha_suppresses_order_default_and_is_honoured(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+        _make_n(fake_repos, monkeypatch, 3)
+        assert ccs.main(["--sort", "alpha"]) == 0
+        cap = capsys.readouterr()
+        names = [l.split()[0] for l in cap.out.splitlines() if "sess-" in l]
+        assert names == sorted(names)
+        assert "--order-by not given" not in cap.err
+        assert "defaulting to --limit 10" in cap.err
+
+    def test_search_mode_gets_no_defaults(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+        _make_n(fake_repos, monkeypatch, 12)
+        assert ccs.main(["sess"]) == 0
+        cap = capsys.readouterr()
+        assert len([l for l in cap.out.splitlines() if "sess-" in l]) == 12
+        assert "ccl:" not in cap.err
+
+    def test_without_env_no_defaults(self, fake_home, fake_repos, monkeypatch, capsys):
+        monkeypatch.delenv("CCS_CCL_DEFAULTS", raising=False)
+        _make_n(fake_repos, monkeypatch, 12)
+        assert ccs.main([]) == 0
+        cap = capsys.readouterr()
+        assert len([l for l in cap.out.splitlines() if "sess-" in l]) == 12
+        assert "ccl:" not in cap.err

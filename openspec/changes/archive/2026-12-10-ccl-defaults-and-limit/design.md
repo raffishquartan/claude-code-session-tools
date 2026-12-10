@@ -4,7 +4,7 @@
 
 ## Decisions
 
-- **Defaults live in the `ccl` wrapper, not in `ccs`.** `ccs` is used in scripts (`--json`, `--null`); changing its defaults would silently truncate them. `ccl` is the interactive command the request is about.
+- **Defaults are applied by `ccs` only when `ccl` sets `CCS_CCL_DEFAULTS=1`** and only in list mode. Review found that injecting flags from the shell truncated searches, broke `--sort`, and mis-scanned abbreviations; `ccs` knows all of this. Plain `ccs` keeps its behaviour, so scripts are unaffected.
 - **Notices go to stderr**, so piping `ccl` stays clean.
 - **List-mode `--limit` for `start`/`update`/none is a post-sort slice** of the already-sorted list. These orders already walk the whole set, so no SQL push-down is lost; `opened`/`active` keep their SQL limit. The existing guard stays only for search mode, where results are not DB-indexed.
 - **`updated` alias** is normalised right after parsing (`argparse` `type=` normaliser on `--order-by`) so every later comparison sees `update`.

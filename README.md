@@ -203,8 +203,9 @@ null-delimited for `xargs -0`. Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the
 
 `--order-by` is `start`, `update` (or `updated`), `opened` or `active`. `-n`/`--limit N` keeps
 the first N sessions in that order; in a search (a query given) it needs `--order-by opened` or
-`active`. `ccl` is `ccs` for quick listing: with no `--order-by` it uses `active`, with no `-n`
-it uses 10, and it says so on stderr each time it applies a default.
+`active`. `ccl` is `ccs` for quick listing: with no `--order-by`/`--sort` it uses `active`, with no `-n`
+it uses 10, and it says so on stderr each time it applies a default. A search (`ccl <query>`)
+gets no defaults, and `ccl-global`/`ccl-recent` are plain shortcuts that apply none.
 
 ### `working/` and `out/`: draft, then finalise
 
