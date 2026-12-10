@@ -24,6 +24,8 @@ Categorically blocked, in file order (checks run in this exact order):
      ``make``, arithmetic, a function definition, a data heredoc next to a code
      runner (see ``_OPAQUE_RUNNERS``) - get no scratchpad allowance and are blocked
      whenever their text mentions a delete. Unparseable input is opaque.
+     Shared-tmp exception: a delete is also allowed when every target resolves
+     strictly inside ``realpath(/tmp)``, under the same rules as the scratchpad below.
      Scratchpad exception: a delete is allowed when every target resolves strictly
      inside the calling session's own Claude Code scratchpad,
      ``realpath(CLAUDE_CODE_TMPDIR or /tmp)/claude-<uid>/<encoded project dir>/<session
@@ -56,7 +58,11 @@ Categorically blocked, in file order (checks run in this exact order):
      patterns require a trailing ``(`` so regex-literal declarations don't match.
      There is no scratchpad exception here.
   6. The same, but for a heredoc body fed to an interpreter (also no scratchpad
-     exception).
+     exception). The interpreter must be in command position. For ``python*`` (items 5
+     and 6) the code is parsed with ``ast`` and only calls count (delete functions, or a
+     shell-out whose command starts with a delete verb), so text that merely names a
+     delete is not blocked; unparseable code or code using exec/eval/getattr is scanned
+     as text.
 
 Self-cleanup exemption (applies within items 2, 5, 6 only): a Python call to
 ``os.remove``, ``os.unlink``, or ``shutil.rmtree`` is NOT flagged if its sole
@@ -87,6 +93,7 @@ Other PreToolUse hooks (e.g. bash-security-review) run after this one.
 """
 from __future__ import annotations
 
+import ast
 import fnmatch
 import glob
 import json
@@ -104,10 +111,12 @@ from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, spl
 # rule every time it is blocked: compile a list, do not delete, present to the
 # user at the end of task for manual deletion - plus where deletes ARE allowed.
 _DELETION_LIST_GUIDANCE = (
-    "Per CLAUDE.md, do NOT delete files mid-task (including by moving to /tmp, "
-    "/var/tmp, ~/.Trash or ~/tmp). Compile the file path(s) into a deletion list "
-    "in your working notes and present the full list to the user at the end of "
-    "task for them to delete manually."
+    "This hook constrains what the agent runs; product code, scripts and Terraform "
+    "written for the user can still be written with Edit or Write. Per CLAUDE.md, do "
+    "NOT delete files mid-task (including by moving to /tmp, /var/tmp, ~/.Trash or "
+    "~/tmp). Compile the file path(s) into a deletion list in your working notes and, "
+    "at the end of task, present the full list to the user together with one "
+    "paste-ready command (for example `rm -- <path> <path>`) for them to run themselves."
 )
 _SCRATCHPAD_PATTERN = (
     "<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<encoded project dir>/<session id>/scratchpad"
@@ -119,9 +128,11 @@ def _deletion_guidance(scratchpad: Path | None) -> str:
     return (
         f"{_DELETION_LIST_GUIDANCE} Exception: rm/rmdir/unlink/shred, find -delete and "
         "inline python/node deletes are allowed when every target is a literal path "
-        f"strictly inside this session's scratchpad ({where}) - no variables, no globs at "
-        "or above it, no '..' or symlinks leading out of it, and no ln/mv/cp in the same "
-        "command. Script files and heredocs fed to an interpreter may not delete at all."
+        f"strictly inside this session's scratchpad ({where}) or anywhere strictly inside "
+        "/tmp - no variables, no globs at or above it, no '..' or symlinks leading out of "
+        "it, and no ln/mv/cp in the same command. Deletes under a session's working/ and "
+        "out/ stay blocked. A script file or heredoc run by an interpreter may not call a "
+        "delete (text that only names one is fine)."
     )
 
 
@@ -143,6 +154,13 @@ class HookContext:
     scratchpad: Path | None = None
     temp_root: Path | None = None
     cwd: str | None = None
+    # realpath of the shared /tmp: deletes strictly inside it are allowed like the scratchpad.
+    shared_tmp: Path | None = None
+
+
+def _scratch_roots(ctx: HookContext) -> tuple[Path, ...]:
+    """Directories a delete may target: the session scratchpad and the shared /tmp."""
+    return tuple(r for r in (ctx.scratchpad, ctx.shared_tmp) if r is not None)
 
 
 def _claude_temp_root() -> Path:
@@ -179,6 +197,7 @@ def context_from_payload(data: dict[str, object]) -> HookContext:
         scratchpad=derive_scratchpad(data.get("session_id"), data.get("transcript_path")),
         temp_root=_claude_temp_root(),
         cwd=cwd if isinstance(cwd, str) and cwd.startswith("/") else None,
+        shared_tmp=Path(os.path.realpath("/tmp")),
     )
 
 
@@ -460,6 +479,74 @@ def _has_unsafe_py_delete(content: str, broad_del_re: "re.Pattern[str]") -> bool
     return False
 
 
+_PY_DELETE_DOTTED = frozenset(
+    {"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "shutil.rmtree"}
+)
+_PY_DELETE_METHODS = frozenset({"unlink", "rmdir"})
+_PY_SHELL_CALLS = frozenset({
+    "os.system", "os.popen", "subprocess.run", "subprocess.call", "subprocess.Popen",
+    "subprocess.check_call", "subprocess.check_output",
+})
+_PY_DYNAMIC_CALLS = frozenset(
+    {"exec", "eval", "compile", "getattr", "__import__", "importlib.import_module"}
+)
+_PY_SHELL_DELETE_RE = re.compile(r"(^|[;&|]\s*)(rm|rmdir|unlink|shred)(\s|$)", re.MULTILINE)
+
+
+def _dotted(node: ast.expr) -> str | None:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return None
+
+
+def _string_args(call: ast.Call) -> list[str]:
+    """String constants in a call's arguments, and the words of a literal argv list."""
+    found: list[str] = []
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            found.append(arg.value)
+        elif isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
+            first = arg.elts[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                found.append(first.value)
+    return found
+
+
+def _python_delete_calls(src: str) -> tuple[bool, bool] | None:
+    """For parseable Python: (calls a delete function, shells out to a delete verb).
+
+    Only calls count, so a docstring, comment or string that merely names ``os.remove``
+    or ``rm -rf`` is not a delete. Any call inside a function body counts too: the
+    script can run it. None when *src* is not valid Python (callers fall back to the
+    text scan)."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    deletes = shells = False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func)
+        if name in _PY_DYNAMIC_CALLS:
+            return None  # code built at run time: the text scan stays in charge
+        if name in _PY_DELETE_DOTTED or (
+            isinstance(node.func, ast.Attribute) and node.func.attr in _PY_DELETE_METHODS
+        ):
+            deletes = True
+        elif name in _PY_SHELL_CALLS and any(
+            _PY_SHELL_DELETE_RE.search(a) for a in _string_args(node)
+        ):
+            shells = True
+    return deletes, shells
+
+
+
 def _check_script_file(command: str, guidance: str) -> str | None:
     """Return a BLOCKED message if *command* invokes an interpreter on a readable
     script file whose (comment-stripped) contents contain a destructive op or a
@@ -493,7 +580,14 @@ def _check_script_file(command: str, guidance: str) -> str | None:
                 except OSError:
                     text = ""
                 stripped = _strip_comment_lines(text)
-                if _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE):
+                py = _python_delete_calls(text) if word.startswith("python") else None
+                if py is not None:
+                    destructive = py[1] or (py[0] and _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE))
+                else:
+                    destructive = bool(
+                        _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
+                    )
+                if destructive:
                     return (
                         f"BLOCKED: Script file '{file}' contains a destructive file "
                         f"operation. {guidance}"
@@ -514,8 +608,13 @@ def _check_script_file(command: str, guidance: str) -> str | None:
 
 # ---- Helpers: heredoc-body inspection ----
 
+# The interpreter must be in command position (start of a line or after ; & | ( ` $( ),
+# optionally behind env assignments and a few launchers, so a subject line such as
+# `ccmsg send --subject "fix python"` does not make its heredoc look like code.
 _HD_INTERP_RE = re.compile(
-    r"(^|\s)(python3|python|node|bash|sh|zsh|perl|ruby|lua|php|Rscript)([\s;&|]|$)"
+    r"(?:^|[;&|(`]|\$\()\s*(?:\w+=\S+\s+)*"
+    r"(?:(?:env|exec|sudo|command|nohup|time|uv\s+run|uvx)\s+)*"
+    r"(?:\S*/)?(python3|python|node|bash|sh|zsh|perl|ruby|lua|php|Rscript)(?:[\s;&|]|$)"
 )
 _HD_OPENER_RE = re.compile(r"<<(-?)[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?")
 # `^[[:space:]]*` covers indented bodies (both `<<-` tab-stripped form and
@@ -526,9 +625,14 @@ _HD_DEL_PY_RE = re.compile(
 )
 
 
-def _scan_heredoc_body(body: str) -> str | None:
-    """Return a hit-kind for the first matching pattern in a heredoc body."""
-    if _HD_DEL_RM_RE.search(body) or _has_unsafe_py_delete(body, _HD_DEL_PY_RE):
+def _scan_heredoc_body(body: str, interpreter: str = "") -> str | None:
+    """Return a hit-kind for the first matching pattern in a heredoc body fed to
+    *interpreter*. Python bodies are parsed: only calls count, not text naming a delete."""
+    py = _python_delete_calls(body) if interpreter.startswith("python") else None
+    if py is not None:
+        if py[1] or (py[0] and _has_unsafe_py_delete(body, _HD_DEL_PY_RE)):
+            return "del"
+    elif _HD_DEL_RM_RE.search(body) or _has_unsafe_py_delete(body, _HD_DEL_PY_RE):
         return "del"
     if _detect_mv_to_tmp(body):
         return "mv-direct"
@@ -553,11 +657,14 @@ def _check_heredoc(command: str, guidance: str) -> str | None:
     in_hd = False
     delim = ""
     dash = ""
+    interpreter = ""
     body_lines: list[str] = []
     for line in command.split("\n"):
         if not in_hd:
             m_open = _HD_OPENER_RE.search(line)
-            if _HD_INTERP_RE.search(line) and m_open:
+            m_interp = _HD_INTERP_RE.search(line)
+            if m_interp and m_open:
+                interpreter = m_interp.group(1)
                 dash = m_open.group(1)
                 delim = m_open.group(2)
                 in_hd = True
@@ -569,7 +676,7 @@ def _check_heredoc(command: str, guidance: str) -> str | None:
                 term = term.lstrip("\t")
             if term == delim:
                 body = "".join(ln + "\n" for ln in body_lines)
-                kind = _scan_heredoc_body(body)
+                kind = _scan_heredoc_body(body, interpreter)
                 if kind is not None:
                     message = _HEREDOC_MESSAGES[kind]
                     return f"{message} {guidance}" if kind in _HEREDOC_DELETION_KINDS else message
@@ -1117,8 +1224,12 @@ def _path_in_scratchpad(
     return allow_missing and not trailing_slash
 
 
+def _path_in_roots(path: str, roots: tuple[Path, ...], **kw: bool) -> bool:
+    return any(_path_in_scratchpad(path, root, **kw) for root in roots)
+
+
 def _glob_in_scratchpad(
-    word: Word, cwd: str | None, scratchpad: Path, *, allow_missing: bool, overwrites: bool
+    word: Word, cwd: str | None, roots: tuple[Path, ...], *, allow_missing: bool, overwrites: bool
 ) -> bool:
     """A glob is safe when its static prefix is the scratchpad or inside it, no ``..``
     follows the first wildcard, and every current match passes the path check. Python's
@@ -1145,32 +1256,31 @@ def _glob_in_scratchpad(
     static = "/".join("".join(c for c, _m in comp) for comp in components[:first_magic]) or "/"
     if any("".join(c for c, _m in comp) == ".." for comp in components[first_magic:]):
         return False
-    if not _inside(os.path.realpath(static), str(scratchpad), or_equal=True):
+    if not any(_inside(os.path.realpath(static), str(root), or_equal=True) for root in roots):
         return False
     pattern = "/".join(
         "".join(c if m else glob.escape(c) for c, m in comp) for comp in components
     )
     suffix = "/" if word.value.endswith("/") else ""
     return all(
-        _path_in_scratchpad(
-            match + suffix, scratchpad, allow_missing=allow_missing, overwrites=overwrites
-        )
+        _path_in_roots(match + suffix, roots, allow_missing=allow_missing, overwrites=overwrites)
         for match in glob.glob(pattern)
     )
 
 
 def _target_in_scratchpad(word: Word, delete: _Delete, ctx: HookContext, scan: _Scan) -> bool:
-    if ctx.scratchpad is None or word.dynamic or word.tilde or word.brace or not word.value:
+    roots = _scratch_roots(ctx)
+    if not roots or word.dynamic or word.tilde or word.brace or not word.value:
         return False
     cwd = None if scan.cwd_changed else ctx.cwd
     if word.has_glob:
         return _glob_in_scratchpad(
-            word, cwd, ctx.scratchpad,
+            word, cwd, roots,
             allow_missing=delete.allow_missing, overwrites=delete.overwrites,
         )
     path = _absolute(word.value, cwd)
-    return path is not None and _path_in_scratchpad(
-        path, ctx.scratchpad, allow_missing=delete.allow_missing,
+    return path is not None and _path_in_roots(
+        path, roots, allow_missing=delete.allow_missing,
         overwrites=delete.overwrites, root_ok=delete.root_ok,
     )
 
@@ -1203,10 +1313,10 @@ def _inline_script_has_unsafe_delete(script: str, ctx: HookContext, allowance: b
             continue
         literal = _INLINE_LITERAL_DEL_RE.match(script, m.start())
         # Only an absolute literal: the script could chdir before deleting a relative one.
-        if allowance and literal is not None and ctx.scratchpad is not None:
+        if allowance and literal is not None and _scratch_roots(ctx):
             path = literal.group("path")
-            if path.startswith("/") and _path_in_scratchpad(
-                path, ctx.scratchpad, allow_missing=True
+            if path.startswith("/") and _path_in_roots(
+                path, _scratch_roots(ctx), allow_missing=True
             ):
                 continue
         return True
@@ -1272,7 +1382,7 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> str | None:
             f"trap/ssh/su/watch, ...) and mentions a delete. {guidance}"
         )
     allowance = (
-        ctx.scratchpad is not None
+        bool(_scratch_roots(ctx))
         and not scan.opaque
         and not (scan.command_names & _LINK_OR_MOVE_COMMANDS)
     )
