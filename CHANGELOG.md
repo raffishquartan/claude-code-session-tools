@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.14.0] - 2026-12-10
+
+### Changed
+
+- `bash-hard-deny` allows deletes whose every target is strictly inside `/tmp` (any depth), as it already did for the session scratchpad. `/tmp` itself, `..`/symlink escapes and a session's `working/` and `out/` stay blocked.
+- The deletion block message now says the hook constrains what the agent runs, that product code can still be written with Edit or Write, and asks for a deletion list with a paste-ready command.
+
+### Fixed
+
+- A heredoc was treated as fed to an interpreter when a word like `python` appeared anywhere on its line (for example in a `ccmsg send --subject`). The interpreter must now be in command position.
+- A Python script file or heredoc that only named a delete (docstring, string, message) was blocked. `python*` code is now parsed and only calls count, including shell-outs such as `subprocess.run(["rm", ...])`, which the text scan missed. Unparseable code and code using `exec`/`eval`/`getattr` is still scanned as text.
+
 ## [4.13.0] - 2026-12-10
 
 ### Changed
