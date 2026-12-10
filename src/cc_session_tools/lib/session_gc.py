@@ -27,7 +27,9 @@ per-uuid minimum-age floor (see the note above ``_uuid_age_hours``).
 """
 from __future__ import annotations
 
+import math
 import os
+import re
 import shutil
 import sys
 import time
@@ -596,6 +598,9 @@ def format_prune_report(report: PruneReport) -> str:
 # ---- Sweep of empty session-env directories ----
 
 DEFAULT_SWEEP_MIN_AGE_DAYS = 30.0
+_UUID_NAME_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -626,30 +631,28 @@ def sweep_session_env(
     orphans). Only a real, empty directory qualifies, and removal is ``os.rmdir``,
     which refuses a directory that gained a file since it was listed, so nothing with
     content can be lost. Symlinks and plain files are ignored."""
-    if older_than_days < 0:
-        raise ValueError(f"older_than_days must be >= 0, got {older_than_days}")
+    if not math.isfinite(older_than_days) or older_than_days < 0:
+        raise ValueError(f"older_than_days must be a finite number >= 0, got {older_than_days}")
     session_env_dir = session_env_dir if session_env_dir is not None else DEFAULT_SESSION_ENV_DIR
     cutoff = (now if now is not None else time.time()) - older_than_days * 86400.0
     found = deleted = failed = not_empty = too_young = 0
-    if session_env_dir.is_dir():
+    if session_env_dir.is_dir() and not session_env_dir.is_symlink():
         for entry in session_env_dir.iterdir():
-            if entry.is_symlink() or not entry.is_dir():
-                continue
-            if any(entry.iterdir()):
-                not_empty += 1
-                continue
-            if entry.stat().st_mtime > cutoff:
-                too_young += 1
-                continue
-            found += 1
-            if not execute:
+            if not _UUID_NAME_RE.match(entry.name) or entry.is_symlink() or not entry.is_dir():
                 continue
             try:
-                os.rmdir(entry)
+                if any(entry.iterdir()):
+                    not_empty += 1
+                    continue
+                if entry.stat().st_mtime > cutoff:
+                    too_young += 1
+                    continue
+                found += 1
+                if execute:
+                    os.rmdir(entry)
+                    deleted += 1
             except OSError:
                 failed += 1
-            else:
-                deleted += 1
     return SweepReport(execute, found, deleted, failed, not_empty, too_young)
 
 

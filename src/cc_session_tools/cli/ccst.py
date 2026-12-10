@@ -120,6 +120,7 @@ import contextlib
 import datetime
 import importlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -1091,17 +1092,23 @@ def _non_negative_float(raw: str) -> float:
         value = float(raw)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{raw!r} is not a number") from None
-    if value < 0:
-        raise argparse.ArgumentTypeError(f"{raw!r} must be 0 or more")
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{raw!r} must be a finite number, 0 or more")
     return value
 
 
 def _cmd_gc_sweep_session_env(args: argparse.Namespace) -> int:
-    from cc_session_tools.lib.session_gc import format_sweep_report, sweep_session_env
+    from cc_session_tools.lib.session_gc import (
+        DEFAULT_SWEEP_MIN_AGE_DAYS,
+        format_sweep_report,
+        sweep_session_env,
+    )
 
     report = sweep_session_env(
         Path(args.session_env_dir) if args.session_env_dir else None,
-        older_than_days=args.older_than_days,
+        older_than_days=(
+            DEFAULT_SWEEP_MIN_AGE_DAYS if args.older_than_days is None else args.older_than_days
+        ),
         execute=args.execute,
     )
     print(format_sweep_report(report))
@@ -3603,9 +3610,10 @@ def _build_parser() -> argparse.ArgumentParser:
     gc_sweep_parser.add_argument(
         "--older-than-days",
         type=_non_negative_float,
-        default=30.0,
+        default=None,
         metavar="N",
-        help="Only directories last modified more than N days ago (default: 30)",
+        help="Only directories last modified more than N days ago (default: 30, from "
+             "session_gc.DEFAULT_SWEEP_MIN_AGE_DAYS)",
     )
     gc_sweep_parser.add_argument(
         "--session-env-dir",

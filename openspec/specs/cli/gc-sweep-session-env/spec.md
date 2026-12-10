@@ -20,8 +20,19 @@ Defines `ccst gc sweep-session-env`, which clears the empty per-session director
 - **WHEN** a file appears in an eligible directory just before its removal
 - **THEN** the directory and file are kept, the failure is counted and the exit status is 1
 
+### Requirement: Only session directories are considered
+Only direct children whose name is a UUID SHALL be considered. A session-env directory that is itself a symlink SHALL NOT be followed. An error reading or removing one entry (permission, vanished) SHALL be counted as failed and SHALL NOT stop the sweep.
+
+#### Scenario: Non-UUID name
+- **WHEN** an empty old directory is named `not-a-uuid`
+- **THEN** it is left alone
+
+#### Scenario: Unreadable directory
+- **WHEN** one eligible directory cannot be read
+- **THEN** it is counted as failed, the others are still removed and the exit status is 1
+
 ### Requirement: Arguments are validated
-The command SHALL reject a negative `--older-than-days` with a usage error (exit 2) and SHALL treat a missing session-env directory as an empty result.
+The command SHALL reject a negative, NaN or infinite `--older-than-days` with a usage error (exit 2) and SHALL treat a missing session-env directory as an empty result.
 
 #### Scenario: Negative age
 - **WHEN** `--older-than-days -3` is given
