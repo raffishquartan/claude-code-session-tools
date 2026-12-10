@@ -12,6 +12,11 @@ import pytest
 from cc_session_tools.lib.session_gc import format_sweep_report, sweep_session_env
 
 DAY = 86400.0
+UUID_A = "aaaaaaaa-0000-4000-8000-000000000001"
+UUID_B = "aaaaaaaa-0000-4000-8000-000000000002"
+UUID_C = "aaaaaaaa-0000-4000-8000-000000000003"
+UUID_D = "aaaaaaaa-0000-4000-8000-000000000004"
+UUID_E = "aaaaaaaa-0000-4000-8000-000000000005"
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -42,7 +47,7 @@ def env_dir(tmp_path: Path) -> Path:
 
 
 def test_dry_run_reports_old_empty_dirs_and_deletes_nothing(env_dir: Path) -> None:
-    old = _make(env_dir, "old-empty", age_days=40)
+    old = _make(env_dir, UUID_A, age_days=40)
     report = sweep_session_env(env_dir, older_than_days=30)
     assert report.executed is False
     assert report.found == 1 and report.deleted == 0
@@ -50,9 +55,9 @@ def test_dry_run_reports_old_empty_dirs_and_deletes_nothing(env_dir: Path) -> No
 
 
 def test_execute_removes_only_old_empty_dirs(env_dir: Path) -> None:
-    old = _make(env_dir, "old-empty", age_days=40)
-    young = _make(env_dir, "young-empty", age_days=5)
-    full = _make(env_dir, "old-full", age_days=90, files=("note.txt",))
+    old = _make(env_dir, UUID_A, age_days=40)
+    young = _make(env_dir, UUID_B, age_days=5)
+    full = _make(env_dir, UUID_C, age_days=90, files=("note.txt",))
     report = sweep_session_env(env_dir, older_than_days=30, execute=True)
     assert report.found == 1 and report.deleted == 1 and report.failed == 0
     assert not old.exists()
@@ -79,7 +84,7 @@ def test_missing_directory_is_an_empty_report(tmp_path: Path) -> None:
 def test_dir_that_gains_a_file_before_removal_is_kept_and_counted_failed(
     env_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    racy = _make(env_dir, "racy", age_days=40)
+    racy = _make(env_dir, UUID_D, age_days=40)
     real_rmdir = os.rmdir
 
     def fill_then_rmdir(path: object) -> None:
@@ -92,25 +97,85 @@ def test_dir_that_gains_a_file_before_removal_is_kept_and_counted_failed(
     assert (racy / "late.txt").is_file()
 
 
-def test_negative_age_is_rejected(env_dir: Path) -> None:
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
+def test_non_finite_or_negative_age_is_rejected(env_dir: Path, bad: float) -> None:
     with pytest.raises(ValueError):
-        sweep_session_env(env_dir, older_than_days=-1)
+        sweep_session_env(env_dir, older_than_days=bad)
+
+
+def test_only_uuid_named_directories_qualify(env_dir: Path) -> None:
+    other = _make(env_dir, "not-a-uuid", age_days=90)
+    report = sweep_session_env(env_dir, older_than_days=30, execute=True)
+    assert report.found == 0 and other.is_dir()
+
+
+def test_unreadable_directory_is_counted_failed_and_the_sweep_continues(env_dir: Path) -> None:
+    locked = _make(env_dir, UUID_D, age_days=90)
+    old = _make(env_dir, UUID_A, age_days=90)
+    locked.chmod(0)
+    try:
+        report = sweep_session_env(env_dir, older_than_days=30, execute=True)
+    finally:
+        locked.chmod(0o755)
+    assert report.failed == 1 and report.deleted == 1
+    assert locked.is_dir() and not old.exists()
+
+
+def test_entry_vanishing_during_the_sweep_is_counted_failed(
+    env_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make(env_dir, UUID_A, age_days=90)
+    real_iterdir = Path.iterdir
+
+    def vanishing(self: Path):  # type: ignore[no-untyped-def]
+        if self.name == UUID_A:
+            raise FileNotFoundError(str(self))
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", vanishing)
+    report = sweep_session_env(env_dir, older_than_days=30, execute=True)
+    assert report.failed == 1 and report.deleted == 0
+
+
+def test_symlinked_session_env_root_is_not_followed(tmp_path: Path) -> None:
+    real = tmp_path / "real"
+    real.mkdir()
+    _make(real, UUID_A, age_days=90)
+    link = tmp_path / "session-env"
+    link.symlink_to(real)
+    report = sweep_session_env(link, older_than_days=30, execute=True)
+    assert report.found == 0 and (real / UUID_A).is_dir()
+
+
+def test_cli_exits_1_when_a_removal_fails(env_dir: Path) -> None:
+    locked = _make(env_dir, UUID_D, age_days=90)
+    locked.chmod(0)
+    try:
+        result = _run("gc", "sweep-session-env", "--session-env-dir", str(env_dir), "--execute")
+    finally:
+        locked.chmod(0o755)
+    assert result.returncode == 1 and "1 failed" in result.stdout
+
+
+def test_cli_rejects_nan_age(env_dir: Path) -> None:
+    result = _run("gc", "sweep-session-env", "--session-env-dir", str(env_dir), "--older-than-days", "nan")
+    assert result.returncode == 2
 
 
 def test_format_report_mentions_execute_hint_in_dry_run(env_dir: Path) -> None:
-    _make(env_dir, "old-empty", age_days=40)
+    _make(env_dir, UUID_A, age_days=40)
     out = format_sweep_report(sweep_session_env(env_dir, older_than_days=30))
     assert "1 empty" in out and "--execute" in out
 
 
 def test_format_report_after_execute_has_no_hint(env_dir: Path) -> None:
-    _make(env_dir, "old-empty", age_days=40)
+    _make(env_dir, UUID_A, age_days=40)
     out = format_sweep_report(sweep_session_env(env_dir, older_than_days=30, execute=True))
     assert "deleted 1" in out and "--execute" not in out
 
 
 def test_cli_dry_run_then_execute(env_dir: Path) -> None:
-    old = _make(env_dir, "old-empty", age_days=40)
+    old = _make(env_dir, UUID_A, age_days=40)
     dry = _run("gc", "sweep-session-env", "--session-env-dir", str(env_dir))
     assert dry.returncode == 0 and old.is_dir()
     assert "1 empty" in dry.stdout
@@ -119,7 +184,7 @@ def test_cli_dry_run_then_execute(env_dir: Path) -> None:
 
 
 def test_cli_older_than_days_option(env_dir: Path) -> None:
-    young = _make(env_dir, "ten-days", age_days=10)
+    young = _make(env_dir, UUID_E, age_days=10)
     result = _run(
         "gc", "sweep-session-env", "--session-env-dir", str(env_dir),
         "--older-than-days", "7", "--execute",
