@@ -14,6 +14,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from cc_session_tools.cli import ccst
+from cc_session_tools.lib.rules import encode_cwd
 
 UUID = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"
 
@@ -48,7 +49,7 @@ def synthetic(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     cwd = root / "proj"
     session_dir = cwd / "cc-sessions" / "20260503-old-tag"
     session_dir.mkdir(parents=True)
-    key_dir = home / ".claude" / "projects" / str(cwd).replace("/", "-")
+    key_dir = home / ".claude" / "projects" / encode_cwd(str(cwd))
     key_dir.mkdir(parents=True)
     jsonl = key_dir / f"{UUID}.jsonl"
     jsonl.write_text(json.dumps({

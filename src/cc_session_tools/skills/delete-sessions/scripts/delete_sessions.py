@@ -27,6 +27,7 @@ from pathlib import Path
 # cc_session_tools must be on the import path (installed via uv tool install
 # or present via PYTHONPATH from the worktree src/ directory).
 from cc_session_tools.lib import paths
+from cc_session_tools.lib.rules import encode_cwd
 from cc_session_tools.lib.sessions import (
     SESSION_BASENAME_RE,
     find_jsonl_for_session,
@@ -191,7 +192,7 @@ def _prompt_confirmation(code: str) -> str:
 
 def _encode_path(path: Path) -> str:
     """Encode a path the same way CC does for project keys and task keys."""
-    return str(path).replace("/", "-").replace(".", "-")
+    return encode_cwd(str(path))
 
 
 def _artefacts_for_session(

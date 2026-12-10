@@ -184,8 +184,8 @@ def check_session_destination(
 
 def encode_cwd(abs_path: str) -> str:
     """Encode an absolute cwd into its ``~/.claude/projects/<encoded>/`` directory
-    name, matching Claude Code's own encoding: every ``/`` and every ``.`` becomes
-    ``-`` (a dotted username or path segment must not leave a literal ``.``)."""
+    name, matching Claude Code's own encoding: every character that is not an ASCII
+    letter or digit becomes ``-`` (so ``/``, ``.``, ``_``, spaces and punctuation all do)."""
     if not abs_path.startswith("/"):
         raise ValueError(f"Expected absolute path, got {abs_path!r}")
-    return abs_path.replace("/", "-").replace(".", "-")
+    return re.sub(r"[^a-zA-Z0-9]", "-", abs_path)

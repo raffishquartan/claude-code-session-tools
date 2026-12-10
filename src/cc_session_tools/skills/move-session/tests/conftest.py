@@ -107,7 +107,7 @@ def make_session(tmp_home: Path, projects_root: Path):
         (session_dir / "out").mkdir()
         (session_dir / "working" / "WORKLOG.md").write_text("test worklog\n")
 
-        encoded = str(cwd).replace("/", "-")
+        encoded = move_session.encode_cwd(str(cwd))
         key_dir = tmp_home / ".claude" / "projects" / encoded
         key_dir.mkdir(parents=True, exist_ok=True)
         jsonl = key_dir / f"{uuid}.jsonl"
