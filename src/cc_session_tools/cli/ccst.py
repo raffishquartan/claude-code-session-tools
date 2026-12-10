@@ -1086,6 +1086,28 @@ def _cmd_gc_prune(args: argparse.Namespace) -> int:
     return 1 if result.any_failed else 0
 
 
+def _non_negative_float(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a number") from None
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"{raw!r} must be 0 or more")
+    return value
+
+
+def _cmd_gc_sweep_session_env(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib.session_gc import format_sweep_report, sweep_session_env
+
+    report = sweep_session_env(
+        Path(args.session_env_dir) if args.session_env_dir else None,
+        older_than_days=args.older_than_days,
+        execute=args.execute,
+    )
+    print(format_sweep_report(report))
+    return 1 if report.failed else 0
+
+
 # ---------- pdata ----------
 
 
@@ -3570,6 +3592,31 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Directory holding sessions.db (default: from CCST_SESSIONS_DIR or data_home())",
     )
 
+    gc_sweep_parser = gc_sub.add_parser(
+        "sweep-session-env",
+        help=(
+            "Remove empty ~/.claude/session-env/<uuid>/ directories older than a cutoff "
+            "(the harness leaves one per session, even for sessions that still exist). "
+            "Dry-run unless --execute; never removes a directory with content."
+        ),
+    )
+    gc_sweep_parser.add_argument(
+        "--older-than-days",
+        type=_non_negative_float,
+        default=30.0,
+        metavar="N",
+        help="Only directories last modified more than N days ago (default: 30)",
+    )
+    gc_sweep_parser.add_argument(
+        "--session-env-dir",
+        default=None,
+        metavar="PATH",
+        help="Session-env directory (default: ~/.claude/session-env/)",
+    )
+    gc_sweep_parser.add_argument(
+        "--execute", action="store_true", help="Remove the directories (default: dry run)"
+    )
+
     # ---- pdata ----
     pdata_parser = sub.add_parser("pdata", help="Per-project SQLite data store commands")
     pdata_sub = pdata_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -4422,6 +4469,8 @@ def main() -> None:
             sys.exit(_cmd_gc_report(args))
         if args.verb == "prune":
             sys.exit(_cmd_gc_prune(args))
+        if args.verb == "sweep-session-env":
+            sys.exit(_cmd_gc_sweep_session_env(args))
 
     if args.noun == "pdata":
         sys.exit(_cmd_pdata(args))
