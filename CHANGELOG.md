@@ -16,7 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A heredoc was treated as fed to an interpreter when a word like `python` appeared anywhere on its line (for example in a `ccmsg send --subject`). The interpreter must now be in command position.
+- A heredoc on a line such as `ccmsg send --subject "fix python"` was treated as fed to an interpreter. A line that starts with a data command (`ccmsg`, `cat`, `tee`, `gh`, `git`, `echo`, `printf`, `ccst`) and chains nothing else no longer counts; any other line with an interpreter word anywhere is scanned as before.
+- Deleting Claude Code's per-uid temp root (`/tmp/claude-<uid>`) or anything above it, for example `rm -rf /tmp/*`, is blocked; it would remove every session's scratchpad.
+- `os.rmdir`, `os.removedirs` and `Path.rmdir()` in a script file or heredoc are now blocked like the other delete calls; shell-outs to a delete verb are recognised as `/bin/rm`, in argv lists and in keyword arguments.
 - A Python script file or heredoc that only named a delete (docstring, string, message) was blocked. `python*` code is now parsed and only calls count, including shell-outs such as `subprocess.run(["rm", ...])`, which the text scan missed. Unparseable code and code using `exec`/`eval`/`getattr` is still scanned as text.
 
 ## [4.13.0] - 2026-12-10
