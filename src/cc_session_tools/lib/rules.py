@@ -57,7 +57,7 @@ def _cwd_not_under_root_error(cwd_abs: Path, roots: list[Path], *, dst: bool = F
 
 
 def validate_strict_project_name(project_name: str) -> str:
-    if not PROJECT_NAME_STRICT_RE.match(project_name):
+    if not PROJECT_NAME_STRICT_RE.fullmatch(project_name):
         return (
             f"project name '{project_name}' must match [a-z0-9]+(-[a-z0-9]+)* (lowercase "
             f"letters and digits, single dashes between them; no underscores, no uppercase, "

@@ -14,7 +14,7 @@ A project directory directly under the strict root SHALL be accepted only if its
 
 #### Scenario: Underscore
 - **WHEN** the project directory is `evernote_migration`
-- **THEN** it is rejected, so it cannot share an encoded project key with `evernote-migration`
+- **THEN** it is rejected, so under Claude Code's encoding (every non-alphanumeric becomes `-`) it would share an encoded project key with `evernote-migration`
 
 #### Scenario: Malformed dashes
 - **WHEN** the name is `-lead`, `trail-` or `dou--ble`

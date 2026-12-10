@@ -200,3 +200,7 @@ class TestCheckSessionInit:
         cwd.mkdir()
         ok, errors = rules.check_session_init(cwd.resolve(), "anything-goes")
         assert ok, errors
+
+
+def test_strict_project_name_rejects_trailing_newline():
+    assert "must match" in rules.validate_strict_project_name("a-b\n")
