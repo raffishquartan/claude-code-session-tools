@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-12-10
+
+### Changed
+
+- `ccl` now defaults to `--order-by active` and `--limit 10` whether or not `--global` is given, and prints a stderr line for each default it applies (`ccl: --order-by not given, defaulting to --order-by active`). Pass `--order-by` (or `--sort`) and/or `-n`/`--limit` to override. The defaults apply to listings only: `ccl <query>` still searches everything. `ccl` sets `CCS_CCL_DEFAULTS=1` for `ccs`, which applies them; `ccl-global` and `ccl-recent` apply none. The installed function refreshes on the next `ccst` command.
+
+### Fixed
+
+- `ccs --limit` / `ccl -n` now works in list mode with every `--order-by` value (`start`, `update`, `opened`, `active`). It was rejected for `start` and `update`, although `ccl --help` implied otherwise. In a search (a query given) `--limit` still requires `--order-by opened` or `active`; the help, epilog and README now say so.
+- `ccs --order-by updated` is accepted as an alias for `update`.
+
 ## [4.12.1] - 2026-11-27
 
 ### Changed
