@@ -116,3 +116,31 @@ def test_missing_prefix_prompt_fires_when_first_term_distance_2_from_sibling(
     assert result == "gardening-get-missing-png-files"
     err = capsys.readouterr().err
     assert "not a recognised project under the strict" in err
+
+
+def test_dashed_project_name_with_matching_tag_is_unchanged_and_never_prompts(fake_strict_root):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+
+    def no_input() -> str:
+        raise AssertionError("must not prompt for a correct tag")
+
+    assert (
+        prompts.maybe_correct_tag(cwd, "photo-archive-tidy", input_fn=no_input)
+        == "photo-archive-tidy"
+    )
+
+
+def test_dashed_project_typo_in_the_whole_project_name_is_corrected(fake_strict_root, capsys):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(cwd, "photo-archve-tidy", input_fn=lambda: "y")
+    assert result == "photo-archive-tidy"
+    assert "looks like a typo" in capsys.readouterr().err
+
+
+def test_dashed_project_missing_prefix_is_offered_the_full_project_name(fake_strict_root, capsys):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(cwd, "zzzzzzzz-tidy", input_fn=lambda: "y")
+    assert result == "photo-archive-zzzzzzzz-tidy"
