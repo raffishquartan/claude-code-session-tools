@@ -85,6 +85,7 @@ def backfill(
     suffix_counts = Counter((p, session_tag(b)) for p, b in folders)
     for project_dir, basename in folders:
         start = session_start_date(basename)
+        assert start is not None  # _session_dirs only yields valid session basenames
         if (since and start < since) or (before and start >= before):
             continue
         unique = suffix_counts[(project_dir, session_tag(basename))] == 1
