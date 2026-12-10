@@ -351,8 +351,11 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. One exception to the delete rule:
   a session may delete files inside its own Claude Code scratchpad
   (`/tmp/claude-<uid>/<encoded project dir>/<session id>/scratchpad`, or under
-  `CLAUDE_CODE_TMPDIR`) when every target is a literal path strictly inside it; the
-  scratchpad itself, other sessions' scratchpads and everything else stay protected.
+  `CLAUDE_CODE_TMPDIR`) or anywhere strictly inside `/tmp` when every target is a literal
+  path; `/tmp` itself, a session's `working/` and `out/`, and everything else stay
+  protected. The hook constrains what the agent runs, not code it writes for you: a Python
+  script or heredoc that only names a delete in a string or docstring is not blocked, and
+  the block message says product code can still be written with Edit or Write.
 - **`bash-security-review`** - a tiered review of shell commands: a fast allowlist and
   command cache, read-only pre-filters and heuristics, and an LLM-backed review only for
   anything unusual. Results are cached so the common case stays fast. Use

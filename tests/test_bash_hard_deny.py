@@ -109,35 +109,35 @@ def test_approves_python3_inline_script_reading_a_file(
 
 
 def test_blocks_rm(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "rm /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "rm /home/alice/file.txt", "destructive")
 
 
 def test_blocks_rm_rf(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "rm -rf /tmp/somedir", "destructive")
+    _assert_blocked(monkeypatch, "rm -rf /home/alice/somedir", "destructive")
 
 
 def test_blocks_rmdir(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "rmdir /tmp/emptydir", "destructive")
+    _assert_blocked(monkeypatch, "rmdir /home/alice/emptydir", "destructive")
 
 
 def test_blocks_unlink(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "unlink /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "unlink /home/alice/file.txt", "destructive")
 
 
 def test_blocks_shred(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "shred /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "shred /home/alice/file.txt", "destructive")
 
 
 def test_blocks_rm_after_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "echo done | rm /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "echo done | rm /home/alice/file.txt", "destructive")
 
 
 def test_blocks_rm_after_semicolon(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "echo done; rm /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "echo done; rm /home/alice/file.txt", "destructive")
 
 
 def test_blocks_rm_after_and(monkeypatch: pytest.MonkeyPatch) -> None:
-    _assert_blocked(monkeypatch, "echo done && rm /tmp/file.txt", "destructive")
+    _assert_blocked(monkeypatch, "echo done && rm /home/alice/file.txt", "destructive")
 
 
 # --- Python/Node destructive operations should be blocked ---
@@ -145,25 +145,25 @@ def test_blocks_rm_after_and(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_blocks_os_remove_inline_python(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_blocked(
-        monkeypatch, "python3 -c \"import os; os.remove('/tmp/f.txt')\"", "destructive"
+        monkeypatch, "python3 -c \"import os; os.remove('/home/alice/f.txt')\"", "destructive"
     )
 
 
 def test_blocks_shutil_rmtree_inline_python(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_blocked(
-        monkeypatch, "python3 -c \"import shutil; shutil.rmtree('/tmp/dir')\"", "destructive"
+        monkeypatch, "python3 -c \"import shutil; shutil.rmtree('/home/alice/dir')\"", "destructive"
     )
 
 
 def test_blocks_os_unlink_inline_python(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_blocked(
-        monkeypatch, "python3 -c \"import os; os.unlink('/tmp/f.txt')\"", "destructive"
+        monkeypatch, "python3 -c \"import os; os.unlink('/home/alice/f.txt')\"", "destructive"
     )
 
 
 def test_blocks_fs_unlinksync_inline_node(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_blocked(
-        monkeypatch, "node -e \"fs.unlinkSync('/tmp/f.txt')\"", "destructive"
+        monkeypatch, "node -e \"fs.unlinkSync('/home/alice/f.txt')\"", "destructive"
     )
 
 
@@ -674,7 +674,7 @@ def test_allows_script_file_tmp_only_in_comment(
 def test_rm_block_message_mentions_compile_end_of_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    rc, _out, err = _run_bash(monkeypatch, "rm /tmp/file.txt")
+    rc, _out, err = _run_bash(monkeypatch, "rm /home/alice/file.txt")
     assert rc == 2
     assert "compile" in err.lower()
     assert "end of task" in err.lower()
