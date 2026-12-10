@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib import rules
+
 
 def _run(env: dict, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -227,7 +229,7 @@ def test_repair_sessions_uuid_execute_resolves_when_transcript_now_exists(base_e
         start_date="20260101", discovered_at="2026-01-01T00:00:00Z", path=db_path,
     )
     # A transcript has since appeared for this basename.
-    encoded = str(proj).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj))
     transcript_dir = home / ".claude" / "projects" / encoded
     transcript_dir.mkdir(parents=True)
     (transcript_dir / "uuid-found.jsonl").write_text(

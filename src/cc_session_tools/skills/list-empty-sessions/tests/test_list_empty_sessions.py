@@ -20,7 +20,7 @@ SCRIPTS_DIR = SKILL_ROOT / "scripts"
 _REPO_SRC = str(Path(__file__).resolve().parents[3] / "src")
 sys.path.insert(0, _REPO_SRC)
 
-from cc_session_tools.lib import sessions_db  # noqa: E402
+from cc_session_tools.lib import rules, sessions_db  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
 
 
 def _transcript_dir(fake_home: Path, project: Path) -> Path:
-    encoded = str(project).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(project))
     return fake_home / ".claude" / "projects" / encoded
 
 
