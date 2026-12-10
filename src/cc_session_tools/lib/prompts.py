@@ -44,8 +44,10 @@ def maybe_correct_tag(
         return tag
 
     d = distance(first_term, project_name)
-    if 0 < d <= TYPO_DISTANCE_LIMIT:
-        rest = tag[len(first_term):]
+    rest = tag[len(first_term):]
+    # A bare near-miss of the project name has no label to keep, and the suggestion
+    # would fail the label rule, so it is not offered as a typo fix.
+    if 0 < d <= TYPO_DISTANCE_LIMIT and rest:
         suggested = f"{project_name}{rest}"
         print(
             f"ccd: '{first_term}' looks like a typo of project folder "
@@ -69,7 +71,10 @@ def maybe_correct_tag(
         p.name for p in sr.iterdir()
         if p.is_dir() and p.name != project_name
     ]
-    if all(distance(first_term, p) > OTHER_PROJECT_DISTANCE_LIMIT for p in other_projects):
+    if all(
+        distance(_leading_terms(tag, p.count("-") + 1), p) > OTHER_PROJECT_DISTANCE_LIMIT
+        for p in other_projects
+    ):
         suggested = f"{project_name}-{tag}"
         print(
             f"ccd: '{first_term}' is not a recognised project under the strict "

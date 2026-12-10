@@ -14,7 +14,7 @@ A project directory directly under the strict root SHALL be accepted only if its
 
 #### Scenario: Underscore
 - **WHEN** the project directory is `photo_archive`
-- **THEN** it is rejected, so it cannot share an encoded project key with `photo-archive`
+- **THEN** it is rejected, so under Claude Code's encoding (every non-alphanumeric becomes `-`) it would share an encoded project key with `photo-archive`
 
 #### Scenario: Malformed dashes
 - **WHEN** the name is `-lead`, `trail-` or `dou--ble`
