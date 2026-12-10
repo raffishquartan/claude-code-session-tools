@@ -31,7 +31,7 @@ _FRAGMENT = """\
 # Managed by ccst (claude-code-session-tools) - do not hand-edit.
 # Reinstall: ccst shell install --apply   Remove: ccst shell uninstall --apply
 ccl() {
-  local _saw_global _saw_order_by _a
+  local _saw_order_by _saw_limit _a
   for _a in "$@"; do
     case "$_a" in
       --help|-h)
@@ -43,8 +43,10 @@ Outside a directory with a known cc-sessions/, this errors with
 "no cc-sessions/ in current directory" - pass --global to search every
 configured root instead.
 
-Options shown here (ccl intercepts these two; everything else, including
--n/--limit and every other ccs flag, passes straight through to ccs):
+Defaults: with no --order-by, ccl uses --order-by active; with no -n/--limit,
+ccl uses --limit 10. Each applied default is announced on stderr.
+
+Options (all are passed through to ccs; ccl only adds the defaults above):
   --global                              List sessions across all configured roots
                                         (default: current directory only).
   --order-by {start,update,opened,active}
@@ -57,27 +59,29 @@ Options shown here (ccl intercepts these two; everything else, including
                                active = newest-first by last Claude response
                                         (also prints the active timestamp)
 
-Also commonly used (passed through to ccs unmodified):
-  -n N, --limit N            Show only the N most recent sessions. Requires
-                             --order-by opened or --order-by active (start/
-                             update ordering is not database-indexed) -
-                             e.g. ccl --order-by active --limit 5.
+  -n N, --limit N            Show only the first N sessions in the chosen order
+                             (default: 10). Works with every --order-by value.
 
 ccl is a shell function wrapper around 'ccs' (list mode only).
 For the full ccs interface, run: ccs --help
 CCLHELP
         return 0
         ;;
-      --global)
-        _saw_global=1
-        ;;
       --order-by|--order-by=*)
         _saw_order_by=1
         ;;
+      -n|-n[0-9]*|--limit|--limit=*)
+        _saw_limit=1
+        ;;
     esac
   done
-  if [[ -n "$_saw_global" && -z "$_saw_order_by" ]]; then
+  if [[ -z "$_saw_order_by" ]]; then
+    echo "ccl: --order-by not given, defaulting to --order-by active" >&2
     set -- --order-by active "$@"
+  fi
+  if [[ -z "$_saw_limit" ]]; then
+    echo "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)" >&2
+    set -- --limit 10 "$@"
   fi
   ccs "$@"
 }

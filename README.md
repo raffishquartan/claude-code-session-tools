@@ -201,6 +201,11 @@ Filters cover date ranges (`--since`, `--before`, `--days`), sessions you never 
 (`--emptiness`), and hook-spawned review sessions (`--exclude-hooks`). Output can be JSON or
 null-delimited for `xargs -0`. Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the default.
 
+`--order-by` is `start`, `update` (or `updated`), `opened` or `active`. `-n`/`--limit N` keeps
+the first N sessions in that order; in a search (a query given) it needs `--order-by opened` or
+`active`. `ccl` is `ccs` for quick listing: with no `--order-by` it uses `active`, with no `-n`
+it uses 10, and it says so on stderr each time it applies a default.
+
 ### `working/` and `out/`: draft, then finalise
 
 Each session directory gets two folders:

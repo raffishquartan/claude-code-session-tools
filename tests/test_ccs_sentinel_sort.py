@@ -347,8 +347,28 @@ class TestLimitFlag:
         assert "20260101-sess-08" in session_lines[1]
         assert "20260101-sess-07" in session_lines[2]
 
-    def test_limit_without_compatible_order_by_errors(self, fake_home, fake_repos, monkeypatch, capsys):
+    def test_limit_with_start_order_in_list_mode_slices(self, fake_home, fake_repos, monkeypatch, capsys):
+        proj = fake_repos / "myproj"
+        for i in range(5):
+            _make_session(fake_repos, "myproj", f"20260101-sess-{i:02d}")
+        monkeypatch.chdir(proj)
         rc = ccs.main(["--order-by", "start", "--limit", "3"])
+        assert rc == 0
+        lines = [l for l in capsys.readouterr().out.splitlines() if l.strip()]
+        assert len(lines) == 3
+
+    def test_limit_with_update_order_in_list_mode_slices(self, fake_home, fake_repos, monkeypatch, capsys):
+        proj = fake_repos / "myproj"
+        for i in range(5):
+            _make_session(fake_repos, "myproj", f"20260101-sess-{i:02d}")
+        monkeypatch.chdir(proj)
+        rc = ccs.main(["--order-by", "update", "--limit", "2"])
+        assert rc == 0
+        lines = [l for l in capsys.readouterr().out.splitlines() if l.strip()]
+        assert len(lines) == 2
+
+    def test_search_limit_without_compatible_order_by_errors(self, fake_home, fake_repos, monkeypatch, capsys):
+        rc = ccs.main(["sess", "--order-by", "start", "--limit", "3"])
         assert rc == 2
         assert "requires --order-by opened or --order-by active" in capsys.readouterr().err
 
@@ -574,3 +594,14 @@ class TestForkedSessionDisplay:
         assert rc == 0
         out = capsys.readouterr().out
         assert out.count("20260701-searchme") == 1
+
+
+class TestUpdatedAlias:
+    def test_updated_equals_update(self, fake_home, fake_repos, monkeypatch, capsys):
+        for i in range(3):
+            _make_session(fake_repos, "myproj", f"20260101-sess-{i:02d}")
+        monkeypatch.chdir(fake_repos / "myproj")
+        assert ccs.main(["--order-by", "update"]) == 0
+        expected = capsys.readouterr().out
+        assert ccs.main(["--order-by", "updated"]) == 0
+        assert capsys.readouterr().out == expected
