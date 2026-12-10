@@ -2511,6 +2511,8 @@ def _yyyymmdd(value: str) -> str:
 
 
 def _cmd_sessions_backfill(args: argparse.Namespace) -> int:
+    import sqlite3
+
     from cc_session_tools.lib import sessions_backfill, sessions_db
     from cc_session_tools.lib.roots import RootsConfigError, load_session_roots
 
@@ -2519,6 +2521,16 @@ def _cmd_sessions_backfill(args: argparse.Namespace) -> int:
         roots = load_session_roots()
     except RootsConfigError as e:
         print(str(e), file=sys.stderr)
+        return 1
+    try:
+        pre_uuid = sessions_db.pre_uuid_sessions_table(db_path)
+    except sqlite3.DatabaseError as exc:
+        print(f"cannot read {db_path}: {exc} - not a valid sessions.db; nothing was changed",
+              file=sys.stderr)
+        return 1
+    if pre_uuid:
+        print(f"{db_path} is on the pre-3.0.0 schema; run `ccst sessions migrate-uuid --write` first. "
+              "Nothing was changed.", file=sys.stderr)
         return 1
     report = sessions_backfill.backfill(
         roots, path=db_path, execute=args.execute, since=args.since, before=args.before,
