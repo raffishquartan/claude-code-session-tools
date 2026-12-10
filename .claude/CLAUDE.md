@@ -32,7 +32,7 @@ uv sync --extra dev
 Use `uv run` — never `uv tool install`:
 
 ```sh
-uv run pytest -q                                     # run all tests
+uv run pytest -q                                     # all tests, including the CI mypy check (tests/test_typecheck.py)
 uv run python -m cc_session_tools.cli.ccd --help     # test ccd manually
 ```
 
