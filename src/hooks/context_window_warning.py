@@ -279,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     if _is_overridden(session_id):
         return 0
 
+    if usage.responded_at is None:
+        # Only an empty transcript has no timestamp, and its 0 tokens return above; reaching
+        # here means the parser changed, so fail visibly instead of crashing in _expiry_label.
+        print("context-window-warning: usage entry has no timestamp", file=sys.stderr)
+        return 1
+
     window = model_info.context_window(model_id)
     price = model_info.cache_read_price_per_mtok(model_id)
     cold_price = model_info.cache_write_price_per_mtok(model_id, usage.cache_ttl)
