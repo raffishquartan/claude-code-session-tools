@@ -477,3 +477,12 @@ def test_expiry_crossing_midnight_shows_the_next_days_time(monkeypatch):
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_main_fails_visibly_when_a_usage_entry_has_no_timestamp(tmp_path, monkeypatch, capsys):
+    p = tmp_path / "t.jsonl"
+    p.write_text("{}\n")
+    monkeypatch.setattr(cww, "_is_overridden", lambda session_id: False)
+    monkeypatch.setattr(cww, "_current_context_tokens", lambda path: cww.ContextUsage(900_000, "m", None, "5m"))
+    rc, _ = _run_main(monkeypatch, capsys, {"transcript_path": str(p), "session_id": "s1"})
+    assert rc == 1
