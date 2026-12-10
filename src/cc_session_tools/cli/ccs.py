@@ -299,13 +299,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "-n", "--limit", type=int, default=None, metavar="N",
         help="show only the first N sessions in the chosen order. In list mode works with "
              "every --order-by (opened/active push it down as an indexed SQL LIMIT, applied "
-             "before --emptiness/--since/--days filters); in a search it requires "
+             "before --emptiness/--since/--before/--days/--exclude-hooks filters); in a search it requires "
              "--order-by opened or active",
     )
     out_grp.add_argument(
         "--sort",
         choices=["datetime", "alpha"],
-        default="datetime",
+        default=None,
         help=(
             "Sort order for results (default: datetime). "
             "'datetime' = newest first by session start date. "
@@ -1119,7 +1119,22 @@ def main(argv: list[str] | None = None) -> int:
     multi_scope = not is_list_mode and len(scope_queries) > 1
     machine_readable = args.json or args.null
 
+    sort_given = args.sort is not None
+    args.sort = args.sort or "datetime"
+
     order_by: str | None = args.order_by
+    if is_list_mode and os.environ.get("CCS_CCL_DEFAULTS") == "1":
+        # Set only by the ccl shell function. Applied here, not in the shell, so that
+        # argparse prefixes (--lim), --sort and search mode are all seen correctly.
+        if order_by is None and not sort_given:
+            order_by = "active"
+            print("ccl: --order-by not given, defaulting to --order-by active", file=sys.stderr)
+        if args.limit is None:
+            args.limit = 10
+            print(
+                "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)",
+                file=sys.stderr,
+            )
     if args.limit is not None and not is_list_mode and order_by not in ("opened", "active"):
         print(
             "ccs: --limit in a search requires --order-by opened or --order-by active "

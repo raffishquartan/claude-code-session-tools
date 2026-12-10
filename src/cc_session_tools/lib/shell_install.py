@@ -31,59 +31,47 @@ _FRAGMENT = """\
 # Managed by ccst (claude-code-session-tools) - do not hand-edit.
 # Reinstall: ccst shell install --apply   Remove: ccst shell uninstall --apply
 ccl() {
-  local _saw_order_by _saw_limit _a
-  for _a in "$@"; do
-    case "$_a" in
-      --help|-h)
-        cat <<'CCLHELP'
-Usage: ccl [--global] [--order-by {start,update,opened,active}] [-n N | --limit N] [...]
+  case " $* " in
+    *" --help "*|*" -h "*)
+      cat <<'CCLHELP'
+Usage: ccl [--global] [--order-by {start,update,updated,opened,active}] [-n N | --limit N] [...]
 
 List Claude Code sessions in the current project (wrapper around ccs).
 Outside a directory with a known cc-sessions/, this errors with
 "no cc-sessions/ in current directory" - pass --global to search every
 configured root instead.
 
-Defaults: with no --order-by, ccl uses --order-by active; with no -n/--limit,
-ccl uses --limit 10. Each applied default is announced on stderr.
+Defaults (list mode only, i.e. no search query): with no --order-by or --sort,
+ccl uses --order-by active; with no -n/--limit, ccl uses --limit 10. Each
+applied default is announced on stderr. A search (ccl <query>) gets neither.
 
-Options (all are passed through to ccs; ccl only adds the defaults above):
+Options (all are passed through to ccs):
   --global                              List sessions across all configured roots
                                         (default: current directory only).
-  --order-by {start,update,opened,active}
+  --order-by {start,update,updated,opened,active}
                              Sort order:
                                start  = newest-first by session start date
                                update = newest-first by last file modification
-                                        (also prints the update timestamp)
+                                        (also prints the update timestamp;
+                                        'updated' is an alias)
                                opened = newest-first by last ccd/ccr invocation
                                         (also prints the opened timestamp)
                                active = newest-first by last Claude response
                                         (also prints the active timestamp)
+  -n N, --limit N            Show the first N sessions in the chosen order
+                             (default: 10). In list mode works with every
+                             --order-by; in a search needs opened or active.
+                             Applied before --emptiness/--since/--before/--days/
+                             --exclude-hooks filters, so those can show fewer.
 
-  -n N, --limit N            Show only the first N sessions in the chosen order
-                             (default: 10). Works with every --order-by value.
-
-ccl is a shell function wrapper around 'ccs' (list mode only).
+ccl-global and ccl-recent are plain ccs shortcuts and apply no defaults.
+ccl is a shell function wrapper around 'ccs'.
 For the full ccs interface, run: ccs --help
 CCLHELP
-        return 0
-        ;;
-      --order-by|--order-by=*)
-        _saw_order_by=1
-        ;;
-      -n|-n[0-9]*|--limit|--limit=*)
-        _saw_limit=1
-        ;;
-    esac
-  done
-  if [[ -z "$_saw_order_by" ]]; then
-    echo "ccl: --order-by not given, defaulting to --order-by active" >&2
-    set -- --order-by active "$@"
-  fi
-  if [[ -z "$_saw_limit" ]]; then
-    echo "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)" >&2
-    set -- --limit 10 "$@"
-  fi
-  ccs "$@"
+      return 0
+      ;;
+  esac
+  CCS_CCL_DEFAULTS=1 ccs "$@"
 }
 ccl-global() { ccs --global "$@"; }
 ccl-recent() { ccs --global --order-by active "$@"; }

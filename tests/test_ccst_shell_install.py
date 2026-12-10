@@ -1,9 +1,12 @@
 """Tests for ccst shell install/uninstall and cc_session_tools.lib.shell_install."""
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 from cc_session_tools.lib.shell_install import (
     FRAGMENT_FILENAME,
@@ -203,16 +206,12 @@ def test_fragment_contains_ccl_recent(tmp_path: Path) -> None:
     assert "ccl-recent" in content
 
 
-def test_fragment_defaults_order_by_and_limit_with_notices(tmp_path: Path) -> None:
-    """ccl injects --order-by active and --limit 10 when absent, announcing each on stderr."""
+def test_fragment_enables_ccs_defaults_via_env(tmp_path: Path) -> None:
+    """ccl asks ccs to apply the list-mode defaults by setting CCS_CCL_DEFAULTS=1."""
     fragments_dir = tmp_path / ".shellrc.d"
     install_fragment(fragments_dir, apply=True)
     content = (fragments_dir / FRAGMENT_FILENAME).read_text()
-    assert "_saw_global" not in content
-    assert "_saw_order_by" in content
-    assert "_saw_limit" in content
-    assert "defaulting to --order-by active" in content
-    assert "defaulting to --limit 10" in content
+    assert "CCS_CCL_DEFAULTS=1" in content
 
 
 def test_reinstalled_fragment_contains_opened_and_active(tmp_path: Path) -> None:
@@ -230,49 +229,28 @@ def test_reinstalled_fragment_contains_opened_and_active(tmp_path: Path) -> None
 
 # ---------- behavioural: run the fragment with a stub ccs ----------
 
-import shutil
-import subprocess
-
-import pytest
-
-
-def _run_ccl(tmp_path: Path, shell: str, *args: str) -> tuple[str, str]:
+def _run_ccl(tmp_path: Path, shell: str, *args: str) -> str:
     fragments_dir = tmp_path / ".shellrc.d"
     install_fragment(fragments_dir, apply=True)
     script = (
-        'ccs() { echo "ccs $*"; }\n'
+        'ccs() { echo "CCS_CCL_DEFAULTS=${CCS_CCL_DEFAULTS:-unset} ccs $*"; }\n'
         f'source "{fragments_dir / FRAGMENT_FILENAME}"\n'
-        f"ccl {' '.join(args)}\n"
+        f"{' '.join(args)}\n"
     )
     proc = subprocess.run([shell, "-c", script], capture_output=True, text=True, check=True)
-    return proc.stdout.strip(), proc.stderr
+    return proc.stdout.strip()
 
 
 @pytest.mark.parametrize("shell", [s for s in ("zsh", "bash") if shutil.which(s)])
-class TestCclDefaults:
-    def test_bare_defaults_both_and_announces(self, tmp_path: Path, shell: str) -> None:
-        out, err = _run_ccl(tmp_path, shell)
-        assert out == "ccs --limit 10 --order-by active"
-        assert "defaulting to --order-by active" in err
-        assert "defaulting to --limit 10" in err
+class TestCclWrapper:
+    def test_ccl_passes_args_through_with_defaults_flag(self, tmp_path: Path, shell: str) -> None:
+        assert _run_ccl(tmp_path, shell, "ccl", "--global", "-n", "3", "foo") == (
+            "CCS_CCL_DEFAULTS=1 ccs --global -n 3 foo"
+        )
 
-    def test_global_still_defaults(self, tmp_path: Path, shell: str) -> None:
-        out, _ = _run_ccl(tmp_path, shell, "--global")
-        assert out == "ccs --limit 10 --order-by active --global"
+    def test_ccl_adds_no_flags_itself(self, tmp_path: Path, shell: str) -> None:
+        assert _run_ccl(tmp_path, shell, "ccl") == "CCS_CCL_DEFAULTS=1 ccs"
 
-    @pytest.mark.parametrize("order", [["--order-by", "update"], ["--order-by=updated"]])
-    def test_explicit_order_not_duplicated_or_announced(self, tmp_path: Path, shell: str, order: list[str]) -> None:
-        out, err = _run_ccl(tmp_path, shell, *order)
-        assert out == f"ccs --limit 10 {' '.join(order)}"
-        assert "--order-by not given" not in err
-
-    @pytest.mark.parametrize("limit", [["-n", "3"], ["-n3"], ["--limit", "3"], ["--limit=3"]])
-    def test_explicit_limit_not_duplicated_or_announced(self, tmp_path: Path, shell: str, limit: list[str]) -> None:
-        out, err = _run_ccl(tmp_path, shell, *limit)
-        assert out == f"ccs --order-by active {' '.join(limit)}"
-        assert "--limit not given" not in err
-
-    def test_both_explicit_adds_nothing(self, tmp_path: Path, shell: str) -> None:
-        out, err = _run_ccl(tmp_path, shell, "--order-by", "start", "-n", "2")
-        assert out == "ccs --order-by start -n 2"
-        assert err == ""
+    def test_ccl_recent_and_global_do_not_apply_defaults(self, tmp_path: Path, shell: str) -> None:
+        assert _run_ccl(tmp_path, shell, "ccl-recent") == "CCS_CCL_DEFAULTS=unset ccs --global --order-by active"
+        assert _run_ccl(tmp_path, shell, "ccl-global") == "CCS_CCL_DEFAULTS=unset ccs --global"
