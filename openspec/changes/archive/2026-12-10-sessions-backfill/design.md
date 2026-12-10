@@ -16,3 +16,11 @@ The request: `ccs` cannot find sessions older than the database; consider a back
 - Re-running is idempotent (existing keys are skipped; `last_active` only set when NULL).
 - A folder matching transcripts in two projects cannot happen: the transcript directory is derived from the folder's own project path.
 - Large trees: one `glob` and one pass over each matching transcript's lines per folder; acceptable for a one-shot command.
+
+## Review round (PR 203)
+
+- A transcript titled with only the tag suffix is matched to a folder only when no other folder in the same project shares that suffix; otherwise only the full basename matches (the 3.0.0 migration also used the exact basename). Shared-suffix folders without a basename-titled transcript are reported under "no transcript".
+- A pre-3.0.0 database makes the command exit 1 pointing at `ccst sessions migrate-uuid --write`.
+- Project directories are resolved (as the hooks store them), an unreadable `cc-sessions/` directory is skipped and a transcript that vanishes between scan and stat is skipped.
+- The report and docstring state that rows are per uuid, so a folder that already has a row gains rows for extra transcripts with its title (forks).
+- Declined: reusing `sessions` private helpers and `_now_iso` stays, as they are same-package and the alternative is a second copy of the matching logic.

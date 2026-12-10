@@ -82,3 +82,20 @@ def test_without_roots_config_fails_clearly(env):
     r = _run(env, "sessions", "backfill")
     assert r.returncode == 1
     assert "CST-ROOTS-CONFIG-ERROR" in r.stderr
+
+
+def test_pre_uuid_database_exits_with_migration_hint(env):
+    db_dir = Path(env["CCST_SESSIONS_DIR"])
+    db_dir.mkdir(parents=True)
+    conn = sqlite3.connect(db_dir / "sessions.db")
+    conn.execute(
+        "CREATE TABLE sessions (project_dir TEXT NOT NULL, basename TEXT NOT NULL, "
+        "start_date TEXT NOT NULL, last_opened REAL, last_active REAL, "
+        "discovered_at TEXT NOT NULL, PRIMARY KEY (project_dir, basename))"
+    )
+    conn.commit()
+    conn.close()
+    r = _run(env, "sessions", "backfill")
+    assert r.returncode == 1
+    assert "migrate-uuid" in r.stderr
+    assert "Traceback" not in r.stderr

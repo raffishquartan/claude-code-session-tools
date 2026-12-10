@@ -120,3 +120,58 @@ def test_format_report_names_counts_and_hint(env):
     assert "would import 1" in text
     assert "no transcript: 1" in text
     assert "--execute" in text
+
+
+def test_suffix_only_title_shared_by_two_folders_is_not_assigned_to_either(env):
+    _session(env, "alpha", "20260101-review", uuid="u-1", title="review")
+    (env["root"] / "alpha" / "cc-sessions" / "20260301-review").mkdir()
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=True)
+    assert rep.imported == []
+    assert len(rep.no_transcript) == 2
+
+
+def test_suffix_only_title_unique_in_project_still_matches(env):
+    _session(env, "alpha", "20260101-review", uuid="u-1", title="review")
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=True)
+    assert [(b, u) for _, b, u in rep.imported] == [("20260101-review", "u-1")]
+
+
+def test_full_basename_title_matches_even_when_suffix_is_shared(env):
+    _session(env, "alpha", "20260101-review", uuid="u-1", title="20260101-review")
+    (env["root"] / "alpha" / "cc-sessions" / "20260301-review").mkdir()
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=True)
+    assert [(b, u) for _, b, u in rep.imported] == [("20260101-review", "u-1")]
+
+
+def test_dry_run_leaves_an_existing_database_byte_identical(env):
+    proj = _session(env, "alpha", "20260101-a", uuid="u-1")
+    sessions_db.touch_last_opened(proj, "20260101-a", uuid="u-0", path=env["db"], when=5.0)
+    before = env["db"].read_bytes()
+    _session(env, "alpha", "20260102-b", uuid="u-2")
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=False)
+    assert len(rep.imported) == 2
+    assert env["db"].read_bytes() == before
+
+
+def test_vanished_transcript_and_unreadable_state_do_not_abort(env, monkeypatch):
+    _session(env, "alpha", "20260101-a", uuid="u-1")
+    _session(env, "alpha", "20260102-b", uuid="u-2")
+    real_stat = Path.stat
+
+    def flaky(self, *a, **k):
+        if self.name == "u-1.jsonl":
+            raise FileNotFoundError(self)
+        return real_stat(self, *a, **k)
+
+    monkeypatch.setattr(Path, "stat", flaky)
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=False)
+    assert [b for _, b, _ in rep.imported] == ["20260102-b"]
+
+
+def test_symlinked_project_is_resolved_like_the_hooks_do(env, tmp_path):
+    real = _session(env, "real", "20260101-a", uuid="u-1")
+    link_root = tmp_path / "linkroot"
+    link_root.mkdir()
+    (link_root / "alias").symlink_to(real)
+    rep = sessions_backfill.backfill([link_root], path=env["db"], execute=True)
+    assert [(p, b) for p, b, _ in rep.imported] == [(real.resolve(), "20260101-a")]
