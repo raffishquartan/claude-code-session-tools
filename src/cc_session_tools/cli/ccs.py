@@ -164,8 +164,8 @@ Examples:
   ccs "GraphQL retry" --contents --global   # full-text search everywhere
   ccs --emptiness only             # only sessions you never typed in
   ccs --global --order-by active --limit 5   # 5 most recently active, everywhere
-                                    # (-n/--limit requires --order-by opened or active -
-                                    #  see the -n/--limit help above)
+                                    # (in a search, -n/--limit requires --order-by opened
+                                    #  or active - see the -n/--limit help above)
 """
 
 
@@ -281,13 +281,14 @@ def _build_parser() -> argparse.ArgumentParser:
     out_grp.add_argument(
         "--order-by",
         choices=["start", "update", "opened", "active"],
+        type=lambda v: "update" if v == "updated" else v,
         default=None,
         metavar="{start,update,opened,active}",
         dest="order_by",
         help=(
             "Primary sort order. "
             "'start' = newest-first by session start date (same as --sort datetime). "
-            "'update' = newest-first by last file modification time; also prints "
+            "'update' (alias 'updated') = newest-first by last file modification time; also prints "
             "the update datetime after each session name. "
             "'opened' = newest-first by last ccd/ccr invocation; also prints timestamp. "
             "'active' = newest-first by last Claude response; also prints timestamp. "
@@ -296,13 +297,15 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     out_grp.add_argument(
         "-n", "--limit", type=int, default=None, metavar="N",
-        help="show only the N most recent sessions (requires --order-by opened or active; "
-             "pushed down as an indexed SQL LIMIT, not a post-fetch slice)",
+        help="show only the first N sessions in the chosen order. In list mode works with "
+             "every --order-by (opened/active push it down as an indexed SQL LIMIT, applied "
+             "before --emptiness/--since/--before/--days/--exclude-hooks filters); in a search it requires "
+             "--order-by opened or active",
     )
     out_grp.add_argument(
         "--sort",
         choices=["datetime", "alpha"],
-        default="datetime",
+        default=None,
         help=(
             "Sort order for results (default: datetime). "
             "'datetime' = newest first by session start date. "
@@ -1116,11 +1119,26 @@ def main(argv: list[str] | None = None) -> int:
     multi_scope = not is_list_mode and len(scope_queries) > 1
     machine_readable = args.json or args.null
 
+    sort_given = args.sort is not None
+    args.sort = args.sort or "datetime"
+
     order_by: str | None = args.order_by
-    if args.limit is not None and order_by not in ("opened", "active"):
+    if is_list_mode and os.environ.get("CCS_CCL_DEFAULTS") == "1":
+        # Set only by the ccl shell function. Applied here, not in the shell, so that
+        # argparse prefixes (--lim), --sort and search mode are all seen correctly.
+        if order_by is None and not sort_given:
+            order_by = "active"
+            print("ccl: --order-by not given, defaulting to --order-by active", file=sys.stderr)
+        if args.limit is None:
+            args.limit = 10
+            print(
+                "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)",
+                file=sys.stderr,
+            )
+    if args.limit is not None and not is_list_mode and order_by not in ("opened", "active"):
         print(
-            "ccs: --limit requires --order-by opened or --order-by active "
-            "(start/update ordering is not database-indexed — see design decision D1)",
+            "ccs: --limit in a search requires --order-by opened or --order-by active "
+            "(search results are not database-indexed — see design decision D1)",
             file=sys.stderr,
         )
         return 2
@@ -1266,7 +1284,7 @@ def main(argv: list[str] | None = None) -> int:
             sessions_sorted_u = sorted(
                 sessions_with_mtime, key=lambda t: t[2], reverse=True
             )
-            for s, proj, mtime in sessions_sorted_u:
+            for s, proj, mtime in sessions_sorted_u[: args.limit]:
                 display_name = _maybe_link(s.name, s)
                 dt_str = _format_update_dt(mtime)
                 if effective_global:
@@ -1324,7 +1342,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 sessions_sorted = sorted(sessions, key=lambda pair: pair[0].name)
 
-            for s, proj in sessions_sorted:
+            for s, proj in sessions_sorted[: args.limit]:
                 display_name = _maybe_link(s.name, s)
                 if effective_global:
                     print(f"{display_name} ({_display_path(proj)})")

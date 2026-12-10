@@ -191,7 +191,7 @@ new binary is working, if you want to reclaim the space.
 
 ```sh
 ccl --order-by active --limit 5  # most-recent-5 sessions, reading sessions.db
-                                  # (--limit requires --order-by opened or active)
+                                  # (in list mode --limit works with every --order-by; in a search it requires opened or active)
 ccmsg list                       # reads ccmsg.db
 ccsched list                     # reads ccsched.db
 ccst telemetry query --limit 5   # reads telemetry.db
