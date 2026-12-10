@@ -20,6 +20,10 @@ class TestEncodeCwd:
     def test_encodes_absolute_path(self):
         assert rules.encode_cwd("/mnt/c/Users/foo") == "-mnt-c-Users-foo"
 
+    def test_literal_examples(self):
+        assert rules.encode_cwd("/r/my_proj/with space/.x") == "-r-my-proj-with-space--x"
+        assert rules.encode_cwd("/r/a-b/c.d") == "-r-a-b-c-d"
+
     @pytest.mark.parametrize("path", [
         "/r/evernote_migration", "/r/my project", "/r/a+b", "/r/it's", "/r/caf\u00e9", "/r/a~b",
     ])
