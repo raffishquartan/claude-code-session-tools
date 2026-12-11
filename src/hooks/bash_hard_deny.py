@@ -159,6 +159,11 @@ class HookContext:
     shared_tmp: Path | None = None
 
 
+def shared_tmp_root() -> Path:
+    """realpath of the shared /tmp, the second directory a delete may target."""
+    return Path(os.path.realpath("/tmp"))
+
+
 def _scratch_roots(ctx: HookContext) -> tuple[Path, ...]:
     """Directories a delete may target: the session scratchpad and the shared /tmp."""
     return tuple(r for r in (ctx.scratchpad, ctx.shared_tmp) if r is not None)
@@ -206,7 +211,7 @@ def context_from_payload(data: dict[str, object]) -> HookContext:
         scratchpad=derive_scratchpad(data.get("session_id"), data.get("transcript_path")),
         temp_root=_claude_temp_root(),
         cwd=cwd if isinstance(cwd, str) and cwd.startswith("/") else None,
-        shared_tmp=Path(os.path.realpath("/tmp")),
+        shared_tmp=shared_tmp_root(),
     )
 
 

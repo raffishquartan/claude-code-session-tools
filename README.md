@@ -264,6 +264,11 @@ Keep it out of `~/.claude` and your shell rc files. Start from the value-free te
 - `ccst repair sessions` fixes rows that `ccl`/`ccs --global` cannot see.
 - `ccst gc report` finds orphaned data left behind by deleted sessions;
   `ccst gc prune --execute` removes it. A bundled job runs the report weekly.
+- `ccst gc sweep-session-env` counts the empty `~/.claude/session-env/<uuid>/` directories
+  Claude Code leaves behind for every session (even ones that still exist) that are older than
+  30 days (`--older-than-days N`); `--execute` removes them. Only UUID-named, empty
+  directories are touched. If it reports `failed`, a directory could not be read or removed
+  (permissions, or it changed or vanished mid-run): fix the permissions or rerun it.
 - Skills (below) cover deleting empty sessions, moving or renaming a session, and archiving
   hook-review sessions.
 
