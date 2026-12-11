@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.17.0] - 2026-12-10
+
+### Added
+
+- `ccst sessions backfill [--execute] [--since YYYYMMDD] [--before YYYYMMDD]` imports session folders that have no `sessions.db` row, so sessions that predate the database (or were synced from another machine) become visible to `ccs` and `ccl --global`. Rows are keyed by the uuid of each transcript whose `custom-title` names the folder (a forked session gets one row per transcript), with `last_active` taken from the transcript's modification time. Existing rows are never changed; a folder with no matching transcript is reported. Dry-run by default.
+
 ## [4.16.0] - 2026-12-10
 
 ### Changed
