@@ -78,12 +78,15 @@ def test_blocks_dotdot_escape_from_tmp(shared: Path) -> None:
     _blocked(f"rm {shared}/../../etc/hosts-not-real")
 
 
-def test_blocks_symlink_escape_from_tmp(shared: Path, tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "keep.txt").write_text("x")
-    (shared / "link").symlink_to(outside)
-    _blocked(f"rm {shared}/link/keep.txt")
+def test_blocks_symlink_escape_from_tmp(shared: Path) -> None:
+    # outside must not be under /tmp (pytest's tmp_path is, on Linux); /var/tmp is not.
+    outside = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="bhd-outside-"))
+    try:
+        (outside / "keep.txt").write_text("x")
+        (shared / "link").symlink_to(outside)
+        _blocked(f"rm {shared}/link/keep.txt")
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
 
 
 def test_blocks_project_working_and_out() -> None:
