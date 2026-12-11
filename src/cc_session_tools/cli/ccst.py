@@ -2504,6 +2504,41 @@ def _cmd_sessions_migrate_uuid(args: argparse.Namespace) -> int:
     return migrate_uuid(db_path=db_path, dry_run=not args.write)
 
 
+def _yyyymmdd(value: str) -> str:
+    if len(value) != 8 or not value.isdigit():
+        raise argparse.ArgumentTypeError(f"{value!r} is not a YYYYMMDD date")
+    return value
+
+
+def _cmd_sessions_backfill(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from cc_session_tools.lib import sessions_backfill, sessions_db
+    from cc_session_tools.lib.roots import RootsConfigError, load_session_roots
+
+    db_path = Path(args.sessions_db) if args.sessions_db else sessions_db.default_db_path()
+    try:
+        roots = load_session_roots()
+    except RootsConfigError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    try:
+        pre_uuid = sessions_db.pre_uuid_sessions_table(db_path)
+    except sqlite3.DatabaseError as exc:
+        print(f"cannot read {db_path}: {exc} - not a valid sessions.db; nothing was changed",
+              file=sys.stderr)
+        return 1
+    if pre_uuid:
+        print(f"{db_path} is on the pre-3.0.0 schema; run `ccst sessions migrate-uuid --write` first. "
+              "Nothing was changed.", file=sys.stderr)
+        return 1
+    report = sessions_backfill.backfill(
+        roots, path=db_path, execute=args.execute, since=args.since, before=args.before,
+    )
+    print(sessions_backfill.format_report(report, execute=args.execute))
+    return 0
+
+
 def _cmd_sessions_list(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import sessions_db
 
@@ -4108,6 +4143,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output as a JSON array instead of a formatted table.",
     )
 
+    sessions_backfill_parser = sessions_sub.add_parser(
+        "backfill",
+        help=(
+            "Import cc-sessions/ folders that have no sessions.db row (older sessions, or "
+            "ones synced in from another machine) so ccs/ccl --global can find them. The "
+            "transcript uuid comes from the transcript whose custom-title names the session. "
+            "Existing rows are never changed. Dry-run by default."
+        ),
+    )
+    sessions_backfill_parser.add_argument(
+        "--execute", action="store_true",
+        help="Write the rows (default: dry-run, print what would be imported).",
+    )
+    sessions_backfill_parser.add_argument(
+        "--since", type=_yyyymmdd, default=None, metavar="YYYYMMDD",
+        help="Only folders starting on or after this date.",
+    )
+    sessions_backfill_parser.add_argument(
+        "--before", type=_yyyymmdd, default=None, metavar="YYYYMMDD",
+        help="Only folders starting before this date.",
+    )
+    sessions_backfill_parser.add_argument(
+        "--sessions-db", default=None, metavar="PATH",
+        help="sessions.db path override (default: from CCST_SESSIONS_DIR)",
+    )
+
     # ---- migrate ----
     migrate_parser = sub.add_parser("migrate", help="One-shot data-store migrations")
     migrate_sub = migrate_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -4496,6 +4557,8 @@ def main() -> None:
             sys.exit(_cmd_sessions_migrate_uuid(args))
         if args.verb == "list":
             sys.exit(_cmd_sessions_list(args))
+        if args.verb == "backfill":
+            sys.exit(_cmd_sessions_backfill(args))
 
     if args.noun == "migrate":
         if args.verb == "ccsched":
