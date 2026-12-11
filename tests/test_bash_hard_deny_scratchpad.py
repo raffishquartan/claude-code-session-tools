@@ -35,6 +35,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     tmp_root = tmp_path / "tmproot"
     tmp_root.mkdir()
     monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_root))
+    # pytest's tmp_path is under /tmp on Linux; keep the shared-/tmp allowance away from it
+    # so the "outside" paths below are genuinely outside every allowed root.
+    shared = tmp_path / "shared-tmp-stand-in"
+    shared.mkdir()
+    monkeypatch.setattr("hooks.bash_hard_deny.shared_tmp_root", lambda: Path(os.path.realpath(shared)))
     monkeypatch.delenv("CCST_FIRES_ACCESS", raising=False)
     claude_root = Path(os.path.realpath(tmp_root)) / f"claude-{os.getuid()}" / ENCODED_PROJECT
     scratchpad = claude_root / SESSION_ID / "scratchpad"

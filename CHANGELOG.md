@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.15.0] - 2026-12-10
+
+### Added
+
+- `ccst gc sweep-session-env [--older-than-days N] [--session-env-dir PATH] [--execute]` removes the empty `~/.claude/session-env/<uuid>/` directories Claude Code leaves for every session. `ccst gc prune` only handles directories of sessions with no transcript, so the ones belonging to live sessions piled up (tens of thousands). Dry run by default; a directory with any content is never removed (`os.rmdir` refuses it, even if a file appears after the listing).
+
 ## [4.14.0] - 2026-12-10
 
 ### Changed
