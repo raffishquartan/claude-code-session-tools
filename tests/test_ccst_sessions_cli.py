@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib import rules
+
 
 def _run(env: dict, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -51,7 +53,7 @@ def _write_transcript(home: Path, project_dir: Path, uuid: str, basename: str) -
     # Mirrors transcript_dir_for_project()'s encoding directly rather than calling it: that
     # helper resolves against THIS process's Path.home(), not the subprocess's HOME env var
     # the migration actually runs under (see base_env).
-    encoded = str(project_dir).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(project_dir))
     transcript_dir = home / ".claude" / "projects" / encoded
     transcript_dir.mkdir(parents=True, exist_ok=True)
     record = {"type": "custom-title", "customTitle": basename, "sessionId": uuid}

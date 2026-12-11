@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib.rules import encode_cwd
 from hooks.confirm_8digit import _gated_tools_from_env, main, verify
 from hooks.confirm_8digit import markers_dir as confirm_8digit_markers_dir
 from hooks.marker_allow import markers_dir as marker_allow_markers_dir
@@ -48,7 +49,7 @@ def _write_transcript(
     session_id: str,
     records: list[dict[str, object]],
 ) -> Path:
-    encoded = cwd.replace("/", "-")
+    encoded = encode_cwd(cwd)
     proj = home / ".claude" / "projects" / encoded
     proj.mkdir(parents=True, exist_ok=True)
     p = proj / f"{session_id}.jsonl"
