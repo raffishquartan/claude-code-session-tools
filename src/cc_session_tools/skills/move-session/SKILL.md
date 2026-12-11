@@ -152,7 +152,7 @@ At least one of `--dst-cwd` or `--rename-tag` must be supplied. The combination 
 
 **Strict-root rules.** When the resolved destination root is the strict root (the one `CLAUDE_SESSION_TOOLS_PROJ_ROOT` names), two additional rules apply:
 
-- The destination project directory name must match `^[a-z0-9]+$` (no dashes, no uppercase).
+- The destination project directory name must match `^[a-z0-9]+(-[a-z0-9]+)*$` (lowercase letters and digits with single dashes between them; no underscores, no uppercase, no leading, trailing or doubled dash).
 - The destination tag's suffix-after-date (`<suffix>` in `YYYYMMDD-<suffix>`) must start with `<project>-` followed by a label with at least one alphanumeric character. So a session moving to `<strict-root>/dea/` must have a tag like `20260504-dea-<label>`.
 
 **Automatic tag derivation.** When a MOVE without `--rename-tag` fails only because the tag suffix lacks the `<project>-` prefix, the script derives a compliant tag and carries on as MOVE+RENAME (picker label, `session_tags` row and `cc-sessions/<old-tag>` rewrite included). The rule is mechanical:
