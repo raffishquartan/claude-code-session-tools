@@ -116,3 +116,57 @@ def test_missing_prefix_prompt_fires_when_first_term_distance_2_from_sibling(
     assert result == "gardening-get-missing-png-files"
     err = capsys.readouterr().err
     assert "not a recognised project under the strict" in err
+
+
+def test_dashed_project_name_with_matching_tag_is_unchanged_and_never_prompts(fake_strict_root):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+
+    def no_input() -> str:
+        raise AssertionError("must not prompt for a correct tag")
+
+    assert (
+        prompts.maybe_correct_tag(cwd, "photo-archive-tidy", input_fn=no_input)
+        == "photo-archive-tidy"
+    )
+
+
+def test_dashed_project_typo_in_the_whole_project_name_is_corrected(fake_strict_root, capsys):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(cwd, "photo-archve-tidy", input_fn=lambda: "y")
+    assert result == "photo-archive-tidy"
+    assert "looks like a typo" in capsys.readouterr().err
+
+
+def test_dashed_project_missing_prefix_is_offered_the_full_project_name(fake_strict_root, capsys):
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+    result = prompts.maybe_correct_tag(cwd, "zzzzzzzz-tidy", input_fn=lambda: "y")
+    assert result == "photo-archive-zzzzzzzz-tidy"
+
+
+def test_sibling_guard_uses_each_siblings_own_term_count(fake_strict_root):
+    """A tag naming a one-term sibling must not trigger the missing-prefix prompt just
+    because the current project has a dashed name (and the reverse)."""
+    (fake_strict_root / "gcd").mkdir()
+    cwd = fake_strict_root / "photo-archive"
+    cwd.mkdir()
+
+    def no_input() -> str:
+        raise AssertionError("must not prompt")
+
+    assert prompts.maybe_correct_tag(cwd, "gcd-foo", input_fn=no_input) == "gcd-foo"
+    gcd = fake_strict_root / "gcd"
+    assert prompts.maybe_correct_tag(gcd, "photo-archive-x", input_fn=no_input) == "photo-archive-x"
+
+
+def test_typo_prompt_never_suggests_a_tag_without_a_label(fake_strict_root, capsys):
+    cwd = fake_strict_root / "web-ui"
+    cwd.mkdir()
+    # 'web-ux' is the whole project name mistyped, with no label to keep: it is not
+    # offered as a typo fix (the missing-prefix prompt may still ask).
+    with pytest.raises(SystemExit):
+        prompts.maybe_correct_tag(cwd, "web-ux", input_fn=lambda: "n")
+    err = capsys.readouterr().err
+    assert "looks like a typo" not in err

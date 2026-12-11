@@ -16,7 +16,7 @@ from .roots import (
     strict_root_path,
 )
 
-PROJECT_NAME_STRICT_RE = re.compile(r"^[a-z0-9]+$")
+PROJECT_NAME_STRICT_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 TAG_SUFFIX_FORMAT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9-]*$")
 DATE_PREFIX_RE = re.compile(r"^(\d{8})-(.*)$")
 TAG_NEW_RE = re.compile(r"^(\d{8})-([a-zA-Z0-9][a-zA-Z0-9-]*)$")
@@ -57,10 +57,11 @@ def _cwd_not_under_root_error(cwd_abs: Path, roots: list[Path], *, dst: bool = F
 
 
 def validate_strict_project_name(project_name: str) -> str:
-    if not PROJECT_NAME_STRICT_RE.match(project_name):
+    if not PROJECT_NAME_STRICT_RE.fullmatch(project_name):
         return (
-            f"project name '{project_name}' must match [a-z0-9]+ (no dashes, "
-            f"no uppercase) under the strict (PROJ) root"
+            f"project name '{project_name}' must match [a-z0-9]+(-[a-z0-9]+)* (lowercase "
+            f"letters and digits, single dashes between them; no underscores, no uppercase, "
+            f"no leading, trailing or doubled dash) under the strict (PROJ) root"
         )
     return ""
 

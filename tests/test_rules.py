@@ -69,8 +69,19 @@ class TestValidateStrictProjectName:
     def test_rejects_uppercase(self):
         assert "must match" in rules.validate_strict_project_name("SandBox")
 
-    def test_rejects_dashes(self):
-        assert "must match" in rules.validate_strict_project_name("one-shot")
+    def test_accepts_single_inner_dashes(self):
+        assert rules.validate_strict_project_name("one-shot") == ""
+        assert rules.validate_strict_project_name("photo-archive") == ""
+        assert rules.validate_strict_project_name("a-1-b") == ""
+
+    @pytest.mark.parametrize("bad", ["-lead", "trail-", "dou--ble", "-", "one_shot", "One-Shot", ""])
+    def test_rejects_malformed_dashes_underscores_and_uppercase(self, bad):
+        assert "must match" in rules.validate_strict_project_name(bad)
+
+    def test_dashed_project_tag_suffix_rules(self):
+        assert rules.validate_strict_tag_suffix("photo-archive-cleanup", "photo-archive") == ""
+        assert "must start with" in rules.validate_strict_tag_suffix("photo-cleanup", "photo-archive")
+        assert "descriptive label" in rules.validate_strict_tag_suffix("photo-archive-", "photo-archive")
 
 
 class TestValidateStrictTagSuffix:
@@ -160,9 +171,36 @@ class TestCheckSessionInit:
         ok, errors = rules.check_session_init(cwd.resolve(), "sandbox-do-the-thing")
         assert ok, errors
 
+    def test_strict_root_accepts_dashed_project_with_prefixed_tag(self, tmp_path, monkeypatch):
+        proj_root = tmp_path / "proj-root"
+        proj_root.mkdir()
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
+        cwd = proj_root / "photo-archive"
+        cwd.mkdir()
+        ok, errors = rules.check_session_init(cwd.resolve(), "photo-archive-tidy-up")
+        assert ok, errors
+        ok, errors = rules.check_session_init(cwd.resolve(), "photo-tidy-up")
+        assert not ok
+        assert any("must start with 'photo-archive-'" in e for e in errors)
+
+    def test_strict_root_rejects_underscore_and_doubled_dash_project_dirs(self, tmp_path, monkeypatch):
+        proj_root = tmp_path / "proj-root"
+        proj_root.mkdir()
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
+        for name in ("photo_archive", "photo--archive", "photo-"):
+            cwd = proj_root / name
+            cwd.mkdir()
+            ok, errors = rules.check_session_init(cwd.resolve(), f"{name}-x")
+            assert not ok, name
+            assert any("must match" in e for e in errors), name
+
     def test_loose_root_does_not_apply_strict_naming(self, projects_root):
         # projects_root is configured as REPO_ROOT (loose), so any tag is fine.
         cwd = projects_root / "MyProject-with-dashes"
         cwd.mkdir()
         ok, errors = rules.check_session_init(cwd.resolve(), "anything-goes")
         assert ok, errors
+
+
+def test_strict_project_name_rejects_trailing_newline():
+    assert "must match" in rules.validate_strict_project_name("a-b\n")
