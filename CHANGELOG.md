@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.17.2] - 2026-12-10
+
+### Added
+
+- `tests/test_typecheck.py` runs the CI type check (`mypy src`) inside `uv run pytest`, so a type error that CI would reject now fails the local test run too.
+
 ## [4.17.1] - 2026-12-10
 
 ### Fixed
