@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.17.1] - 2026-12-10
+
+### Fixed
+
+- `encode_cwd` (and the delete-sessions project-key encoder) replaced only `/` and `.`, but Claude Code replaces every character that is not an ASCII letter or digit. For a project path containing `_`, a space or other punctuation the tools looked for transcripts, task lists and project keys under the wrong `~/.claude/projects` directory (so `ccst sessions backfill`, `ccr`, move-session and delete-sessions missed them). They now use Claude Code's encoding. Paths of only letters, digits, `/`, `.` and `-` encode exactly as before; nothing on disk moves, because Claude Code already wrote under the correct key.
+
 ## [4.17.0] - 2026-12-10
 
 ### Added

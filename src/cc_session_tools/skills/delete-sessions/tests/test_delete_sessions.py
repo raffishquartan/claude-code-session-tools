@@ -381,3 +381,7 @@ class TestMultipleBasenames:
         )
         assert rc == 1
         assert "could not be found" in err or "not found" in err.lower()
+
+
+def test_project_key_encoding_replaces_every_non_alphanumeric():
+    assert ds._encode_path(Path("/r/my_proj/with space/.x")) == "-r-my-proj-with-space--x"

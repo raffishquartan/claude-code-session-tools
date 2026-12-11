@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.cli import ccr
+from cc_session_tools.lib import rules
 from cc_session_tools.lib.sessions import SessionMatch
 
 
@@ -100,7 +101,7 @@ def test_no_orphans_without_flag(fake_repos, claude_projects, captured_launch):
     # Create a project with no cc-sessions dir (so any transcript is an orphan)
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-aaa", "20260504-orphan-session")
 
     # Run ccr without the flag - should find nothing
@@ -117,7 +118,7 @@ def test_orphan_returned_with_flag(fake_repos, claude_projects, captured_launch)
     """An orphan transcript IS returned when --include-orphans is passed."""
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-bbb", "20260504-orphan-session")
 
     rc = ccr.main(["--include-orphans", "orphan-session"])
@@ -132,7 +133,7 @@ def test_find_orphan_transcripts_returns_is_orphan_true(fake_repos, claude_proje
 
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-ccc", "20260504-my-orphan")
 
     results = find_orphan_transcripts("my-orphan", roots=[fake_repos])
@@ -149,7 +150,7 @@ def test_no_duplicate_when_on_disk_match_exists(fake_repos, claude_projects, mon
     """When cc-sessions dir exists, --include-orphans must not produce a duplicate match."""
     proj = fake_repos / "myproj"
     _make_session(fake_repos, "myproj", "20260504-found-session")
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     # Also write a JSONL for the same session basename
     _write_jsonl(claude_projects, encoded, "uuid-ddd", "20260504-found-session")
 
@@ -170,7 +171,7 @@ def test_find_orphan_transcripts_skips_when_session_dir_exists(fake_repos, claud
     # Create the on-disk session directory
     _make_session(fake_repos, "myproj", "20260504-has-dir")
     proj = fake_repos / "myproj"
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-eee", "20260504-has-dir")
 
     results = find_orphan_transcripts("has-dir", roots=[fake_repos])
@@ -187,7 +188,7 @@ def test_multi_match_list_shows_orphan_prefix(fake_repos, claude_projects, capsy
     _make_session(fake_repos, "myproj", "20260504-foo-onedisk")
     # One orphan session
     proj = fake_repos / "myproj"
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-fff", "20260503-foo-orphan")
 
     # Force isatty to False so we get the printed list (not picker)
@@ -210,7 +211,7 @@ def test_unresolvable_orphan_silently_skipped(fake_repos, claude_projects):
 
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     # Write a JSONL with no custom-title record (unresolvable)
     proj_transcript_dir = claude_projects / encoded
     proj_transcript_dir.mkdir(parents=True, exist_ok=True)
@@ -225,7 +226,7 @@ def test_unresolvable_orphan_not_shown_in_cli(fake_repos, claude_projects, capsy
     """CLI with --include-orphans must not list unresolvable transcripts."""
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     proj_transcript_dir = claude_projects / encoded
     proj_transcript_dir.mkdir(parents=True, exist_ok=True)
     (proj_transcript_dir / "uuid-iii.jsonl").write_text(
@@ -242,7 +243,7 @@ def test_picker_label_shows_orphan_prefix(fake_repos, claude_projects, monkeypat
     # Two sessions so picker is shown
     _make_session(fake_repos, "myproj", "20260504-foo-onedisk")
     proj = fake_repos / "myproj"
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-ggg", "20260503-foo-orphan")
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
@@ -271,7 +272,7 @@ def test_selecting_orphan_in_picker_resumes_by_basename(
     # Create one orphan and one on-disk session so picker is shown
     _make_session(fake_repos, "myproj", "20260504-foo-onedisk")
     proj = fake_repos / "myproj"
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-jjj", "20260503-foo-orphan")
 
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
@@ -296,7 +297,7 @@ def test_selecting_orphan_prints_warning_to_stderr(
     """Selecting an orphan must emit a one-line stderr warning about missing dir."""
     proj = fake_repos / "myproj"
     proj.mkdir()
-    encoded = str(proj.resolve()).replace("/", "-").replace(".", "-")
+    encoded = rules.encode_cwd(str(proj.resolve()))
     _write_jsonl(claude_projects, encoded, "uuid-kkk", "20260503-foo-orphan")
 
     # Only one match -> direct resume (no picker)

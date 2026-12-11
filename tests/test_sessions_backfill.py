@@ -175,3 +175,14 @@ def test_symlinked_project_is_resolved_like_the_hooks_do(env, tmp_path):
     (link_root / "alias").symlink_to(real)
     rep = sessions_backfill.backfill([link_root], path=env["db"], execute=True)
     assert [(p, b) for p, b, _ in rep.imported] == [(real.resolve(), "20260101-a")]
+
+
+def test_project_with_underscore_finds_transcripts_under_claude_codes_key(env):
+    proj = env["root"] / "my_proj"
+    (proj / "cc-sessions" / "20260101-a").mkdir(parents=True)
+    key = str(proj.resolve()).replace("/", "-").replace(".", "-").replace("_", "-")
+    tdir = env["home"] / ".claude" / "projects" / key
+    tdir.mkdir(parents=True)
+    (tdir / "u-1.jsonl").write_text(json.dumps({"type": "custom-title", "customTitle": "a"}) + "\n")
+    rep = sessions_backfill.backfill([env["root"]], path=env["db"], execute=False)
+    assert [(b, u) for _, b, u in rep.imported] == [("20260101-a", "u-1")]

@@ -20,6 +20,27 @@ class TestEncodeCwd:
     def test_encodes_absolute_path(self):
         assert rules.encode_cwd("/mnt/c/Users/foo") == "-mnt-c-Users-foo"
 
+    def test_literal_examples(self):
+        assert rules.encode_cwd("/r/my_proj/with space/.x") == "-r-my-proj-with-space--x"
+        assert rules.encode_cwd("/r/a-b/c.d") == "-r-a-b-c-d"
+
+    @pytest.mark.parametrize("path", [
+        "/r/evernote_migration", "/r/my project", "/r/a+b", "/r/it's", "/r/caf\u00e9", "/r/a~b",
+    ])
+    def test_every_non_alphanumeric_becomes_a_dash(self, path):
+        import re
+        assert rules.encode_cwd(path) == re.sub(r"[^a-zA-Z0-9]", "-", path)
+        assert rules.encode_cwd(path).replace("-", "").isalnum()
+
+    def test_underscore_and_dash_names_share_a_key_as_claude_code_does(self):
+        assert rules.encode_cwd("/r/evernote_migration") == rules.encode_cwd("/r/evernote-migration")
+
+    def test_other_encoders_agree_with_encode_cwd(self):
+        from cc_session_tools.lib import rules as r
+        from hooks import session_tag
+        path = "/r/some_dir/with space/.dot"
+        assert session_tag.encode_path(path) == r.encode_cwd(path)
+
     def test_encodes_root_only(self):
         assert rules.encode_cwd("/") == "-"
 

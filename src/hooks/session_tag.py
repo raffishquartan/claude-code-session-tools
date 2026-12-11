@@ -27,13 +27,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sqlite3
 import sys
 from datetime import date
 from pathlib import Path
 
 from cc_session_tools.lib import sessions_db
+from cc_session_tools.lib.rules import encode_project_key
 
 
 def encode_path(path: str) -> str:
@@ -50,7 +50,7 @@ def encode_path(path: str) -> str:
     rows in sessions.db, not cwd-encoded paths). It is kept because its
     documented contract is tested and removing it is a separate cleanup.
     """
-    return re.sub(r"[^a-zA-Z0-9]", "-", path)
+    return encode_project_key(path)
 
 
 def _additional_context_message(tag: str, session_dir: str, mode: str) -> str:

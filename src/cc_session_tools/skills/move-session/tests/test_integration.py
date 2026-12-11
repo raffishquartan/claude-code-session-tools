@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib.rules import encode_cwd
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "move_session.py"
 # Prepend the repo's src so the subprocess uses the local cc_session_tools,
 # not a previously installed editable install that may lag behind.
@@ -62,7 +64,7 @@ class TestEndToEnd:
         assert (dst_dir / "working" / "WORKLOG.md").read_text() == "test worklog\n"
 
         # Destination jsonl exists in the new project key, with paths rewritten.
-        dst_key = str(dst_cwd).replace("/", "-")
+        dst_key = encode_cwd(str(dst_cwd))
         dst_jsonl = tmp_home / ".claude" / "projects" / dst_key / f"{uuid}.jsonl"
         assert dst_jsonl.is_file()
         text = dst_jsonl.read_text()
@@ -152,7 +154,7 @@ class TestEndToEnd:
         dst_cwd.mkdir()
         # Plant a memory dir alongside the source jsonl.
         src_key_dir = (tmp_home / ".claude" / "projects" /
-                       str(projects_root / "src-proj").replace("/", "-"))
+                       encode_cwd(str(projects_root / "src-proj")))
         (src_key_dir / "memory").mkdir()
         (src_key_dir / "memory" / "MEMORY.md").write_text("- item 1\n")
 
@@ -167,7 +169,7 @@ class TestEndToEnd:
         assert rc == 0, f"{err}\n{out}"
         assert "auto: source key had only this session" in out
         dst_key_dir = (tmp_home / ".claude" / "projects" /
-                       str(dst_cwd).replace("/", "-"))
+                       encode_cwd(str(dst_cwd)))
         assert (dst_key_dir / "memory" / "MEMORY.md").is_file()
 
     def test_does_not_auto_include_memory_when_siblings(
@@ -179,7 +181,7 @@ class TestEndToEnd:
         dst_cwd = projects_root / "dst-proj"
         dst_cwd.mkdir()
         src_key_dir = (tmp_home / ".claude" / "projects" /
-                       str(projects_root / "src-proj").replace("/", "-"))
+                       encode_cwd(str(projects_root / "src-proj")))
         (src_key_dir / "memory").mkdir()
         (src_key_dir / "memory" / "MEMORY.md").write_text("- shared\n")
 
@@ -194,7 +196,7 @@ class TestEndToEnd:
         assert rc == 0
         assert "memory NOT copied" in out
         dst_key_dir = (tmp_home / ".claude" / "projects" /
-                       str(dst_cwd).replace("/", "-"))
+                       encode_cwd(str(dst_cwd)))
         assert not (dst_key_dir / "memory").exists()
 
     def test_plan_shows_matched_root(
@@ -281,7 +283,7 @@ class TestPickerLabel:
         assert rc == 0, f"{err}\n{out}"
 
         dst_jsonl = (tmp_home / ".claude" / "projects" /
-                     str(dst_cwd).replace("/", "-") / f"{uuid}.jsonl")
+                     encode_cwd(str(dst_cwd)) / f"{uuid}.jsonl")
         assert dst_jsonl.read_text().splitlines()[-2:] == _picker_label_lines(
             "20260503-renamed", uuid)
         assert len(_title_records(dst_jsonl)) == 2
@@ -307,7 +309,7 @@ class TestPickerLabel:
         assert rc == 0, f"{err}\n{out}"
 
         dst_jsonl = (tmp_home / ".claude" / "projects" /
-                     str(dst_cwd).replace("/", "-") / f"{uuid}.jsonl")
+                     encode_cwd(str(dst_cwd)) / f"{uuid}.jsonl")
         assert _title_records(dst_jsonl) == []
         assert _title_records(src_jsonl) == []
 
@@ -363,7 +365,7 @@ class TestPickerLabel:
         )
         assert rc == 0, f"{err}\n{out}"
         dst_jsonl = (tmp_home / ".claude" / "projects" /
-                     str(dst_cwd).replace("/", "-") / f"{uuid}.jsonl")
+                     encode_cwd(str(dst_cwd)) / f"{uuid}.jsonl")
         src_before = src_jsonl.read_bytes()
         dst_before = dst_jsonl.read_bytes()
 
@@ -672,7 +674,7 @@ class TestTaskMigration:
     ) -> tuple[Path, list[str]]:
         """Create `count` synthetic task JSON files in the task dir for session_dir."""
         import uuid as uuidlib
-        task_key = str(session_dir).replace("/", "-")
+        task_key = encode_cwd(str(session_dir))
         task_dir = tmp_home / ".claude" / "tasks" / task_key
         task_dir.mkdir(parents=True)
         ids = []
@@ -683,7 +685,7 @@ class TestTaskMigration:
         return task_dir, ids
 
     def _dst_task_dir(self, tmp_home: Path, dst_session_dir: Path) -> Path:
-        dst_task_key = str(dst_session_dir).replace("/", "-")
+        dst_task_key = encode_cwd(str(dst_session_dir))
         return tmp_home / ".claude" / "tasks" / dst_task_key
 
     def test_task_files_migrated_on_move(
@@ -843,7 +845,7 @@ class TestEmptyJsonlRefusedEarly:
         session_dir = cwd / "cc-sessions" / "20260503-empty"
         (session_dir / "working").mkdir(parents=True)
         (session_dir / "out").mkdir()
-        encoded = str(cwd).replace("/", "-")
+        encoded = encode_cwd(str(cwd))
         key_dir = tmp_home / ".claude" / "projects" / encoded
         key_dir.mkdir(parents=True, exist_ok=True)
         import uuid as uuidlib
@@ -941,7 +943,7 @@ class TestTagFileDiscovery:
             f"stdout:\n{out}\nstderr:\n{err}"
         )
         # Correct uuid (alpha) was used, not beta.
-        dst_key_dir = tmp_home / ".claude" / "projects" / str(dst_cwd).replace("/", "-")
+        dst_key_dir = tmp_home / ".claude" / "projects" / encode_cwd(str(dst_cwd))
         assert (dst_key_dir / f"{uuid_alpha}.jsonl").is_file(), (
             f"Expected alpha uuid {uuid_alpha} in dst, but not found"
         )
@@ -1189,7 +1191,7 @@ class TestTombstoneChainWording:
 
 
 def _key_dir(tmp_home: Path, cwd: Path) -> Path:
-    return tmp_home / ".claude" / "projects" / str(cwd).replace("/", "-")
+    return tmp_home / ".claude" / "projects" / encode_cwd(str(cwd))
 
 
 def _append_record(jsonl: Path, record: dict | str) -> None:
