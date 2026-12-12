@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.6] - 2026-12-12
+
+### Changed
+
+- The `pm-update-central-files` skill names the correspondence skill `pm-do-project-correspondence-mirror`. It was renamed from `archive-correspondence`, so the old name no longer resolved.
+
 ## [4.18.5] - 2026-12-12
 
 ### Fixed
