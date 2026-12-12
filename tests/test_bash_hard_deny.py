@@ -1217,6 +1217,70 @@ def test_merged_delete_fails_closed(
     assert reason in err
 
 
+@pytest.mark.parametrize("command, directory", [
+    ("cd /example/repo2 && git push origin --delete f/done", "/example/repo2"),
+    ("cd /example/repo2&&git push origin -d f/done 2>&1", "/example/repo2"),
+    ("cd '/example/my repo' && git push -d origin f/done", "/example/my repo"),
+    ('cd "/example/my repo" && git push origin --delete f/done', "/example/my repo"),
+    # A quote that is part of the path stays in it: only the enclosing pair is removed.
+    ("""cd "/example/repo'" && git push origin --delete f/done""", "/example/repo'"),
+    ("""cd '/example/repo"' && git push origin --delete f/done""", '/example/repo"'),
+])
+def test_allows_a_merged_delete_after_cd_and_checks_that_directory(
+    monkeypatch: pytest.MonkeyPatch, command: str, directory: str
+) -> None:
+    fake = _FakeRun()
+    rc, err = _delete(monkeypatch, fake, command, cwd=None)
+    assert rc == 0, err
+    assert [k["cwd"] for k in fake.kwargs] == [directory, directory]
+
+
+@pytest.mark.parametrize("prefix", [
+    "cd /example/repo;",
+    "cd /example/repo ||",
+    "cd /example/repo\n",
+    "cd /example/repo &&\n",
+    "cd repo &&",
+    "cd ~/repo &&",
+    "cd /example/../other &&",
+    "cd '/example/..' &&",
+    "cd $REPO &&",
+    'cd "/example/$REPO" &&',
+    "cd /example/`pwd` &&",
+    "cd /example/re* &&",
+    "cd /example/a\\ b &&",
+    "cd /example/'..' &&",
+    "cd '/example/'.. &&",
+    'cd "/a/".. &&',
+    "cd '/a''b' &&",
+    "cd -P /example/repo &&",
+    "cd /example/repo /other &&",
+    "cd /a && cd /b &&",
+    "cd /example/repo && true &&",
+    "pushd /example/repo &&",
+    "git fetch &&",
+])
+def test_blocks_a_merged_delete_after_any_other_prefix(
+    monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> None:
+    fake = _FakeRun()
+    rc, _err = _delete(monkeypatch, fake, f"{prefix} git push origin --delete f/done")
+    assert rc == 2
+    assert fake.calls == []
+
+
+def test_merged_delete_after_cd_into_a_missing_directory_is_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # No fake: the real subprocess cannot start in a directory that does not exist.
+    command = f"cd {tmp_path}/absent && git push origin --delete f/done"
+    rc, _out, err = _run(
+        monkeypatch, {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp"}
+    )
+    assert rc == 2
+    assert "could not run" in err
+
+
 def test_merged_delete_needs_a_working_directory(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _FakeRun()
     rc, err = _delete(monkeypatch, fake, cwd=None)
@@ -1236,7 +1300,7 @@ def test_merged_delete_needs_a_working_directory(monkeypatch: pytest.MonkeyPatch
     "git push git@github.com:example/repo.git --delete f/done",
     "git -C /example/other push origin --delete f/done",
     "GIT_DIR=/example/other/.git git push origin --delete f/done",
-    "cd /example/other && git push origin --delete f/done",
+    "cd other && git push origin --delete f/done",
     "git push origin --delete f/done && git push origin --delete other",
     "git push origin --delete f/done\ngit push origin --delete other",
     "git push origin --delete f/done; true",
