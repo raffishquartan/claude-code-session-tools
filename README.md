@@ -352,7 +352,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   deletes (`rm` and friends, including inside inline scripts), delete-by-move into temp or
   trash locations, force-deleting git branches, deleting remote branches, mutating `gh` and
   `curl` calls, `sudo`, and similar. A remote branch may be deleted in one case: the command
-  is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own, and `gh` (which
+  is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own or after one
+  `cd <absolute path> &&`, and `gh` (which
   must be installed and signed in) shows that the branch on that github.com repository has a
   pull request merged into the default branch at its current tip, is not the default branch,
   has no open pull request from or into it, and the repository is not a fork. If any of that
