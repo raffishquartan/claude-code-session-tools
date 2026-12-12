@@ -99,7 +99,9 @@ def create_backup(
     """
     target_dir = backup_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    final_path = target_dir / f"{project}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    # A partial archive is named apart, so it is never taken for a copy of the project folder.
+    kind = "" if files is None else "-partial"
+    final_path = target_dir / f"{project}{kind}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     tmp_path = final_path.parent / (final_path.name + ".tmp")
 
     last_exc: OSError | sqlite3.Error | None = None
@@ -112,7 +114,8 @@ def create_backup(
                 else:
                     for file in files:
                         arcname = Path(project) / file.relative_to(project_root)
-                        tar.add(file, arcname=arcname.as_posix())
+                        # resolve(): a symlinked file is saved by content, not as a link.
+                        tar.add(file.resolve(), arcname=arcname.as_posix())
             os.replace(tmp_path, final_path)
             return final_path
         except (OSError, sqlite3.Error) as exc:
