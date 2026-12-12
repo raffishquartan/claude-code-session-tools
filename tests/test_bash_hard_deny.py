@@ -1432,3 +1432,86 @@ def test_allows_pushes_and_mentions_that_delete_nothing(
     monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     _assert_allowed(monkeypatch, command)
+
+
+# --- force-delete spellings (rule 13 reads the commands the shell would run) ---
+
+
+@pytest.mark.parametrize("command", [
+    "git branch -qD x",
+    "git branch -D -- x",
+    "git branch -d --force x",
+    "git branch -d --forc x",
+    "git branch --del -f x",
+    "git branch --d --force x",
+    "git -C /tmp/repo branch -D x",
+    "git 'branch' -D x",
+    "git branch '-D' x",
+    "git branch {-D,x}",
+    "git-branch -D x",
+    "env git branch -D x",
+    "(git branch -D x)",
+    "echo ok\ngit branch -D x",
+    "true & git branch -D x",
+    "bash -c 'git branch -D x'",
+    "git submodule foreach 'git branch -D x'",
+    "git rebase -x 'git branch -D x' HEAD~1",
+    "git -c alias.x='!git branch -D y' x",
+    "git branch --list 'f/*' | xargs git branch -D",
+    "git branch x -D",
+    "git $SUB -D x",
+    "git for-each-repo --config=k branch -D x",
+    "git difftool --extcmd='git branch -D x' HEAD",
+    "git fetch --upload-pack='git branch -D x' .",
+    "git fetch --upload-pack 'git branch -D x' .",
+    "git clone -u 'git branch -D x' . copy",
+    "git send-email --to-cmd='git branch -D x' p.patch",
+    "git config alias.x '!git branch -D y'",
+])
+def test_blocks_every_spelling_of_a_force_delete(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_blocked(monkeypatch, command, "git branch force-delete")
+
+
+@pytest.mark.parametrize("command", [
+    'ssh host "git branch -D x"',
+    "bash <<EOF\ngit branch -d -f x\nEOF",
+])
+def test_detects_a_force_delete_in_a_command_it_cannot_read(command: str) -> None:
+    from hooks.bash_hard_deny import _detect_git_branch_force_delete
+
+    assert _detect_git_branch_force_delete(command)
+
+
+@pytest.mark.parametrize("command", [
+    "git branch",
+    "git branch -d x",
+    "git branch -f x main",
+    "git branch --force x main",
+    "git branch --format='%(refname)' -d x",
+    "git branch -uorigin/fd x",
+    "git branch --merged | grep -v main | xargs git branch -d",
+    "git commit -m 'document; git branch -D x'",
+    "echo 'git branch -D x'",
+    "git log --grep='git branch -D'",
+    "source .venv/bin/activate && git branch -d x",
+    "git branch --sort -committerdate --sort -refname",
+    "git fetch --upload-pack=git-upload-pack origin",
+])
+
+
+def test_allows_commands_that_force_delete_nothing(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_allowed(monkeypatch, command)
+
+
+@pytest.mark.parametrize("command", [
+    "git fetch --upload-pack='git push -qd origin x' .",
+    "git config alias.x '!git push -qd origin x'",
+])
+def test_blocks_a_remote_deletion_handed_to_another_subcommand(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_blocked(monkeypatch, command, "removal of remote refs")

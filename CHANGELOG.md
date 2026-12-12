@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.3] - 2026-12-12
+
+### Fixed
+
+- `bash-hard-deny` rule 13 (local branch force delete) reads the commands the shell would run, as rule 14 does, so bundled and abbreviated options, subshells, later lines, `bash -c` and wrappers are found. Text that only mentions a force delete is no longer blocked in a command the hook can read.
+- Rules 13 and 14 also read a command given to git as the value of `--upload-pack`, `--receive-pack`, `--exec`, `--to-cmd`, `--cc-cmd`, `clone -u` or a `config` shell alias.
+
 ## [4.18.2] - 2026-12-12
 
 ### Fixed
