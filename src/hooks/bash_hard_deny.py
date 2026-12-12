@@ -1813,8 +1813,9 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
     if _detect_remote_delete(command):
         delete = parse_branch_delete(command)
         reason = (
-            "Only 'git push <remote> --delete <branch>', run on its own, can be allowed, "
-            "and only for the branch of a merged pull request."
+            "Only 'git push <remote> --delete <branch>', run on its own or after "
+            "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
+            "pull request."
             if delete is None
             else refusal_reason(delete, ctx.cwd)
         )
