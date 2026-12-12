@@ -86,7 +86,8 @@ there is no equivalent exemption for those.
      Plain ``git branch -d`` (merge-checked, refuses on unmerged work) is unaffected.
  14. ``git push`` branch deletion: ``--delete``/``-d``, or the ``:<branch>`` empty-refspec
      form (e.g. ``git push origin :old-branch``). Exception: exactly
-     ``git push <remote> --delete <branch>`` (or ``-d``) when GitHub shows the branch's
+     ``git push <remote> --delete <branch>`` (or ``-d``), alone or after one
+     ``cd <absolute path> &&``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
 
 NOTE: deny rules in settings.json take precedence over this hook's "allow". So
