@@ -1,13 +1,13 @@
 ## Why
 
-Two faults seen in a project with about 32,000 records and an 18 GB folder, on 4.17.2:
+Two faults:
 
 - `ccst pdata schema list` omits a group that has an extension table but no rows, so a caller
   testing whether a group exists concludes it does not. `list_record_groups` reads only the
   `records` table.
-- `ccst pdata rename-group` took about five minutes for an empty group. `write()` calls
-  `backup.create_backup`, which compresses the whole project folder (a 12 GB archive here),
-  although the command changes only the project database and the manifest.
+- `ccst pdata rename-group` takes minutes in a large project, even for an empty group.
+  `write()` calls `backup.create_backup`, which compresses the whole project folder, although
+  the command changes only the project database and the manifest.
 
 ## What Changes
 

@@ -185,6 +185,22 @@ def test_backup_holds_only_the_database_and_the_manifest(monkeypatch, tmp_path, 
     result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
 
     assert _backup_members(result.backup_path) == sorted(expected)
+    assert result.backup_path.name.startswith("demo-partial-")
+
+
+def test_backup_saves_the_contents_of_a_symlinked_manifest(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path)
+    project_root = tmp_path / "projects" / "demo"
+    project_root.mkdir(parents=True)
+    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    target = tmp_path / "elsewhere.json"
+    manifest.save(manifest.Manifest(project="demo", entries=[]), target)
+    (project_root / init_paths.PROPOSAL_FILENAME).symlink_to(target)
+
+    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+
+    with tarfile.open(result.backup_path) as tar:
+        assert tar.getmember(f"demo/{init_paths.PROPOSAL_FILENAME}").isfile()
 
 
 def test_failed_backup_renames_nothing(monkeypatch, tmp_path):

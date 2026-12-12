@@ -89,7 +89,7 @@ def dry_run(*, project: str, rehearse: Path | None = None) -> DryRunResult:
         # classify._disambiguate_record_groups).
         existing_record_groups = frozenset(
             str(group["record_group"]) for group in service.schema_list(project=project)
-            # Only groups that hold records: a failed `init --write` leaves empty extension
+            # Only groups that have record rows, deleted or not: a failed `init --write` leaves empty extension
             # tables, which must not push a rerun's proposals to other names.
             if group["max_updated_at"] is not None
         )

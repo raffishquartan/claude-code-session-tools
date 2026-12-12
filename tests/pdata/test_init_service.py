@@ -222,6 +222,26 @@ def test_dry_run_disambiguates_against_existing_live_record_group(monkeypatch, t
     assert result.manifest.entries[0].record_group != "notes"
 
 
+def test_dry_run_ignores_a_record_group_with_only_an_extension_table(monkeypatch, tmp_path):
+    """A failed `init --write` leaves empty extension tables; a rerun must propose the same
+    names again."""
+    from cc_session_tools.lib.pdata import service
+
+    monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
+    monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "dbs"))
+    project_dir = tmp_path / "projects" / "demo"
+    project_dir.mkdir(parents=True)
+    (project_dir / "notes.csv").write_text("x\n1\n")
+    service.schema_add_field(
+        project="demo", record_group="notes", field_name="amount", sql_type="TEXT",
+        description=None, default=None,
+    )
+
+    result = init_service.dry_run(project="demo")
+
+    assert result.manifest.entries[0].record_group == "notes"
+
+
 def test_write_without_prior_dry_run_raises(monkeypatch, tmp_path):
     import pytest
 

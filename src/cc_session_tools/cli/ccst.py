@@ -1698,7 +1698,7 @@ def _cmd_pdata_rename_group(args: argparse.Namespace) -> int:
                 print(f"    {path}")
         else:
             print("  no matching manifest entries")
-        print("  --write first backs up the project database and the manifest")
+        print("  --write first backs up the project database and any manifest")
         return 0
 
     try:
