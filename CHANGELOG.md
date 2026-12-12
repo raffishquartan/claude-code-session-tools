@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.2] - 2026-12-12
+
+### Fixed
+
+- `bash-hard-deny` rule 14 missed many spellings of a remote branch deletion and auto-approved them, including for the default branch: `-qd`, `--del`, `+:<branch>`, `--mirror`, `--prune`, a quoted flag, `/usr/bin/git`, `git -C`, a subshell, `bash -c`, a push after `&` or on a later line. It now reads the commands the shell would run. A commit message or other quoted text that only mentions a deletion is no longer blocked, unless the same command also runs code the hook cannot read. Every push that reads arguments from `xargs` is now blocked.
+
 ## [4.18.1] - 2026-12-12
 
 ### Fixed
