@@ -1467,6 +1467,13 @@ def test_allows_pushes_and_mentions_that_delete_nothing(
     "git clone -u 'git branch -D x' . copy",
     "git send-email --to-cmd='git branch -D x' p.patch",
     "git config alias.x '!git branch -D y'",
+    "git branch {-d,-f} x",
+    "git branch {-d,-f,x}",
+    "git fetch --upload-p 'git branch -D x' .",
+    "git clone -u'git branch -D x' . copy",
+    "git ls-remote -u 'git branch -D x' .",
+    "git grep -O'git branch -D x' foo",
+    "git grep --open-files-in-pager='git branch -D x' foo",
 ])
 def test_blocks_every_spelling_of_a_force_delete(
     monkeypatch: pytest.MonkeyPatch, command: str
@@ -1498,9 +1505,10 @@ def test_detects_a_force_delete_in_a_command_it_cannot_read(command: str) -> Non
     "source .venv/bin/activate && git branch -d x",
     "git branch --sort -committerdate --sort -refname",
     "git fetch --upload-pack=git-upload-pack origin",
+    "git branch --format -f -d x",
+    "git branch --set-upstream-to -D x",
+    "git branch -u -D x",
 ])
-
-
 def test_allows_commands_that_force_delete_nothing(
     monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
