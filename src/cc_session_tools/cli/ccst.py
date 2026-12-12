@@ -1698,6 +1698,7 @@ def _cmd_pdata_rename_group(args: argparse.Namespace) -> int:
                 print(f"    {path}")
         else:
             print("  no matching manifest entries")
+        print("  --write first backs up the project database and the manifest")
         return 0
 
     try:
@@ -3908,7 +3909,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     pdata_rename_group_parser = pdata_sub.add_parser(
         "rename-group", help="Rename a record_group in place (records, record_group_fields, "
-                              "its ext table, and any matching manifest entries)"
+                              "its ext table, and any matching manifest entries). "
+                              "--write first backs up the database and the manifest only"
     )
     pdata_rename_group_parser.add_argument("--project", required=True, metavar="NAME")
     pdata_rename_group_parser.add_argument("--from", dest="from_", required=True, metavar="OLD")

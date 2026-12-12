@@ -521,30 +521,44 @@ def upsert_field_description(
 
 
 def list_record_groups(conn: sqlite3.Connection) -> list[dict[str, object]]:
-    """Every distinct record_group in this project's DB: row count (active rows only, per
-    spec §4.5 default), whether it has an extension table, most recent updated_at.
+    """Every record_group in this project's DB, meaning it has a record (active or
+    soft-deleted) or an extension table: row count (active rows only, per spec §4.5
+    default), whether it has an extension table, most recent updated_at.
 
     row_count uses COUNT(*) FILTER (WHERE deleted_at IS NULL), not a WHERE clause on the query
-    itself — a WHERE deleted_at IS NULL placed before GROUP BY would drop a record_group whose
-    only rows are all soft-deleted from the result set entirely (there being no non-deleted row
-    left to GROUP BY), which would make it silently vanish from `schema list` instead of showing
-    row_count=0. The FILTER form still groups every record_group that has any row at all — active
-    or soft-deleted — and only restricts what gets counted."""
-    rows = conn.execute(
-        "SELECT record_group, "
-        "COUNT(*) FILTER (WHERE deleted_at IS NULL) AS row_count, "
-        "MAX(updated_at) AS max_updated_at "
-        "FROM records GROUP BY record_group ORDER BY record_group"
-    ).fetchall()
+    itself, so a group whose only rows are all soft-deleted shows row_count=0 rather than
+    dropping out."""
+    rows = {
+        r["record_group"]: (r["row_count"], r["max_updated_at"])
+        for r in conn.execute(
+            "SELECT record_group, "
+            "COUNT(*) FILTER (WHERE deleted_at IS NULL) AS row_count, "
+            "MAX(updated_at) AS max_updated_at "
+            "FROM records GROUP BY record_group"
+        )
+    }
     return [
         {
-            "record_group": r["record_group"],
-            "row_count": r["row_count"],
-            "max_updated_at": r["max_updated_at"],
-            "has_extension_table": extension_table_exists(conn, r["record_group"]),
+            "record_group": group,
+            "row_count": rows.get(group, (0, None))[0],
+            "max_updated_at": rows.get(group, (0, None))[1],
+            "has_extension_table": extension_table_exists(conn, group),
         }
-        for r in rows
+        for group in sorted(set(rows) | _groups_with_extension_table(conn))
     ]
+
+
+def _groups_with_extension_table(conn: sqlite3.Connection) -> set[str]:
+    groups: set[str] = set()
+    # GLOB, not LIKE: `_` is a LIKE wildcard.
+    for (table,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'ext_*'"
+    ):
+        group = table.removeprefix("ext_").replace("_", "-")
+        # Other ext_ tables (migrate-uuid's staging copies) map to no valid group name.
+        if naming.is_record_group(group):
+            groups.add(group)
+    return groups
 
 
 def show_schema_columns(conn: sqlite3.Connection, record_group: str) -> list[dict[str, object]]:
