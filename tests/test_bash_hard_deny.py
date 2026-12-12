@@ -1312,3 +1312,82 @@ def test_blocks_deletes_around_case_patterns(
     monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     _assert_blocked(monkeypatch, command, "destructive")
+
+
+# --- rule 14 detection: every spelling and position of a remote deletion ---
+
+
+@pytest.mark.parametrize("command", [
+    "git push -qd origin main",
+    "git push -fd origin x",
+    "git push --del origin x",
+    "git push --mi origin",
+    "git push --mirror origin",
+    "git push --prune origin 'refs/heads/*:refs/heads/*'",
+    "git push origin +:x",
+    'git push origin "--delete" x',
+    "git push origin :$BRANCH",
+    "/usr/bin/git push -d origin x",
+    "GIT push -d origin x",
+    "git-push -d origin x",
+    "/usr/libexec/git-core/git-push -d origin x",
+    "(git push origin --delete x)",
+    "echo $(git push origin --delete x)",
+    'bash -c "git push -d origin x"',
+    "eval 'git push -d origin x'",
+    "true & git push -d origin x",
+    "cd /example/repo\ngit push -d origin x",
+    "if true; then git push -d origin x; fi",
+    "git -C /example/repo push -d origin x",
+    "git --attr-source HEAD push -qd origin x",
+    "git -c remote.origin.push=:x push origin",
+    "git -c remote.origin.mirror=true push origin",
+    "git submodule foreach 'git push -qd origin x'",
+    "git submodule foreach git push -qd origin x",
+    "git rebase -x 'git push -qd origin x' HEAD~1",
+    "git rebase --exec='git push -qd origin x' HEAD~1",
+    "git bisect run git push -qd origin x",
+    "git $SUB -d origin x",
+    "echo -d x | xargs git push origin",
+    "echo ':x' | xargs git push origin",
+    "ssh host 'git push -qd origin x'",
+])
+def test_blocks_every_spelling_of_a_remote_deletion(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_blocked(monkeypatch, command, "git push branch deletion")
+
+
+@pytest.mark.parametrize("command", [
+    '"$(git --exec-path)/git-push" -d origin x',
+    '"$GIT" push -qd origin x',
+    "bash <<EOF\ngit push -qd origin x\nEOF",
+])
+def test_detects_a_deletion_in_a_command_it_cannot_read(command: str) -> None:
+    # An earlier rule also blocks these, so ask rule 14's detector itself.
+    from hooks.bash_hard_deny import _detect_remote_delete
+
+    assert _detect_remote_delete(command)
+
+
+@pytest.mark.parametrize("command", [
+    "git push",
+    "git push -u origin feat",
+    "git push origin main:main",
+    "git push --force-with-lease --progress --porcelain origin feat",
+    "git push --dry-run origin feat",
+    "git push -od origin feat",
+    'git push origin "$BRANCH"',
+    "git stash push -- :/src",
+    'git commit -m "docs: explain git push --delete x"',
+    "git commit -F - <<'EOF'\nfix: block git push -d origin x\nEOF",
+    "git log --grep 'git push -d'; git push origin feat",
+    "git rev-parse --abbrev-ref HEAD | xargs git push -u origin",
+    "source .venv/bin/activate && git push -u origin feat",
+    "git rebase -x 'make test' HEAD~1",
+    "git submodule foreach git pull",
+])
+def test_allows_pushes_and_mentions_that_delete_nothing(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_allowed(monkeypatch, command)
