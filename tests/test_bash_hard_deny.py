@@ -1145,6 +1145,15 @@ def test_allows_deleting_a_merged_branch(monkeypatch: pytest.MonkeyPatch, comman
         assert env["GH_PROMPT_DISABLED"] == "1"
 
 
+def test_merged_delete_accepts_a_dependabot_style_branch_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeRun()
+    branch = "dependabot/npm/@types/node+1"
+    assert _delete(monkeypatch, fake, f"git push origin --delete {branch}")[0] == 0
+    assert f"head={branch}" in fake.calls[1]
+
+
 @pytest.mark.parametrize("url", [
     "https://github.com/example/repo.git",
     "https://github.com/example/repo",

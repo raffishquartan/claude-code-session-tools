@@ -359,7 +359,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   cannot be checked, the command is blocked and the message says why. A long-lived branch
   (`develop`, a release branch) that was just merged passes too, so protect it on GitHub.
   The hook recognises the usual spellings of a remote deletion, not every one: `--mirror`,
-  `--prune`, `+:<branch>` and a quoted `"--delete"` get through. Everything else is
+  `--prune`, `+:<branch>`, `-qd`, `--del`, a quoted `"--delete"`, `/usr/bin/git`, `bash -c`
+  and a subshell get through unchecked. Everything else is
   auto-approved so routine compound commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
   in a quoted `grep` pattern, an `echo` body or a commit message is not blocked, while one
   inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. One exception to the delete rule:
