@@ -358,7 +358,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   has no open pull request from or into it, and the repository is not a fork. If any of that
   cannot be checked, the command is blocked and the message says why. A long-lived branch
   (`develop`, a release branch) that was just merged passes too, so protect it on GitHub.
-  A remote deletion is found however the push is spelled or nested. A push fed by `xargs` is always blocked. It is not found when git
+  A force delete of a local branch is found the same way. A remote deletion is found however the push is spelled or nested. A push fed by `xargs` is always blocked. It is not found when git
   is told to delete indirectly: an alias, a `mirror` or `prune` setting in the git config, a
   refspec or flag held wholly in a variable, a script, or `gh` and the GitHub API. Everything else is
   auto-approved so routine compound commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
