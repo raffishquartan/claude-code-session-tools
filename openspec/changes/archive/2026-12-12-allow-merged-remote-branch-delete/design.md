@@ -35,6 +35,8 @@ and a hook killed by that timeout does not block the command.
   assumption the delete rules make when resolving paths).
 - A long-lived branch whose tip was merged and has no open PR (a release branch, say) can be
   deleted. Branch protection on GitHub is what keeps such a branch.
+- An open PR in another repository (a fork of this one) with this branch as its head is closed by
+  the deletion; a query of this repository cannot see it.
 - The git and gh deadlines leave about 1s of the hook timeout for interpreter start-up and the
   earlier rules (measured well under 0.1s).
 - The rule 14 detector already misses some spellings (quoted `"--delete"`, a subshell, a push on a
