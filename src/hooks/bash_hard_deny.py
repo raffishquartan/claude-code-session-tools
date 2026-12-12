@@ -85,7 +85,9 @@ there is no equivalent exemption for those.
      ``-f``/``--force`` (any order, including combined short flags like ``-Df``).
      Plain ``git branch -d`` (merge-checked, refuses on unmerged work) is unaffected.
  14. ``git push`` branch deletion: ``--delete``/``-d``, or the ``:<branch>`` empty-refspec
-     form (e.g. ``git push origin :old-branch``).
+     form (e.g. ``git push origin :old-branch``). Exception: exactly
+     ``git push <remote> --delete <branch>`` (or ``-d``) when GitHub shows the branch's
+     pull request merged and nothing still using the branch (hooks.merged_branch).
 
 NOTE: deny rules in settings.json take precedence over this hook's "allow". So
 even if this hook approves a command, a matching deny rule will still block it.
@@ -104,6 +106,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
+from hooks.merged_branch import parse_branch_delete, refusal_reason
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
 
 # ---- Common guidance suffix for deletion-style blocks ----
@@ -1626,14 +1629,23 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
             "on anything not actually merged) is not blocked."
         )
 
-    # 14. git push branch deletion (--delete/-d, or the :<branch> empty-refspec form).
+    # 14. git push branch deletion (--delete/-d, or the :<branch> empty-refspec form),
+    # except the verified branch of a merged pull request.
     if _detect_git_push_branch_delete(command):
-        return (
-            "BLOCKED: git push branch deletion (--delete/-d, or 'git push <remote> "
-            ":<branch>'). Deleting a remote branch affects every other clone and any "
-            "CI/PR referencing it - tell the user the exact command and branch name and "
-            "ask them to run it themselves in their own terminal."
+        delete = parse_branch_delete(command)
+        reason = (
+            "Only 'git push <remote> --delete <branch>', run on its own, can be allowed, "
+            "and only for the branch of a merged pull request."
+            if delete is None
+            else refusal_reason(delete, ctx.cwd)
         )
+        if reason is not None:
+            return (
+                "BLOCKED: git push branch deletion (--delete/-d, or 'git push <remote> "
+                f":<branch>'). {reason} Deleting a remote branch affects every other clone "
+                "and any CI/PR referencing it - if it still needs deleting, tell the user the "
+                "exact command and branch name and ask them to run it in their own terminal."
+            )
 
     return None
 

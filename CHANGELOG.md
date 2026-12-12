@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.0] - 2026-12-12
+
+### Changed
+
+- `bash-hard-deny` rule 14 now allows `git push <remote> --delete <branch>` (or `-d`), run on its own, for the branch of a merged pull request. The hook checks this on GitHub with `gh`: the branch tip must be the head of a PR from the same repository merged into the default branch, the branch must not be the default branch, no open PR may use it as head or base, and the repository must not be a fork. Every other deletion the rule detects, and any failure or timeout of the check, stays blocked (the README lists spellings it does not detect). This lets a merge workflow remove its merged branches without a hand-run command.
+
 ## [4.17.2] - 2026-12-10
 
 ### Added
