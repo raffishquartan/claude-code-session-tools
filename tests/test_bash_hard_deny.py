@@ -1295,9 +1295,11 @@ def test_allows_case_patterns(monkeypatch: pytest.MonkeyPatch, command: str) -> 
 def test_case_statement_forms_parse(command: str) -> None:
     # The hook only blocks an unparseable command when it mentions a delete, so an
     # allow assertion cannot show that these are read correctly.
-    from hooks.shell_parse import split_commands
+    from hooks.shell_parse import _Parser
 
-    assert split_commands(command)
+    parser = _Parser(command)  # without split_commands' fallback
+    parser.parse_list(stop=None)
+    assert parser.commands
 
 
 @pytest.mark.parametrize("command", [
@@ -1307,6 +1309,9 @@ def test_case_statement_forms_parse(command: str) -> None:
     # Not keywords in every shell (macOS bash 3.2 has neither here), so line 2 can run.
     "! time case x in\n(rm${IFS}/home/alice/f)\nesac",
     "coproc case x in\n(rm${IFS}/home/alice/f)\nesac",
+    # Valid bash the case reading cannot follow must still have its other verbs decoded.
+    "arr=(case x in); r''m /home/alice/f",
+    "case x in @(a|b)) true;; esac; r''m /home/alice/f",
     '>"$(echo o)" case x in\n(rm${IFS}/home/alice/f)\nesac',
     "X=1 case x in\n(rm${IFS}/home/alice/f)\nesac",
     '"case" x in\n(rm${IFS}/home/alice/f)\nesac',
