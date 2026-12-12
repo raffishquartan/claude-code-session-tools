@@ -24,6 +24,13 @@ DYNAMIC = "\x00"
 
 _WORD_BREAK = frozenset(" \t\n;&|()<>")
 _GLOB_CHARS = frozenset("*?[")
+_CASE_END = ";;"
+"""The ``stop`` of :meth:`_Parser.parse_list` inside a ``case`` list."""
+_CASE_PREFIXES = frozenset(
+    {"!", "{", "if", "then", "else", "elif", "while", "until", "do", "time", "coproc"}
+)
+"""Keywords that may stand between a command position and ``case``."""
+_CLOSERS = frozenset({"}", "fi", "done", "esac"})
 _PARAM_SPECIAL = frozenset("@*#?$!-0123456789")
 _ANSI_SIMPLE = {
     "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r",
@@ -74,6 +81,15 @@ class SimpleCommand:
     has_heredoc: bool = False
     defines_function: bool = False
     arithmetic: bool = False
+
+
+def _is_case_header(words: list[Word]) -> bool:
+    """True if *words* is ``case WORD in`` in command position."""
+    i = 0
+    while i < len(words) and words[i].raw in _CASE_PREFIXES:
+        i += 1
+    header = words[i:]
+    return len(header) == 3 and header[0].raw == "case" and header[2].raw == "in"
 
 
 def split_commands(text: str) -> list[SimpleCommand]:
@@ -129,9 +145,13 @@ class _Parser:
     # ---- command lists ----
 
     def parse_list(self, stop: str | None) -> None:
-        """Parse commands until *stop* (``)``) at depth zero, or end of text."""
+        """Parse commands until *stop* at depth zero, or end of text. *stop* is ``)``,
+        or :data:`_CASE_END` for a ``case`` list, which ``;;`` ``;&`` ``;;&`` or
+        ``esac`` ends."""
         words: list[Word] = []
         here: list[Word] = []
+        # Local, not on self: a substitution in a redirection target parses a nested list.
+        redirected = False
         self._stdin_redirected = False
         self._has_heredoc = False
         s = self.s
@@ -143,6 +163,7 @@ class _Parser:
                 self.i += 2
             elif c == "\n":
                 self._flush(words, here)
+                redirected = False
                 self.i += 1
                 self._read_heredoc_bodies()
             elif c == "#":
@@ -150,9 +171,14 @@ class _Parser:
                     self.i += 1
             elif c in "<>" or (c == "&" and s.startswith("&>", self.i)):
                 self._redirection(words, here)
+                redirected = True
             elif c in ";&|":
                 self._flush(words, here)
+                redirected = False
                 while self.i < len(s) and s[self.i] in ";&|":
+                    if stop == _CASE_END and s.startswith((";;", ";&"), self.i):
+                        self.i += 3 if s.startswith(";;&", self.i) else 2
+                        return
                     self.i += 1
             elif c == "(" and not words and s.startswith("((", self.i):
                 self.i += 2
@@ -161,10 +187,12 @@ class _Parser:
                 if words and s[self.i + 1:].lstrip(" \t").startswith(")"):
                     self._defines_function = True
                 self._flush(words, here)
+                redirected = False
                 self.i += 1
                 self.parse_list(stop=")")
             elif c == ")":
                 self._flush(words, here)
+                redirected = False
                 self.i += 1
                 if stop == ")":
                     return
@@ -173,10 +201,71 @@ class _Parser:
                 builder = self._read_word()
                 if self.i < len(s) and s[self.i] in "<>" and s[start:self.i].isdigit():
                     continue  # an fd number such as the 2 in 2>/dev/null
-                words.append(builder.build(s[start:self.i]))
+                raw = s[start:self.i]
+                if stop == _CASE_END and raw == "esac" and all(w.raw in _CLOSERS for w in words):
+                    self.i = start  # left for _case_body to consume
+                    self._flush(words, here)
+                    return
+                words.append(builder.build(raw))
+                # After a redirection, bash reads "case" as an ordinary command name.
+                if raw == "in" and not redirected and _is_case_header(words):
+                    self._flush(words, here)
+                    self._case_body()
         self._flush(words, here)
         if stop is not None:
-            raise ShellParseError("unterminated '('")
+            raise ShellParseError(f"unterminated {'case' if stop == _CASE_END else '('}")
+
+    # ---- case statements ----
+
+    def _case_body(self) -> None:
+        """Consume what follows ``case WORD in``, through ``esac``. Patterns are data
+        (their substitutions are still parsed); each is one word before ``|`` or ``)``,
+        so anything else there is an error rather than a command read as a pattern."""
+        s = self.s
+        while True:
+            self._skip_to_pattern()
+            end = self.i + len("esac")
+            if s.startswith("esac", self.i) and (end == len(s) or s[end] in _WORD_BREAK):
+                self.i = end
+                return
+            if s.startswith("(", self.i):
+                self.i += 1
+            while True:
+                self._skip_blanks()
+                if self.i >= len(s) or s[self.i] in _WORD_BREAK:
+                    raise ShellParseError("malformed case pattern")
+                self._read_word()
+                self._skip_blanks()
+                if not s.startswith(("|", ")"), self.i):
+                    raise ShellParseError("malformed case pattern")
+                self.i += 1
+                if s[self.i - 1] == ")":
+                    break
+            self.parse_list(stop=_CASE_END)
+
+    def _skip_blanks(self) -> None:
+        s = self.s
+        while self.i < len(s):
+            if s[self.i] in " \t":
+                self.i += 1
+            elif s.startswith("\\\n", self.i):
+                self.i += 2
+            else:
+                return
+
+    def _skip_to_pattern(self) -> None:
+        """Skip blanks, comments and newlines (reading any heredoc bodies they start)."""
+        s = self.s
+        while True:
+            self._skip_blanks()
+            if s.startswith("#", self.i):
+                while self.i < len(s) and s[self.i] != "\n":
+                    self.i += 1
+            elif s.startswith("\n", self.i):
+                self.i += 1
+                self._read_heredoc_bodies()
+            else:
+                return
 
     def _flush(self, words: list[Word], here: list[Word]) -> None:
         if words or here or self._arithmetic_seen:

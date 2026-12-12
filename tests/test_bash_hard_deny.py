@@ -1266,3 +1266,49 @@ def test_merged_delete_deadlines_fit_inside_the_hook_timeout() -> None:
         if hook["command"] == "ccst hooks run bash-hard-deny"
     ]
     assert merged_branch.GIT_TIMEOUT_S + merged_branch.GH_TIMEOUT_S < timeout
+
+
+# --- case statements: patterns are data, lists and substitutions are commands ---
+
+
+@pytest.mark.parametrize("command", [
+    'case "$s" in completed*) true;; *) false;; esac',
+    "case $x in *) echo hi;; esac",
+    "case $x in rm|unlink) echo no;; (shred) echo no;; esac",
+    "case $x in\n  # comment\n  a*)\n    echo a\n    ;;\n  *) echo b\nesac",
+    "until case $s in done*) true;; *) false;; esac; do sleep 1; done",
+    "echo $(case a in *) echo b;; esac)",
+    "case $x in esac; echo ok",
+    "echo a >/dev/null; case $x in *) sleep 1 &;; *) true;; esac",
+    "case $x in a) cat <<EOF ;;\ntext\nEOF\n*) true;; esac",
+])
+def test_allows_case_patterns(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    _assert_allowed(monkeypatch, command)
+
+
+@pytest.mark.parametrize("command", [
+    "case x in *) rm /home/alice/f;; esac",
+    # bash sees no case statement here, so line 2 is a subshell that runs.
+    ">/dev/null case x in\n(rm${IFS}/home/alice/f)\nesac",
+    '>"$(echo o)" case x in\n(rm${IFS}/home/alice/f)\nesac',
+    "X=1 case x in\n(rm${IFS}/home/alice/f)\nesac",
+    '"case" x in\n(rm${IFS}/home/alice/f)\nesac',
+    "\\case x in\n(rm${IFS}/home/alice/f)\nesac",
+    "x=$(case $s in a) echo;; esac); rm /home/alice/f",
+    "case x in a) true;; b) rm /home/alice/f; esac",
+    "case x in a) true ;& *) rm /home/alice/f;; esac",
+    "case x in a) true ;;& *) rm /home/alice/f;; esac",
+    "case $(rm /home/alice/f) in *) true;; esac",
+    "case x in $(rm /home/alice/f)) true;; esac",
+    "case x in a) true;; esac; rm /home/alice/f",
+    "case x in a) true;; esac && rm /home/alice/f",
+    "echo $(case a in *) echo b;; esac; rm /home/alice/f)",
+    "echo case x in; rm /home/alice/f",
+    # Not case syntax: unreadable, so any delete mention blocks.
+    "case x in a; rm /home/alice/f) true;; esac",
+    "case x in a) rm /home/alice/f",
+])
+def test_blocks_deletes_around_case_patterns(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    _assert_blocked(monkeypatch, command, "destructive")
