@@ -26,10 +26,10 @@ _WORD_BREAK = frozenset(" \t\n;&|()<>")
 _GLOB_CHARS = frozenset("*?[")
 _CASE_END = ";;"
 """The ``stop`` of :meth:`_Parser.parse_list` inside a ``case`` list."""
-_CASE_PREFIXES = frozenset(
-    {"!", "{", "if", "then", "else", "elif", "while", "until", "do", "time", "coproc"}
-)
-"""Keywords that may stand between a command position and ``case``."""
+_CASE_PREFIXES = frozenset({"!", "{", "if", "then", "else", "elif", "while", "until", "do"})
+"""Keywords that may stand between a command position and ``case``. Only words every
+shell reserves: ``time`` and ``coproc`` are ordinary commands in some, where the lines
+after ``time case x in`` run."""
 _CLOSERS = frozenset({"}", "fi", "done", "esac"})
 _PARAM_SPECIAL = frozenset("@*#?$!-0123456789")
 _ANSI_SIMPLE = {
