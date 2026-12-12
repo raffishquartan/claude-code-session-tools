@@ -60,7 +60,9 @@ class _Refused(Exception):
 def parse_branch_delete(command: str) -> BranchDelete | None:
     """The remote and branch if *command* is exactly ``git push <remote> --delete
     <branch>`` (or ``-d``, flag either side of the remote, optional ``2>&1``)."""
-    match = _COMMAND_RE.fullmatch(command.strip())
+    # Strip only what the shell treats as blank: str.strip() would also drop characters
+    # (a no-break space, say) that git would receive as part of the branch name.
+    match = _COMMAND_RE.fullmatch(command.strip(" \t\n"))
     if match is None or match["branch"].startswith("refs/"):
         return None
     return BranchDelete(match["remote_after"] or match["remote_before"], match["branch"])

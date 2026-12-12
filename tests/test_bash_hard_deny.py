@@ -1130,6 +1130,12 @@ def test_allows_deleting_a_merged_branch(monkeypatch: pytest.MonkeyPatch, comman
     assert git == ["git", "remote", "get-url", "--push", "--all", "origin"]
     assert gh[:5] == ["gh", "api", "graphql", "--hostname", "github.com"]
     assert {"owner=example", "name=repo", "head=f/done", "ref=refs/heads/f/done"} <= set(gh)
+    # Without a deadline on each call, a slow one outlives the hook and is never blocked.
+    from hooks import merged_branch
+
+    assert [k["timeout"] for k in fake.kwargs] == [
+        merged_branch.GIT_TIMEOUT_S, merged_branch.GH_TIMEOUT_S,
+    ]
     for kwargs in fake.kwargs:
         assert kwargs["cwd"] == "/example/repo"
         assert kwargs["stdin"] is subprocess.DEVNULL
@@ -1159,7 +1165,7 @@ def test_merged_delete_accepts_github_url_forms(
     (_reply(heads=[_pr(oid="b" * 40)]), "moved"),
     (_reply(heads=[_pr(), _pr("OPEN")]), "open pull request"),
     (_reply(open_into=1), "into"),
-    (_reply(default="f/done"), "default branch"),
+    (_reply(default="f/done"), "is the default branch"),
     (_reply(more=True), "too many"),
     (_reply(heads=[_pr(base="f/parent")]), "no merged pull request"),
     (_reply(is_fork=True), "fork"),
@@ -1224,6 +1230,9 @@ def test_merged_delete_needs_a_working_directory(monkeypatch: pytest.MonkeyPatch
     "git push origin --delete f/done && git push origin --delete other",
     "git push origin --delete f/done\ngit push origin --delete other",
     "git push origin --delete f/done; true",
+    # Not whitespace to the shell: git would be given a different branch name.
+    "git push origin --delete f/done ",
+    "git push origin --delete f/done\x0c",
 ])
 def test_other_delete_forms_are_blocked_without_a_query(
     monkeypatch: pytest.MonkeyPatch, command: str

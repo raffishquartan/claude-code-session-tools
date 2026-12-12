@@ -355,9 +355,12 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own, and `gh` (which
   must be installed and signed in) shows that the branch on that github.com repository has a
   pull request merged into the default branch at its current tip, is not the default branch,
-  has no open pull request from or into it, and the repository is not a fork. If any of that cannot be checked, the command is blocked and the
-  message says why. Everything else is auto-approved so routine compound
-  commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
+  has no open pull request from or into it, and the repository is not a fork. If any of that
+  cannot be checked, the command is blocked and the message says why. A long-lived branch
+  (`develop`, a release branch) that was just merged passes too, so protect it on GitHub.
+  The hook recognises the usual spellings of a remote deletion, not every one: `--mirror`,
+  `--prune`, `+:<branch>` and a quoted `"--delete"` get through. Everything else is
+  auto-approved so routine compound commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
   in a quoted `grep` pattern, an `echo` body or a commit message is not blocked, while one
   inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. One exception to the delete rule:
   a session may delete files inside its own Claude Code scratchpad
