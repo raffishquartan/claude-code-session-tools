@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.5] - 2026-12-12
+
+### Fixed
+
+- `bash-hard-deny` rule 14 also allows the verified removal of a merged branch when it follows one `cd <absolute path> &&`, and runs the merged check in that directory. Any other prefix is still blocked.
+
 ## [4.18.4] - 2026-12-12
 
 ### Fixed
