@@ -30,6 +30,10 @@ def validate_record_group(record_group: str) -> None:
         )
 
 
+def is_record_group(name: str) -> bool:
+    return _RECORD_GROUP_RE.match(name) is not None
+
+
 def extension_table_name(record_group: str) -> str:
     """ext_<record_group> with every hyphen replaced by an underscore (spec §4.3 bug fix) —
     the only place this transform happens; callers never type the underscore form."""
