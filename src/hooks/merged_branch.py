@@ -20,7 +20,7 @@ GIT_TIMEOUT_S = 1.0
 GH_TIMEOUT_S = 3.0
 
 _REMOTE = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
-_BRANCH = r"[A-Za-z0-9_][A-Za-z0-9_./-]*"
+_BRANCH = r"[A-Za-z0-9_][A-Za-z0-9_./@+-]*"  # @ and + are literal to the shell here
 _FLAG = r"(?:--delete|-d)"
 _COMMAND_RE = re.compile(
     rf"git[ \t]+push[ \t]+"
