@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.1] - 2026-12-12
+
+### Fixed
+
+- `bash-hard-deny` read a `case` pattern as a command, so a loop such as `case "$s" in completed*) true;; *) false;; esac` was blocked as a delete: `*` could name any command. The parser now treats patterns as data and still checks the commands in each list and any substitution in the word or a pattern.
+
 ## [4.18.0] - 2026-12-12
 
 ### Changed
