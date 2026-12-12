@@ -349,7 +349,7 @@ def _detect_mv_to_tmp(cmd: str) -> bool:
     return False
 
 
-# ---- Helpers: git branch/push destructive-delete detection ----
+# ---- Helpers: detectors for other rules ----
 
 
 # Leading `\.` covers both qualified (shutil.move, fs.renameSync) and chained
@@ -1408,7 +1408,7 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> str | None:
     return None
 
 
-# ---- Remote deletion by git push (rule 14) ----
+# ---- Deletions by git: local branches (rule 13) and remote refs (rule 14) ----
 
 _GIT_VALUE_OPTS = frozenset({
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
@@ -1470,13 +1470,14 @@ def _push_args_delete(args: tuple[Word, ...]) -> bool:
 
 # `branch` options whose value is the next word, even when it starts with `-`.
 _BRANCH_VALUE_OPTS = frozenset({"--sort", "--format", "-u", "--set-upstream-to"})
-_BRACED_FORCE_DELETE_RE = re.compile(r"[{,]-[A-Za-z]*D")
 # For unreadable commands. Case matters here: `-d` alone is merge-checked.
 _BRANCH_WORD_RE = re.compile(r"\bbranch\b", re.IGNORECASE)
 _UPPER_D_RE = re.compile(r"""[ \t'"]-[A-Za-z]*D""")
 _DELETE_FLAG_RE = re.compile(r"""[ \t'"](?:--d|-[A-Za-z]*d)""")
 _FORCE_FLAG_RE = re.compile(r"""[ \t'"](?:--forc|-[A-Za-z]*f)""")
-# Options of any subcommand whose value git runs as a command.
+# Short options whose value git runs as a command, per subcommand.
+_SHORT_COMMAND_OPTS = {"clone": "-u", "ls-remote": "-u", "grep": "-O"}
+# Long options of any subcommand whose value git runs as a command.
 _GIT_COMMAND_OPTS = frozenset(
     {"--upload-pack", "--receive-pack", "--exec", "--to-cmd", "--cc-cmd"}
 )
@@ -1486,16 +1487,19 @@ def _branch_args_force_delete(args: tuple[Word, ...]) -> bool:
     """True if these `git branch` arguments delete without the merge check: `-D`, or a delete
     and a force option in any spelling git accepts."""
     delete = force = skip = False
-    for word in args:
-        value = word.value
+    # Each alternative of a brace word is its own argument.
+    values = [
+        value
+        for word in args
+        for value in (re.split(r"[{},]", word.value) if word.brace else [word.value])
+    ]
+    for value in values:
         if skip:
             skip = False
         elif value == "--":
             break
         elif value in _BRANCH_VALUE_OPTS:
             skip = True
-        elif word.brace and _BRACED_FORCE_DELETE_RE.search(value):
-            return True
         elif value.startswith("--"):
             name = value.split("=", 1)[0]
             delete |= len(name) >= 3 and "--delete".startswith(name)
@@ -1578,12 +1582,18 @@ def _runs_a_command_option(
     subcommand: str, args: tuple[Word, ...], rule: _GitDeletion, depth: int
 ) -> bool:
     """True if an option value that git runs, or a `config` shell alias, deletes."""
-    options = _GIT_COMMAND_OPTS | ({"-u"} if subcommand == "clone" else set())
+    long_options = _GIT_COMMAND_OPTS | (
+        {"--open-files-in-pager"} if subcommand == "grep" else set()
+    )
+    short_option = _SHORT_COMMAND_OPTS.get(subcommand)
     for k, word in enumerate(args):
         name, eq, command = word.value.partition("=")
         if subcommand == "config" and word.value.startswith("!"):
             command = word.value[1:]
-        elif name not in options:
+        elif short_option and word.value.startswith(short_option):
+            command = word.value[2:] or (args[k + 1].value if k + 1 < len(args) else "")
+        # git accepts any unambiguous abbreviation of a long option.
+        elif len(name) < 4 or not any(o.startswith(name) for o in long_options):
             continue
         elif not eq:
             command = args[k + 1].value if k + 1 < len(args) else ""
