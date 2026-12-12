@@ -59,7 +59,7 @@ Do NOT use for:
 2. **Project `CLAUDE.md`** (working dir) - if a durable project-level fact was learned this session that warrants codifying. Do NOT add session narrative.
 3. **Central coordination files** in the parent folder (INDEX.md, PEOPLE.md, STATUS.md, timelines, tracking logs) - per-file judgement. Read first, diff mentally, propose minimal updates.
 4. **Git** - if the working directory is a git repo with uncommitted session changes, show `git status` and ask whether to commit. NEVER auto-commit (per global CLAUDE.md). Follow the one-branch-per-feature and small-coherent-commits rules.
-5. **Correspondence audit** (conditional - see Step 1b) - only in projects where the working directory has a `correspondence/` folder and a project CLAUDE.md that mandates archiving. Surfaces any session-referenced messages not archived to `correspondence/`. Present as NEEDS ACTION (list each gap with "archive via archive-correspondence skill") or OK (no gaps). Never skip this row in qualifying projects.
+5. **Correspondence audit** (conditional - see Step 1b) - only in projects where the working directory has a `correspondence/` folder and a project CLAUDE.md that mandates archiving. Surfaces any session-referenced messages not archived to `correspondence/`. Present as NEEDS ACTION (list each gap with "archive via pm-do-project-correspondence-mirror skill") or OK (no gaps). Never skip this row in qualifying projects.
 
 ## Process
 
@@ -95,7 +95,7 @@ If both conditions are met:
 
 4. **Compile the gap list.** Any referenced message with no matching `.md` in `correspondence/` is an unarchived gap. Messages flagged as "outstanding" in the WORKLOG count as gaps even if not individually identified in step 1.
 
-5. **Add to the Step 3 CHECKPOINT table.** One row per unarchived message (or a single OK row if none). Proposed action for each gap: "Archive via archive-correspondence skill".
+5. **Add to the Step 3 CHECKPOINT table.** One row per unarchived message (or a single OK row if none). Proposed action for each gap: "Archive via pm-do-project-correspondence-mirror skill".
 
 ### Step 2: Apply AUTO items immediately
 
@@ -151,4 +151,4 @@ Summarise: what auto-applied, what checkpoint-approved-and-applied, what skipped
 | Project CLAUDE.md | Working dir | CHECKPOINT | Surface durable-fact change for approval |
 | Central files | Parent folder | CHECKPOINT | Read, diff, propose minimal update |
 | Git | Working dir repo | CHECKPOINT | Show status, ask for commit |
-| Correspondence audit | `correspondence/` in working dir | CHECKPOINT (conditional) | Run Step 1b; surface gaps with "archive via archive-correspondence skill" |
+| Correspondence audit | `correspondence/` in working dir | CHECKPOINT (conditional) | Run Step 1b; surface gaps with "archive via pm-do-project-correspondence-mirror skill" |

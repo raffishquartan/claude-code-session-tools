@@ -74,7 +74,7 @@ class ReorganizePlan:
 
 def _year_and_month_for(path: Path) -> tuple[str, str]:
     """(year, month) for path - from a leading YYYY.MM.DD- date in the filename if present
-    (this codebase's own naming convention, e.g. archive-correspondence's output), else the
+    (this codebase's own naming convention, e.g. pm-do-project-correspondence-mirror's output), else the
     file's mtime. Shared by _year_for/_year_month_for so the date-vs-mtime decision and the
     regex match happen exactly once, not twice with the same logic duplicated between them.
 
