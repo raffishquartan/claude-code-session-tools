@@ -66,9 +66,13 @@ def _snapshot_db_into_tar(tar: tarfile.TarFile, *, project: str, tmp_dir: Path) 
 
 def create_backup(
     *, project: str, project_root: Path,
+    files: tuple[Path, ...] | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> Path:
-    """tar.gz snapshot of project_root as it stands right now, written outside
+    """tar.gz of the project's database snapshot and of *files* (paths under project_root),
+    or of the whole of project_root when *files* is None.
+
+    A snapshot as things stand right now, written outside
     project_root (spec §7.1 step 5 — "stored outside the project folder, before
     touching any original file"). One backup per --write invocation; never
     overwritten or extended incrementally, matching the big-bang migration
@@ -95,7 +99,9 @@ def create_backup(
     """
     target_dir = backup_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
-    final_path = target_dir / f"{project}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    # A partial archive is named apart, so it is never taken for a copy of the project folder.
+    kind = "" if files is None else "-partial"
+    final_path = target_dir / f"{project}{kind}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     tmp_path = final_path.parent / (final_path.name + ".tmp")
 
     last_exc: OSError | sqlite3.Error | None = None
@@ -103,7 +109,13 @@ def create_backup(
         try:
             with tarfile.open(tmp_path, "w:gz") as tar:
                 _snapshot_db_into_tar(tar, project=project, tmp_dir=target_dir)
-                tar.add(project_root, arcname=project)
+                if files is None:
+                    tar.add(project_root, arcname=project)
+                else:
+                    for file in files:
+                        arcname = Path(project) / file.relative_to(project_root)
+                        # resolve(): a symlinked file is saved by content, not as a link.
+                        tar.add(file.resolve(), arcname=arcname.as_posix())
             os.replace(tmp_path, final_path)
             return final_path
         except (OSError, sqlite3.Error) as exc:

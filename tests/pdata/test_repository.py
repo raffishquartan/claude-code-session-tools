@@ -672,3 +672,22 @@ def test_restore_clears_deleted_at(monkeypatch, tmp_path):
         assert row["version"] == 3
     finally:
         conn.close()
+
+
+def test_list_record_groups_includes_a_group_with_only_an_extension_table(monkeypatch, tmp_path):
+    monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
+    conn = repository.connect("testproj")
+    try:
+        with repository._immediate(conn):
+            repository.add_extension_column(
+                conn, "meetings-and-calls", "recording_id", "TEXT", default=None,
+            )
+        conn.execute("CREATE TABLE ext_notes__uuid_migration (record_id TEXT)")
+        assert repository.list_record_groups(conn) == [{
+            "record_group": "meetings-and-calls",
+            "row_count": 0,
+            "max_updated_at": None,
+            "has_extension_table": True,
+        }]
+    finally:
+        conn.close()
