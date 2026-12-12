@@ -351,7 +351,12 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
 - **`bash-hard-deny`** - every shell command passes a deny list first, with no bypass:
   deletes (`rm` and friends, including inside inline scripts), delete-by-move into temp or
   trash locations, force-deleting git branches, deleting remote branches, mutating `gh` and
-  `curl` calls, `sudo`, and similar. Everything else is auto-approved so routine compound
+  `curl` calls, `sudo`, and similar. A remote branch may be deleted in one case: the command
+  is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own, and `gh` (which
+  must be installed and signed in) shows that the branch on that github.com repository has a
+  pull request merged into the default branch at its current tip, is not the default branch,
+  has no open pull request from or into it, and the repository is not a fork. If any of that cannot be checked, the command is blocked and the
+  message says why. Everything else is auto-approved so routine compound
   commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
   in a quoted `grep` pattern, an `echo` body or a commit message is not blocked, while one
   inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. One exception to the delete rule:
