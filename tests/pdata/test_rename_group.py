@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import json
+import tarfile
 
 import pytest
 
-from cc_session_tools.lib.pdata import init_paths, manifest, rename_group, repository, service
+from cc_session_tools.lib.pdata import (
+    backup,
+    init_paths,
+    manifest,
+    rename_group,
+    repository,
+    service,
+)
 
 
 def _env(monkeypatch, tmp_path):
@@ -153,3 +161,44 @@ def test_write_is_a_noop_on_disk_when_project_was_never_migrated(monkeypatch, tm
 
     assert result.failure is None
     assert not (project_root / init_paths.PROPOSAL_FILENAME).exists()
+
+
+def _backup_members(path):
+    with tarfile.open(path) as tar:
+        return sorted(tar.getnames())
+
+
+@pytest.mark.parametrize(
+    "manifest_name", [init_paths.PROPOSAL_FILENAME, init_paths.LEGACY_PROPOSAL_FILENAME, None],
+)
+def test_backup_holds_only_the_database_and_the_manifest(monkeypatch, tmp_path, manifest_name):
+    _env(monkeypatch, tmp_path)
+    project_root = tmp_path / "projects" / "demo"
+    project_root.mkdir(parents=True)
+    (project_root / "large-unrelated-file").write_text("x")
+    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    expected = ["_pdata-db/demo.db"]
+    if manifest_name is not None:
+        manifest.save(manifest.Manifest(project="demo", entries=[]), project_root / manifest_name)
+        expected.append(f"demo/{manifest_name}")
+
+    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+
+    assert _backup_members(result.backup_path) == sorted(expected)
+
+
+def test_failed_backup_renames_nothing(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path)
+    project_root = tmp_path / "projects" / "demo"
+    project_root.mkdir(parents=True)
+    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+
+    def fail(**_kwargs):
+        raise backup.BackupError("disk full")
+
+    monkeypatch.setattr(backup, "create_backup", fail)
+    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+
+    assert result.failure is not None
+    assert result.failure.reasons == ["disk full"]
+    assert [g["record_group"] for g in service.schema_list(project="demo")] == ["old-name"]

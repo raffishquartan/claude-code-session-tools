@@ -125,10 +125,14 @@ def _rename_in_manifest(project_root: Path, *, old: str, new: str) -> int:
 def write(*, project: str, project_root: Path, old: str, new: str) -> RenameGroupResult:
     plan = _plan(project=project, project_root=project_root, old=old, new=new)
 
-    # Safety net before any write, matching reorganize.write() / init_service.write()'s own
-    # use of the same helper.
+    # Safety net before any write. Only the database and the manifest change, so only they are
+    # saved: archiving a large project folder takes minutes.
+    proposal_path = init_paths.resolve_proposal_path(project_root)
     try:
-        backup_path = backup.create_backup(project=project, project_root=project_root)
+        backup_path = backup.create_backup(
+            project=project, project_root=project_root,
+            files=(proposal_path,) if proposal_path.exists() else (),
+        )
     except backup.BackupError as exc:
         return RenameGroupResult(
             plan=plan, backup_path=None, failure=RenameGroupFailure(reasons=[str(exc)]),

@@ -173,8 +173,7 @@ def _plan_groups(
 ) -> tuple[list[_GroupPlan], dict[str, dict[str, str]]]:
     existing = sorted(str(g["record_group"]) for g in repository.list_record_groups(conn))
     for group in request.groups:
-        # A group with a schema but no records yet is empty, not unknown (as for `query`).
-        if group not in existing and not repository.extension_table_exists(conn, group):
+        if group not in existing:
             raise ValueError(
                 f"unknown group {group!r} in project {request.project!r}; existing groups: "
                 f"{', '.join(existing) or '(none)'}"

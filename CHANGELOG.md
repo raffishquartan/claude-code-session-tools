@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.4] - 2026-12-12
+
+### Fixed
+
+- `ccst pdata schema list` shows a record group that has fields but no records, with `rows=0`. It was left out, so callers concluded the group did not exist.
+- `ccst pdata rename-group --write` backs up only what it changes, the project database and the manifest, not the whole project folder. A rename in a large project took minutes.
+
 ## [4.18.3] - 2026-12-12
 
 ### Fixed
