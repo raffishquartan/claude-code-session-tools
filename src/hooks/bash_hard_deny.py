@@ -1462,14 +1462,26 @@ _DELETING_SETTING_RE = re.compile(
     r"remote\..+\.(push=\+?:.|(mirror|prune)(=(true|yes|on|1))?$)", re.IGNORECASE
 )
 _DELETING_LONG_OPTS = ("--delete", "--mirror", "--prune")
-# For commands the hook cannot read: a deleting option or refspec after `git ... push`.
-_PUSH_DELETE_MENTION_RE = re.compile(
-    r"git(?:-push|\b[^\n;&|]*?\bpush)\b[^\n;&|]*?[ \t'\"]"
-    r"(?:--(?:de|mi|pru)[a-z]*|-[a-np-z0-9]*d[a-z0-9]*|\+?:[^ \t\n'\";&|])",
-    re.IGNORECASE,
+# For commands the hook cannot read: `git`, then `push`, then a deleting option or refspec,
+# with no separator between. Three separate searches, so long input stays linear.
+_SEGMENT_SEP_RE = re.compile(r"[\n;&|]")
+_GIT_WORD_RE = re.compile(r"\bgit\b", re.IGNORECASE)
+_PUSH_WORD_RE = re.compile(r"\bpush\b", re.IGNORECASE)
+_DELETE_MENTION_RE = re.compile(
+    r"""[ \t'"](?:--(?:m|de|pru)|-[a-np-z0-9]*d|\+?:[^ \t'"])""", re.IGNORECASE
 )
-# A deletion-looking argument anywhere, for a push that reads arguments from xargs.
-_DELETE_ARGUMENT_RE = re.compile(r"(?<![\w-])(?:--(?:de|mi|pru)[a-z]*|-[a-z]*d\b|\+?:\w)")
+# `rebase --exec=`/`-ix`, `difftool --extcmd=`: the option glued in front of a command.
+_GLUED_OPTION_RE = re.compile(r"^(--[a-z-]+=|-[A-Za-z]*?x)")
+_BRACED_DELETE_REFSPEC_RE = re.compile(r"[{,]\+?:")
+
+
+def _mentions_remote_delete(text: str) -> bool:
+    for segment in _SEGMENT_SEP_RE.split(text):
+        git = _GIT_WORD_RE.search(segment)
+        push = git and _PUSH_WORD_RE.search(segment, git.end())
+        if push and _DELETE_MENTION_RE.search(segment, push.end()):
+            return True
+    return False
 
 
 def _push_args_delete(args: tuple[Word, ...]) -> bool:
@@ -1479,7 +1491,8 @@ def _push_args_delete(args: tuple[Word, ...]) -> bool:
         value = word.value
         if value.startswith("--"):
             name = value.split("=", 1)[0]
-            if len(name) >= 4 and any(o.startswith(name) for o in _DELETING_LONG_OPTS):
+            # `--m` is already unique for --mirror.
+            if len(name) >= 3 and any(o.startswith(name) for o in _DELETING_LONG_OPTS):
                 return True
         elif value.startswith("-"):
             # `o` takes the rest of the cluster as its value.
@@ -1489,23 +1502,30 @@ def _push_args_delete(args: tuple[Word, ...]) -> bool:
             return True
         elif value.startswith("+:") and len(value) > 2:
             return True
+        elif word.brace and _BRACED_DELETE_REFSPEC_RE.search(value):
+            return True
     return False
 
 
-def _git_deletes_remote(args: tuple[Word, ...], depth: int) -> bool:
-    """True if `git *args` deletes remote refs."""
+def _git_deletes_remote(args: tuple[Word, ...], depth: int, from_xargs: bool) -> bool:
+    """True if `git *args` deletes remote refs. A push that takes more arguments from
+    xargs, or an xargs `git` with no subcommand, cannot be read and counts."""
     i = 0
     deleting_setting = False
     while i < len(args) and args[i].value.startswith("-"):
         option = args[i].value
         if option == "-c" and i + 1 < len(args):
-            deleting_setting |= bool(_DELETING_SETTING_RE.match(args[i + 1].value))
+            setting = args[i + 1].value
+            deleting_setting |= bool(_DELETING_SETTING_RE.match(setting))
+            command = setting.partition("=")[2].lstrip("!")
+            if " " in command and _detect_remote_delete(command, depth + 1):
+                return True
         i += 2 if option in _GIT_VALUE_OPTS else 1
     if i >= len(args):
-        return False
+        return from_xargs
     subcommand, rest = args[i], args[i + 1:]
     if subcommand.dynamic or subcommand.value == "push":
-        return deleting_setting or _push_args_delete(rest)
+        return from_xargs or deleting_setting or _push_args_delete(rest)
     if subcommand.value in _GIT_RUNNER_SUBCOMMANDS:
         return _runs_a_deleting_push(rest, depth)
     return False
@@ -1518,7 +1538,7 @@ def _runs_a_deleting_push(args: tuple[Word, ...], depth: int) -> bool:
         if word.value == "push" and _push_args_delete(args[k + 1:]):
             return True
         if any(c in word.value for c in " \t\n"):
-            text = re.sub(r"^(--exec=|-x)", "", word.value)
+            text = _GLUED_OPTION_RE.sub("", word.value)
             if _detect_remote_delete(text, depth + 1):
                 return True
     return False
@@ -1532,15 +1552,11 @@ def _detect_remote_delete(command: str, depth: int = 0) -> bool:
     scan = _scan_whole(command)
     # A heredoc body is not scanned, and next to something that runs code it may be a script.
     unreadable = scan.opaque or (scan.runs_code and "<<" in command)
-    if unreadable and _PUSH_DELETE_MENTION_RE.search("\n".join([command, *scan.decoded_words])):
+    if unreadable and _mentions_remote_delete("\n".join([command, *scan.decoded_words])):
         return True
-    for args, from_xargs in scan.git_commands:
-        if _git_deletes_remote(args, depth):
-            return True
-        if from_xargs and any(w.value == "push" for w in args):
-            if _DELETE_ARGUMENT_RE.search(command):
-                return True
-    return False
+    return any(
+        _git_deletes_remote(args, depth, from_xargs) for args, from_xargs in scan.git_commands
+    )
 
 
 # ---- Top-level command patterns ----
@@ -1713,8 +1729,8 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
             "on anything not actually merged) is not blocked."
         )
 
-    # 14. git push branch deletion (--delete/-d, or the :<branch> empty-refspec form),
-    # except the verified branch of a merged pull request.
+    # 14. Removal of remote refs by git push, except the verified branch of a merged pull
+    # request.
     if _detect_remote_delete(command):
         delete = parse_branch_delete(command)
         reason = (
@@ -1725,8 +1741,9 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
         )
         if reason is not None:
             return (
-                "BLOCKED: git push branch deletion (--delete/-d, or 'git push <remote> "
-                f":<branch>'). {reason} Deleting a remote branch affects every other clone "
+                "BLOCKED: git push branch deletion or other removal of remote refs "
+                "(--delete/-d, ':<branch>', --mirror, --prune, or arguments from xargs). "
+                f"{reason} Deleting a remote branch affects every other clone "
                 "and any CI/PR referencing it - if it still needs deleting, tell the user the "
                 "exact command and branch name and ask them to run it in their own terminal."
             )

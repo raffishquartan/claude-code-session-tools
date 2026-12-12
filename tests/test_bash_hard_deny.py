@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -1372,6 +1373,15 @@ def test_blocks_deletes_around_case_patterns(
     "git $SUB -d origin x",
     "echo -d x | xargs git push origin",
     "echo ':x' | xargs git push origin",
+    "cat refs.txt | xargs git push origin",
+    "git rev-parse --abbrev-ref HEAD | xargs git push -u origin",
+    "echo push origin x | xargs git",
+    "git push --m origin",
+    "git push origin {:a,:b}",
+    "git rebase -ix'git push -qd origin x' HEAD~1",
+    "git rebase --exe='git push -qd origin x' HEAD~1",
+    "git difftool --extcmd='git push -qd origin x' HEAD",
+    "git -c core.sshCommand='git push -qd origin x' fetch",
     "ssh host 'git push -qd origin x'",
 ])
 def test_blocks_every_spelling_of_a_remote_deletion(
@@ -1392,6 +1402,15 @@ def test_detects_a_deletion_in_a_command_it_cannot_read(command: str) -> None:
     assert _detect_remote_delete(command)
 
 
+def test_long_unreadable_commands_stay_well_inside_the_hook_timeout() -> None:
+    # A hook killed by its timeout does not block, so the text match must be linear.
+    from hooks.bash_hard_deny import _detect_remote_delete
+
+    start = time.monotonic()
+    assert not _detect_remote_delete("ssh host '" + "git push " * 4000 + "'")
+    assert time.monotonic() - start < 2
+
+
 @pytest.mark.parametrize("command", [
     "git push",
     "git push -u origin feat",
@@ -1404,7 +1423,7 @@ def test_detects_a_deletion_in_a_command_it_cannot_read(command: str) -> None:
     'git commit -m "docs: explain git push --delete x"',
     "git commit -F - <<'EOF'\nfix: block git push -d origin x\nEOF",
     "git log --grep 'git push -d'; git push origin feat",
-    "git rev-parse --abbrev-ref HEAD | xargs git push -u origin",
+    "git ls-files | xargs git add",
     "source .venv/bin/activate && git push -u origin feat",
     "git rebase -x 'make test' HEAD~1",
     "git submodule foreach git pull",
