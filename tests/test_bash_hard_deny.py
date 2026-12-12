@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -1048,3 +1049,202 @@ def test_allows_git_push_with_a_refspec_that_is_not_a_delete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _assert_allowed(monkeypatch, "git push origin main:main")
+
+
+# --- rule 14 exception: deleting the remote branch of a merged PR ---
+
+_TIP = "a" * 40
+_URL = "git@github.com:example/repo.git\n"
+
+
+def _pr(
+    state: str = "MERGED", oid: str = _TIP, fork: bool = False, base: str = "main"
+) -> dict[str, object]:
+    return {"state": state, "headRefOid": oid, "isCrossRepository": fork, "baseRefName": base}
+
+
+def _reply(
+    *,
+    default: str = "main",
+    tip: str | None = _TIP,
+    heads: list[dict[str, object]] | None = None,
+    more: bool = False,
+    open_into: int = 0,
+    is_fork: bool = False,
+) -> str:
+    return json.dumps({"data": {"repository": {
+        "isFork": is_fork,
+        "defaultBranchRef": {"name": default},
+        "ref": None if tip is None else {"target": {"oid": tip}},
+        "asHead": {"pageInfo": {"hasNextPage": more}, "nodes": [_pr()] if heads is None else heads},
+        "asBase": {"totalCount": open_into},
+    }}})
+
+
+class _FakeRun:
+    """Stands in for subprocess.run: answers ``git remote get-url`` then ``gh api``."""
+
+    def __init__(self, url: str = _URL, reply: str | None = None,
+                 fail: dict[str, BaseException | int] | None = None) -> None:
+        self.url = url
+        self.reply = _reply() if reply is None else reply
+        self.fail = fail or {}
+        self.calls: list[list[str]] = []
+        self.kwargs: list[dict[str, object]] = []
+
+    def __call__(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        self.calls.append(argv)
+        self.kwargs.append(kwargs)
+        failure = self.fail.get(argv[0])
+        if isinstance(failure, BaseException):
+            raise failure
+        if failure is not None:
+            return subprocess.CompletedProcess(argv, failure, "", "boom")
+        return subprocess.CompletedProcess(argv, 0, self.url if argv[0] == "git" else self.reply, "")
+
+
+def _delete(
+    monkeypatch: pytest.MonkeyPatch, fake: _FakeRun,
+    command: str = "git push origin --delete f/done", cwd: str | None = "/example/repo",
+) -> tuple[int, str]:
+    monkeypatch.setattr("hooks.merged_branch.subprocess.run", fake)
+    payload: dict[str, object] = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if cwd is not None:
+        payload["cwd"] = cwd
+    rc, _out, err = _run(monkeypatch, payload)
+    return rc, err
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin --delete f/done",
+    "git push origin -d f/done",
+    "git push --delete origin f/done",
+    "git push -d origin f/done",
+    "git push origin --delete f/done 2>&1",
+])
+def test_allows_deleting_a_merged_branch(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    fake = _FakeRun()
+    rc, err = _delete(monkeypatch, fake, command)
+    assert rc == 0, err
+    git, gh = fake.calls
+    assert git == ["git", "remote", "get-url", "--push", "--all", "origin"]
+    assert gh[:5] == ["gh", "api", "graphql", "--hostname", "github.com"]
+    assert {"owner=example", "name=repo", "head=f/done", "ref=refs/heads/f/done"} <= set(gh)
+    for kwargs in fake.kwargs:
+        assert kwargs["cwd"] == "/example/repo"
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        assert env["GIT_TERMINAL_PROMPT"] == "0"
+        assert env["GH_PROMPT_DISABLED"] == "1"
+
+
+@pytest.mark.parametrize("url", [
+    "https://github.com/example/repo.git",
+    "https://github.com/example/repo",
+    "ssh://git@github.com/example/repo.git",
+])
+def test_merged_delete_accepts_github_url_forms(
+    monkeypatch: pytest.MonkeyPatch, url: str
+) -> None:
+    fake = _FakeRun(url=url + "\n")
+    assert _delete(monkeypatch, fake)[0] == 0
+    assert {"owner=example", "name=repo"} <= set(fake.calls[1])
+
+
+@pytest.mark.parametrize(("reply", "reason"), [
+    (_reply(heads=[]), "no merged pull request"),
+    (_reply(heads=[_pr("CLOSED")]), "no merged pull request"),
+    (_reply(heads=[_pr(fork=True)]), "no merged pull request"),
+    (_reply(heads=[_pr(oid="b" * 40)]), "moved"),
+    (_reply(heads=[_pr(), _pr("OPEN")]), "open pull request"),
+    (_reply(open_into=1), "into"),
+    (_reply(default="f/done"), "default branch"),
+    (_reply(more=True), "too many"),
+    (_reply(heads=[_pr(base="f/parent")]), "no merged pull request"),
+    (_reply(is_fork=True), "fork"),
+    (_reply(tip=None), "nothing to delete"),
+])
+def test_blocks_deleting_a_branch_that_is_not_safely_merged(
+    monkeypatch: pytest.MonkeyPatch, reply: str, reason: str
+) -> None:
+    rc, err = _delete(monkeypatch, _FakeRun(reply=reply))
+    assert rc == 2
+    assert "git push branch deletion" in err
+    assert reason in err
+
+
+def test_open_fork_pr_with_the_same_branch_name_does_not_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reply = _reply(heads=[_pr(), _pr("OPEN", "b" * 40, fork=True)])
+    assert _delete(monkeypatch, _FakeRun(reply=reply))[0] == 0
+
+
+@pytest.mark.parametrize(("fake", "reason"), [
+    (_FakeRun(fail={"git": 2}), "git exited 2"),
+    (_FakeRun(fail={"gh": 1}), "gh exited 1"),
+    (_FakeRun(fail={"gh": FileNotFoundError("gh")}), "gh could not run"),
+    (_FakeRun(fail={"gh": subprocess.TimeoutExpired("gh", 3)}), "gh timed out"),
+    (_FakeRun(url="git@example.org:example/repo.git\n"), "github.com"),
+    (_FakeRun(url=_URL + _URL), "github.com"),
+    (_FakeRun(url="git@github-alias:example/repo.git\n"), "github.com"),
+    (_FakeRun(reply="not json"), "unexpected reply"),
+    (_FakeRun(reply='{"data": {"repository": null}}'), "unexpected reply"),
+    (_FakeRun(reply='{"data": {"repository": {}}, "errors": []}'), "unexpected reply"),
+])
+def test_merged_delete_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, fake: _FakeRun, reason: str
+) -> None:
+    rc, err = _delete(monkeypatch, fake)
+    assert rc == 2
+    assert reason in err
+
+
+def test_merged_delete_needs_a_working_directory(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeRun()
+    rc, err = _delete(monkeypatch, fake, cwd=None)
+    assert rc == 2
+    assert "working directory" in err
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin :f/done",
+    "git push origin --delete f/done other",
+    "git push origin --delete f/done --force",
+    "git push --force origin --delete f/done",
+    "git push origin --delete refs/heads/f/done",
+    "git push origin --delete 'f/done'",
+    "git push origin --delete $BRANCH",
+    "git push git@github.com:example/repo.git --delete f/done",
+    "git -C /example/other push origin --delete f/done",
+    "GIT_DIR=/example/other/.git git push origin --delete f/done",
+    "cd /example/other && git push origin --delete f/done",
+    "git push origin --delete f/done && git push origin --delete other",
+    "git push origin --delete f/done\ngit push origin --delete other",
+    "git push origin --delete f/done; true",
+])
+def test_other_delete_forms_are_blocked_without_a_query(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    fake = _FakeRun()
+    rc, _err = _delete(monkeypatch, fake, command)
+    assert rc == 2
+    assert fake.calls == []
+
+
+def test_merged_delete_deadlines_fit_inside_the_hook_timeout() -> None:
+    from hooks import merged_branch
+
+    bundle = json.loads(
+        (Path(__file__).parents[1] / "src/cc_session_tools/config/hooks-bundle.json").read_text()
+    )
+    (timeout,) = [
+        hook["timeout"]
+        for entries in bundle["hooks"].values()
+        for entry in entries
+        for hook in entry["hooks"]
+        if hook["command"] == "ccst hooks run bash-hard-deny"
+    ]
+    assert merged_branch.GIT_TIMEOUT_S + merged_branch.GH_TIMEOUT_S < timeout
