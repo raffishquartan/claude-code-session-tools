@@ -93,10 +93,18 @@ def _is_case_header(words: list[Word]) -> bool:
 
 
 def split_commands(text: str) -> list[SimpleCommand]:
-    """Return every simple command in *text*, including those inside substitutions."""
-    parser = _Parser(text)
+    """Return every simple command in *text*, including those inside substitutions.
+
+    Valid shell that the ``case`` reading cannot follow (``arr=(case x in)``, extglob
+    patterns) is read again without it, so a failure there never hides the rest of
+    the command; its patterns then count as commands."""
     try:
-        parser.parse_list(stop=None)
+        try:
+            parser = _Parser(text)
+            parser.parse_list(stop=None)
+        except ShellParseError:
+            parser = _Parser(text, case_statements=False)
+            parser.parse_list(stop=None)
     except RecursionError as exc:
         raise ShellParseError("nesting too deep") from exc
     return parser.commands
@@ -132,8 +140,9 @@ class _PendingHeredoc:
 
 
 class _Parser:
-    def __init__(self, text: str) -> None:
+    def __init__(self, text: str, *, case_statements: bool = True) -> None:
         self.s = text
+        self.case_statements = case_statements
         self.i = 0
         self.commands: list[SimpleCommand] = []
         self._pending: list[_PendingHeredoc] = []
@@ -208,7 +217,12 @@ class _Parser:
                     return
                 words.append(builder.build(raw))
                 # After a redirection, bash reads "case" as an ordinary command name.
-                if raw == "in" and not redirected and _is_case_header(words):
+                if (
+                    raw == "in"
+                    and self.case_statements
+                    and not redirected
+                    and _is_case_header(words)
+                ):
                     self._flush(words, here)
                     self._case_body()
         self._flush(words, here)
@@ -337,7 +351,7 @@ class _Parser:
 
     def _scan_expansions(self, body: str) -> None:
         """Parse the command substitutions inside an unquoted-delimiter heredoc body."""
-        sub = _Parser(body)
+        sub = _Parser(body, case_statements=self.case_statements)
         builder = _WordBuilder()
         while sub.i < len(body):
             c = body[sub.i]
@@ -536,7 +550,7 @@ class _Parser:
                 j += 2
                 continue
             if c == "`":
-                sub = _Parser("".join(inner))
+                sub = _Parser("".join(inner), case_statements=self.case_statements)
                 sub.parse_list(stop=None)
                 self.commands.extend(sub.commands)
                 self.i = j + 1
