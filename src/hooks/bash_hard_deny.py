@@ -102,6 +102,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -348,47 +349,7 @@ def _detect_mv_to_tmp(cmd: str) -> bool:
     return False
 
 
-# ---- Helpers: git branch/push destructive-delete detection ----
-
-
-def _branch_segment_force_deletes(seg: str) -> bool:
-    """True if *seg* is a `git branch` invocation that force-deletes: `-D`, or `-d`/
-    `--delete` combined with `-f`/`--force` in any order (including combined short
-    flags like `-Df`/`-fd`). Plain `-d` alone (merge-checked) does not count, and
-    neither does bare `-f`/`--force` (a real, non-deleting git-branch flag on its
-    own — it force-resets a branch to a new start point)."""
-    tokens = seg.split()
-    i = 0
-    while i < len(tokens) and _ENV_ASSIGN_RE.match(tokens[i]):
-        i += 1
-    # `git` must be the segment's own command, not e.g. inside a quoted string
-    # (mirrors the same discipline `_mv_segment_violates` uses for `mv`).
-    if i >= len(tokens) or tokens[i] != "git":
-        return False
-    try:
-        branch_idx = tokens.index("branch", i + 1)
-    except ValueError:
-        return False
-    has_delete = False
-    has_force = False
-    for t in tokens[branch_idx + 1:]:
-        if t == "--delete":
-            has_delete = True
-        elif t == "--force":
-            has_force = True
-        elif t.startswith("-") and not t.startswith("--"):
-            letters = t[1:]
-            if "D" in letters:
-                return True
-            if "d" in letters:
-                has_delete = True
-            if "f" in letters:
-                has_force = True
-    return has_delete and has_force
-
-
-def _detect_git_branch_force_delete(cmd: str) -> bool:
-    return any(_branch_segment_force_deletes(seg) for seg in _STATEMENT_SEP_RE.split(cmd))
+# ---- Helpers: detectors for other rules ----
 
 
 # Leading `\.` covers both qualified (shutil.move, fs.renameSync) and chained
@@ -1025,8 +986,8 @@ def _scan_command(
         if name == "git":
             scan.git_commands.append((rest, from_xargs))
             return
-        if name == "git-push":
-            scan.git_commands.append(((_literal_word("push"), *rest), from_xargs))
+        if name in ("git-push", "git-branch"):
+            scan.git_commands.append(((_literal_word(name[4:]), *rest), from_xargs))
             return
         if name in ("mv", "gmv"):
             scan.mv_commands.append(rest)
@@ -1447,7 +1408,7 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> str | None:
     return None
 
 
-# ---- Remote deletion by git push (rule 14) ----
+# ---- Deletions by git: local branches (rule 13) and remote refs (rule 14) ----
 
 _GIT_VALUE_OPTS = frozenset({
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
@@ -1507,56 +1468,174 @@ def _push_args_delete(args: tuple[Word, ...]) -> bool:
     return False
 
 
-def _git_deletes_remote(args: tuple[Word, ...], depth: int, from_xargs: bool) -> bool:
-    """True if `git *args` deletes remote refs. A push that takes more arguments from
-    xargs, or an xargs `git` with no subcommand, cannot be read and counts."""
+# `branch` options whose value is the next word, even when it starts with `-`.
+_BRANCH_VALUE_OPTS = frozenset({"--sort", "--format", "-u", "--set-upstream-to"})
+# For unreadable commands. Case matters here: `-d` alone is merge-checked.
+_BRANCH_WORD_RE = re.compile(r"\bbranch\b", re.IGNORECASE)
+_UPPER_D_RE = re.compile(r"""[ \t'"]-[A-Za-z]*D""")
+_DELETE_FLAG_RE = re.compile(r"""[ \t'"](?:--d|-[A-Za-z]*d)""")
+_FORCE_FLAG_RE = re.compile(r"""[ \t'"](?:--forc|-[A-Za-z]*f)""")
+# Short options whose value git runs as a command, per subcommand.
+_SHORT_COMMAND_OPTS = {"clone": "-u", "ls-remote": "-u", "grep": "-O"}
+# Long options of any subcommand whose value git runs as a command.
+_GIT_COMMAND_OPTS = frozenset(
+    {"--upload-pack", "--receive-pack", "--exec", "--to-cmd", "--cc-cmd"}
+)
+
+
+def _branch_args_force_delete(args: tuple[Word, ...]) -> bool:
+    """True if these `git branch` arguments delete without the merge check: `-D`, or a delete
+    and a force option in any spelling git accepts."""
+    delete = force = skip = False
+    # Each alternative of a brace word is its own argument.
+    values = [
+        value
+        for word in args
+        for value in (re.split(r"[{},]", word.value) if word.brace else [word.value])
+    ]
+    for value in values:
+        if skip:
+            skip = False
+        elif value == "--":
+            break
+        elif value in _BRANCH_VALUE_OPTS:
+            skip = True
+        elif value.startswith("--"):
+            name = value.split("=", 1)[0]
+            delete |= len(name) >= 3 and "--delete".startswith(name)
+            # Shorter prefixes of --force also match --format.
+            force |= len(name) >= len("--forc") and "--force".startswith(name)
+        elif value.startswith("-"):
+            # `u` takes the rest of the cluster as its value.
+            letters = value[1:].split("u", 1)[0]
+            if "D" in letters:
+                return True
+            delete |= "d" in letters
+            force |= "f" in letters
+    return delete and force
+
+
+def _mentions_force_delete(text: str) -> bool:
+    for segment in _SEGMENT_SEP_RE.split(text):
+        git = _GIT_WORD_RE.search(segment)
+        branch = git and _BRANCH_WORD_RE.search(segment, git.end())
+        if not branch:
+            continue
+        end = branch.end()
+        if _UPPER_D_RE.search(segment, end) or (
+            _DELETE_FLAG_RE.search(segment, end) and _FORCE_FLAG_RE.search(segment, end)
+        ):
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _GitDeletion:
+    """What one delete rule looks for in the git commands of a command line."""
+
+    subcommand: str
+    args_delete: Callable[[tuple[Word, ...]], bool]
+    mentioned_in: Callable[[str], bool]
+    # Arguments from xargs are unreadable and count (a refspec is itself the deletion).
+    xargs_counts: bool
+    setting_re: re.Pattern[str] | None = None
+
+
+_REMOTE_DELETE = _GitDeletion(
+    "push", _push_args_delete, _mentions_remote_delete, True, _DELETING_SETTING_RE
+)
+_FORCE_DELETE = _GitDeletion(
+    "branch", _branch_args_force_delete, _mentions_force_delete, False
+)
+
+
+def _git_deletes(
+    args: tuple[Word, ...], rule: _GitDeletion, depth: int, from_xargs: bool
+) -> bool:
+    """True if `git *args` does what *rule* looks for, directly or through a command it is
+    given to run."""
     i = 0
     deleting_setting = False
     while i < len(args) and args[i].value.startswith("-"):
         option = args[i].value
         if option == "-c" and i + 1 < len(args):
             setting = args[i + 1].value
-            deleting_setting |= bool(_DELETING_SETTING_RE.match(setting))
+            deleting_setting |= bool(rule.setting_re and rule.setting_re.match(setting))
             command = setting.partition("=")[2].lstrip("!")
-            if " " in command and _detect_remote_delete(command, depth + 1):
+            if " " in command and _detect_git_deletion(command, rule, depth + 1):
                 return True
         i += 2 if option in _GIT_VALUE_OPTS else 1
+    unread_xargs = from_xargs and rule.xargs_counts
     if i >= len(args):
-        return from_xargs
+        return unread_xargs
     subcommand, rest = args[i], args[i + 1:]
-    if subcommand.dynamic or subcommand.value == "push":
-        return from_xargs or deleting_setting or _push_args_delete(rest)
+    if _runs_a_command_option(subcommand.value, rest, rule, depth):
+        return True
+    if subcommand.dynamic or subcommand.value == rule.subcommand:
+        return unread_xargs or deleting_setting or rule.args_delete(rest)
     if subcommand.value in _GIT_RUNNER_SUBCOMMANDS:
-        return _runs_a_deleting_push(rest, depth)
+        return _runs_a_deletion(rest, rule, depth)
     return False
 
 
-def _runs_a_deleting_push(args: tuple[Word, ...], depth: int) -> bool:
-    """True if a command handed to a git subcommand, as words or as one quoted string,
-    deletes remote refs."""
+def _runs_a_command_option(
+    subcommand: str, args: tuple[Word, ...], rule: _GitDeletion, depth: int
+) -> bool:
+    """True if an option value that git runs, or a `config` shell alias, deletes."""
+    long_options = _GIT_COMMAND_OPTS | (
+        {"--open-files-in-pager"} if subcommand == "grep" else set()
+    )
+    short_option = _SHORT_COMMAND_OPTS.get(subcommand)
     for k, word in enumerate(args):
-        if word.value == "push" and _push_args_delete(args[k + 1:]):
+        name, eq, command = word.value.partition("=")
+        if subcommand == "config" and word.value.startswith("!"):
+            command = word.value[1:]
+        elif short_option and word.value.startswith(short_option):
+            command = word.value[2:] or (args[k + 1].value if k + 1 < len(args) else "")
+        # git accepts any unambiguous abbreviation of a long option.
+        elif len(name) < 4 or not any(o.startswith(name) for o in long_options):
+            continue
+        elif not eq:
+            command = args[k + 1].value if k + 1 < len(args) else ""
+        if _detect_git_deletion(command, rule, depth + 1):
+            return True
+    return False
+
+
+def _runs_a_deletion(args: tuple[Word, ...], rule: _GitDeletion, depth: int) -> bool:
+    """True if a command handed to a git subcommand, as words or as one quoted string,
+    does what *rule* looks for."""
+    for k, word in enumerate(args):
+        if word.value == rule.subcommand and rule.args_delete(args[k + 1:]):
             return True
         if any(c in word.value for c in " \t\n"):
             text = _GLUED_OPTION_RE.sub("", word.value)
-            if _detect_remote_delete(text, depth + 1):
+            if _detect_git_deletion(text, rule, depth + 1):
                 return True
     return False
 
 
-def _detect_remote_delete(command: str, depth: int = 0) -> bool:
-    """True if any command position in *command* deletes remote refs with git, or the
-    command cannot be read and its text mentions doing so."""
+def _detect_git_deletion(command: str, rule: _GitDeletion, depth: int = 0) -> bool:
+    """True if any command position in *command* does what *rule* looks for, or the command
+    cannot be read and its text mentions doing so."""
     if depth > _MAX_NESTING:
         return True
     scan = _scan_whole(command)
     # A heredoc body is not scanned, and next to something that runs code it may be a script.
     unreadable = scan.opaque or (scan.runs_code and "<<" in command)
-    if unreadable and _mentions_remote_delete("\n".join([command, *scan.decoded_words])):
+    if unreadable and rule.mentioned_in("\n".join([command, *scan.decoded_words])):
         return True
     return any(
-        _git_deletes_remote(args, depth, from_xargs) for args, from_xargs in scan.git_commands
+        _git_deletes(args, rule, depth, from_xargs) for args, from_xargs in scan.git_commands
     )
+
+
+def _detect_remote_delete(command: str) -> bool:
+    return _detect_git_deletion(command, _REMOTE_DELETE)
+
+
+def _detect_git_branch_force_delete(command: str) -> bool:
+    return _detect_git_deletion(command, _FORCE_DELETE)
 
 
 # ---- Top-level command patterns ----
