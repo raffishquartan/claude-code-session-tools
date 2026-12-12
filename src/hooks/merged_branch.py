@@ -75,7 +75,9 @@ def parse_branch_delete(command: str) -> BranchDelete | None:
         return None
     directory = match["directory"]
     if directory is not None:
-        directory = directory.strip("'\"")
+        # Only the enclosing pair: a quote inside it is part of the path.
+        if directory[0] in "'\"":
+            directory = directory[1:-1]
         # The shell resolves `..` against the path as written, the OS against a link's target.
         if ".." in directory.split("/"):
             return None

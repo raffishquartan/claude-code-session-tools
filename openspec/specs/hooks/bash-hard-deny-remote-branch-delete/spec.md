@@ -39,7 +39,8 @@ default branch, as the scenarios below define.
 ### Requirement: Any other deletion form stays blocked
 Every other command that rule 14 detects as a remote deletion SHALL stay blocked without any
 query, including the `:<branch>` refspec, several refs, other flags, `git -C`, environment
-assignments, quoting, substitutions and compound commands.
+assignments, quoting, substitutions and compound commands. The one exception is the `cd <path> &&`
+prefix, with its optionally quoted path, defined under "The verified removal may follow one cd".
 
 #### Scenario: Two refs
 - **WHEN** the command is `git push origin --delete a b`

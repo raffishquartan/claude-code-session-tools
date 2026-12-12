@@ -1222,6 +1222,9 @@ def test_merged_delete_fails_closed(
     ("cd /example/repo2&&git push origin -d f/done 2>&1", "/example/repo2"),
     ("cd '/example/my repo' && git push -d origin f/done", "/example/my repo"),
     ('cd "/example/my repo" && git push origin --delete f/done', "/example/my repo"),
+    # A quote that is part of the path stays in it: only the enclosing pair is removed.
+    ("""cd "/example/repo'" && git push origin --delete f/done""", "/example/repo'"),
+    ("""cd '/example/repo"' && git push origin --delete f/done""", '/example/repo"'),
 ])
 def test_allows_a_merged_delete_after_cd_and_checks_that_directory(
     monkeypatch: pytest.MonkeyPatch, command: str, directory: str
