@@ -24,6 +24,7 @@ import json
 import re
 
 ENV_VAR = "CCST_CONFIRM_8DIGIT_EXCEPTIONS"
+GATED_TOOLS_ENV_VAR = "CCST_CONFIRM_8DIGIT_GATED_TOOLS"
 
 _ALLOWED_KEYS = frozenset({"tool", "marker", "self_send", "field_equals_env", "field_prefix"})
 # Same name rule as the marker-allow hook, so any marker a rule names can be refreshed silently.
@@ -91,6 +92,12 @@ def _parse_rule(entry: object) -> ExceptionRule:
         field_equals_env=_string_map(entry, "field_equals_env"),
         field_prefix=_string_map(entry, "field_prefix"),
     )
+
+
+def parse_gated_tools(raw: str | None) -> list[str]:
+    """Parse ``CCST_CONFIRM_8DIGIT_GATED_TOOLS``: comma-separated tool names, whitespace around
+    each trimmed, empty entries dropped. Unset or empty means no tool is gated."""
+    return [name.strip() for name in (raw or "").split(",") if name.strip()]
 
 
 def parse_exceptions(raw: str | None) -> ParsedExceptions:
