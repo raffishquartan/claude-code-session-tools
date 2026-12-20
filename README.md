@@ -427,8 +427,13 @@ Set it up and check each step:
 | `... is set to an empty value`                       | run the `--unset` it prints                                                                           |
 | `ccst hooks-path-warning: could not check ...`       | run `git config --get core.hooksPath` in that repository and fix the error git reports                 |
 
-Not covered when Claude runs a command: git aliases, scripts, `bash -c`, `eval`, `xargs`,
-`pushd`, `GIT_*` environment variables, a directory the shell computes (`cd "$DIR"`), a
+Followed when Claude runs a command: `cd` (within its subshell), `git -C`, `--git-dir`,
+`--work-tree`, `-c core.hooksPath=` and the wrappers `command`, `env`, `exec`, `nice`, `nohup`,
+`sudo`, `time`, `timeout` and `gtimeout`. Under `sudo` the configuration is still read as you.
+
+Not covered when Claude runs a command: git aliases, shell functions, scripts, `bash -c`, `eval`,
+`xargs`, `env -S`, `sudo -i`, other wrappers (such as `setsid`, `stdbuf`, `ionice` or
+`find -exec`), `pushd`, `GIT_*` environment variables, a directory the shell computes (`cd "$DIR"`), a
 repository created earlier in the same command, and other subcommands that run hooks (`merge`,
 `rebase`, `checkout`). Commits you make yourself outside Claude Code are not warned about.
 

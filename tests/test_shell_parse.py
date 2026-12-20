@@ -97,3 +97,22 @@ def test_heredoc_and_stdin_flags() -> None:
     assert heredoc.has_heredoc and not heredoc.stdin_redirected
     assert redirected.stdin_redirected and not redirected.has_heredoc
     assert not plain.has_heredoc and not plain.stdin_redirected
+
+
+def test_commands_report_the_subshell_they_run_in() -> None:
+    top, group, after = split_commands("a; (b); c")
+    assert top.subshell == after.subshell == ()
+    assert len(group.subshell) == 1
+
+
+def test_each_substitution_and_group_is_its_own_subshell() -> None:
+    commands = split_commands('(a; (b)); echo "$(c)" `d` <(e) <<X\n$(f)\nX\n{ g; }')
+    by_name = {
+        next(w.value for w in cmd.words if w.value != "{"): cmd.subshell for cmd in commands
+    }
+    assert by_name["echo"] == by_name["g"] == ()
+    assert by_name["b"][:1] == by_name["a"]
+    assert len(by_name["b"]) == 2
+    inner = [by_name[n] for n in "acdef"]
+    assert all(len(s) == 1 for s in inner)
+    assert len(set(inner)) == len(inner)

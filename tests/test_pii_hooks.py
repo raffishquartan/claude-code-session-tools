@@ -85,7 +85,9 @@ def _make(tmp_path: Path, *, global_hooks: bool = True, with_check: bool = True)
         f"[core]\n\thooksPath = {hooks_dir}\n" if global_hooks else "", encoding="utf-8"
     )
     env = {
-        "PATH": os.environ["PATH"],
+        # The hooks run `python3` from PATH: put this interpreter first, so the result does not
+        # depend on which Pythons the machine or the way pytest was started puts there.
+        "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
         "HOME": str(home),
         "GIT_CONFIG_GLOBAL": str(gitconfig),
         "GIT_CONFIG_NOSYSTEM": "1",
@@ -368,6 +370,32 @@ def test_pre_push_checks_an_annotated_tag_on_a_tree(box: Sandbox) -> None:
     output = result.stdout + result.stderr
     assert "notes.txt:1: email" in output
     assert "private-term in path (entry 1)" in output
+
+
+def test_the_hooks_run_on_a_python_older_than_the_package_supports(box: Sandbox) -> None:
+    """The hooks run whatever `python3` is on PATH, which on macOS can be 3.9."""
+    old = box.base / "old-python"
+    old.mkdir()
+    # Emulate 3.9's zip, which takes no keyword arguments, on the running interpreter.
+    (old / "run.py").write_text(
+        "import builtins, runpy, sys\n"
+        "zip_ = builtins.zip\n"
+        "builtins.zip = lambda *iterables: zip_(*iterables)\n"
+        "sys.argv = sys.argv[1:]\n"
+        "sys.path.insert(0, sys.argv[0].rsplit('/', 1)[0])\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    wrapper = old / "python3"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{old / "run.py"}" "$@"\n',
+                       encoding="utf-8")
+    wrapper.chmod(0o755)
+    box.env["PATH"] = str(old) + os.pathsep + box.env["PATH"]
+    blob = _blob(box, "contact " + REAL_EMAIL + "\n")
+    tree = box.git("mktree", input=f"100644 blob {blob}\tnotes.txt\n").stdout.strip()
+    box.git("tag", "-a", "snapshot", "-m", "snapshot", tree)
+    result = box.git("push", "-q", "origin", "snapshot", check=False)
+    assert "notes.txt:1: email" in result.stdout + result.stderr
 
 
 def test_pre_push_passes_a_clean_tag_on_a_blob(box: Sandbox) -> None:

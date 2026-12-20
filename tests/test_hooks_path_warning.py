@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -280,6 +281,127 @@ def test_dispatched_through_ccst(broken: Path) -> None:
     assert "gone" in json.loads(result.stdout)["systemMessage"]
 
 
+# ---------- which directory a command runs in ----------
+
+
+@pytest.fixture
+def elsewhere(tmp_path: Path) -> Path:
+    """A repository with no hooks problem, beside the broken one."""
+    path = tmp_path / "good"
+    path.mkdir()
+    _git("init", "-q", "-b", "feat/example", cwd=path)
+    return path
+
+
+@pytest.mark.parametrize("command", [
+    "(cd {repo} && git status); git commit -m x",
+    'git commit -m "$(cd {repo} && pwd)"',
+    "echo `cd {repo}` && git commit -m x",
+    "cat <(cd {repo}) && git push",
+    "nohup cd {repo}; git push",
+])
+def test_a_cd_that_ends_with_its_subshell_is_forgotten(
+    command: str, broken: Path, elsewhere: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = _pre_tool(command.replace("{repo}", str(broken)), elsewhere)
+    assert _run_hook(payload, monkeypatch, capsys) is None
+
+
+@pytest.mark.parametrize("command", [
+    "(cd {good} && git status); git commit -m x",
+    'git commit -m "$(cd {good} && pwd)"',
+    "cd {good}; (cd {repo} && git commit -m x)",
+    "(cd {repo}; (git push))",
+    'echo "$(cd {repo} && git push)"',
+])
+def test_a_cd_applies_inside_its_subshell_only(
+    command: str, broken: Path, elsewhere: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = command.replace("{repo}", str(broken)).replace("{good}", str(elsewhere))
+    out = _run_hook(_pre_tool(command, broken), monkeypatch, capsys)
+    assert out is not None and "gone" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("command", [
+    "timeout 60 git commit -m x",
+    "timeout -s KILL --kill-after=5 60 git push",
+    "timeout --signal INT -k5 1m git push",
+    "gtimeout 60 git push",
+    "nohup git push",
+    "exec git push",
+    "exec -a name git push",
+    "nice git push",
+    "nice -n 5 git push",
+    "nice -10 git push",
+    "sudo git commit -m x",
+    "sudo -u alice -E git commit -m x",
+    "env -i PATH=/usr/bin git push",
+    "env -u NAME - git push",
+    "/usr/bin/env git push",
+    "time -p git push",
+    "command -p git push",
+    "nohup timeout 60 env A=b git push",
+])
+def test_command_wrappers_are_followed(
+    command: str, broken: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = _run_hook(_pre_tool(command, broken), monkeypatch, capsys)
+    assert out is not None and "gone" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("command", [
+    "env -C {repo} git commit -m x",
+    "env --chdir={repo} git commit -m x",
+    "env -C{repo} git commit -m x",
+    "sudo -D {repo} git push",
+    "sudo --chdir {repo} git push",
+])
+def test_a_wrapper_that_changes_directory_is_followed(
+    command: str, broken: Path, elsewhere: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = command.replace("{repo}", str(broken))
+    out = _run_hook(_pre_tool(command, elsewhere), monkeypatch, capsys)
+    assert out is not None and "gone" in out["systemMessage"]
+    # The wrapper's directory lasts for that one command.
+    assert _run_hook(_pre_tool(command.replace("git", "true") + "; git push", elsewhere),
+                     monkeypatch, capsys) is None
+
+
+@pytest.mark.parametrize("command", [
+    "command -v git commit",
+    'env -C "$SOMEWHERE" git commit -m x',
+    "env -S 'git commit'",
+    "sudo -i git commit -m x",
+    "timeout 60",
+])
+def test_wrapped_commands_that_cannot_be_placed_are_silent(
+    command: str, broken: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run_hook(_pre_tool(command, broken), monkeypatch, capsys) is None
+
+
+@pytest.mark.parametrize("command", ["git log --grep=commit", "git stash push"])
+def test_a_git_command_that_is_not_a_commit_or_push_runs_no_git(
+    command: str, broken: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def _fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("no subprocess expected")
+
+    monkeypatch.setattr(subprocess, "run", _fail)
+    assert _run_hook(_pre_tool(command, broken), monkeypatch, capsys) is None
+
+
+@pytest.mark.parametrize("inside", [".git", ".git/refs"])
+def test_from_inside_the_git_folder_the_fix_names_the_real_config(broken: Path, inside: str) -> None:
+    problem = hooks_path.find_problem(broken / inside)
+    assert problem is not None
+    assert problem.config_file is not None
+    assert problem.config_file.resolve() == (broken / ".git" / "config").resolve()
+
+
 # ---------- doctor ----------
 
 
@@ -303,3 +425,12 @@ def test_doctor_reports_an_error(repo: Path) -> None:
     result = check_hooks_path(repo)
     assert result.status is Status.WARN
     assert "could not check" in result.reason
+
+
+def test_ccst_doctor_checks_the_current_directory(broken: Path) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "cc_session_tools.cli.ccst", "doctor", "--no-pypi"],
+        cwd=broken, capture_output=True, text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1] / "src")},
+    )
+    assert "git:hooks-path" in result.stdout, result.stderr
