@@ -437,15 +437,100 @@ def test_global_hook_gets_the_same_arguments_and_input(box: Sandbox) -> None:
     assert lines[2].startswith(f"refs/heads/main {head} refs/heads/main ")
 
 
-def test_a_checkout_without_the_check_still_runs_the_global_hook(tmp_path: Path) -> None:
+def _shims(box: Sandbox) -> Path:
+    return box.home / ".config" / "ccst" / "git-hooks"
+
+
+def test_a_checkout_without_the_check_uses_the_installed_copy(tmp_path: Path) -> None:
     box = _make(tmp_path, with_check=False)
     assert box.hooks("install").returncode == 0
     marker = box.base / "ran"
     box.global_hook("pre-commit", f'touch "{marker}"\n')
     result = box.commit("notes.md", "mail " + REAL_EMAIL + "\n")
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode != 0
     assert marker.exists()
-    assert "check skipped" in result.stderr
+    assert "notes.md:1: email" in result.stdout + result.stderr
+
+
+def test_a_missing_installed_copy_fails_closed(tmp_path: Path) -> None:
+    box = _make(tmp_path, with_check=False)
+    assert box.hooks("install").returncode == 0
+    (_shims(box) / "check_pii.py").unlink()
+    result = box.commit("notes.md", "clean\n")
+    assert result.returncode != 0
+    assert "rerun" in result.stderr
+
+
+def test_pre_push_from_a_checkout_without_the_check_still_checks(tmp_path: Path) -> None:
+    box = _make(tmp_path)
+    assert box.hooks("install").returncode == 0
+    box.git("checkout", "-q", "-b", "feature")
+    box.commit("notes.md", "mail " + REAL_EMAIL + "\n", "add notes", "--no-verify")
+    box.git("checkout", "-q", "main")
+    box.git("rm", "-q", "-r", "scripts")
+    box.git("commit", "-q", "--no-verify", "-m", "an older branch without the check")
+    result = box.git("push", "-q", "origin", "feature", check=False)
+    assert result.returncode != 0
+    assert "notes.md:1: email" in result.stdout + result.stderr
+
+
+def test_hooks_survive_moving_the_clone(box: Sandbox) -> None:
+    moved = box.base / "moved"
+    box.repo.rename(moved)
+    box.repo = moved
+    result = box.commit("notes.md", "mail " + REAL_EMAIL + "\n")
+    assert result.returncode != 0
+    assert "notes.md:1: email" in result.stdout + result.stderr
+    assert box.hooks("status").returncode == 0
+
+
+@pytest.mark.parametrize("name", ["post-checkout", "prepare-commit-msg", "post-commit",
+                                  "reference-transaction", "post-merge"])
+def test_every_other_hook_still_runs(tmp_path: Path, name: str) -> None:
+    box = _make(tmp_path, global_hooks=False)
+    assert box.hooks("install").returncode == 0
+    marker = box.base / "ran"
+    hook = box.repo / ".git" / "hooks" / name
+    hook.write_text(f'#!/bin/sh\necho "$@" >> "{marker}"\n', encoding="utf-8")
+    hook.chmod(0o755)
+    box.git("checkout", "-q", "-b", "side")
+    box.commit("notes.md", "clean\n")
+    box.git("checkout", "-q", "main")
+    box.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+    assert marker.exists(), name
+
+
+def test_a_failing_global_pre_merge_commit_blocks_a_merge(box: Sandbox) -> None:
+    box.global_hook("pre-merge-commit", "echo merge-says-no >&2\nexit 1\n")
+    box.git("checkout", "-q", "-b", "side")
+    box.commit("notes.md", "clean\n")
+    box.git("checkout", "-q", "main")
+    result = box.git("merge", "-q", "--no-ff", "-m", "merge side", "side", check=False)
+    assert result.returncode != 0
+    assert "merge-says-no" in result.stderr
+
+
+def test_pre_merge_commit_checks_the_merged_content(box: Sandbox) -> None:
+    box.git("checkout", "-q", "-b", "side")
+    box.commit("notes.md", "mail " + REAL_EMAIL + "\n", "add notes", "--no-verify")
+    box.git("checkout", "-q", "main")
+    result = box.git("merge", "-q", "--no-ff", "-m", "merge side", "side", check=False)
+    assert result.returncode != 0
+    assert "notes.md:1: email" in result.stdout + result.stderr
+
+
+def test_a_global_hooks_path_from_an_included_file_is_chained(tmp_path: Path) -> None:
+    box = _make(tmp_path, global_hooks=False)
+    included = box.base / "hooks.inc"
+    included.write_text(f"[core]\n\thooksPath = {box.global_hooks}\n", encoding="utf-8")
+    Path(box.env["GIT_CONFIG_GLOBAL"]).write_text(f"[include]\n\tpath = {included}\n",
+                                                  encoding="utf-8")
+    box.global_hook("pre-commit", "echo included-says-no >&2\nexit 1\n")
+    assert box.hooks("install").returncode == 0
+    result = box.commit("notes.md", "clean\n")
+    assert result.returncode != 0
+    assert "included-says-no" in result.stderr
+    assert f"chained hooks folder: {box.global_hooks}" in box.hooks("status").stdout
 
 
 def test_without_a_global_setting_the_repository_hooks_folder_runs(tmp_path: Path) -> None:
@@ -462,8 +547,7 @@ def test_without_a_global_setting_the_repository_hooks_folder_runs(tmp_path: Pat
 
 
 def test_a_global_setting_pointing_at_the_shims_does_not_loop(box: Sandbox) -> None:
-    shims = box.git("config", "--local", "core.hooksPath").stdout.strip()
-    box.git("config", "--global", "core.hooksPath", shims)
+    box.git("config", "--global", "core.hooksPath", str(_shims(box)))
     result = box.commit("notes.md", "clean\n")
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -498,20 +582,40 @@ def test_install_is_repeatable_and_status_reports_it(box: Sandbox) -> None:
     assert "ccst.piiRequireTerms: true" in status.stdout
 
 
-def test_uninstall_removes_the_hooks_and_settings(box: Sandbox) -> None:
-    shims = Path(box.git("config", "--local", "core.hooksPath").stdout.strip())
+def test_install_points_at_a_home_relative_folder(box: Sandbox) -> None:
+    configured = box.git("config", "--local", "core.hooksPath").stdout.strip()
+    assert configured == "~/.config/ccst/git-hooks"
+    assert (_shims(box) / "pre-push").is_file()
+    assert (_shims(box) / "check_pii.py").is_file()
+    assert not (_shims(box) / "push-to-checkout").exists()
+
+
+def test_install_fails_when_git_config_cannot_be_written(tmp_path: Path) -> None:
+    box = _make(tmp_path)
+    (box.repo / ".git" / "config.lock").write_text("", encoding="utf-8")
+    result = box.hooks("install")
+    assert result.returncode != 0
+    assert "core.hooksPath" in result.stderr
+    assert "installed" not in result.stdout
+
+
+def test_status_warns_about_a_hook_that_cannot_be_chained(box: Sandbox) -> None:
+    box.global_hook("push-to-checkout", "exit 0\n")
+    status = box.hooks("status")
+    assert "not chained: push-to-checkout" in status.stdout
+
+
+def test_uninstall_removes_the_settings(box: Sandbox) -> None:
     result = box.hooks("uninstall")
     assert result.returncode == 0, result.stderr
     assert box.git("config", "--local", "core.hooksPath", check=False).returncode == 1
     assert box.git("config", "--local", "ccst.piiRequireTerms", check=False).returncode == 1
-    assert not shims.exists()
     assert box.hooks("status").returncode != 0
     assert box.commit("notes.md", "mail " + REAL_EMAIL + "\n").returncode == 0
 
 
 def test_status_reports_a_stale_shim(box: Sandbox) -> None:
-    shims = Path(box.git("config", "--local", "core.hooksPath").stdout.strip())
-    (shims / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (_shims(box) / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     status = box.hooks("status")
     assert status.returncode != 0
     assert "pre-push" in status.stdout
