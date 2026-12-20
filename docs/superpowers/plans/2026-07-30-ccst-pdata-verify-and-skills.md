@@ -62,7 +62,7 @@ scanner (any `skills/<name>/SKILL.md` is picked up; no registration list to upda
   responsibilities exactly as described in §8.1: the first is invoked before writing a genuinely
   new kind of structured data (existing group vs. new group vs. extension table vs. free-text
   `content`); the second is invoked when `ccst pdata update`/`delete` reports a version conflict
-  (§6.2), taking the CLI's current-vs-attempted diff to Chris for reconciliation.
+  (§6.2), taking the CLI's current-vs-attempted diff to the user for reconciliation.
 
 **Explicitly out of scope:**
 
@@ -172,7 +172,7 @@ These are binding for this plan:
 7. **Project discovery for `--all-projects` and for doctor is "every `.db` under `project_db_dir()`", not
    "every directory under `CCST_PROJECTS_ROOT`".** A project can have a `.db` with no on-disk
    folder yet (fresh via `ccst pdata add` before ever running `ccst pdata init`), and the inverse
-   (a folder with no `.db`, e.g. `biz`/`fire` per the spec's own inventory) is not this command's
+   (a folder with no `.db`, e.g. a near-empty project) is not this command's
    concern — `ccst pdata verify` only has something to say about a project that already has a
    store. This applies equally to a single named `--project`: `run_verify()` raises rather than
    letting `repository.connect()`'s own `CREATE TABLE IF NOT EXISTS` side effect fabricate a
@@ -295,7 +295,7 @@ def test_verify_issue_and_summary_are_plain_dataclasses():
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /home/chris/repos/claude-code-session-tools/.worktrees/pdata-core && uv run pytest tests/pdata/test_verify.py -v`
+Run: `cd /home/alice/repos/claude-code-session-tools/.worktrees/pdata-core && uv run pytest tests/pdata/test_verify.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'cc_session_tools.lib.pdata.verify'`
 
 - [ ] **Step 3: Write minimal implementation**
@@ -1902,7 +1902,7 @@ show`).
 
 - [ ] **Step 2: Verify the skill installs cleanly**
 
-Run: `cd /home/chris/repos/claude-code-session-tools/.worktrees/pdata-core && uv run python -m cc_session_tools.cli.ccst skills install --source skills --target /tmp/ccst-skill-check-$$ ; ls /tmp/ccst-skill-check-$$ 2>/dev/null | grep pm-pdata-schema-design; rm -rf /tmp/ccst-skill-check-$$`
+Run: `cd /home/alice/repos/claude-code-session-tools/.worktrees/pdata-core && uv run python -m cc_session_tools.cli.ccst skills install --source skills --target /tmp/ccst-skill-check-$$ ; ls /tmp/ccst-skill-check-$$ 2>/dev/null | grep pm-pdata-schema-design; rm -rf /tmp/ccst-skill-check-$$`
 Expected: `_discover_skills()` finds the new directory (it has a `SKILL.md`) and the dry-run table
 lists it with action `create` — confirms the frontmatter and file placement are well-formed
 without needing a dedicated automated test for a documentation file.
@@ -1926,7 +1926,7 @@ git commit -m "docs(pdata): add pm-pdata-schema-design skill"
 ```markdown
 ---
 name: pm-pdata-conflict-resolution
-description: Use immediately when `ccst pdata update` or `ccst pdata delete` exits 3 (a version conflict) - takes the CLI's current-vs-attempted diff and presents it to Chris for reconciliation, per spec §6.2's "the session asks Chris how to reconcile" contract. Triggers on exit code 3 from either command, or phrasing like "pdata update conflict", "version conflict on a record", "someone else already updated this row". Never auto-retries, never silently picks a side, never discards either version.
+description: Use immediately when `ccst pdata update` or `ccst pdata delete` exits 3 (a version conflict) - takes the CLI's current-vs-attempted diff and presents it to the user for reconciliation, per spec §6.2's "the session asks the user how to reconcile" contract. Triggers on exit code 3 from either command, or phrasing like "pdata update conflict", "version conflict on a record", "someone else already updated this row". Never auto-retries, never silently picks a side, never discards either version.
 ---
 
 # ccst pdata conflict resolution
@@ -1938,10 +1938,10 @@ this, exits `3`, and prints the current row's diff against what this session tri
 skill is what happens next.
 
 **Never auto-retry, never auto-merge, never silently keep one side and discard the other.** The
-spec is explicit that this always surfaces to Chris - the layered defense here is structural
+spec is explicit that this always surfaces to the user - the layered defense here is structural
 avoidance -> optimistic concurrency -> **a human decides**, not an increasingly clever automatic
 resolution attempt (spec §6, point 2: "auto-retry or silent-log-and-skip were both rejected in
-favour of always surfacing to Chris").
+favour of always surfacing to the user").
 
 ## When this triggers
 
@@ -1960,14 +1960,14 @@ move on to its next step with the write silently having failed.
    ccst pdata get --project <name> --id <id>  # confirm current state directly if useful
    ```
 
-2. **Present both sides to Chris plainly** - what's currently stored, what this session tried to
+2. **Present both sides to the user plainly** - what's currently stored, what this session tried to
    change it to, and (if knowable from context - e.g. two different session transcripts, two
    different times of day) what likely produced each version. Do not editorialise about which
-   version is "probably right" - that judgement belongs to Chris, who has context this session
+   version is "probably right" - that judgement belongs to the user, who has context this session
    doesn't (which session was more authoritative, which change was more recent in wall-clock intent
    rather than just `updated_at`).
 
-3. **Ask Chris explicitly how to reconcile.** Typical resolutions, none of them automatic:
+3. **Ask the user explicitly how to reconcile.** Typical resolutions, none of them automatic:
    - Keep the current (winning) version as-is; this session's attempted change is dropped.
    - Re-apply this session's change on top of the current version - re-read the current row to get
      its fresh `version`, then re-run `ccst pdata update --version <fresh-version> ...` with
@@ -1995,7 +1995,7 @@ succeeded. This skill is specifically for the exit-3 case.
 
 - [ ] **Step 2: Verify the skill installs cleanly**
 
-Run: `cd /home/chris/repos/claude-code-session-tools/.worktrees/pdata-core && uv run python -m cc_session_tools.cli.ccst skills install --source skills --target /tmp/ccst-skill-check-$$ ; ls /tmp/ccst-skill-check-$$ 2>/dev/null | grep pm-pdata-conflict-resolution; rm -rf /tmp/ccst-skill-check-$$`
+Run: `cd /home/alice/repos/claude-code-session-tools/.worktrees/pdata-core && uv run python -m cc_session_tools.cli.ccst skills install --source skills --target /tmp/ccst-skill-check-$$ ; ls /tmp/ccst-skill-check-$$ 2>/dev/null | grep pm-pdata-conflict-resolution; rm -rf /tmp/ccst-skill-check-$$`
 Expected: found, action `create`.
 
 - [ ] **Step 3: Commit**

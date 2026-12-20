@@ -1227,7 +1227,7 @@ cd ~/repos/claude-code-session-tools/.worktrees/context-window-warning-to-ccst &
   touches the live `~/.claude` install until Task 11.
 - Task 11 is the one irreversible-ish step (real directory deletion) — confirm with the user before
   running it, even though it is scoped to a directory this change is deliberately replacing.
-- The cross-session message to CCCS (id `20260817T212309Z-5428`) asked it to hold removal until this
+- The cross-session message to CCCS asked it to hold removal until this
   ships. After Task 11 completes, a short follow-up message to CCCS confirming "2.5.1/2.6.0 shipped,
   go ahead" is warranted — not automated by this plan, since it depends on Task 11 actually
   succeeding first.

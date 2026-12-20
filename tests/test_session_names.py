@@ -83,7 +83,7 @@ def test_persistent_cache_live_takes_precedence_for_renames(tmp_path: Path) -> N
 
 
 def test_fallback_name_uses_first_8_chars() -> None:
-    assert sn.fallback_name("ddab284a-db4a-4223-b9cd-27ce2fc3313c") == "sess-ddab284a"
+    assert sn.fallback_name("abcd1234-0000-4000-8000-000000000001") == "sess-abcd1234"
 
 
 def test_format_session_modes() -> None:
@@ -98,9 +98,9 @@ def test_format_session_modes() -> None:
 
 
 def test_resolve_filter_exact_uuid_passthrough() -> None:
-    m = {"ddab284a-...": "20260509-foo"}
+    m = {"abcd1234-...": "20260509-foo"}
     # Exact UUID present in the map
-    assert list(sn.resolve_filter("ddab284a-...", m)) == ["ddab284a-..."]
+    assert list(sn.resolve_filter("abcd1234-...", m)) == ["abcd1234-..."]
 
 
 def test_resolve_filter_exact_name_match() -> None:
@@ -109,8 +109,8 @@ def test_resolve_filter_exact_name_match() -> None:
 
 
 def test_resolve_filter_uuid_prefix() -> None:
-    m = {"ddab284a-db4a": "n1", "ddab999z-zzz": "n2"}
-    assert list(sn.resolve_filter("ddab284a", m)) == ["ddab284a-db4a"]
+    m = {"abcd1234-0000": "n1", "abcd999z-zzz": "n2"}
+    assert list(sn.resolve_filter("abcd1234", m)) == ["abcd1234-0000"]
 
 
 def test_resolve_filter_name_substring_case_insensitive() -> None:

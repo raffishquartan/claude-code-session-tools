@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Remove the owner's first name (`alice`) and Windows username (`alice`) from all tracked files and git history, drop the now-unnecessary `lint-no-personal-paths` CI job, and add a PII policy to `~/.claude/coding-standards.md`.
+**Goal:** Remove the owner's first name and Windows username from all tracked files and git history, drop the now-unnecessary `lint-no-personal-paths` CI job, and add a PII policy to `~/.claude/coding-standards.md`.
 
 **Architecture:** Fix the working tree first, commit, then rewrite all history with `git filter-repo --replace-text`. Force-push to remote. The `~/.claude/` organisation (move md files to a subdirectory) is independent and can be done before or after the git work.
 
@@ -13,9 +13,11 @@
 ## Context and PII inventory
 
 **What counts as PII here:**
-- `/home/alice` — the owner's Linux home path
-- `/mnt/c/Users/alice` — the owner's Windows OneDrive path
-- `alice` — the Windows username fragment (placeholder)
+- `/home/<owner>` — the owner's Linux home path
+- `/mnt/c/Users/<owner>` — the owner's Windows synced-folder path
+- `<owner>` — the Windows username fragment
+
+Throughout this plan, `<owner>` stands for the real identifier; the replacement placeholder is `alice`.
 
 **What does NOT need scrubbing:**
 - `raffishquartan` — this is the public GitHub handle for the repo; removing it would break the package metadata and all install instructions.
@@ -25,10 +27,10 @@
 | File | PII | Fix |
 |---|---|---|
 | `.github/workflows/ci.yml` | `lint-no-personal-paths` job using `pat='/home/''<name>'` | Remove entire job |
-| `src/cccs_hooks/edit_write_audit.py:32` | `Path("/mnt/c/Users/alice/OneDrive")` | Remove this entry from `_DEFAULT_REPO_ROOTS` |
-| `tests/test_parser.py:17,51` | `"/mnt/c/Users/alice/OneDrive/claude/oneshot"` | Use `alice` placeholder |
-| `tests/test_schema.py:14,49` | `"/mnt/c/Users/alice/OneDrive/claude/oneshot"` | Use `alice` placeholder |
-| `tests/test_session_tag.py:54` | `"/mnt/c/Users/alice/OneDrive/claude/oneshot"` | Use `alice` placeholder |
+| `src/cccs_hooks/edit_write_audit.py:32` | `Path("/mnt/c/Users/<owner>/<synced-folder>")` | Remove this entry from `_DEFAULT_REPO_ROOTS` |
+| `tests/test_parser.py:17,51` | a `/mnt/c/Users/<owner>/...` project path | Use `alice` placeholder |
+| `tests/test_schema.py:14,49` | a `/mnt/c/Users/<owner>/...` project path | Use `alice` placeholder |
+| `tests/test_session_tag.py:54` | a `/mnt/c/Users/<owner>/...` project path | Use `alice` placeholder |
 
 **Files only in git history (already clean in working tree, but need history rewrite):**
 `docs/superpowers/plans/2026-05-10-ccx-improvements.md`, `skills/find-claude-code-session/SKILL.md`, `src/cccs_hooks/session_tag.py`, `src/cccs_hooks/transcript.py`, `tests/test_sessions.py`, `tests/test_telemetry.py`
@@ -37,10 +39,10 @@
 
 ## Pre-flight: land the pending rename commit
 
-The current branch `f/20260515-oneshot-rename-skills-verb-first` is 1 commit ahead of `main` (`e15ab56 refactor: rename claude-usage skill to analyse-cc-usage`). Merge or PR that before starting the history rewrite so no work is orphaned.
+The current feature branch is 1 commit ahead of `main` (a skill-rename refactor). Merge or PR that before starting the history rewrite so no work is orphaned.
 
-- [ ] Check: `git log main..HEAD --oneline` — should show `e15ab56`
-- [ ] Open PR for that branch and merge it, OR `git checkout main && git merge f/20260515-oneshot-rename-skills-verb-first`
+- [ ] Check: `git log main..HEAD --oneline` — should show that one commit
+- [ ] Open PR for that branch and merge it, OR `git checkout main && git merge <branch>`
 
 All subsequent tasks run on `main`.
 
@@ -80,7 +82,7 @@ The job to delete looks like:
 ```python
 _DEFAULT_REPO_ROOTS = [
     Path.home() / "repos",
-    Path("/mnt/c/Users/alice/OneDrive"),
+    Path("/mnt/c/Users/<owner>/<synced-folder>"),
 ]
 ```
 
@@ -96,18 +98,15 @@ _DEFAULT_REPO_ROOTS = [
 
 All three replacements are in test helper strings that serve as example CWD paths. The convention already used elsewhere in the test suite is `/home/alice` and `/mnt/c/Users/alice/...`.
 
-- [ ] In `tests/test_parser.py`, replace both occurrences:
-  - `"/mnt/c/Users/alice/OneDrive/claude/oneshot"` → `"/mnt/c/Users/alice/OneDrive/claude/oneshot"`
+- [ ] In `tests/test_parser.py`, replace both occurrences of the `/mnt/c/Users/<owner>/...` path with the same path under `/mnt/c/Users/alice/`.
 
-- [ ] In `tests/test_schema.py`, replace both occurrences:
-  - `"/mnt/c/Users/alice/OneDrive/claude/oneshot"` → `"/mnt/c/Users/alice/OneDrive/claude/oneshot"`
+- [ ] In `tests/test_schema.py`, replace both occurrences the same way.
 
-- [ ] In `tests/test_session_tag.py` line 54, replace:
-  - `cwd = "/mnt/c/Users/alice/OneDrive/claude/oneshot"` → `cwd = "/mnt/c/Users/alice/OneDrive/claude/oneshot"`
+- [ ] In `tests/test_session_tag.py` line 54, replace the `cwd = "/mnt/c/Users/<owner>/..."` path the same way.
 
 ### 1d — Verify working tree is clean
 
-- [ ] Run: `git grep -rn "personal-username\|/home/personal"` — should return nothing.
+- [ ] Run: `git grep -rn` for `<owner>` and `/home/<owner>` — should return nothing.
 - [ ] Run: `uv run pytest -q` — all tests must pass.
 
 ### 1e — Commit
@@ -144,11 +143,11 @@ Replace personal username in test fixture paths with neutral placeholder.
 
 ### 2b — Create the replacements file
 
-- [ ] Create `/tmp/pii-replacements.txt` with this exact content (two lines):
+- [ ] Create `/tmp/pii-replacements.txt` with two lines, substituting the real identifier for `<owner>`:
 
 ```
-/home/alice==>/home/alice
-/mnt/c/Users/alice==>/mnt/c/Users/alice
+/home/<owner>==>/home/alice
+/mnt/c/Users/<owner>==>/mnt/c/Users/alice
 ```
 
 Note: `==>` (three characters) is the `git filter-repo` delimiter, not `==`.
@@ -160,7 +159,7 @@ Note: `==>` (three characters) is the `git filter-repo` delimiter, not `==`.
 git log --all --format="%H" | \
   xargs -I{} git diff-tree --no-commit-id -r {} 2>/dev/null | \
   awk '{print $4}' | sort -u | \
-  xargs -I{} sh -c 'git cat-file blob {} 2>/dev/null | grep -l "personal-id\|/home/personal" && echo {}' 2>/dev/null | head -20
+  xargs -I{} sh -c 'git cat-file blob {} 2>/dev/null | grep -l "<owner>" && echo {}' 2>/dev/null | head -20
 ```
 
 This shows which blob SHAs have PII — confirms we're replacing the right things.
@@ -176,7 +175,7 @@ git filter-repo --replace-text /tmp/pii-replacements.txt
 - [ ] Wait for completion (should take under 30 seconds for this repo size).
 - [ ] Confirm: `git log --oneline | head -5` — commit SHAs will all be different from before.
 
-**Note on this plan document itself:** The replacements file will also mutate this plan document's own content in git history (e.g. `/home/alice` → `/home/alice` in the text above). That is acceptable; the plan is historical documentation. The live copy in the working tree will have its example strings rewritten but remains readable.
+**Note on this plan document itself:** The replacements file will also mutate this plan document's own content in git history (e.g. `/home/<owner>` → `/home/alice` in the text above). That is acceptable; the plan is historical documentation. The live copy in the working tree will have its example strings rewritten but remains readable.
 
 ### 2e — Force-push tags
 
@@ -220,10 +219,7 @@ git push --force origin main
 
 ### 3c — Delete or force-push any remaining feature branches
 
-The current remote branches (besides `main`) are:
-- `f/20260515-fix-personal-paths-in-session-tag`
-- `f/20260515-oneshot-rename-skills-verb-first`
-- `f/20260515-session-uuid-tag`
+List the current remote branches (besides `main`) with `git branch -r`.
 
 For each:
 - [ ] Check if it is ahead of main: `git log main..origin/<branch> --oneline`
@@ -232,7 +228,7 @@ For each:
 
 ```bash
 # List what's ahead of main for each branch:
-for b in f/20260515-fix-personal-paths-in-session-tag f/20260515-oneshot-rename-skills-verb-first f/20260515-session-uuid-tag; do
+for b in $(git branch -r | grep -v 'origin/main' | sed 's#origin/##'); do
   echo "--- $b ---"
   git log main..origin/$b --oneline 2>/dev/null || echo "(not found locally)"
 done

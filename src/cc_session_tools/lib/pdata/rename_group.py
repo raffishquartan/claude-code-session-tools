@@ -1,5 +1,5 @@
-"""Record-group rename for `ccst pdata rename-group` (feature request from the `home` project's
-migration-test session, message 20260822T114514Z-91ed).
+"""Record-group rename for `ccst pdata rename-group` (a feature request from a project's
+migration-test session).
 
 A record_group rename touches three places that must move together in one transaction -
 `records.record_group`, `record_group_fields.record_group`, and the `ext_<group>` table's own

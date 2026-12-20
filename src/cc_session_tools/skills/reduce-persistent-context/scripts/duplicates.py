@@ -3,15 +3,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-KNOWN_PAIRS = [
-    ("count-tokens", "count-file-tokens"),
-    ("open-browser-tab", "opening-browser-tabs"),
-    ("solve-captcha", "solving-captchas"),
-    ("auth-our-family-wizard", "our-family-wizard-authenticate"),
-    ("expenses-reconciliation", "maxella-expenses-reconciliation"),
-    ("journal-search", "search-journal"),
-    ("travel-booking-to-calendar", "travel-booking-from-email-to-personal-calendar"),
-]
 SIMILARITY_THRESHOLD = 0.6
 
 
@@ -56,10 +47,6 @@ def find_duplicate_pairs(skills_dir: Path) -> list[DuplicatePair]:
         seen.add(key)
         canon, redun = _pick_canonical(skills_dir, a, b)
         pairs.append(DuplicatePair(canon, redun, reason))
-
-    for a, b in KNOWN_PAIRS:
-        if a in present and b in present:
-            add(a, b, "known pair")
 
     names = sorted(present)
     for i, a in enumerate(names):

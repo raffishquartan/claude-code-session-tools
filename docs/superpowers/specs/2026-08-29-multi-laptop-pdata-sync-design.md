@@ -1,8 +1,7 @@
 # Multi-laptop `ccst pdata` sync (automatic) — design spec
 
-Status: DRAFT, awaiting review. Supersedes the 2026-08-02 manual-push/pull spec (source:
-`cc-sessions/20260802-claude-make-prompt-to-make-ccst-multi-laptop/working/multi-laptop-sync-spec.md`;
-plan docs: `docs/superpowers/plans/2026-08-02-multi-laptop-sync-{00-overview,01-core-sync,
+Status: DRAFT, awaiting review. Supersedes the 2026-08-02 manual-push/pull spec (source: a
+working spec from an earlier design session; plan docs: `docs/superpowers/plans/2026-08-02-multi-laptop-sync-{00-overview,01-core-sync,
 02-foreign-session-detection,03-backup-state}.md`) — see "Relationship to the 2026-08-02 spec"
 below for what carries forward and what's explicitly reversed.
 
@@ -11,7 +10,7 @@ below for what carries forward and what's explicitly reversed.
 `~/.local/share/claude/project-db/<project>.db` (the `ccst pdata` per-project store) is
 deliberately kept outside the OneDrive-synced project folder (`lib/paths.py`'s own docstring, on
 `data_home()`/Root B: "isn't safe to assume machine-portable... Never assumed to sync across
-machines"). Chris runs Claude Code on two machines (a WSL2 laptop and a MacBook) and alternates
+machines"). The user may run Claude Code on two machines and alternate
 between them without a strict canonical machine, so each machine's pdata for a given project can
 diverge with nothing to reconcile it.
 
@@ -20,7 +19,7 @@ diverge with nothing to reconcile it.
 1. Keep each of the 10 `~/cc`-rooted projects' pdata in sync across both machines, automatically,
    with no manual step required for the common case.
 2. Never silently lose a write on either machine — a genuine conflict (concurrent edits on both
-   machines since they last synced) must always be surfaced to Chris, never auto-merged or
+   machines since they last synced) must always be surfaced to the user, never auto-merged or
    auto-discarded.
 3. Tolerate OneDrive's eventually-consistent, delayed, sometimes-out-of-order delivery without
    misordering updates or mistaking staleness for currency.
@@ -43,8 +42,8 @@ diverge with nothing to reconcile it.
 
 ## Scope
 
-The 10 `~/cc`-rooted pdata projects only (`biz, claude, deauppet, fire, future, home, maxella,
-oneshot, pbt, pod`, plus any added later under `CCST_PROJECTS_ROOT`).
+Every pdata project under `CCST_PROJECTS_ROOT` (the `~/cc`-rooted projects), including any added
+later.
 
 ## Storage layout
 
@@ -98,7 +97,7 @@ section had:**
    a new project is touched.
 2. **Collision check (per-project, runs every time, not just once).** A plain hostname is not
    guaranteed unique (a freshly-imaged corporate laptop or a default "MacBook-Pro" is a real risk,
-   independent of whether Chris's own two machines happen to collide today) - and a check that
+   independent of whether the user's own two machines happen to collide today) - and a check that
    only ran during step 1 would protect only whichever project happens to be touched first on
    this machine, never any project touched afterward. So: every time this machine's *already-
    confirmed* name is about to be written into a *project's* `pdata_meta` for the first time
@@ -210,7 +209,7 @@ are byte-identical - this is what actually proves determinism, not a docstring c
 | Hourly `ccsched` job | Both, in order | (1) Rehydrate-check exactly as SessionStart's rule - safe here because cron runs with no live session, so none of SessionStart's process-gate concern applies. (2) If no rehydrate happened, dump-check exactly as SessionEnd's rule. (3) Otherwise no-op, or surface a fork. |
 | `ccst pdata rehydrate [--project NAME \| --all] [--force]` | Rehydrate only | Same rule as SessionStart without `--force`. With `--force`: adopt the dump's content regardless, discarding local's unpublished writes ("dump wins"). |
 | `ccst pdata dump [--project NAME \| --all] [--force]` | Dump only | Same rule as SessionEnd without `--force`. With `--force`: overwrite the dump with local's state regardless ("local wins"). |
-| `ccst pdata resolve --project NAME` | Either | Interactive, per-record diff between local DB and the dump (reusing the existing `pm-pdata-conflict-resolution` "current vs. attempted" display, sourced from local-vs-dump instead of local-vs-winning-write) - lets Chris pick a side or hand-merge per record instead of blunt-overwriting one side wholesale. |
+| `ccst pdata resolve --project NAME` | Either | Interactive, per-record diff between local DB and the dump (reusing the existing `pm-pdata-conflict-resolution` "current vs. attempted" display, sourced from local-vs-dump instead of local-vs-winning-write) - lets the user pick a side or hand-merge per record instead of blunt-overwriting one side wholesale. |
 
 Rehydrating always immediately re-dumps the merged state. This is why the dump-trigger's equality
 condition (`V_dump[k] == V_db[k]` for every other `k`) holds in practice without extra
@@ -356,42 +355,43 @@ a new machine before ever starting a session there), but isn't the only way it h
 machine-identity confirm-once prompt (above) still runs as part of whichever path first
 establishes this machine's presence in that project.
 
-## Manual end-to-end verification (post-implementation, using `home`)
+## Manual end-to-end verification (post-implementation, using a project such as `demo`)
 
-`home` is already pdata-migrated on this laptop and not yet set up on the other. This sequence
+Pick a project (`demo` below) that is already pdata-migrated on this laptop and not yet set up on the
+other. This sequence
 exercises every trigger in the design against a real project, across both machines, and must be
-run (by Chris) after implementation, before considering this feature done - none of it is
+run (by the user) after implementation, before considering this feature done - none of it is
 automatable from inside a single Claude Code session, since the whole point is crossing machines.
 
-1. **Dump works here.** Run `ccst pdata dump --project home --force`. Confirm
-   `~/cc/home/.pdata-db-dump/latest.sql` and `.sha256` exist, `latest.sql`'s embedded `machine_id`
+1. **Dump works here.** Run `ccst pdata dump --project demo --force`. Confirm
+   `~/cc/demo/.pdata-db-dump/latest.sql` and `.sha256` exist, `latest.sql`'s embedded `machine_id`
    is this laptop, and its vector shows this laptop's current revision with every other known
    machine at `0`. Wait for OneDrive to finish propagating the folder to the other laptop before
    continuing (check the file's presence/mtime there).
-2. **Adopt-from-dump on the other laptop.** There, run `ccst pdata init --project home`. Expect
+2. **Adopt-from-dump on the other laptop.** There, run `ccst pdata init --project demo`. Expect
    the adopt-from-dump path (above) to fire - console output names it explicitly, not the normal
-   classification report. Confirm `ccst pdata verify --project home` passes there, and a
+   classification report. Confirm `ccst pdata verify --project demo` passes there, and a
    spot-checked record matches this laptop's copy exactly.
-3. **Touch the DB on the other laptop** - any `ccst pdata add`/`update` against `home`.
-4. **Publish from the other laptop** - trigger a dump there (`ccst pdata dump --project home` or
+3. **Touch the DB on the other laptop** - any `ccst pdata add`/`update` against `demo`.
+4. **Publish from the other laptop** - trigger a dump there (`ccst pdata dump --project demo` or
    wait for its SessionEnd/hourly-cron trigger). Wait for OneDrive to propagate back here.
-5. **Watch it rehydrate here.** Start a Claude Code session in `home` on this laptop (or run
-   `ccst pdata rehydrate --project home` directly for a faster loop). Confirm the SessionStart
+5. **Watch it rehydrate here.** Start a Claude Code session in `demo` on this laptop (or run
+   `ccst pdata rehydrate --project demo` directly for a faster loop). Confirm the SessionStart
    digest names the rehydration explicitly (machine + timestamp it rehydrated from), and that
    step 3's change is now visible in this laptop's local DB.
-6. **Touch the DB here** - any `ccst pdata add`/`update` against `home`, on this laptop.
-7. **Publish from here** - trigger a dump (`ccst pdata dump --project home` or its natural
+6. **Touch the DB here** - any `ccst pdata add`/`update` against `demo`, on this laptop.
+7. **Publish from here** - trigger a dump (`ccst pdata dump --project demo` or its natural
    trigger). Wait for OneDrive to propagate to the other laptop.
-8. **Watch it rehydrate on the other laptop.** Start a session in `home` there (or run
-   `ccst pdata rehydrate --project home` directly). Confirm the same digest line appears there,
+8. **Watch it rehydrate on the other laptop.** Start a session in `demo` there (or run
+   `ccst pdata rehydrate --project demo` directly). Confirm the same digest line appears there,
    and step 6's change is now visible on that laptop.
 9. **Added beyond what was asked, because this is the other path the whole design exists to get
-   right: deliberately force a fork.** Touch `home`'s DB on *both* laptops without letting either
+   right: deliberately force a fork.** Touch `demo`'s DB on *both* laptops without letting either
    publish/rehydrate in between (e.g. make a change on laptop A, then on laptop B before laptop A
    has dumped or B has rehydrated). Trigger a dump on each. Confirm that attempting to rehydrate
    on either side is **refused**, not silently resolved - both the SessionStart digest and a
-   Telegram message name the fork, point at `ccst pdata resolve --project home`, and ordinary
-   `ccst pdata` reads/writes on `home` keep working with the warning banner throughout. Resolve it
+   Telegram message name the fork, point at `ccst pdata resolve --project demo`, and ordinary
+   `ccst pdata` reads/writes on `demo` keep working with the warning banner throughout. Resolve it
    via `ccst pdata resolve` and confirm both laptops agree afterward.
 
 ## Relationship to the 2026-08-02 spec
@@ -409,7 +409,7 @@ to avoid colliding with this spec's different semantics.
 
 Disposition of the old artifacts: the four `docs/superpowers/plans/2026-08-02-multi-laptop-sync-*`
 files were never committed (confirmed untracked) and describe the superseded approach - pending
-Chris's confirmation, delete them rather than leave two contradictory plans in the repo. The
+The user's confirmation, delete them rather than leave two contradictory plans in the repo. The
 source spec under `cc-sessions/20260802-.../working/` is left as-is (it's historical record in
 the session's own folder, not repo content).
 

@@ -12,8 +12,8 @@ def _row(**overrides) -> dict:
     base = {
         "ts": "2026-04-15T10:00:00Z",
         "session_id": "s-1",
-        "project_cwd": "/x/oneshot",
-        "project_name": "oneshot",
+        "project_cwd": "/x/sandbox",
+        "project_name": "sandbox",
         "git_branch": "main",
         "model": "claude-opus-4-7",
         "service_tier": "standard",
@@ -57,11 +57,11 @@ def test_run_query_no_filters_no_groupby_returns_single_total_row() -> None:
 def test_filter_by_project_returns_only_matching_rows() -> None:
     df = _df(
         [
-            _row(project_name="oneshot", input_tokens=1_000_000, output_tokens=0),
+            _row(project_name="sandbox", input_tokens=1_000_000, output_tokens=0),
             _row(project_name="cccs", input_tokens=2_000_000, output_tokens=0),
         ]
     )
-    result = query.run_query(df, project="oneshot")
+    result = query.run_query(df, project="sandbox")
     assert result.iloc[0]["input_tokens"] == 1_000_000
 
 
@@ -106,8 +106,8 @@ def test_group_by_month_buckets_by_calendar_month() -> None:
 def test_group_by_project_and_model_cells() -> None:
     df = _df(
         [
-            _row(project_name="oneshot", model="claude-opus-4-7", input_tokens=1_000_000, output_tokens=0),
-            _row(project_name="oneshot", model="claude-sonnet-4-6", input_tokens=2_000_000, output_tokens=0),
+            _row(project_name="sandbox", model="claude-opus-4-7", input_tokens=1_000_000, output_tokens=0),
+            _row(project_name="sandbox", model="claude-sonnet-4-6", input_tokens=2_000_000, output_tokens=0),
             _row(project_name="cccs", model="claude-opus-4-7", input_tokens=4_000_000, output_tokens=0),
         ]
     )

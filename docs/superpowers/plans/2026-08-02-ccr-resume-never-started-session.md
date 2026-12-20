@@ -18,7 +18,7 @@ Two separate, related gaps:
    169-174) already treats a `session_dir` containing only the empty scaffold — no jsonl
    transcript ever created, per `is_empty_session()` (`lib/sessions.py:420-474`) — as safe to
    reuse rather than refusing with "already started today." This landed in a prior session
-   (see the misdirected message `20260731T132751Z-ff4d`, sent to `project=claude` instead of
+   (see an earlier misdirected inter-session message, sent to another project instead of
    `project=claude-code-session-tools`, which reported exactly this bug). **Action:** verify
    which installed version the user is actually running — if it predates this fix, a
    `uv tool install --reinstall ~/repos/claude-code-session-tools` alone resolves the
@@ -143,7 +143,7 @@ Reuse `ccd`'s own launch path rather than duplicating it. Concretely:
   there is no "catch the failure and retry" moment available to `ccr` after that call — the
   zero-jsonl check has to happen *before* the exec, which is exactly what this plan does.
 
-## Open question for Chris
+## Open question for the user
 
 Task 1 introduces a new shared module. If a smaller footprint is preferred, `ccr.py` could
 instead import `ccd.py`'s `main()`-internal logic directly (bypassing the extraction) at the

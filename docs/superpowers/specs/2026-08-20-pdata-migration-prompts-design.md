@@ -1,8 +1,8 @@
 # Shipped pdata-migration follow-up prompts — design spec
 
 Status: DRAFT, awaiting review. Source: two inter-session messages from
-`claude-resume-home-migration` (2026-08-20), sent alongside a third ("How should ccst help set up
-`~/cc/<project>` consistently?") that Chris has explicitly asked to hold and discuss directly,
+a migration session (2026-08-20), sent alongside a third ("How should ccst help set up
+`~/cc/<project>` consistently?") that the user has explicitly asked to hold and discuss directly,
 not via ccmsg, once this set of requirements is spec'd out. This spec covers only the two
 narrower, already-actionable asks; it does not prejudge that broader question.
 
@@ -17,9 +17,9 @@ prompting anyone to do them:
 2. Any of the project's Claude Code **skills** that read/write the old flat-file paths directly
    keep working against paths that no longer exist post-cutover.
 
-Confirmed real on `home`: none of its three Tesco skills (`download-tesco-orders`,
-`do-tesco-shop`, `check-tesco-shop-due`) have been updated yet, and all three still contain literal
-instructions to read/write `~/cc/home/data/tesco/*.csv`/`*.json`, which the migration removed.
+Confirmed real on a migrated project: none of the skills that consume its data had been updated,
+and all of them still contained literal instructions to read/write `~/cc/<project>/data/*.csv` /
+`*.json` files, which the migration removed.
 
 ## Precedent — how ccst already ships a standalone prompt
 
@@ -75,19 +75,15 @@ def _discover_prompts_dir() -> Path:
 The two prompts' actual step-by-step content depends on the range of doc/skill conventions across
 real `~/cc/<project>` directories, per the source message's explicit ask to "review every project
 under `~/cc/` first ... so the shipped prompt is informed by the real range of patterns from the
-start". A first-pass survey (top-level listing of every `~/cc/*` directory, 2026-08-20) found:
+start". A first-pass survey found:
 
-- Every project has a `CLAUDE.md` and a `cc-sessions/` directory; beyond that, structure varies a
-  lot — `deauppet`/`maxella`/`pbt` (legal/tracking projects) keep many top-level `.csv`/`.md`
-  tracking files plus subject-matter folders (`correspondence/`, `evidence/`, `timeline*`);
-  `home`/`pod` are pdata-migrated or pdata-shaped (`data/`, `correspondence/`); `future` has a
-  deep `analyses/`/`business/`/`children/`/... topic-folder tree with an `INDEX.md`; `oneshot`
-  keeps `files/`; `biz`/`fire` are near-empty (`CLAUDE.md` only, or just `cc-sessions/`).
+- Every project has a `CLAUDE.md` and a `cc-sessions/` directory; beyond that, projects vary from
+  flat tracking-file layouts to deep topic trees, and some are near-empty.
 - No project currently has a doc file that enumerates "which skills reference my data paths" —
   this genuinely doesn't exist anywhere yet, confirming the skills-update prompt is new ground,
   not a rediscovery of an existing convention.
 
-This survey is a starting point, not the final input — Chris wants to walk through the design of
+This survey is a starting point, not the final input — the user wants to walk through the design of
 "what ccst standardises on across `~/cc/`" directly (the held third message) before either prompt's
 content is finalised, since the two prompts and that broader question share the same survey data
 and will likely want to agree on the same conventions. **Task 3 below is gated on that
@@ -120,4 +116,4 @@ print(f"Update consuming skills: {prompts_dir / 'pdata-migration-skills-update.m
 - The two prompts' full step-by-step content (Task 3, gated per above).
 - Any change to `ccst pdata init`'s own classification/dry-run/write behaviour.
 - The broader "how should ccst help set up `~/cc/<project>` consistently" question — held for
-  direct discussion with Chris, not built here or replied to via ccmsg.
+  direct discussion with the user, not built here or replied to via ccmsg.

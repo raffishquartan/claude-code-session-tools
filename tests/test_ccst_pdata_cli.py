@@ -235,8 +235,8 @@ def test_pdata_update_without_file_preserves_existing_file_path(base_env):
 
 def test_pdata_update_field_null_literal_sets_true_null(base_env):
     """Regression test: --field name=null (the literal token null, unquoted) must set the
-    column to real SQL NULL, not the four-character string "null" - check-tesco-shop-due's
-    SKILL.md already documents --field next_upcoming_delivery=null as the way to clear that
+    column to real SQL NULL, not the four-character string "null" - a consuming skill's
+    SKILL.md already documents --field next_due=null as the way to clear a
     field, so the CLI must actually honour it."""
     _run(base_env, "pdata", "schema", "add-field", "--project", "testproj",
          "--group", "key-events", "--field", "sender:TEXT")

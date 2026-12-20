@@ -174,7 +174,7 @@ confirm, remove, or add to the list:
 2. Force-pushing to any branch (`git push --force` / `git push -f`)
 3. Merging or landing a pull request
 4. Deleting a local or remote branch (`git branch -D`, `git push origin --delete`)
-5. Financial transactions or purchases (Tesco orders, PayPal, Stripe, etc.)
+5. Financial transactions or purchases (grocery orders, PayPal, Stripe, etc.)
 6. Sending external messages (email, WhatsApp, Telegram, Slack to real people)
 7. Deleting files or directories with `rm -rf` on paths outside the current repo
 8. Running `DELETE` / `DROP` SQL statements against a real (non-test) database

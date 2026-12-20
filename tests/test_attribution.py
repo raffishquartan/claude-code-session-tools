@@ -8,7 +8,7 @@ def test_classify_native_tool() -> None:
 
 
 def test_classify_mcp_tool() -> None:
-    assert attribution.classify_tool("mcp__opentabs__tesco_view_basket") == (
+    assert attribution.classify_tool("mcp__opentabs__shop_view_basket") == (
         "mcp",
         "opentabs",
     )
@@ -30,13 +30,13 @@ def test_extract_tool_uses_returns_tool_names_in_order() -> None:
             {"type": "text", "text": "let me check"},
             {"type": "tool_use", "name": "Bash", "id": "t1"},
             {"type": "tool_use", "name": "Read", "id": "t2"},
-            {"type": "tool_use", "name": "mcp__opentabs__tesco_view_basket", "id": "t3"},
+            {"type": "tool_use", "name": "mcp__opentabs__shop_view_basket", "id": "t3"},
         ],
     }
     assert attribution.extract_tool_uses(message) == [
         "Bash",
         "Read",
-        "mcp__opentabs__tesco_view_basket",
+        "mcp__opentabs__shop_view_basket",
     ]
 
 
@@ -48,7 +48,7 @@ def test_extract_tool_uses_handles_no_content() -> None:
 
 def test_split_tokens_evenly_across_tools() -> None:
     rows = attribution.attribute_tokens(
-        tools=["Bash", "Read", "Bash", "mcp__opentabs__tesco_view_basket"],
+        tools=["Bash", "Read", "Bash", "mcp__opentabs__shop_view_basket"],
         tokens=400,
     )
     assert rows == [
@@ -56,7 +56,7 @@ def test_split_tokens_evenly_across_tools() -> None:
         {"tool": "Read", "kind": "native", "identifier": "Read", "tokens": 100.0},
         {"tool": "Bash", "kind": "native", "identifier": "Bash", "tokens": 100.0},
         {
-            "tool": "mcp__opentabs__tesco_view_basket",
+            "tool": "mcp__opentabs__shop_view_basket",
             "kind": "mcp",
             "identifier": "opentabs",
             "tokens": 100.0,

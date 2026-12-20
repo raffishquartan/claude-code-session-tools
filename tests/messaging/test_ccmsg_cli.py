@@ -29,8 +29,8 @@ def _run(args: list[str], env_root: Path, extra_env: dict[str, str] | None = Non
 def test_send_happy_path(tmp_path: Path) -> None:
     res = _run(
         ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
-         "--from-project", "oneshot", "--from-session", "s", "--from-uuid", "u",
-         "--from-partition", "projects/oneshot", "--to-partition", "projects/alpha"],
+         "--from-project", "sandbox", "--from-session", "s", "--from-uuid", "u",
+         "--from-partition", "projects/sandbox", "--to-partition", "projects/alpha"],
         tmp_path,
     )
     assert res.returncode == 0, res.stderr
@@ -306,11 +306,11 @@ def test_send_to_unresolvable_session_exits_2_and_stores_nothing(tmp_path: Path,
 
 
 def test_read_prints_sender_uuid_after_from_line(tmp_path: Path) -> None:
-    sender = "a80f8695-1111-4222-8333-444444444444"
+    sender = "fedc4321-1111-4222-8333-444444444444"
     res = _run(
         ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
-         "--from-project", "oneshot", "--from-session", "tag", "--from-uuid", sender,
-         "--from-partition", "projects/oneshot", "--to-partition", "projects/alpha"],
+         "--from-project", "sandbox", "--from-session", "tag", "--from-uuid", sender,
+         "--from-partition", "projects/sandbox", "--to-partition", "projects/alpha"],
         tmp_path,
     )
     lines = _run(["read", res.stdout.strip()], tmp_path).stdout.splitlines()

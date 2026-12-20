@@ -539,21 +539,21 @@ def test_find_records_by_file_path_prefix_preserves_leading_whitespace(monkeypat
 
 def test_add_record_bumps_own_revision(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     service.add_record(
         project="proj", record_group="g", content="x", file_path=None,
         fields={}, created_at=1000,
     )
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1}
     finally:
         conn.close()
 
 
 def test_two_writes_bump_twice(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     service.add_record(
         project="proj", record_group="g", content="x", file_path=None,
         fields={}, created_at=1000,
@@ -564,14 +564,14 @@ def test_two_writes_bump_twice(monkeypatch, tmp_path):
     )
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 2}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 2}
     finally:
         conn.close()
 
 
 def test_update_delete_restore_and_schema_add_field_each_bump_once(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     rec = service.add_record(
         project="proj", record_group="g", content="x", file_path=None,
         fields={}, created_at=1000,
@@ -589,7 +589,7 @@ def test_update_delete_restore_and_schema_add_field_each_bump_once(monkeypatch, 
     conn = repository.connect("proj")
     try:
         # 1 (add) + 1 (update) + 1 (delete) + 1 (restore) + 1 (schema_add_field) = 5
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 5}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 5}
     finally:
         conn.close()
 
@@ -600,7 +600,7 @@ def test_schema_add_field_idempotent_rerun_does_not_bump_twice(monkeypatch, tmp_
     the same field with the same (empty) description changes zero rows and must not bump the
     revision a second time."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     service.schema_add_field(
         project="proj", record_group="g", field_name="f", sql_type="TEXT",
         description=None, default=None,
@@ -611,7 +611,7 @@ def test_schema_add_field_idempotent_rerun_does_not_bump_twice(monkeypatch, tmp_
     )
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1}
     finally:
         conn.close()
 
@@ -626,7 +626,7 @@ def test_schema_add_field_unchanged_description_does_not_bump_twice_across_real_
     a real sleep) to prove the fix doesn't depend on added_at happening to land on the same
     second."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     # An advancing counter, not a fixed pair — schema_add_field's own `now` and
     # vector_clock_store.bump_own's internal default timestamp both call time.time()
     # (the same shared stdlib module object every `import time` resolves to), so a
@@ -645,7 +645,7 @@ def test_schema_add_field_unchanged_description_does_not_bump_twice_across_real_
     )
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1}
     finally:
         conn.close()
 
@@ -658,7 +658,7 @@ def test_restore_record_does_not_bump_when_restore_returns_false(monkeypatch, tm
     while the real on-disk row is never actually deleted — so repository.restore()'s
     `WHERE deleted_at IS NOT NULL` clause matches zero rows and returns False."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     rec = service.add_record(
         project="proj", record_group="g", content="x", file_path=None,
         fields={}, created_at=1000,
@@ -673,7 +673,7 @@ def test_restore_record_does_not_bump_when_restore_returns_false(monkeypatch, tm
 
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1}
     finally:
         conn.close()
 

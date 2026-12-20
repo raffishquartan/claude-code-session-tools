@@ -545,13 +545,13 @@ def test_eleventh_consecutive_failure_does_not_renotify(monkeypatch: pytest.Monk
 
 
 def test_healthy_job_never_suspends(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _seed("tesco")
+    _add("shop")
+    _seed("shop")
     notified: list[tuple[str, int]] = []
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("tesco", instants=1, now=now, runner=_ok_runner,
+    wk.run_job("shop", instants=1, now=now, runner=_ok_runner,
                notify_suspended=lambda j, n: notified.append((j, n)) or True)
-    after = st.load_all_state()["tesco"]
+    after = st.load_all_state()["shop"]
     assert after.suspended is False
     assert notified == []
 
@@ -894,22 +894,22 @@ def test_enable_clears_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    st.save_all_state({"tesco": st.JobState(
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-01-01T00:00:00Z", last_success=None, last_attempt=None,
         consecutive_failures=10, in_flight=None, suspended=True)})
-    assert _run(["enable", "tesco"], sched, hooks).returncode == 0
-    assert st.load_all_state()["tesco"].suspended is False
+    assert _run(["enable", "shop"], sched, hooks).returncode == 0
+    assert st.load_all_state()["shop"].suspended is False
 
 
 def test_run_does_not_clear_existing_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    st.save_all_state({"tesco": st.JobState(
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-01-01T00:00:00Z", last_success=None, last_attempt=None,
         consecutive_failures=10, in_flight=None, suspended=True)})
-    assert _run(["run", "tesco"], sched, hooks).returncode == 0  # `true` succeeds
-    assert st.load_all_state()["tesco"].suspended is True  # still suspended
+    assert _run(["run", "shop"], sched, hooks).returncode == 0  # `true` succeeds
+    assert st.load_all_state()["shop"].suspended is True  # still suspended
 ```
 
 `monkeypatch.setenv` only affects this *test* process's own `os.environ`; `_run()`

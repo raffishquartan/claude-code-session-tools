@@ -13,10 +13,10 @@ from cc_session_tools.lib.scheduler.jobspec import (
 
 def _valid() -> JobSpec:
     return validate_job_fields(
-        job_id="tesco-shop-check",
+        job_id="shop-check",
         cadence="daily@09:00",
         coalesce="one",
-        command=["ccst", "hooks", "run", "check-tesco-due"],
+        command=["ccst", "hooks", "run", "check-shop-due"],
         surface=True,
         enabled=True,
         catchup_window="7d",
@@ -26,9 +26,9 @@ def _valid() -> JobSpec:
 
 def test_valid_record_builds() -> None:
     spec = _valid()
-    assert spec.job_id == "tesco-shop-check"
+    assert spec.job_id == "shop-check"
     assert spec.coalesce is CoalesceKind.ONE
-    assert spec.command == ("ccst", "hooks", "run", "check-tesco-due")
+    assert spec.command == ("ccst", "hooks", "run", "check-shop-due")
 
 
 def test_jobspec_is_frozen() -> None:
@@ -37,7 +37,7 @@ def test_jobspec_is_frozen() -> None:
         spec.job_id = "x"  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("bad_id", ["", "Tesco", "-lead", "trail-", "has space", "под"])
+@pytest.mark.parametrize("bad_id", ["", "Shop", "-lead", "trail-", "has space", "под"])
 def test_bad_id_rejected(bad_id: str) -> None:
     with pytest.raises(JobValidationError):
         validate_job_fields(
@@ -60,7 +60,7 @@ def test_bad_cadence_rejected(bad_cadence: str) -> None:
 
 
 def test_anchored_and_nth_cadences_accepted() -> None:
-    for good in ("every:2w@from=2026-01-09", "monthly:thu#3@09:00", "monthly:fri#last@18:00"):
+    for good in ("every:2w@from=2030-01-07", "monthly:thu#3@09:00", "monthly:fri#last@18:00"):
         spec = validate_job_fields(
             job_id="j", cadence=good, coalesce="one", command=["x"],
             surface=True, enabled=True, catchup_window="7d", timeout="60s",

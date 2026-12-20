@@ -38,18 +38,18 @@ class _Spawn:
 
 
 def test_overdue_job_is_launched_with_instants(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    st.save_all_state({"tesco": st.JobState(
+    _add("shop")
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-06-17T09:00:00Z", last_success=None,
         last_attempt=None, consecutive_failures=0, in_flight=None)})
     spawn = _Spawn()
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
     result = rc.reconcile_and_launch(now=now, spawn=spawn)
-    assert "tesco" in result.launched
-    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "tesco"]
+    assert "shop" in result.launched
+    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "shop"]
     assert "--instants" in spawn.calls[0]
     # A LAUNCH event is recorded.
-    rows = ld.read_recent(job_id="tesco")
+    rows = ld.read_recent(job_id="shop")
     assert rows[-1]["event"] == ld.LedgerEvent.LAUNCH.value
 
 

@@ -27,7 +27,7 @@ from cc_session_tools.lib.pdata import (
 )
 from hooks import pdata_sync
 
-MACHINE = "ltxy"
+MACHINE = "laptop-a"
 
 
 @pytest.fixture(autouse=True)
@@ -168,9 +168,9 @@ def test_session_start_skips_rehydrate_entirely_when_the_project_is_occupied(
 ) -> None:
     """Another live session in this project takes priority - don't change its data mid-task. The
     skip is still reported: silence here used to be indistinguishable from "the occupancy check
-    itself is broken", which is exactly the failure mode Chris hit."""
+    itself is broken", which is exactly the failure mode the user hit."""
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
     monkeypatch.setattr(pdata_sync.occupancy, "is_occupied", lambda root, *, exclude_pid=None: True)
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
@@ -207,7 +207,7 @@ def test_session_start_fast_forward_rehydrates_and_names_machine_and_timestamp(
     unoccupied: None, notified: list[tuple[str, str, str]],
 ) -> None:
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
 
@@ -216,7 +216,7 @@ def test_session_start_fast_forward_rehydrates_and_names_machine_and_timestamp(
     info = dump.read_latest(store.project_root("proj"))
     assert info.dumped_at is not None
     assert message == (
-        "Re-hydrating project pdata DB based on updates made on `mbp` at "
+        "Re-hydrating project pdata DB based on updates made on `machine-b` at "
         f"`{dump.format_dumped_at(info.dumped_at)}`"
     )
     assert notified == []
@@ -234,7 +234,7 @@ def test_session_start_fast_forward_falls_back_to_mtime_when_dumped_at_is_absent
     import hashlib
 
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
     latest = dump.latest_path(store.project_root("proj"))
     stripped = "\n".join(
         line for line in latest.read_text().splitlines() if not line.startswith("-- dumped_at=")
@@ -248,7 +248,7 @@ def test_session_start_fast_forward_falls_back_to_mtime_when_dumped_at_is_absent
     assert message is not None
     expected_when = dump.format_dumped_at(int(latest.stat().st_mtime))
     assert message == (
-        f"Re-hydrating project pdata DB based on updates made on `mbp` at `{expected_when}`"
+        f"Re-hydrating project pdata DB based on updates made on `machine-b` at `{expected_when}`"
     )
     assert notified == []
 
@@ -259,7 +259,7 @@ def test_session_start_no_op_outcome_still_reports_that_the_hook_ran(
     """The common case, on every single session start - still gets a visible line, so the hook
     having run is never in question (see the occupied-gate test's comment)."""
     _build_local("proj", content="local-content", vector={MACHINE: 2})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1}, machine_id="machine-b")
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
 
@@ -294,8 +294,8 @@ def test_session_start_fork_notifies_and_also_tells_the_live_session_immediately
 ) -> None:
     """A live session that just hit a fork must not have to wait for a future digest to learn
     about its own session's conflict - it gets both channels."""
-    _build_local("proj", content="local-content", vector={MACHINE: 2, "mbp": 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 2}, machine_id="mbp")
+    _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
 
@@ -313,7 +313,7 @@ def test_session_start_checksum_invalid_notifies_and_tells_the_session(
     unoccupied: None, notified: list[tuple[str, str, str]],
 ) -> None:
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
     latest = dump.latest_path(store.project_root("proj"))
     latest.write_text(latest.read_text() + "\n-- corrupted after checksumming\n")
 
@@ -332,14 +332,14 @@ def test_session_start_conflict_detail_is_the_same_text_the_cli_reports(
 ) -> None:
     """One source of truth for the guidance text: the hook and `ccst pdata rehydrate` must not
     drift into two differently-worded descriptions of the same conflict."""
-    _build_local("proj", content="local-content", vector={MACHINE: 2, "mbp": 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 2}, machine_id="mbp")
+    _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
 
     pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
 
     expected = rehydrate.conflict_detail(
         rehydrate.RehydrateResult(
-            outcome=rehydrate.RehydrateOutcome.FORK, from_machine="mbp",
+            outcome=rehydrate.RehydrateOutcome.FORK, from_machine="machine-b",
         ),
         project="proj",
     )
@@ -396,8 +396,8 @@ def test_session_end_refuses_to_publish_over_a_fork_and_notifies(
 ) -> None:
     """The only way the user learns about a conflict found at session end: there is no live
     session left to print a systemMessage to."""
-    _build_local("proj", content="local-content", vector={MACHINE: 2, "mbp": 1})
-    _publish_dump("proj", content="remote", vector={MACHINE: 1, "mbp": 2}, machine_id="mbp")
+    _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
+    _publish_dump("proj", content="remote", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
     before = dump.latest_path(store.project_root("proj")).read_text()
 
     pdata_sync.on_session_end(_cwd_for("proj"))
@@ -415,7 +415,7 @@ def test_session_end_refuses_to_publish_over_a_dominating_dump_and_notifies(
     """DUMP_DOMINATES too, not only FORK: a plain dump publish is not itself a local write, so
     overwriting a dump that is ahead of us would silently discard revisions we never took."""
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote", vector={MACHINE: 1, "mbp": 2}, machine_id="mbp")
+    _publish_dump("proj", content="remote", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
@@ -438,7 +438,7 @@ def test_main_routes_session_start_and_emits_the_message(
     monkeypatch: pytest.MonkeyPatch, unoccupied: None, notified: list[tuple[str, str, str]],
 ) -> None:
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
 
     rc, emitted = _run_main(monkeypatch, {
         "hook_event_name": "SessionStart", "cwd": _cwd_for("proj"), "session_id": "s1",
@@ -570,7 +570,7 @@ def test_rehydrate_result_carries_the_dumps_own_embedded_timestamp(
     """Not latest.sql's filesystem mtime - that reflects when *this* machine's copy last changed
     on disk (OneDrive sync-settle time), not when the source machine published it."""
     _build_local("proj", content="local-content", vector={MACHINE: 1})
-    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
     published_at = dump.read_latest(store.project_root("proj")).dumped_at
 
     result = rehydrate.rehydrate("proj")
@@ -580,8 +580,8 @@ def test_rehydrate_result_carries_the_dumps_own_embedded_timestamp(
 
 
 def test_rehydrate_result_dumped_at_is_none_for_non_fast_forward_outcomes() -> None:
-    _build_local("proj", content="local-content", vector={MACHINE: 2, "mbp": 1})
-    _publish_dump("proj", content="remote", vector={MACHINE: 1, "mbp": 2}, machine_id="mbp")
+    _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
+    _publish_dump("proj", content="remote", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
 
     result = rehydrate.rehydrate("proj")
 
@@ -632,7 +632,7 @@ def test_session_start_on_a_format3_database_reports_a_pending_migration(
     unoccupied: None, notified: list[tuple[str, str, str]],
 ) -> None:
     _legacy_project("proj")
-    _publish_dump("proj", content="remote-content", vector={"mbp": 5}, machine_id="mbp")
+    _publish_dump("proj", content="remote-content", vector={"machine-b": 5}, machine_id="machine-b")
     before = _project_files("proj")
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=None)

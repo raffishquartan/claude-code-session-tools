@@ -61,8 +61,8 @@ def test_captured_all_sections_ok():
 def test_deferred_tools_split_per_server():
     section = (
         "WebFetch\n"
-        "mcp__opentabs__tesco_search_products\n"
-        "mcp__opentabs__tesco_add_to_basket\n"
+        "mcp__opentabs__shop_search_products\n"
+        "mcp__opentabs__shop_add_to_basket\n"
         "mcp__amazon-shopping__amazon_search\n"
     )
     recs = measure.parse_deferred_tools(section)

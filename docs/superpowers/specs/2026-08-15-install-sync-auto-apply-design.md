@@ -30,7 +30,7 @@ Wheels have no post-install hook (`pip`/`uv` run no arbitrary code after unpacki
 hard constraint: nothing at install time can run `install-everything`. The first `ccst` process
 to start after an upgrade is the earliest possible moment, and that is where this design puts it.
 
-Chris's direction: *"Do auto apply. If someone has installed CCST they should just have
+The user's direction: *"Do auto apply. If someone has installed CCST they should just have
 everything."*
 
 ## Non-goals

@@ -18,7 +18,7 @@
 |---|---|---|---|
 | `docs/claude-md-required.md` | `ccst-required` | Interactive | 8-digit gate + session workspace convention. Both are required together (confirm-8digit hook + generate-8digit-code skill are a pair; cc-sessions dirs + WORKLOG + agent naming are a pack). |
 | `docs/claude-md-recommendations.md` | `ccst-recommendations` | Interactive | Generalised agent practices: proactive agents, foreground/background, model selection, 5% context break-even, orchestrator-executor-critic-assessor, session conduct, task-list sharing. |
-| `docs/claude-md-check.md` | — | `-p` (print/oneshot) | Read full CLAUDE.md, report duplications/contradictions/stale references. Detection only. |
+| `docs/claude-md-check.md` | — | `-p` (print/sandbox) | Read full CLAUDE.md, report duplications/contradictions/stale references. Detection only. |
 
 ### All-or-nothing package groupings (for README)
 
@@ -44,7 +44,7 @@ Three packages, each cohesive:
 **Create:**
 - `docs/claude-md-required.md` — interactive prompt: 8-digit gate + session workspace
 - `docs/claude-md-recommendations.md` — interactive prompt: agent practices + session conduct
-- `docs/claude-md-check.md` — oneshot prompt: contradiction/duplication check
+- `docs/claude-md-check.md` — sandbox prompt: contradiction/duplication check
 - `tests/test_claude_md_prompts.py` — structural tests for prompt files + install script references
 
 **Modify:**
@@ -187,7 +187,7 @@ git commit -m "docs: add claude-md-required.md prompt (8-digit gate + session wo
 
 ## Task 3: Write `docs/claude-md-recommendations.md`
 
-Interactive prompt for the recommendations block. No personal name references ("the user", not "Chris"). Model names framed as "current defaults — verify against CCST docs."
+Interactive prompt for the recommendations block. No personal names; say "the user". Model names framed as "current defaults — verify against CCST docs."
 
 **Files:**
 - Create: `docs/claude-md-recommendations.md`
@@ -283,7 +283,7 @@ in the same project without re-establishing context.
 ```bash
 wc -l docs/claude-md-recommendations.md
 grep -c "ccst-recommendations" docs/claude-md-recommendations.md  # should be 2
-grep "Chris" docs/claude-md-recommendations.md  # should return nothing
+python3 scripts/check_pii.py docs/claude-md-recommendations.md  # should pass
 ```
 
 - [ ] **Step 3.3: Commit**
@@ -297,7 +297,7 @@ git commit -m "docs: add claude-md-recommendations.md prompt (agent practices + 
 
 ## Task 4: Write `docs/claude-md-check.md`
 
-Oneshot prompt — used with `claude -p "$(cat ...)"`. Detection only, no writes.
+Sandbox prompt — used with `claude -p "$(cat ...)"`. Detection only, no writes.
 
 **Files:**
 - Create: `docs/claude-md-check.md`
@@ -356,6 +356,8 @@ These tests verify the prompt files exist, have the right markers, and are refer
 """Structural tests for CLAUDE.md bootstrap prompt files."""
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -406,17 +408,13 @@ class TestSentinelMarkers:
 
 
 class TestNoPersonalReferences:
-    def test_required_no_chris(self):
-        text = _read(DOCS / "claude-md-required.md")
-        assert "Chris" not in text, "Prompt must not contain personal name 'Chris'"
-
-    def test_recommendations_no_chris(self):
-        text = _read(DOCS / "claude-md-recommendations.md")
-        assert "Chris" not in text, "Prompt must not contain personal name 'Chris'"
-
-    def test_check_no_chris(self):
-        text = _read(DOCS / "claude-md-check.md")
-        assert "Chris" not in text
+    def test_prompts_have_no_personal_details(self):
+        names = ("claude-md-required.md", "claude-md-recommendations.md", "claude-md-check.md")
+        result = subprocess.run(
+            [sys.executable, "scripts/check_pii.py", *(str(DOCS / n) for n in names)],
+            capture_output=True, text=True,
+        )
+        assert result.returncode == 0, result.stdout
 
 
 class TestInstallScriptReferences:
@@ -691,13 +689,13 @@ Expected: no output.
 - [ ] **Step 9.3: Check no personal names in new prompt files**
 
 ```bash
-grep -in "chris\|fogelberg\|katie\|cfogelberg" \
+python3 scripts/check_pii.py \
   docs/claude-md-required.md \
   docs/claude-md-recommendations.md \
   docs/claude-md-check.md
 ```
 
-Expected: no output.
+Expected: exit 0.
 
 - [ ] **Step 9.4: Manual smoke test of install script syntax**
 

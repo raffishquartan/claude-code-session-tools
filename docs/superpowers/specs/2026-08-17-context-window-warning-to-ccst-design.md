@@ -34,7 +34,7 @@ existing frameworks instead of bash inside CCCS.
   different data source serving a different purpose (precise per-token rates for cost reports, not
   an approximate cache-read heuristic for a nudge message) and is not reused here (§2).
 - Removing the CCCS files from that repo — that is requested via a separate cross-session message
-  (already sent, id `20260817T212309Z-5428`, asking CCCS to hold the removal until this ships) and
+  (already sent, asking CCCS to hold the removal until this ships) and
   is out of CCST's control.
 - Editing CCCS's own `settings.json` entry from this session — see §8's transitional-overlap note.
 
@@ -123,7 +123,7 @@ differently:
 
 ### 5. Override store: `context_overrides` table in the shared `sessions.db`, not a flag file
 
-Per `.claude/CLAUDE.md`'s data-store conventions ("Any new Chris-added data store in this repo... must
+Per `.claude/CLAUDE.md`'s data-store conventions ("Any new user-added data store in this repo... must
 use SQLite (WAL mode)... Ship a corresponding ccst query subcommand"), the flag-file store
 (`~/.claude/context-overrides/<session_id>`) becomes a table in the already-shared `sessions.db`,
 mirroring `doctor_mutes`'s established shape and degrade-to-safe-default pattern:

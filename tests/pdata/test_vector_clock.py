@@ -34,15 +34,15 @@ def test_compare_handles_machine_known_to_only_one_side():
 
 
 def test_bump_own_increments_only_the_named_machine():
-    v = {"ltxy": 3, "macbook": 5}
-    bump_own(v, "ltxy")
-    assert v == {"ltxy": 4, "macbook": 5}
+    v = {"laptop-a": 3, "laptop-c": 5}
+    bump_own(v, "laptop-a")
+    assert v == {"laptop-a": 4, "laptop-c": 5}
 
 
 def test_bump_own_creates_the_row_for_a_brand_new_machine():
     v: dict[str, int] = {}
-    bump_own(v, "ltxy")
-    assert v == {"ltxy": 1}
+    bump_own(v, "laptop-a")
+    assert v == {"laptop-a": 1}
 
 
 def test_merge_takes_elementwise_max():

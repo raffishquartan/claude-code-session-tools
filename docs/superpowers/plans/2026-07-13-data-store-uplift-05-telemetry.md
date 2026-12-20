@@ -683,12 +683,12 @@ from cc_session_tools.lib.scheduler import ledger
 def test_record_then_read_recent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CCCS_HOOKS_DIR", str(tmp_path))
     ledger.record(ledger.LedgerEntry(
-        job_id="tesco", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=42, error=None,
     ))
-    rows = ledger.read_recent(job_id="tesco")
+    rows = ledger.read_recent(job_id="shop")
     assert len(rows) == 1
-    assert rows[0]["job_id"] == "tesco"
+    assert rows[0]["job_id"] == "shop"
     assert rows[0]["event"] == "run"
 
 
@@ -702,13 +702,13 @@ def test_record_then_read_uses_default_dir_when_env_unset(
     monkeypatch.delenv("CCCS_HOOKS_DIR", raising=False)
     monkeypatch.setattr(telemetry_store, "_DEFAULT_HOOKS_DIR", tmp_path)
     ledger.record(ledger.LedgerEntry(
-        job_id="tesco", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=42, error=None,
     ))
     assert (tmp_path / "telemetry.db").is_file()
-    rows = ledger.read_recent(job_id="tesco")
+    rows = ledger.read_recent(job_id="shop")
     assert len(rows) == 1
-    assert rows[0]["job_id"] == "tesco"
+    assert rows[0]["job_id"] == "shop"
 
 
 def test_read_recent_only_sees_catchup_events_table(
@@ -1072,13 +1072,13 @@ def _insert_catchup_row(tmp_path: Path, *, ts: str, job_id: str, event: str, **e
 
 ```python
 # old:
-#   lines = [_raw_catchup_line(ts=old_ts, job_id="tesco", event="run", ran=1) for _ in range(150)]
+#   lines = [_raw_catchup_line(ts=old_ts, job_id="shop", event="run", ran=1) for _ in range(150)]
 #   lines.append(_raw_catchup_line(ts=recent_ts, job_id="cal", event="fail", ran=0,
 #                                    exit_code=1, error="boom", consecutive_failures=1))
 #   _write_raw_lines(tmp_path, lines)
 # new:
     for _ in range(150):
-        _insert_catchup_row(tmp_path, ts=old_ts, job_id="tesco", event="run", ran=1)
+        _insert_catchup_row(tmp_path, ts=old_ts, job_id="shop", event="run", ran=1)
     _insert_catchup_row(
         tmp_path, ts=recent_ts, job_id="cal", event="fail", ran=0, exit_code=1,
         error="boom", consecutive_failures=1,
@@ -1250,7 +1250,7 @@ git commit -m "fix(scheduler): point failure/suspend messages at 'ccsched status
 def test_run_records_ledger(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["run", "tesco"], sched, hooks)
+    res = _run(["run", "shop"], sched, hooks)
     assert res.returncode == 0
     assert (hooks / "telemetry.db").is_file()
 ```
@@ -1265,12 +1265,12 @@ def test_run_job_worker_executes_and_records(tmp_path: Path, monkeypatch: pytest
     # test is the ledger artefact assertion: `fires.jsonl` -> `telemetry.db`.
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["_run-job", "tesco", "--instants", "1"], sched, hooks)
+    res = _run(["_run-job", "shop", "--instants", "1"], sched, hooks)
     assert res.returncode == 0, res.stderr
     assert (hooks / "telemetry.db").is_file()
     # state advanced (last_success set) and in_flight cleared — read from ccsched.db (Phase 3).
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    after = st.load_all_state()["tesco"]
+    after = st.load_all_state()["shop"]
     assert after.last_success is not None
     assert after.in_flight is None
 ```
@@ -2523,7 +2523,7 @@ def test_migrate_splits_generic_and_catchup_rows(tmp_path: Path) -> None:
     source.mkdir()
     dest = tmp_path / "dest"
     (source / "fires.jsonl").write_text(
-        _generic_line("2026-07-01T00:00:00Z") + "\n" + _catchup_line("2026-07-01T00:00:01Z", "tesco") + "\n"
+        _generic_line("2026-07-01T00:00:00Z") + "\n" + _catchup_line("2026-07-01T00:00:01Z", "shop") + "\n"
     )
     rc = mig.migrate(source_dir=source, dest_dir=dest, dry_run=False, force=False)
     assert rc == 0

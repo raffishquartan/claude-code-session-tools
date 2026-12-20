@@ -13,8 +13,8 @@ def _row(**overrides) -> dict:
         "session_id": "s-1",
         "message_id": "msg-1",
         "request_id": "req-1",
-        "project_cwd": "/x/oneshot",
-        "project_name": "oneshot",
+        "project_cwd": "/x/sandbox",
+        "project_name": "sandbox",
         "git_branch": "main",
         "model": "claude-opus-4-7",
         "service_tier": "standard",
@@ -40,7 +40,7 @@ def test_render_report_returns_markdown_with_expected_sections(monkeypatch) -> N
 
     df = pd.DataFrame(
         [
-            _row(message_id=f"m{i}", project_name="oneshot", input_tokens=1_000_000, output_tokens=1_000_000)
+            _row(message_id=f"m{i}", project_name="sandbox", input_tokens=1_000_000, output_tokens=1_000_000)
             for i in range(3)
         ]
         + [
@@ -58,5 +58,5 @@ def test_render_report_returns_markdown_with_expected_sections(monkeypatch) -> N
     assert "## By plugin" in md
     assert "## By tool" in md
     assert "## By session" in md
-    assert "oneshot" in md
+    assert "sandbox" in md
     assert "claude-opus-4-7" in md

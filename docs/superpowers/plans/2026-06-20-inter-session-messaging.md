@@ -18,7 +18,7 @@
 ## Conventions every task must follow
 
 - **Type hints** on every function signature and module constant. `from __future__ import annotations` at the top of every module. Run `mypy --strict` clean.
-- **No personal paths** in committed code or tests. Use `Path.home()` at runtime; use fictional placeholders (`/home/alice`, `/example/repos/project`) in tests. Never `/home/chris`.
+- **No personal paths** in committed code or tests. Use `Path.home()` at runtime; use fictional placeholders (`/home/alice`, `/example/repos/project`) in tests. Never `/home/alice`.
 - **en-GB spelling** in prose/comments (organise, behaviour, colour) to match the repo.
 - **Validation at the CLI boundary only** (argparse + a single validator); internals trust validated input. No re-validation inside lib functions.
 - **No bare `except`**, no `except: pass`. Catch specific exceptions; in hooks degrade to empty `additionalContext` + telemetry log, never block the session.
@@ -357,12 +357,12 @@ def _sample() -> Message:
     return Message(
         id="20260620T231500Z-a1b2",
         schema=1,
-        from_project="oneshot",
-        from_session="20260615-oneshot-inter-session-message-skill",
-        from_uuid="8dbed047-0000-0000-0000-000000000000",
+        from_project="sandbox",
+        from_session="20260615-sandbox-inter-session-message-skill",
+        from_uuid="cafe0001-0000-0000-0000-000000000000",
         to_kind="session",
         to_value="aaaa1111-2222-3333-4444-555566667777",
-        to_location="projects/oneshot",
+        to_location="projects/sandbox",
         subject="Short human subject",
         sent_at="2026-06-20T23:15:00Z",
         status="sent",
@@ -1089,8 +1089,8 @@ from cc_session_tools.lib.messaging.message import parse
 
 def _sender() -> service.SendRequest:
     return service.SendRequest(
-        from_project="oneshot",
-        from_session="20260615-oneshot-x",
+        from_project="sandbox",
+        from_session="20260615-sandbox-x",
         from_uuid="sender-uuid",
         to_kind="project",
         to_value="alpha",
@@ -1143,8 +1143,8 @@ def _run(args: list[str], env_root: Path, extra_env: dict[str, str] | None = Non
 def test_send_happy_path(tmp_path: Path) -> None:
     res = _run(
         ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
-         "--from-project", "oneshot", "--from-session", "s", "--from-uuid", "u",
-         "--from-partition", "projects/oneshot", "--to-partition", "projects/alpha"],
+         "--from-project", "sandbox", "--from-session", "s", "--from-uuid", "u",
+         "--from-partition", "projects/sandbox", "--to-partition", "projects/alpha"],
         tmp_path,
     )
     assert res.returncode == 0, res.stderr
@@ -1625,7 +1625,7 @@ def _ctx(uuid="me-uuid", project="alpha", partition="projects/alpha"):
 def _send_to_session(monkeypatch, tmp_path, target_uuid):
     from cc_session_tools.lib.messaging import service
     return service.send(service.SendRequest(
-        from_project="oneshot", from_session="s", from_uuid="sender",
+        from_project="sandbox", from_session="s", from_uuid="sender",
         to_kind="session", to_value=target_uuid, to_partition="projects/alpha",
         subject="For you", body="Body.", attachments=[], thread=None,
     ))
@@ -2613,7 +2613,7 @@ def test_refresh_display_tags_updates_pending_messages(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="oneshot", from_session="old-tag", from_uuid="moved-uuid",
+        from_project="sandbox", from_session="old-tag", from_uuid="moved-uuid",
         to_kind="project", to_value="alpha", to_partition="projects/alpha",
         subject="s", body="b", attachments=[], thread=None,
     ))

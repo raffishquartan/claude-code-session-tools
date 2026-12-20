@@ -1,6 +1,6 @@
 ---
 name: analyse-cc-usage
-description: Analyse the user's Claude Code usage across projects, sessions, MCP servers, plugins, tools, time and models, in tokens AND dollars. Use whenever the user asks about their Claude Code usage in any way - "how much have I spent", "tokens used last week", "which project costs the most", "how much did Opus cost in April", "MCP usage by project", "compare Sonnet and Opus", "show my sessions in oneshot last month", "how often am I using the github plugin", "give me a usage report for the quarter", "what tools do I lean on", "any spike in usage recently", "which skill costs the most". Backed by the cc-session-tools repo at ~/repos/claude-code-session-tools (also on GitHub at raffishquartan/claude-code-session-tools). Reconciles token totals against ccusage so we know the numbers are right.
+description: Analyse the user's Claude Code usage across projects, sessions, MCP servers, plugins, tools, time and models, in tokens AND dollars. Use whenever the user asks about their Claude Code usage in any way - "how much have I spent", "tokens used last week", "which project costs the most", "how much did Opus cost in April", "MCP usage by project", "compare Sonnet and Opus", "show my sessions in sandbox last month", "how often am I using the github plugin", "give me a usage report for the quarter", "what tools do I lean on", "any spike in usage recently", "which skill costs the most". Backed by the cc-session-tools repo at ~/repos/claude-code-session-tools (also on GitHub at raffishquartan/claude-code-session-tools). Reconciles token totals against ccusage so we know the numbers are right.
 ---
 
 # analyse-cc-usage
@@ -78,7 +78,7 @@ day, week, month, year`. Combine freely.
 
 When grouping by `session`, the output column defaults to the human
 display name set via `claude -n` / `ccd <tag>` (e.g.
-`20260509-oneshot-test-claude-usage-skill`). Sessions whose name we
+`20260509-sandbox-test-claude-usage-skill`). Sessions whose name we
 have never seen in `~/.claude/sessions/*.json` (the live registry, which
 is ephemeral) are rendered as `sess-<uuid8>`. Pass
 `--session-format uuid` to get the full UUID instead, or
@@ -96,8 +96,8 @@ Recipes:
 | "Tokens by project last week"                         | `claude-code-usage query --since "$(date -d '7 days ago' +%F)" --group-by project`        |
 | "Opus vs Sonnet usage in April"                       | `claude-code-usage query --since 2026-04-01 --until 2026-05-01 --group-by model`          |
 | "MCP usage by project for Feb / Mar / Apr by month"   | `claude-code-usage query --since 2026-02-01 --until 2026-05-01 --group-by project,mcp,month` |
-| "Sessions in oneshot in April 2026"                   | `claude-code-usage query --project oneshot --since 2026-04-01 --until 2026-05-01 --group-by session` |
-| "Top sessions in coparenting by cost"                 | `claude-code-usage query --project coparenting --group-by session`                        |
+| "Sessions in sandbox in April 2026"                   | `claude-code-usage query --project sandbox --since 2026-04-01 --until 2026-05-01 --group-by session` |
+| "Top sessions in research by cost"                 | `claude-code-usage query --project research --group-by session`                        |
 | "What's the UUID for the test-claude-usage session?"  | `claude-code-usage query --session test-claude-usage --group-by session --session-format both` |
 | "Show today's sessions with UUIDs"                    | `claude-code-usage query --since "$(date +%F)" --group-by session --session-format both`  |
 | "How much does opentabs eat in tokens?"               | `claude-code-usage query --mcp opentabs --group-by month`                                 |
@@ -251,7 +251,7 @@ section for that path.
 
 The mtime-keyed parquet cache makes re-runs sub-second:
 
-- Cold parse of `~/.claude/projects` (1.7 GB / 7,256 files): ~11 s
+- Cold parse of a large `~/.claude/projects` (a few GB, thousands of files): ~10 s
 - Warm with no changes: < 1 s
 - Warm with a few new sessions since last run: ~3 s
 

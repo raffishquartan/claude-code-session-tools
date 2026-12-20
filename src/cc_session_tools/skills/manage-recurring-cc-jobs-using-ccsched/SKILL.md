@@ -1,6 +1,6 @@
 ---
 name: manage-recurring-cc-jobs-using-ccsched
-description: Use when the user wants a local command to run on a recurring cadence on this laptop and to be caught up after the machine has been off - "run X every day", "check Tesco every morning", "weekly calendar sync", "schedule a local job", "add a recurring job", "/manage-recurring-cc-jobs-using-ccsched". Translates the request into a validated `ccsched add`. Do NOT use for cloud cron agents (that is `/schedule`) or for polling within one live session (that is `/loop`).
+description: Use when the user wants a local command to run on a recurring cadence on this laptop and to be caught up after the machine has been off - "run X every day", "run my check every morning", "weekly calendar sync", "schedule a local job", "add a recurring job", "/manage-recurring-cc-jobs-using-ccsched". Translates the request into a validated `ccsched add`. Do NOT use for cloud cron agents (that is `/schedule`) or for polling within one live session (that is `/loop`).
 ---
 
 # Manage recurring CC jobs with ccsched
@@ -15,7 +15,7 @@ Disambiguate before doing anything:
 
 1. **`ccsched`** (this skill) - a local command (argv) that should run on a
    cadence and be **caught up** after the laptop was off. Trigger: a periodic
-   local task on this machine (Tesco check, calendar sync).
+   local task on this machine (a shop check, calendar sync).
 2. **`/schedule`** - a **cloud cron** agent that runs on Anthropic's
    infrastructure regardless of whether the laptop is on. Use when the run must
    happen at a wall-clock instant even with the laptop off.
@@ -36,7 +36,7 @@ Map the natural-language cadence to the grammar:
 |-----------|-------------|
 | every 6 hours | `every:6h` |
 | every two weeks | `every:2w` |
-| every other Friday from 9 Jan 2026 (custody changeover) | `every:2w@from=2026-01-09` |
+| every two weeks from 7 Jan 2030 | `every:2w@from=2030-01-07` |
 | every morning at 9 | `daily@09:00` |
 | Mondays at 7:30 | `weekly:mon@07:30` |
 | the 1st of each month | `monthly:1@09:00` |
@@ -56,7 +56,7 @@ ccsched add --id <kebab-id> --cadence <cadence> \
 ```
 
 - `--id` must be unique kebab-case.
-- `--command` takes the **whole argv** after it (e.g. `--command ccst hooks run check-tesco-due`).
+- `--command` takes the **whole argv** after it (e.g. `--command ccst hooks run check-shop-due`).
 - `--coalesce one` (default) collapses N missed runs into one - right for
   "current state" jobs. Use `--coalesce each` only when every missed period must
   produce its own artefact.
@@ -70,7 +70,7 @@ missed days.
 
 ## Migrating an existing always-fire SessionStart hook
 
-If a job currently fires as a plain SessionStart hook (e.g. the Tesco or
+If a job currently fires as a plain SessionStart hook (e.g. the shop or
 calendar checks) and you add a `ccsched` entry for it, it will run **twice** until
 the old hook is removed. Migrate in this order: (1) add the registry entry,
 (2) then remove the old SessionStart hook. Never the reverse.

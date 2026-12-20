@@ -19,7 +19,7 @@ def test_refresh_display_tags_updates_pending_messages(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="oneshot", from_session="old-tag", from_uuid="moved-uuid",
+        from_project="sandbox", from_session="old-tag", from_uuid="moved-uuid",
         to_kind="project", to_value="alpha", to_partition="projects/alpha",
         subject="s", body="b", attachments=[], thread=None,
     ))
@@ -34,7 +34,7 @@ def test_refresh_display_tags_leaves_archived_untouched(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="oneshot", from_session="old-tag", from_uuid="moved-uuid",
+        from_project="sandbox", from_session="old-tag", from_uuid="moved-uuid",
         to_kind="project", to_value="alpha", to_partition="projects/alpha",
         subject="s", body="b", attachments=[], thread=None,
     ))
@@ -42,7 +42,7 @@ def test_refresh_display_tags_leaves_archived_untouched(
     # updates. (Under SQLite a row can't be "malformed"; the meaningful invariant
     # is that terminal-status rows are excluded from the rename.)
     archived = service.send(service.SendRequest(
-        from_project="oneshot", from_session="old-tag", from_uuid="moved-uuid",
+        from_project="sandbox", from_session="old-tag", from_uuid="moved-uuid",
         to_kind="project", to_value="alpha", to_partition="projects/alpha",
         subject="old", body="b", attachments=[], thread=None,
     ))

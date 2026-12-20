@@ -4,7 +4,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make periodic local jobs (Tesco checks, calendar syncs, and any future argv) run on a declared cadence on a laptop that is frequently off, by turning the scheduler into a *reconciler* triggered on Claude Code `SessionStart` and `UserPromptSubmit`. On each session activity the hook does only the cheap part — reconcile (compute what is owed) and **launch each owed job as a detached background worker process**, then surface (reap) any previously-completed runs as an injected digest. Job commands run **off the session critical path**: a detached `ccsched _run-job` worker actually executes the command, records its own outcome to the ledger and state, and is reaped by a later session activity. This makes "never blocks or slows session start" absolute regardless of how slow or numerous the jobs are — the per-job timeout kills a *background* process, never the session. Ships inside CCST with the same packaging/installer/upgrade story as existing tooling.
+**Goal:** Make periodic local jobs (Shop checks, calendar syncs, and any future argv) run on a declared cadence on a laptop that is frequently off, by turning the scheduler into a *reconciler* triggered on Claude Code `SessionStart` and `UserPromptSubmit`. On each session activity the hook does only the cheap part — reconcile (compute what is owed) and **launch each owed job as a detached background worker process**, then surface (reap) any previously-completed runs as an injected digest. Job commands run **off the session critical path**: a detached `ccsched _run-job` worker actually executes the command, records its own outcome to the ledger and state, and is reaped by a later session activity. This makes "never blocks or slows session start" absolute regardless of how slow or numerous the jobs are — the per-job timeout kills a *background* process, never the session. Ships inside CCST with the same packaging/installer/upgrade story as existing tooling.
 
 **Architecture:** A hand-curatable TOML registry (`~/.claude/cc-scheduler/jobs.toml`) of `[[job]]` records and a per-job `state.json` (registered_at / last_success / last_attempt / consecutive_failures / **in_flight**). A new `src/cc_session_tools/lib/scheduler/` package holds all logic: a cadence-grammar parser (the four base forms plus **anchored intervals** `every:<dur>@from=<date>` and **nth-weekday-of-month** `monthly:<dow>#<n>`), a duration parser (units `s/m/h/d/w`), **pure** due-computation (`owed(...)` with an injected `now`), coalescing semantics, atomic `state.json` I/O, a **per-job `O_EXCL` in-flight lock** with stale-holder reclamation (the *sole* overlap-prevention guarantee — there is no global sweep lock), a per-session **cursor** store for surfacing, a per-job subprocess runner, and digest formatting. A new `ccsched` CLI (thin argparse layer matching `ccd.py`/`ccst.py` conventions) is the management surface and hosts the detached `_run-job` worker. The reconcile+launch+surface hook is a module `src/cccs_hooks/catchup.py` run via `ccst hooks run catchup` (distinguishing SessionStart from UserPromptSubmit by the hook event on stdin), registered on **both** `SessionStart` and `UserPromptSubmit` in `config/hooks-bundle.json` and merged via `merge_hook_settings`. Every action (launch, run, backfill, fail, …) is one JSONL line appended to the **existing** `~/.claude/hooks/fires.jsonl` telemetry ledger (reused, not reinvented). A single skill `manage-recurring-cc-jobs-using-ccsched` translates natural-language requests into validated `ccsched add` calls and disambiguates the three schedulers (`ccsched` vs `/schedule` vs `/loop`).
 
@@ -15,7 +15,7 @@
 ## Conventions every task must follow
 
 - **Type hints** on every function signature and module-level constant. `from __future__ import annotations` at the top of every module. Run `mypy --strict` clean.
-- **No personal paths** in committed code or tests. Use `Path.home()` at runtime; fictional placeholders (`/home/alice`, `/example/repos/project`) in tests. Never `/home/chris`.
+- **No personal paths** in committed code or tests. Use `Path.home()` at runtime; fictional placeholders (`/home/alice`, `/example/repos/project`) in tests. Never `/home/alice`.
 - **en-GB spelling** in prose/comments (organise, behaviour, colour) to match the repo.
 - **Validation at the CLI/schema boundary only** (argparse + a single validator producing a typed `JobSpec`); internals trust validated input. No re-validation inside lib functions.
 - **Pure logic separate from I/O.** Cadence math (`owed`, duration/cadence parsing) is pure and unit-tested with an injected `now`. File I/O (registry/state read-write, the runner subprocess, the lock) lives in separate modules. `logging` (named logger), never `print`, in library code; the CLI and hook are the only modules that write to stdout/stderr.
@@ -251,17 +251,17 @@ def test_every_parses_interval() -> None:
 
 
 def test_every_anchored_parses_interval_and_date() -> None:
-    c = parse_cadence("every:2w@from=2026-01-09")
+    c = parse_cadence("every:2w@from=2030-01-07")
     assert c.kind is CadenceKind.EVERY_ANCHORED
     assert c.interval == timedelta(weeks=2)
-    assert c.anchor == date(2026, 1, 9)
+    assert c.anchor == date(2030, 1, 7)
 
 
 def test_every_anchored_accepts_sub_day_unit() -> None:
-    c = parse_cadence("every:6h@from=2026-01-09")
+    c = parse_cadence("every:6h@from=2030-01-07")
     assert c.kind is CadenceKind.EVERY_ANCHORED
     assert c.interval == timedelta(hours=6)
-    assert c.anchor == date(2026, 1, 9)
+    assert c.anchor == date(2030, 1, 7)
 
 
 def test_daily_parses_wall_clock() -> None:
@@ -313,7 +313,7 @@ def test_monthly_nth_weekday_last() -> None:
         "every:2w@from=",            # missing date
         "every:2w@from=2026-13-09",  # bad month
         "every:2w@from=not-a-date",  # malformed date
-        "every:@from=2026-01-09",    # missing duration
+        "every:@from=2030-01-07",    # missing duration
         "daily@9",                   # missing minutes
         "daily@24:00",               # hour out of range
         "daily@09:60",               # minute out of range
@@ -505,7 +505,7 @@ git commit -m "feat(scheduler): cadence grammar parser (every/anchored/daily/wee
 - Test: `tests/scheduler/test_due.py`
 
 **Responsibilities:** the pure heart of the reconciler. `owed(cadence, baseline, now, catchup_window) -> OwedResult` enumerates the scheduled instants in `(baseline, now]` per the cadence (all timestamps `datetime`; wall-clock forms computed in **local** time but compared in UTC-aware datetimes), then partitions them into `instants` (within `now - catchup_window`) and `expired_count` (older than the window, to be logged `skip_expired`). `now` is injected — no `datetime.now()` call. Also `next_due(cadence, baseline, now)` for `ccsched list`. New cadence kinds:
-- **`EVERY_ANCHORED`** — instants at `anchor, anchor+interval, anchor+2·interval, …`, computed from the fixed `anchor` date (at local midnight), so the cadence is **drift-free** regardless of when the last run actually happened. (`every:2w@from=2026-01-09` always lands on the same fortnightly grid.)
+- **`EVERY_ANCHORED`** — instants at `anchor, anchor+interval, anchor+2·interval, …`, computed from the fixed `anchor` date (at local midnight), so the cadence is **drift-free** regardless of when the last run actually happened. (`every:2w@from=2030-01-07` always lands on the same two-week grid.)
 - **`MONTHLY_NTH`** — the nth occurrence of a weekday in each month (`#3` = third Thursday, `#last` = last Friday). For a given month, find the nth matching weekday; if the month has fewer than `n` of that weekday (e.g. `#5` in a month with only four), that month's occurrence is **skipped** (no instant that month) — make this explicit and tested.
 - **`MONTHLY` clamp** — when `dom` exceeds the days in a given month (e.g. `31` in February/April), the instant **clamps to the last day of that month** (so it still fires once that month).
 
@@ -583,23 +583,23 @@ def test_monthly_one_per_month() -> None:
 
 
 def test_anchored_interval_is_drift_free() -> None:
-    # Fortnightly from 9 Jan 2026; instants land on the fixed 14-day grid
+    # Every two weeks from 7 Jan 2030; instants land on the fixed 14-day grid
     # regardless of baseline, never drifting.
-    c = parse_cadence("every:2w@from=2026-01-09")
-    baseline = _dt(2026, 1, 9, 0, 0)
-    now = _dt(2026, 2, 7, 0, 0)               # 23 Jan + 6 Feb owed → 2
+    c = parse_cadence("every:2w@from=2030-01-07")
+    baseline = _dt(2030, 1, 7, 0, 0)
+    now = _dt(2030, 2, 5, 0, 0)               # 21 Jan + 4 Feb owed → 2
     result = owed(c, baseline, now, catchup_window=timedelta(days=90))
-    assert result.instants == [_dt(2026, 1, 23), _dt(2026, 2, 6)]
+    assert result.instants == [_dt(2030, 1, 21), _dt(2030, 2, 4)]
 
 
 def test_anchored_interval_baseline_after_anchor_stays_on_grid() -> None:
     # Even if the last success was off-grid, the next instants are on the
     # original anchor grid (drift-free), not baseline + interval.
-    c = parse_cadence("every:2w@from=2026-01-09")
-    baseline = _dt(2026, 1, 20, 12, 0)        # mid-cycle, off the grid
-    now = _dt(2026, 2, 7, 0, 0)               # 23 Jan + 6 Feb owed → 2
+    c = parse_cadence("every:2w@from=2030-01-07")
+    baseline = _dt(2030, 1, 18, 12, 0)        # mid-cycle, off the grid
+    now = _dt(2030, 2, 5, 0, 0)               # 21 Jan + 4 Feb owed → 2
     result = owed(c, baseline, now, catchup_window=timedelta(days=90))
-    assert result.instants == [_dt(2026, 1, 23), _dt(2026, 2, 6)]
+    assert result.instants == [_dt(2030, 1, 21), _dt(2030, 2, 4)]
 
 
 def test_monthly_nth_weekday_third_thursday() -> None:
@@ -873,10 +873,10 @@ from cc_session_tools.lib.scheduler.jobspec import (
 
 def _valid() -> JobSpec:
     return validate_job_fields(
-        job_id="tesco-shop-check",
+        job_id="shop-check",
         cadence="daily@09:00",
         coalesce="one",
-        command=["ccst", "hooks", "run", "check-tesco-due"],
+        command=["ccst", "hooks", "run", "check-shop-due"],
         surface=True,
         enabled=True,
         catchup_window="7d",
@@ -886,9 +886,9 @@ def _valid() -> JobSpec:
 
 def test_valid_record_builds() -> None:
     spec = _valid()
-    assert spec.job_id == "tesco-shop-check"
+    assert spec.job_id == "shop-check"
     assert spec.coalesce is CoalesceKind.ONE
-    assert spec.command == ("ccst", "hooks", "run", "check-tesco-due")
+    assert spec.command == ("ccst", "hooks", "run", "check-shop-due")
 
 
 def test_jobspec_is_frozen() -> None:
@@ -897,7 +897,7 @@ def test_jobspec_is_frozen() -> None:
         spec.job_id = "x"  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("bad_id", ["", "Tesco", "-lead", "trail-", "has space", "под"])
+@pytest.mark.parametrize("bad_id", ["", "Shop", "-lead", "trail-", "has space", "под"])
 def test_bad_id_rejected(bad_id: str) -> None:
     with pytest.raises(JobValidationError):
         validate_job_fields(
@@ -920,7 +920,7 @@ def test_bad_cadence_rejected(bad_cadence: str) -> None:
 
 
 def test_anchored_and_nth_cadences_accepted() -> None:
-    for good in ("every:2w@from=2026-01-09", "monthly:thu#3@09:00", "monthly:fri#last@18:00"):
+    for good in ("every:2w@from=2030-01-07", "monthly:thu#3@09:00", "monthly:fri#last@18:00"):
         spec = validate_job_fields(
             job_id="j", cadence=good, coalesce="one", command=["x"],
             surface=True, enabled=True, catchup_window="7d", timeout="60s",
@@ -1122,8 +1122,8 @@ def test_empty_reports_is_empty_string() -> None:
 
 
 def test_ran_surfaced_job_appears() -> None:
-    out = format_digest([_ran("tesco-shop-check")])
-    assert "ran tesco-shop-check" in out
+    out = format_digest([_ran("shop-check")])
+    assert "ran shop-check" in out
     assert "1d overdue" in out
 
 
@@ -1546,10 +1546,10 @@ from cc_session_tools.lib.scheduler import registry as reg
 from cc_session_tools.lib.scheduler.jobspec import CoalesceKind, validate_job_fields
 
 
-def _spec(job_id: str = "tesco-shop-check"):
+def _spec(job_id: str = "shop-check"):
     return validate_job_fields(
         job_id=job_id, cadence="daily@09:00", coalesce="one",
-        command=["ccst", "hooks", "run", "check-tesco-due"],
+        command=["ccst", "hooks", "run", "check-shop-due"],
         surface=True, enabled=True, catchup_window="7d", timeout="60s",
     )
 
@@ -1564,8 +1564,8 @@ def test_add_then_load_round_trips(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     reg.add_job(_spec())
     loaded = reg.load_registry()
     assert len(loaded) == 1
-    assert loaded[0].job_id == "tesco-shop-check"
-    assert loaded[0].command == ("ccst", "hooks", "run", "check-tesco-due")
+    assert loaded[0].job_id == "shop-check"
+    assert loaded[0].command == ("ccst", "hooks", "run", "check-shop-due")
     assert loaded[0].coalesce is CoalesceKind.ONE
 
 
@@ -2152,12 +2152,12 @@ from cc_session_tools.lib.scheduler.digest import Outcome
 def test_record_then_read_recent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CCCS_HOOKS_DIR", str(tmp_path))
     ledger.record(ledger.LedgerEntry(
-        job_id="tesco", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=42, error=None,
     ))
-    rows = ledger.read_recent(job_id="tesco")
+    rows = ledger.read_recent(job_id="shop")
     assert len(rows) == 1
-    assert rows[0]["job_id"] == "tesco"
+    assert rows[0]["job_id"] == "shop"
     assert rows[0]["event"] == "run"
 
 
@@ -2487,18 +2487,18 @@ class _Spawn:
 
 
 def test_overdue_job_is_launched_with_instants(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    st.save_all_state({"tesco": st.JobState(
+    _add("shop")
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-06-17T09:00:00Z", last_success=None,
         last_attempt=None, consecutive_failures=0, in_flight=None)})
     spawn = _Spawn()
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
     result = rc.reconcile_and_launch(now=now, spawn=spawn)
-    assert "tesco" in result.launched
-    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "tesco"]
+    assert "shop" in result.launched
+    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "shop"]
     assert "--instants" in spawn.calls[0]
     # A LAUNCH event is recorded.
-    rows = ld.read_recent(job_id="tesco")
+    rows = ld.read_recent(job_id="shop")
     assert rows[-1]["event"] == ld.LedgerEvent.LAUNCH.value
 
 
@@ -2756,11 +2756,11 @@ def _timeout_runner(argv, timeout) -> RunOutcome:
 
 
 def test_success_advances_state_and_clears_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _seed("tesco")
+    _add("shop")
+    _seed("shop")
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("tesco", instants=1, now=now, runner=_ok_runner)
-    after = st.load_all_state()["tesco"]
+    wk.run_job("shop", instants=1, now=now, runner=_ok_runner)
+    after = st.load_all_state()["shop"]
     assert after.last_success is not None
     assert after.consecutive_failures == 0
     assert after.in_flight is None  # always cleared
@@ -2768,11 +2768,11 @@ def test_success_advances_state_and_clears_in_flight(monkeypatch: pytest.MonkeyP
 
 def test_multi_instant_coalesced_run_records_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
     # Several daily instants are owed; a coalesce:one run records BACKFILL, not RUN.
-    _add("tesco")
-    _seed("tesco")  # registered 3 days before now
+    _add("shop")
+    _seed("shop")  # registered 3 days before now
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("tesco", instants=1, now=now, runner=_ok_runner)
-    rows = ld.read_recent(job_id="tesco")
+    wk.run_job("shop", instants=1, now=now, runner=_ok_runner)
+    rows = ld.read_recent(job_id="shop")
     assert rows[-1]["event"] == ld.LedgerEvent.BACKFILL.value
 
 
@@ -3021,27 +3021,27 @@ def _run_event(job_id: str) -> None:
 
 
 def test_fresh_session_surfaces_all(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     result = sf.surface(session_uuid="s1")
-    assert any(r.job_id == "tesco" and r.outcome is Outcome.RAN for r in result.reports)
+    assert any(r.job_id == "shop" and r.outcome is Outcome.RAN for r in result.reports)
 
 
 def test_cursor_advances_so_second_surface_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     sf.surface(session_uuid="s1")
     again = sf.surface(session_uuid="s1")
     assert again.reports == []
 
 
 def test_two_sessions_each_surface_the_same_run_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     a = sf.surface(session_uuid="a")
     b = sf.surface(session_uuid="b")
-    assert any(r.job_id == "tesco" for r in a.reports)
-    assert any(r.job_id == "tesco" for r in b.reports)
+    assert any(r.job_id == "shop" for r in a.reports)
+    assert any(r.job_id == "shop" for r in b.reports)
 
 
 def test_silent_success_is_marked_non_surfacing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3195,7 +3195,7 @@ def _dirs(tmp_path: Path) -> tuple[Path, Path]:
     return tmp_path / "sched", tmp_path / "hooks"
 
 
-def _add_ok(tmp_path: Path, job_id: str = "tesco") -> subprocess.CompletedProcess[str]:
+def _add_ok(tmp_path: Path, job_id: str = "shop") -> subprocess.CompletedProcess[str]:
     sched, hooks = _dirs(tmp_path)
     return _run(
         ["add", "--id", job_id, "--cadence", "daily@09:00",
@@ -3243,15 +3243,15 @@ def test_list_shows_next_due(tmp_path: Path) -> None:
     sched, hooks = _dirs(tmp_path)
     res = _run(["list"], sched, hooks)
     assert res.returncode == 0
-    assert "tesco" in res.stdout
+    assert "shop" in res.stdout
     assert "next_due" in res.stdout.lower() or "next" in res.stdout.lower()
 
 
 def test_disable_then_enable(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    assert _run(["disable", "tesco"], sched, hooks).returncode == 0
-    assert _run(["enable", "tesco"], sched, hooks).returncode == 0
+    assert _run(["disable", "shop"], sched, hooks).returncode == 0
+    assert _run(["enable", "shop"], sched, hooks).returncode == 0
 
 
 def test_enable_unknown_id_errors(tmp_path: Path) -> None:
@@ -3263,14 +3263,14 @@ def test_enable_unknown_id_errors(tmp_path: Path) -> None:
 def test_remove(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    assert _run(["remove", "tesco"], sched, hooks).returncode == 0
-    assert "tesco" not in _run(["list"], sched, hooks).stdout
+    assert _run(["remove", "shop"], sched, hooks).returncode == 0
+    assert "shop" not in _run(["list"], sched, hooks).stdout
 
 
 def test_run_force_records_ledger(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["run", "tesco", "--force"], sched, hooks)
+    res = _run(["run", "shop", "--force"], sched, hooks)
     assert res.returncode == 0
     assert (hooks / "fires.jsonl").is_file()
 
@@ -3292,14 +3292,14 @@ def test_run_job_worker_executes_and_records(tmp_path: Path) -> None:
     # process and records to the ledger. `true` exits 0 → a run/backfill event.
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["_run-job", "tesco", "--instants", "1"], sched, hooks)
+    res = _run(["_run-job", "shop", "--instants", "1"], sched, hooks)
     assert res.returncode == 0, res.stderr
     assert (hooks / "fires.jsonl").is_file()
     # state advanced (last_success set) and in_flight cleared.
     import json
     state = json.loads((sched / "state.json").read_text())
-    assert state["tesco"]["last_success"] is not None
-    assert state["tesco"]["in_flight"] is None
+    assert state["shop"]["last_success"] is not None
+    assert state["shop"]["in_flight"] is None
 
 
 def test_run_job_unknown_id_errors(tmp_path: Path) -> None:
@@ -3652,10 +3652,10 @@ def test_session_start_launches_detached_and_does_not_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry.add_job(validate_job_fields(
-        job_id="tesco", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
-    state.save_all_state({"tesco": state.JobState(
+    state.save_all_state({"shop": state.JobState(
         registered_at="2026-06-17T09:00:00Z", last_success=None,
         last_attempt=None, consecutive_failures=0, in_flight=None)})
     monkeypatch.setattr(catchup, "_now", lambda: datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc))
@@ -3665,21 +3665,21 @@ def test_session_start_launches_detached_and_does_not_block(
     _stdin(monkeypatch, {"hookEventName": "SessionStart", "session_id": "u", "cwd": "/tmp"})
     _capture(monkeypatch)
     assert catchup.main() == 0
-    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "tesco"]
+    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "shop"]
     # No worker ran in-process, so last_success is NOT advanced by the hook itself.
-    assert state.load_all_state()["tesco"].last_success is None
+    assert state.load_all_state()["shop"].last_success is None
 
 
 def test_surface_emits_digest_from_ledger_since_cursor_and_advances(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry.add_job(validate_job_fields(
-        job_id="tesco", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     # Seed the ledger as if a worker had already completed a run.
     ledger.record(ledger.LedgerEntry(
-        job_id="tesco", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=1, error=None))
     monkeypatch.setattr(catchup, "_now", lambda: datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc))
     # Avoid launching anything real on this UserPromptSubmit reap.
@@ -3687,12 +3687,12 @@ def test_surface_emits_digest_from_ledger_since_cursor_and_advances(
     _stdin(monkeypatch, {"hookEventName": "UserPromptSubmit", "session_id": "u", "cwd": "/tmp"})
     out = _capture(monkeypatch)
     assert catchup.main() == 0
-    assert any("tesco" in e for e in out)
+    assert any("shop" in e for e in out)
     # Surfaced once: a second reap for the same session sees nothing new.
     out2 = _capture(monkeypatch)
     _stdin(monkeypatch, {"hookEventName": "UserPromptSubmit", "session_id": "u", "cwd": "/tmp"})
     assert catchup.main() == 0
-    assert all("tesco" not in e for e in out2)
+    assert all("shop" not in e for e in out2)
 
 
 def test_hook_emits_empty_on_bad_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3956,7 +3956,7 @@ git commit -m "feat(hooks): catchup SessionStart + UserPromptSubmit hooks + ccsc
 ```markdown
 ---
 name: manage-recurring-cc-jobs-using-ccsched
-description: Use when the user wants a local command to run on a recurring cadence on this laptop and to be caught up after the machine has been off - "run X every day", "check Tesco every morning", "weekly calendar sync", "schedule a local job", "add a recurring job", "/manage-recurring-cc-jobs-using-ccsched". Translates the request into a validated `ccsched add`. Do NOT use for cloud cron agents (that is `/schedule`) or for polling within one live session (that is `/loop`).
+description: Use when the user wants a local command to run on a recurring cadence on this laptop and to be caught up after the machine has been off - "run X every day", "check Shop every morning", "weekly calendar sync", "schedule a local job", "add a recurring job", "/manage-recurring-cc-jobs-using-ccsched". Translates the request into a validated `ccsched add`. Do NOT use for cloud cron agents (that is `/schedule`) or for polling within one live session (that is `/loop`).
 ---
 
 # Manage recurring CC jobs with ccsched
@@ -3971,7 +3971,7 @@ Disambiguate before doing anything:
 
 1. **`ccsched`** (this skill) - a local command (argv) that should run on a
    cadence and be **caught up** after the laptop was off. Trigger: a periodic
-   local task on this machine (Tesco check, calendar sync).
+   local task on this machine (Shop check, calendar sync).
 2. **`/schedule`** - a **cloud cron** agent that runs on Anthropic's
    infrastructure regardless of whether the laptop is on. Use when the run must
    happen at a wall-clock instant even with the laptop off.
@@ -3989,7 +3989,7 @@ Map the natural-language cadence to the grammar:
 |-----------|-------------|
 | every 6 hours | `every:6h` |
 | every two weeks | `every:2w` |
-| every other Friday from 9 Jan 2026 (custody changeover) | `every:2w@from=2026-01-09` |
+| every two weeks from 7 Jan 2030 | `every:2w@from=2030-01-07` |
 | every morning at 9 | `daily@09:00` |
 | Mondays at 7:30 | `weekly:mon@07:30` |
 | the 1st of each month | `monthly:1@09:00` |
@@ -4009,7 +4009,7 @@ ccsched add --id <kebab-id> --cadence <cadence> \
 ```
 
 - `--id` must be unique kebab-case.
-- `--command` takes the **whole argv** after it (e.g. `--command ccst hooks run check-tesco-due`).
+- `--command` takes the **whole argv** after it (e.g. `--command ccst hooks run check-shop-due`).
 - `--coalesce one` (default) collapses N missed runs into one - right for
   "current state" jobs. Use `--coalesce each` only when every missed period must
   produce its own artefact.
@@ -4023,7 +4023,7 @@ missed days.
 
 ## Migrating an existing always-fire SessionStart hook
 
-If a job currently fires as a plain SessionStart hook (e.g. the Tesco or
+If a job currently fires as a plain SessionStart hook (e.g. the Shop or
 calendar checks) and you add a `ccsched` entry for it, it will run **twice** until
 the old hook is removed. Migrate in this order: (1) add the registry entry,
 (2) then remove the old SessionStart hook. Never the reverse.

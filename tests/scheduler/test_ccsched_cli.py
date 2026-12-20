@@ -29,7 +29,7 @@ def _dirs(tmp_path: Path) -> tuple[Path, Path]:
     return tmp_path / "sched", tmp_path / "hooks"
 
 
-def _add_ok(tmp_path: Path, job_id: str = "tesco") -> subprocess.CompletedProcess[str]:
+def _add_ok(tmp_path: Path, job_id: str = "shop") -> subprocess.CompletedProcess[str]:
     sched, hooks = _dirs(tmp_path)
     return _run(
         ["add", "--id", job_id, "--cadence", "daily@09:00",
@@ -77,14 +77,14 @@ def test_list_shows_next_due(tmp_path: Path) -> None:
     sched, hooks = _dirs(tmp_path)
     res = _run(["list"], sched, hooks)
     assert res.returncode == 0
-    assert "tesco" in res.stdout
+    assert "shop" in res.stdout
     assert "next_due" in res.stdout.lower() or "next" in res.stdout.lower()
 
 
 def test_show_prints_full_spec(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["show", "tesco"], sched, hooks)
+    res = _run(["show", "shop"], sched, hooks)
     assert res.returncode == 0
     assert "cadence:" in res.stdout and "daily@09:00" in res.stdout
     assert "timeout:" in res.stdout and "5s" in res.stdout
@@ -102,8 +102,8 @@ def test_show_unknown_id_errors(tmp_path: Path) -> None:
 def test_disable_then_enable(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    assert _run(["disable", "tesco"], sched, hooks).returncode == 0
-    assert _run(["enable", "tesco"], sched, hooks).returncode == 0
+    assert _run(["disable", "shop"], sched, hooks).returncode == 0
+    assert _run(["enable", "shop"], sched, hooks).returncode == 0
 
 
 def test_enable_unknown_id_errors(tmp_path: Path) -> None:
@@ -140,9 +140,9 @@ def test_add_rejects_bad_success_exit_codes(tmp_path: Path) -> None:
 def test_edit_updates_success_exit_codes(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["edit", "tesco", "--success-exit-codes", "0,1"], sched, hooks)
+    res = _run(["edit", "shop", "--success-exit-codes", "0,1"], sched, hooks)
     assert res.returncode == 0, res.stderr
-    show = _run(["show", "tesco"], sched, hooks)
+    show = _run(["show", "shop"], sched, hooks)
     assert "0,1" in show.stdout
 
 
@@ -165,7 +165,7 @@ def test_edit_reports_version_conflict_without_crashing(
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
     monkeypatch.setenv("CCST_HOOKS_DIR", str(hooks))
-    _add_direct("tesco", ["true"])
+    _add_direct("shop", ["true"])
 
     def raise_conflict(spec):
         raise reg.JobVersionConflictError("stale version")
@@ -174,7 +174,7 @@ def test_edit_reports_version_conflict_without_crashing(
 
     rc = ccsched._cmd_edit(
         argparse.Namespace(
-            id="tesco", cadence=None, coalesce=None, catchup_window=None,
+            id="shop", cadence=None, coalesce=None, catchup_window=None,
             timeout="10s", success_exit_codes=None, surface=None, argv=None,
         )
     )
@@ -185,55 +185,55 @@ def test_enable_clears_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    st.save_all_state({"tesco": st.JobState(
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-01-01T00:00:00Z", last_success=None, last_attempt=None,
         consecutive_failures=10, in_flight=None, suspended=True)})
-    assert _run(["enable", "tesco"], sched, hooks).returncode == 0
-    assert st.load_all_state()["tesco"].suspended is False
+    assert _run(["enable", "shop"], sched, hooks).returncode == 0
+    assert st.load_all_state()["shop"].suspended is False
 
 
 def test_run_does_not_clear_existing_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    st.save_all_state({"tesco": st.JobState(
+    st.save_all_state({"shop": st.JobState(
         registered_at="2026-01-01T00:00:00Z", last_success=None, last_attempt=None,
         consecutive_failures=10, in_flight=None, suspended=True)})
-    assert _run(["run", "tesco"], sched, hooks).returncode == 0  # `true` succeeds
-    assert st.load_all_state()["tesco"].suspended is True  # still suspended
+    assert _run(["run", "shop"], sched, hooks).returncode == 0  # `true` succeeds
+    assert st.load_all_state()["shop"].suspended is True  # still suspended
 
 
 def test_remove(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    assert _run(["remove", "tesco"], sched, hooks).returncode == 0
-    assert "tesco" not in _run(["list"], sched, hooks).stdout
+    assert _run(["remove", "shop"], sched, hooks).returncode == 0
+    assert "shop" not in _run(["list"], sched, hooks).stdout
 
 
 def test_rename_happy_path(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["rename", "tesco", "tesco-shop"], sched, hooks)
+    res = _run(["rename", "shop", "shop-weekly"], sched, hooks)
     assert res.returncode == 0, res.stderr
-    assert "tesco -> tesco-shop" in res.stdout
+    assert "shop -> shop-weekly" in res.stdout
     listed = _run(["list"], sched, hooks).stdout
-    assert "tesco-shop" in listed
-    assert "tesco " not in listed  # trailing space: not a prefix match on tesco-shop
+    assert "shop-weekly" in listed
+    assert "shop " not in listed  # trailing space: not a prefix match on shop-weekly
 
 
 def test_rename_preserves_state_and_ledger_history(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    run_res = _run(["run", "tesco"], sched, hooks)
+    run_res = _run(["run", "shop"], sched, hooks)
     assert run_res.returncode == 0, run_res.stderr
-    assert _run(["rename", "tesco", "tesco-shop"], sched, hooks).returncode == 0
+    assert _run(["rename", "shop", "shop-weekly"], sched, hooks).returncode == 0
 
-    show = _run(["show", "tesco-shop"], sched, hooks)
+    show = _run(["show", "shop-weekly"], sched, hooks)
     last_success_line = next(ln for ln in show.stdout.splitlines() if ln.startswith("last_success:"))
     assert last_success_line.split(":", 1)[1].strip() != "-"  # state carried over, not reset
 
-    status = _run(["status", "tesco-shop"], sched, hooks)
-    assert "tesco-shop" in status.stdout
+    status = _run(["status", "shop-weekly"], sched, hooks)
+    assert "shop-weekly" in status.stdout
     assert status.stdout.count("ran=") >= 1
 
 
@@ -247,18 +247,18 @@ def test_rename_rejects_unknown_id(tmp_path: Path) -> None:
 def test_rename_rejects_bad_new_id(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["rename", "tesco", "Not Kebab"], sched, hooks)
+    res = _run(["rename", "shop", "Not Kebab"], sched, hooks)
     assert res.returncode == 2
     assert "invalid job id" in (res.stderr + res.stdout).lower()
     # Original job untouched.
-    assert "tesco" in _run(["list"], sched, hooks).stdout
+    assert "shop" in _run(["list"], sched, hooks).stdout
 
 
 def test_rename_rejects_duplicate_new_id(tmp_path: Path) -> None:
-    _add_ok(tmp_path, "tesco")
+    _add_ok(tmp_path, "shop")
     _add_ok(tmp_path, "calendar")
     sched, hooks = _dirs(tmp_path)
-    res = _run(["rename", "tesco", "calendar"], sched, hooks)
+    res = _run(["rename", "shop", "calendar"], sched, hooks)
     assert res.returncode == 2
     assert "already exists" in (res.stderr + res.stdout).lower()
 
@@ -266,7 +266,7 @@ def test_rename_rejects_duplicate_new_id(tmp_path: Path) -> None:
 def test_rename_rejects_same_id(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["rename", "tesco", "tesco"], sched, hooks)
+    res = _run(["rename", "shop", "shop"], sched, hooks)
     assert res.returncode == 2
 
 
@@ -276,17 +276,17 @@ def test_rename_blocked_while_in_flight(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
     sched.mkdir(parents=True, exist_ok=True)
-    (sched / ".run.tesco.lock").write_text(json.dumps({"pid": os.getpid(), "started": "x"}))
-    res = _run(["rename", "tesco", "tesco-shop"], sched, hooks)
+    (sched / ".run.shop.lock").write_text(json.dumps({"pid": os.getpid(), "started": "x"}))
+    res = _run(["rename", "shop", "shop-weekly"], sched, hooks)
     assert res.returncode == 2
     assert "running" in (res.stderr + res.stdout).lower()
-    assert "tesco" in _run(["list"], sched, hooks).stdout
+    assert "shop" in _run(["list"], sched, hooks).stdout
 
 
 def test_run_records_ledger(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["run", "tesco"], sched, hooks)
+    res = _run(["run", "shop"], sched, hooks)
     assert res.returncode == 0
     assert (hooks / "telemetry.db").is_file()
 
@@ -400,12 +400,12 @@ def test_run_job_worker_executes_and_records(tmp_path: Path, monkeypatch: pytest
     # process and records to the ledger. `true` exits 0 -> a run/backfill event.
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)
-    res = _run(["_run-job", "tesco", "--instants", "1"], sched, hooks)
+    res = _run(["_run-job", "shop", "--instants", "1"], sched, hooks)
     assert res.returncode == 0, res.stderr
     assert (hooks / "telemetry.db").is_file()
     # state advanced (last_success set) and in_flight cleared.
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
-    after = st.load_all_state()["tesco"]
+    after = st.load_all_state()["shop"]
     assert after.last_success is not None
     assert after.in_flight is None
 

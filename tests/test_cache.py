@@ -16,7 +16,7 @@ def _good_record(uuid: str = "u-1") -> dict:
         "uuid": uuid,
         "sessionId": "s-1",
         "timestamp": "2026-05-09T10:36:44.339Z",
-        "cwd": "/x/oneshot",
+        "cwd": "/x/sandbox",
         "message": {
             "id": f"msg_{uuid}",
             "model": "claude-opus-4-7",

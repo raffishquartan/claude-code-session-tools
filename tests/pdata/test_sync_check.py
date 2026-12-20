@@ -24,7 +24,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock_store,
 )
 
-MACHINE = "ltxy"
+MACHINE = "laptop-a"
 
 
 @pytest.fixture(autouse=True)
@@ -94,18 +94,18 @@ def _publish_dump(
 
 
 def test_dump_dominates_fast_forwards_and_skips_the_dump_check(notified):
-    _build_local("proj", content="local", vector={"mbp": 1})
+    _build_local("proj", content="local", vector={"machine-b": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="from-remote",
-        vector={"mbp": 3}, machine_id="mbp",
+        vector={"machine-b": 3}, machine_id="machine-b",
     )
     before = dump.latest_path(project_root).read_text()
 
     result = sync_check.check_project("proj")
 
     assert result.outcome is sync_check.SyncOutcome.FAST_FORWARDED
-    assert result.from_machine == "mbp"
+    assert result.from_machine == "machine-b"
     assert notified == []
     # A fast-forward makes local's vector exactly equal to the published one, so a dump-check
     # here could only ever re-discover "nothing new" - it must not rewrite latest.sql.
@@ -117,7 +117,7 @@ def test_fork_is_reported_as_a_conflict_and_never_dump_checked(notified):
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     before = dump.latest_path(project_root).read_text()
 
@@ -136,7 +136,7 @@ def test_a_corrupt_published_dump_is_reported_as_a_conflict(notified):
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     # Corrupt the published dump so its recorded sha256 no longer matches.
     latest = dump.latest_path(project_root)
@@ -163,7 +163,7 @@ def test_an_occupied_project_with_a_corrupt_dump_is_skipped_not_reported(monkeyp
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     latest = dump.latest_path(project_root)
     latest.write_text(latest.read_text() + "\n-- tampered\n")
@@ -188,7 +188,7 @@ def test_deferred_is_terminal_and_never_reported_as_a_conflict(notified, tmp_pat
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     holder = sqlite3.connect(store.db_path("proj"), timeout=0)
     try:
@@ -212,7 +212,7 @@ def test_an_occupied_project_is_skipped_entirely(monkeypatch, notified):
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     monkeypatch.setattr(
         sync_check.occupancy, "is_occupied", lambda root, *, exclude_pid=None: True
@@ -245,7 +245,7 @@ def test_the_occupancy_gate_is_checked_against_the_project_root(monkeypatch):
     _build_local("proj", vector={MACHINE: 1})
     _publish_dump(
         store.project_root("proj"), remote_project="proj-remote", content="remote",
-        vector={MACHINE: 1}, machine_id="mbp",
+        vector={MACHINE: 1}, machine_id="machine-b",
     )
     monkeypatch.setattr(sync_check.occupancy, "is_occupied", spy)
 
@@ -262,7 +262,7 @@ def test_local_ahead_publishes(notified):
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="stale",
-        vector={MACHINE: 1}, machine_id="mbp",
+        vector={MACHINE: 1}, machine_id="machine-b",
     )
 
     result = sync_check.check_project("proj")
@@ -348,7 +348,7 @@ def test_a_dump_check_refusal_is_reported_as_a_conflict(monkeypatch, notified):
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="stale",
-        vector={MACHINE: 1}, machine_id="mbp",
+        vector={MACHINE: 1}, machine_id="machine-b",
     )
     monkeypatch.setattr(
         sync_check.dump, "decide_publish",
@@ -405,8 +405,8 @@ def test_a_format3_database_meeting_a_format4_dump_is_migration_pending(notified
     _legacy_local("proj")
     project_root = store.project_root("proj")
     _publish_dump(
-        project_root, remote_project="proj-remote", content="remote", vector={"mbp": 5},
-        machine_id="mbp",
+        project_root, remote_project="proj-remote", content="remote", vector={"machine-b": 5},
+        machine_id="machine-b",
     )
     before = _snapshot("proj")
 
@@ -425,8 +425,8 @@ def test_a_format3_database_meeting_a_format4_dump_is_migration_pending(notified
     [
         ({"machine-a": 3}, {"machine-a": 3}, "unchanged"),
         ({"machine-a": 4}, {"machine-a": 3}, "unpublished_changes"),
-        ({"machine-a": 3}, {"machine-a": 3, "mbp": 1}, "behind"),
-        ({"machine-a": 4}, {"machine-a": 3, "mbp": 1}, "fork"),
+        ({"machine-a": 3}, {"machine-a": 3, "machine-b": 1}, "behind"),
+        ({"machine-a": 4}, {"machine-a": 3, "machine-b": 1}, "fork"),
     ],
 )
 def test_sync_check_on_a_format3_database_is_status_only(

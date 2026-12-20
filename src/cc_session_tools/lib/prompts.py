@@ -10,14 +10,14 @@ from .roots import strict_root_path
 TYPO_DISTANCE_LIMIT = 2
 # Stricter guard for sibling projects: only suppress the missing-prefix prompt
 # when first_term is an obvious single-char near-miss of another project name.
-# Distance 2 is too permissive for short tags (e.g. "get" vs "pbt" = 2 but
+# Distance 2 is too permissive for short tags (e.g. "get" vs "gcd" = 2 but
 # shares no visual similarity), causing coincidental suppression.
 OTHER_PROJECT_DISTANCE_LIMIT = 1
 
 
 def _leading_terms(tag: str, n_terms: int) -> str:
     """The first n_terms dash-separated terms of tag, so a project name with dashes
-    (``evernote-migration``) is compared against as many terms of the tag."""
+    (``photo-archive``) is compared against as many terms of the tag."""
     return "-".join(tag.split("-", n_terms)[:n_terms])
 
 

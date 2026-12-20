@@ -83,8 +83,8 @@ If either condition is absent, mark correspondence audit as N/A in the Step 3 ta
 
 If both conditions are met:
 
-1. **Recall all correspondence references from this session.** Scan the session WORKLOG.md and recall tool calls from memory for any mention of specific messages retrieved, sent, or discussed - by ID, date, sender, subject, or platform (OFW, Gmail, WhatsApp, SMS, email). Look especially for:
-   - Calls to platform MCP tools that return message content (`our-family-wizard_get_message`, `our-family-wizard_list_messages`, `gmail_read_message`, `whatsapp_list_messages`, or equivalents)
+1. **Recall all correspondence references from this session.** Scan the session WORKLOG.md and recall tool calls from memory for any mention of specific messages retrieved, sent, or discussed - by ID, date, sender, subject, or platform (email, chat apps, SMS). Look especially for:
+   - Calls to platform MCP tools that return message content (for example an email or chat `get_message` / `list_messages` tool)
    - Messages sent via this session
    - WORKLOG entries describing correspondence as "outstanding", "not archived", "retrieved", "read", or "discussed"
    - Message IDs, dates, senders, or subjects mentioned in the context of fetching correspondence

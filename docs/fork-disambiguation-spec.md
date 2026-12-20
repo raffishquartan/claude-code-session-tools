@@ -80,7 +80,7 @@ not a missing-data problem. Do this audit first; do not guess the call sites fro
   `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` (the standard transcript path pattern seen
   throughout this project) - and use *that* file's size (`_format_size`, already exists at
   ccs.py:449) and mtime for display, not the shared `cc-sessions/<basename>/` directory stat.
-  This is the actual "transcript size / timestamp" info Chris asked for - it must come from the
+  This is the actual "transcript size / timestamp" info the user asked for - it must come from the
   uuid-specific file, not the tag-level directory, or forks would still look identical.
 - Display format for a forked tag (exact wording is an implementation-time judgement call, but the
   content must include): the shared tag, then per-fork uuid (or a short prefix), transcript size,
@@ -103,7 +103,7 @@ this investigation) matches the row's `basename`. Two outcomes:
 - Zero or >1 matches found → do NOT guess. Flag the row (e.g. a `_migration_ambiguous` sidecar
   table, or a synthetic placeholder uuid like `"unknown"` that a doctor check can find and report)
   rather than silently picking one and losing the others - this is precisely the "silent loss"
-  failure mode Chris is trying to eliminate by asking for this feature in the first place.
+  failure mode the user is trying to eliminate by asking for this feature in the first place.
 
 ## `ccst doctor` guard (required by this repo's version policy)
 

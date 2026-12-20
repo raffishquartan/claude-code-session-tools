@@ -55,27 +55,27 @@ def _insert_catchup_row(tmp_path: Path, *, ts: str, job_id: str, event: str, **e
 
 
 def test_fresh_session_surfaces_all(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     result = sf.surface(session_uuid="s1", now=_NOW)
-    assert any(r.job_id == "tesco" and r.outcome is Outcome.RAN for r in result.reports)
+    assert any(r.job_id == "shop" and r.outcome is Outcome.RAN for r in result.reports)
 
 
 def test_cursor_advances_so_second_surface_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     sf.surface(session_uuid="s1", now=_NOW)
     again = sf.surface(session_uuid="s1", now=_NOW)
     assert again.reports == []
 
 
 def test_two_sessions_each_surface_the_same_run_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco")
-    _run_event("tesco")
+    _add("shop")
+    _run_event("shop")
     a = sf.surface(session_uuid="a", now=_NOW)
     b = sf.surface(session_uuid="b", now=_NOW)
-    assert any(r.job_id == "tesco" for r in a.reports)
-    assert any(r.job_id == "tesco" for r in b.reports)
+    assert any(r.job_id == "shop" for r in a.reports)
+    assert any(r.job_id == "shop" for r in b.reports)
 
 
 def test_run_completion_ignores_surface_flag(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,10 +231,10 @@ def test_findings_never_folded_into_routine_summary(monkeypatch: pytest.MonkeyPa
     """A findings-bearing RUN mixed into a large routine backlog must still
     replay individually, exactly like FAILED/SUSPENDED - never swallowed by
     the routine-backlog summary fold."""
-    _add("tesco", surface=True)
+    _add("shop", surface=True)
     _add("drift", surface=True)
     for _ in range(200):
-        _run_event("tesco")
+        _run_event("shop")
     ld.record(ld.LedgerEntry(job_id="drift", event=ld.LedgerEvent.RUN, owed=1,
                              ran=1, exit_code=1, duration_ms=1, error="WARN: drifted"))
     result = sf.surface(session_uuid="s1", now=_NOW)
@@ -247,10 +247,10 @@ def test_findings_never_folded_into_routine_summary(monkeypatch: pytest.MonkeyPa
 
 
 def test_run_event_with_zero_exit_has_no_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("tesco", surface=True)
-    _run_event("tesco")
+    _add("shop", surface=True)
+    _run_event("shop")
     result = sf.surface(session_uuid="s1", now=_NOW)
-    rep = next(r for r in result.reports if r.job_id == "tesco")
+    rep = next(r for r in result.reports if r.job_id == "shop")
     assert rep.findings is None
 
 
@@ -274,9 +274,9 @@ def test_large_routine_backlog_collapses_to_one_summary_line(
     """A dormant session catching up on 500 routine RUN events must see one
     summary report, not 500 individual ones — and the cursor must still
     advance past all 500 so nothing replays twice."""
-    _add("tesco", surface=True)
+    _add("shop", surface=True)
     for _ in range(500):
-        _run_event("tesco")
+        _run_event("shop")
     result = sf.surface(session_uuid="s1", now=_NOW)
     summary_reports = [r for r in result.reports if r.outcome is Outcome.SUMMARY]
     assert len(summary_reports) == 1
@@ -315,7 +315,7 @@ def test_many_stale_routine_entries_and_one_recent_failure_coexist(
     old_ts = (_NOW - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
     recent_ts = (_NOW - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for _ in range(150):
-        _insert_catchup_row(tmp_path, ts=old_ts, job_id="tesco", event="run", ran=1)
+        _insert_catchup_row(tmp_path, ts=old_ts, job_id="shop", event="run", ran=1)
     _insert_catchup_row(
         tmp_path, ts=recent_ts, job_id="cal", event="fail", ran=0, exit_code=1,
         error="boom", consecutive_failures=1,
@@ -402,9 +402,9 @@ def test_lookback_none_keeps_exact_cursor_only_behaviour(
 ) -> None:
     """Baseline: with no lookback (UserPromptSubmit's case), an entry that
     predates the seeded cursor is invisible - exactly as before this change."""
-    _add("tesco")
+    _add("shop")
     recent_ts = (_NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="tesco", event="run", ran=1)
+    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="shop", event="run", ran=1)
     cursor.seed_new_session("s1")
     result = sf.surface(session_uuid="s1", now=_NOW)
     assert result.reports == []
@@ -416,20 +416,20 @@ def test_lookback_surfaces_entry_that_predates_seeded_cursor(
     """§ widen fix: with a 24h lookback (SessionStart's case), the same
     pre-seed entry from test_lookback_none_keeps_exact_cursor_only_behaviour
     above IS surfaced, since it falls within the window."""
-    _add("tesco")
+    _add("shop")
     recent_ts = (_NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="tesco", event="run", ran=1)
+    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="shop", event="run", ran=1)
     cursor.seed_new_session("s1")
     result = sf.surface(session_uuid="s1", now=_NOW, lookback=timedelta(hours=24))
-    assert any(r.job_id == "tesco" for r in result.reports)
+    assert any(r.job_id == "shop" for r in result.reports)
 
 
 def test_lookback_excludes_entries_older_than_the_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _add("tesco")
+    _add("shop")
     old_ts = (_NOW - timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_catchup_row(tmp_path, ts=old_ts, job_id="tesco", event="run", ran=1)
+    _insert_catchup_row(tmp_path, ts=old_ts, job_id="shop", event="run", ran=1)
     cursor.seed_new_session("s1")
     result = sf.surface(session_uuid="s1", now=_NOW, lookback=timedelta(hours=24))
     assert result.reports == []
@@ -526,11 +526,11 @@ def test_lookback_does_not_duplicate_entries_within_one_call(
 ) -> None:
     """An entry reachable via both the 24h floor and the normal cursor path
     must appear exactly once in a single surface() call."""
-    _add("tesco")
+    _add("shop")
     recent_ts = (_NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="tesco", event="run", ran=1)
+    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="shop", event="run", ran=1)
     result = sf.surface(session_uuid="s1", now=_NOW, lookback=timedelta(hours=24))
-    matches = [r for r in result.reports if r.job_id == "tesco"]
+    matches = [r for r in result.reports if r.job_id == "shop"]
     assert len(matches) == 1
 
 
@@ -540,9 +540,9 @@ def test_lookback_still_advances_cursor_to_the_true_tip(
     """After a SessionStart lookback call, the session's cursor lands on the
     ledger's current tip exactly as it does today - so the next
     (non-lookback) UserPromptSubmit call in this session sees nothing new."""
-    _add("tesco")
+    _add("shop")
     recent_ts = (_NOW - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="tesco", event="run", ran=1)
+    _insert_catchup_row(tmp_path, ts=recent_ts, job_id="shop", event="run", ran=1)
     cursor.seed_new_session("s1")
     sf.surface(session_uuid="s1", now=_NOW, lookback=timedelta(hours=24))
     again = sf.surface(session_uuid="s1", now=_NOW)

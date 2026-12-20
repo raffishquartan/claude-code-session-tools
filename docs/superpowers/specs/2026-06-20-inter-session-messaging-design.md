@@ -111,12 +111,12 @@ A message is a markdown file: YAML frontmatter, then the body.
 ---
 id: 20260620T231500Z-a1b2          # == sortable-id; stable primary key
 schema: 1                           # frontmatter schema version
-from_project: oneshot               # sender's project/repo/path label
-from_session: 20260615-oneshot-inter-session-message-skill
-from_uuid: 8dbed047-...             # sender's stable session uuid
+from_project: sandbox               # sender's project/repo/path label
+from_session: 20260615-sandbox-inter-session-message-skill
+from_uuid: cafe0001-...             # sender's stable session uuid
 to_kind: session | project | description
 to_value: <uuid | project-name | free-text description>
-to_location: projects/oneshot       # which store partition this file lives in
+to_location: projects/sandbox       # which store partition this file lives in
 subject: Short human subject
 sent_at: 2026-06-20T23:15:00Z       # ISO-8601 UTC
 status: sent | read | claimed | archived
@@ -158,7 +158,7 @@ whose context plausibly matches the `to_value` description. The surfacing is adv
 1. The hook injects the message as a **proposal**: "A message addressed to '<description>'
    is unclaimed; if this session is the right place, claim it."
 2. Claude, per the `send-session-message` skill guidance, **proposes to the user and the
-   user confirms** before claiming (matches Chris's chosen claim model).
+   user confirms** before claiming (matches the user's chosen claim model).
 3. On confirmation, `ccmsg claim <id>` performs a **first-claim-wins atomic lock** (§11):
    the first session to claim flips `status: claimed`, stamps `claimed_at` and
    `read_by_*`; later claimants get a clear "already claimed by <session>" result and do

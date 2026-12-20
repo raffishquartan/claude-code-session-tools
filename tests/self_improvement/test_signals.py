@@ -11,7 +11,7 @@ from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.self_improvement import signals
 from .conftest import Env, days_ago, iso_days_ago, tree_checksums
 
-SENSITIVE_SUBJECT = "Injunction advice for Jane Sensitive-Doe"
+SENSITIVE_SUBJECT = "Confidential advice for Jane Sensitive-Doe"
 
 
 def _message(mid: str, status: str, age: dt.timedelta, subject: str = "s") -> Message:
@@ -221,7 +221,7 @@ def test_a_sensitive_subject_never_appears_in_state_or_output(si: Env) -> None:
     assert "Sensitive-Doe" not in line
     for path in si.state.iterdir():
         text = path.read_text(encoding="utf-8")
-        assert "Sensitive-Doe" not in text and "Injunction" not in text
+        assert "Sensitive-Doe" not in text and "Confidential" not in text
 
 
 def test_escalates_once_on_loop_health_fail_and_not_again_within_7_days(si: Env) -> None:

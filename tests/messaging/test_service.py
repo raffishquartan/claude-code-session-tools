@@ -12,8 +12,8 @@ from cc_session_tools.lib.messaging.addressing import SessionContext
 
 def _sender() -> service.SendRequest:
     return service.SendRequest(
-        from_project="oneshot",
-        from_session="20260615-oneshot-x",
+        from_project="sandbox",
+        from_session="20260615-sandbox-x",
         from_uuid="sender-uuid",
         to_kind="project",
         to_value="alpha",
@@ -61,7 +61,7 @@ def test_list_messages_filters_by_status(tmp_path: Path, monkeypatch: pytest.Mon
 
 def _sender_to(partition: str, value: str, from_uuid: str) -> service.SendRequest:
     return service.SendRequest(
-        from_project="oneshot", from_session="s", from_uuid=from_uuid,
+        from_project="sandbox", from_session="s", from_uuid=from_uuid,
         to_kind="project", to_value=value, to_partition=partition,
         subject="Subj", body="B", attachments=[], thread=None,
     )
@@ -110,7 +110,7 @@ def _ctx(
 
 def _send_to_session(target_uuid: str) -> str:
     return service.send(service.SendRequest(
-        from_project="oneshot", from_session="s", from_uuid="sender",
+        from_project="sandbox", from_session="s", from_uuid="sender",
         to_kind="session", to_value=target_uuid, to_partition="projects/alpha",
         subject="For you", body="Body.", attachments=[], thread=None,
     ))
@@ -265,7 +265,7 @@ def _send_to_session_in_tmp(
 ) -> str:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     return service.send(service.SendRequest(
-        from_project="oneshot", from_session="s", from_uuid="sender",
+        from_project="sandbox", from_session="s", from_uuid="sender",
         to_kind="session", to_value=target_uuid, to_partition="projects/alpha",
         subject="For you", body="Body.", attachments=[], thread=None,
     ))

@@ -974,6 +974,6 @@ git commit -m "chore(release): bump to 2.7.0 for pdata --write robustness + logg
 ## Manual follow-up (not part of this plan — yours to run)
 
 Once this ships and you've reinstalled (`uv tool install --reinstall
-~/repos/claude-code-session-tools`), restore `home`'s DB to its pre-migration state and re-run
+~/repos/claude-code-session-tools`), restore the affected project's DB to its pre-migration state and re-run
 the migration using the runbook already prepared:
-`cc-sessions/20260819-improve-pdata-setup/out/2026-08-19-home-restore-runbook.md`.
+`cc-sessions/20260819-improve-pdata-setup/out/2026-08-19-restore-runbook.md`.

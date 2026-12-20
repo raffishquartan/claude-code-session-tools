@@ -175,12 +175,12 @@ def test_ccd_strict_root_missing_prefix_offers_prompt_before_validation(
     outright. If the user accepts ('y'), the prompt prepends the project
     name and the session is created with the corrected tag."""
     proj_root = tmp_path / "cc-claude-code"
-    proj = proj_root / "oneshot"
+    proj = proj_root / "sandbox"
     proj.mkdir(parents=True)
     _set_proj_root(monkeypatch, proj_root)
     monkeypatch.chdir(proj)
 
-    # Simulate the user typing 'y' to accept the suggested 'oneshot-' prefix.
+    # Simulate the user typing 'y' to accept the suggested 'sandbox-' prefix.
     monkeypatch.setattr("builtins.input", lambda: "y")
 
     rc = ccd.main(["test-claude-usage-skill"])
@@ -189,8 +189,8 @@ def test_ccd_strict_root_missing_prefix_offers_prompt_before_validation(
     cmd = captured_launch["cmd"]
     name_idx = cmd.index("-n") + 1
     session_name = cmd[name_idx]
-    # Tag was corrected from "test-claude-usage-skill" to "oneshot-test-claude-usage-skill"
-    assert session_name.endswith("-oneshot-test-claude-usage-skill")
+    # Tag was corrected from "test-claude-usage-skill" to "sandbox-test-claude-usage-skill"
+    assert session_name.endswith("-sandbox-test-claude-usage-skill")
 
     # The prompt's user-facing text should have explained what happened.
     err = capsys.readouterr().err
@@ -204,7 +204,7 @@ def test_ccd_strict_root_missing_prefix_decline_exits_without_validation_error(
     rather than falling through to a less helpful 'validation failed'
     message."""
     proj_root = tmp_path / "cc-claude-code"
-    proj = proj_root / "oneshot"
+    proj = proj_root / "sandbox"
     proj.mkdir(parents=True)
     _set_proj_root(monkeypatch, proj_root)
     monkeypatch.chdir(proj)

@@ -1,7 +1,7 @@
 # `ccst pdata init --write` usability follow-ups — design spec
 
 Status: DRAFT, awaiting review. Source: inter-session messages from
-`claude-resume-home-migration` (2026-08-20), found while completing `home`'s migration on the
+a migration session (2026-08-20), found while completing a project's migration on the
 fixed 2.7.1 build. The 2026-08-19 crash itself is already fixed
 ([[2026-08-19-pdata-write-robustness]]); these are follow-on polish found by actually using the
 fixed build end-to-end.
@@ -55,7 +55,7 @@ already the intended behaviour, not a gap this fix needs to cover.
 
 ### 2. Per-run logging — no action
 
-Confirmed working as-is on the 2026-08-20 `home` run. Not touched by this spec; listed for
+Confirmed working as-is on the 2026-08-20 migration run. Not touched by this spec; listed for
 completeness against the source message.
 
 ### 3. Print the self-verify command
@@ -74,19 +74,19 @@ No new plumbing — `args.project` is already in scope at that point.
 ### 4. Human-readable backup filenames
 
 `backup.py:95` currently names the archive `f"{project}-{int(time.time())}.tar.gz"` — e.g.
-`home-1787231983.tar.gz`. `int(time.time())` is second-granularity, which is what gives today's
+`demo-1787231983.tar.gz`. `int(time.time())` is second-granularity, which is what gives today's
 scheme its collision-resistance across reruns within the same minute.
 
 Replace with a second-granularity human-readable timestamp, which preserves that exact
 collision-resistance without needing a separate numeric tie-breaker (the source message's
-caveat was specifically about a *minute*-granularity example like `home-20260820-1419.tar.gz`,
+caveat was specifically about a *minute*-granularity example like `demo-20260820-1419.tar.gz`,
 which does need one — a seconds-granularity format sidesteps the trade-off entirely):
 
 ```python
 final_path = target_dir / f"{project}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
 ```
 
-giving e.g. `home-20260820-1419-07.tar.gz`. `time.strftime` with no `t` argument reads the current
+giving e.g. `demo-20260820-1419-07.tar.gz`. `time.strftime` with no `t` argument reads the current
 local time same as `time.time()` did — matches existing precedent for local-vs-UTC in this file
 (no other pdata code currently forces UTC for user-facing filenames).
 
@@ -102,4 +102,4 @@ filenames).
 - The two "reusable prompt" asks (CLAUDE.md/doc updates, consuming-skill updates) — separate spec,
   [[2026-08-20-pdata-migration-prompts-design]].
 - The broader "how should ccst help set up `~/cc/<project>` consistently" design question — held
-  per Chris, to be discussed directly (not via ccmsg) when this set of requirements is spec'd out.
+  per the user, to be discussed directly (not via ccmsg) when this set of requirements is spec'd out.

@@ -1,11 +1,11 @@
 # `pm-project-layout-reference` — design spec
 
-Status: Approved by Chris, with three additions (extra project-specific folders, a corrected
+Status: Approved by the user, with three additions (extra project-specific folders, a corrected
 500-file general threshold, and a new `ccst pdata reorganize` command - design §3). Ready for
 implementation planning. Source: a design conversation
-(2026-08-21) that grew out of the deferred `ce30` inter-session message ("How should ccst help
+(2026-08-21) that grew out of a deferred inter-session message ("How should ccst help
 set up `~/cc/<project>` consistently?", held on 2026-08-20 pending exactly this conversation)
-and Chris's own follow-up questions about the two placeholder pdata-migration prompts
+and the user's own follow-up questions about the two placeholder pdata-migration prompts
 ([[2026-08-20-pdata-migration-prompts-design]]).
 
 ## Problem
@@ -16,10 +16,10 @@ Two problems turned out to share one answer:
    (`pdata-migration-claude-md-update.md`, `pdata-migration-skills-update.md`) ship as
    placeholders - nobody has written down what a well-organised `~/cc/<project>` actually looks
    like, so there was nothing real to put in them.
-2. `ce30`'s broader question - what folder conventions should `~/cc/<project>` follow, and how
+2. That message's broader question - what folder conventions should `~/cc/<project>` follow, and how
    does an existing project get brought into line - was deliberately held rather than guessed at.
 
-Chris's own proposed folder set (`correspondence/`, `meetings-and-calls/`, `analysis/`,
+The user's own proposed folder set (`correspondence/`, `meetings-and-calls/`, `analysis/`,
 `workstreams/`, `workstreams-archived/`) plus a real survey of `~/cc/*` (2026-08-20/21) gives
 enough grounding to answer both together, rather than solving the narrow prompt-content problem
 first and redoing the work when the broader question eventually got answered anyway.
@@ -34,7 +34,7 @@ first and redoing the work when the broader question eventually got answered any
   decided gets tooling - it does, for the one narrow flat-to-nested-split case (design §3),
   because that operation touches pdata's own data, not just files on disk.
 - **Delivery**: a new bundled skill, `pm-project-layout-reference` (the canonical reference,
-  mirroring `pod-reference-people`'s "read this before acting on anything X" shape, applied to
+  mirroring the "read this before acting on anything X" shape of a reference skill, applied to
   ccst's own `pm-` skill family - `pm-project-init`, `pm-pdata-schema-design`,
   `pm-pdata-conflict-resolution`, `pm-update-central-files`), plus a new `ccst pdata reorganize`
   command that performs the one specific reorganisation the skill's criteria call for. The two
@@ -84,21 +84,15 @@ Content:
 
 **This five isn't exhaustive.** A project may have additional folders for organising its own
 domain-specific records that don't fit the general five - `evidence/`, `costs/`, `filings/`,
-`sources/`, a plain `data/` (already precedented: `home` and `pod` both have one for non-pdata
-project data). These are project-specific by nature; standardising them is out of scope for this
+`sources/`, a plain `data/` for non-pdata project data. These are project-specific by nature; standardising them is out of scope for this
 skill, which documents the common core, not an exhaustive taxonomy.
 
-Evidence this is genuinely opt-in (survey of `~/cc/*`, 2026-08-20/21, re-verified during spec
-review): `deauppet` and `pbt` each have four of the five (`correspondence/`,
-`meetings-and-calls/`, `analysis/`, `workstreams/`); `maxella` has three
-(`correspondence/`, `meetings-and-calls/`, `analysis/` - no `workstreams/`). `home` has only
-`correspondence/`; `pod` has neither `correspondence/` nor any of the other four - it's pure
-`data/` (pdata store) plus docs. `biz`/`claude`/`fire`/`future`/`oneshot` have none - different
-shapes entirely.
+These folders are genuinely opt-in: projects vary from ones with four of the five
+(`correspondence/`, `meetings-and-calls/`, `analysis/`, `workstreams/`), through ones with only
+`correspondence/`, to pure data projects (a `data/` pdata store plus docs) with none of them.
 
-**Correction to an earlier claim in this conversation**: no project currently has
-`workstreams-archived/` - not `deauppet`, not `pbt`, neither of which has ever archived a
-workstream out of `workstreams/`. The `ws-XX-<slug>` naming and the `workstreams/` folder itself
+**Correction to an earlier claim in this conversation**: `workstreams-archived/` has no existing
+precedent - no project has yet archived a workstream out of `workstreams/`. The `ws-XX-<slug>` naming and the `workstreams/` folder itself
 *are* observed, existing practice; archiving into a separate `workstreams-archived/` folder is a
 **new convention being proposed here, not yet practised anywhere** - flagged explicitly so an
 implementer doesn't cite false precedent for it.
@@ -112,15 +106,15 @@ implementer doesn't cite false precedent for it.
   the same 500-file mark.
 - For a project expected to run multiple years or accumulate heavily, decide this at setup time
   rather than waiting for the flat folder to become unwieldy - retrofitting thousands of files
-  later is exactly the position `deauppet` (5750 files, flat) and `maxella` (2449 files, flat)
-  are in now.
+  later is exactly the position a long-running project with thousands of files in one flat
+  folder ends up in.
 - **New project, no existing volume to measure**: ask directly rather than guess - e.g.
   "Roughly how much correspondence do you expect, and over what time span - a few months, a
   year, several years, ongoing indefinitely?" - then apply the same 500-file threshold to the
   answer (translating an expected pace and duration into an expected file count). Guessing wrong
   here recreates the exact retrofit problem on a project where it was avoidable from day one.
-- `pbt`'s existing `local`/`imported` split is a different axis (source provenance, not date)
-  that Chris no longer recalls the rationale for - default recommendation is to fold it into
+- An existing `local`/`imported` split is a different axis (source provenance, not date)
+  whose rationale may no longer be known - default recommendation is to fold it into
   pure date-nesting rather than preserve it as a third level, unless something surfaces during
   an actual reorg that shows it still matters.
 
@@ -133,30 +127,30 @@ criterion applies uniformly regardless - it just fires rarely for the other fold
 **Workstream lifecycle:**
 
 - `workstreams/ws-XX-<slug>/` per active line of work, numbered sequentially
-  (`ws-01`, `ws-02`, ...) - matches the existing `deauppet`/`pbt` convention.
+  (`ws-01`, `ws-02`, ...) - matches existing practice.
 - On completion, move the whole folder - unchanged name and number - to
   `workstreams-archived/` (new convention - see the correction above; not yet observed anywhere,
   proposed here for the first time).
 - Numbering is monotonic over the project's life: a new workstream gets the next unused number
   regardless of how many have been archived, and an archived workstream keeps its original
   number forever. "ws-03" always means the same thing, active or archived.
-- A non-conforming existing folder (e.g. `pbt`'s `ella-situation`) gets renamed to fit
+- A non-conforming existing folder (e.g. `sample-situation`) gets renamed to fit
   `ws-XX-<slug>` when convenient - advisory, not urgent.
 
 **Relationship to `ccst pdata init`'s folder-owned/db-owned split**: these five folders hold
 folder-owned content by definition - genuinely file-shaped material (attachments, PDFs, `.eml`
 originals) that isn't a good fit for becoming pdata rows, per `pm-project-init`'s own default
 ("every markdown/text file defaults to folder-owned... db-owned when genuinely
-machine-inferable"). Re-checked against real projects during spec review: `home` is
-pdata-migrated *and* still has a live `correspondence/` (9 files - `.md`+`.pdf` pairs, untouched
-by the migration) sitting right next to `data/` (which now holds only a non-migrated helper
-script, `data/tesco/build-csv.py` - the CSVs it used to hold became pdata rows). `pod`, by
-contrast, never had a `correspondence/` folder at all - it's pure `data/` plus a `CLAUDE.md`.
+machine-inferable"). For example, a project can be
+pdata-migrated *and* still have a live `correspondence/` (`.md`+`.pdf` pairs, untouched by the
+migration) sitting right next to a `data/` folder that now holds only a non-migrated helper
+script - the CSVs it used to hold became pdata rows. Another project may never have had a
+`correspondence/` folder at all - it's pure `data/` plus a `CLAUDE.md`.
 The two axes are orthogonal: a
 project being pdata-migrated says nothing about whether it also has any of these five folders,
 and vice versa. Nothing here changes when a project migrates to pdata.
 
-**Bringing an existing project into line** (answers `ce30`'s original question directly):
+**Bringing an existing project into line** (answers that message's original question directly):
 *deciding* to reorganise stays a one-off, opportunistic judgement call - guided by reading this
 skill, triggered by a session noticing drift or bundling it with other doc work on that project,
 not scheduled or `doctor`-flagged. *Performing* a flat-to-nested split, once decided, is handled
@@ -234,6 +228,6 @@ project has a pdata store at all - if it doesn't, the record-lookup step is just
   `ccst pdata reorganize` performs a reorganisation once decided, it doesn't decide for you).
 - `by-topic` restructuring, or any restructuring that isn't a flat-to-date-nested split.
 - Rewriting prose references to a moved path in other files - reported, never auto-edited.
-- Retroactively reorganising any specific project's folders (`deauppet`, `maxella`, `pbt`, etc.)
+- Retroactively reorganising any specific existing project's folders
   - this spec documents the criteria and ships the tool; running it against a real project is
   separate, later work.

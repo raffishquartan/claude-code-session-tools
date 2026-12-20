@@ -20,7 +20,7 @@ Spec: `docs/superpowers/specs/2026-08-21-pm-project-layout-reference-design.md`
 
 Work happens in the worktree already created for this:
 ```sh
-cd /home/chris/repos/claude-code-session-tools/.worktrees/pm-project-layout-reference
+cd /home/alice/repos/claude-code-session-tools/.worktrees/pm-project-layout-reference
 uv sync --extra dev   # if not already done
 ```
 (Branch `f/v2.8.1`, off `main` — already checked out in that worktree.)
@@ -47,12 +47,12 @@ matching `pm-project-init/SKILL.md`'s tone):
    `sources/`, `data/`)" note.
 3. The general nesting criteria section verbatim in substance: >500 files in a single folder
    triggers subdividing; date-based for `correspondence/`, topic-based otherwise; the
-   new-project "ask, don't guess" fallback with the example question; the `pbt` local/imported
-   note.
+   new-project "ask, don't guess" fallback with the example question; the local/imported
+   split note.
 4. The workstream lifecycle section (numbering, archival, the "no project has
    `workstreams-archived/` yet" honesty note so this doesn't get cited as existing practice).
 5. The folder-owned/db-owned relationship paragraph (these folders hold folder-owned content;
-   orthogonal to whether a project is pdata-migrated; `home`+`pod` as the two contrasting
+   orthogonal to whether a project is pdata-migrated; a migrated project with `correspondence/` and a pure data project as the two contrasting
    examples).
 6. A closing section: "To actually perform a flat-to-nested split, use
    `ccst pdata reorganize --project <name> --folder <folder> --strategy by-year` (dry-run
@@ -548,7 +548,7 @@ def test_write_uses_git_mv_when_project_root_is_a_git_repo(tmp_path, monkeypatch
     (corr / "2025.03.14-note.md").write_text("x")
     subprocess.run(["git", "init", "-q"], cwd=project_root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=project_root, check=True)
-    subprocess.run(["git", "-c", "user.email=t@t.com", "-c", "user.name=t",
+    subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t",
                     "commit", "-q", "-m", "init"], cwd=project_root, check=True)
 
     reorganize.write(project="demo", project_root=project_root, folder="correspondence",
@@ -1033,10 +1033,10 @@ git commit -m "docs(pdata): replace the two migration prompts' placeholder conte
 - [ ] Run: `uv run mypy src/cc_session_tools/lib/pdata/ src/cc_session_tools/cli/ccst.py`
 - [ ] `uv build` then `unzip -l dist/*.whl | grep -E "skills/pm-project-layout-reference|prompts/"`
   - confirm the new skill and both prompt files are actually bundled into the wheel.
-- [ ] CHANGELOG.md - Chris named this branch/release `v2.8.1` explicitly when creating
+- [ ] CHANGELOG.md - the user named this branch/release `v2.8.1` explicitly when creating
   `f/v2.8.1`, ahead of this plan; use that version rather than deriving one from the version
-  policy (new-feature content would otherwise suggest a minor bump - flag this to Chris only if
-  it matters to him, don't silently second-guess his stated version). New
+  policy (new-feature content would otherwise suggest a minor bump - flag this to the user only if
+  it matters to them, don't silently second-guess their stated version). New
   `## [2.8.1] - <date>` section under `[Unreleased]`, `### Added`:
   - `ccst pdata reorganize --project <name> --folder <folder> --strategy by-year|by-year-month
     [--write]` - splits a flat folder into a nested structure, keeping matching pdata records'
@@ -1059,9 +1059,9 @@ git commit -m "docs(pdata): replace the two migration prompts' placeholder conte
 - [ ] Run `/code-review medium` (or equivalent) on the full branch diff; fix anything real it
   finds, re-run the affected tests.
 - [ ] Push `f/v2.8.1`, open a PR against `main` (per this repo's normal PR flow - this branch
-  was deliberately created off `main`, not off a continuation branch, per Chris's instruction),
+  was deliberately created off `main`, not off a continuation branch, per the user's instruction),
   wait for CI (`.github/workflows/ci.yml` runs on PRs to `main`), merge, delete the remote
   branch, fast-forward local `main`, remove the worktree.
-- [ ] Tag `v2.8.1` and push tags per this repo's `CLAUDE.md` release process - Chris has already
+- [ ] Tag `v2.8.1` and push tags per this repo's `CLAUDE.md` release process - the user has already
   said this branch's work should be tagged as the `v2.8.1` release once done, so this step is
   pre-authorised; still confirm the PR has actually merged to `main` first before tagging.

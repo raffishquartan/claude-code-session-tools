@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.7] - 2026-12-20
+
+### Added
+
+- `scripts/check_pii.py` fails on personal details in the repository; the test suite and the release
+  workflow run it. Approved placeholders pass; private terms live in a file outside the repository.
+
+### Changed
+
+- Personal details throughout the repository are replaced with placeholders.
+- `reduce-persistent-context` no longer ships a hardcoded list of duplicate skill-name pairs, which
+  were specific to one setup. It now finds duplicate skills by description similarity only, so two
+  skills with similar names but different descriptions are no longer reported.
+
 ## [4.18.6] - 2026-12-12
 
 ### Changed
@@ -73,7 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Project directories under the strict root (`CLAUDE_SESSION_TOOLS_PROJ_ROOT`) may now contain single dashes between lowercase letters and digits (`evernote-migration`). The rule is `^[a-z0-9]+(-[a-z0-9]+)*$`: underscores, uppercase, and a leading, trailing or doubled dash are still rejected, so `evernote-migration` and `evernote_migration` can never share the key Claude Code encodes for them in `~/.claude/projects`. The tag rule is unchanged (`<project>-<label>`); a tag is split by the known project name, never by its first dash.
+- Project directories under the strict root (`CLAUDE_SESSION_TOOLS_PROJ_ROOT`) may now contain single dashes between lowercase letters and digits (`photo-archive`). The rule is `^[a-z0-9]+(-[a-z0-9]+)*$`: underscores, uppercase, and a leading, trailing or doubled dash are still rejected, so `photo-archive` and `photo_archive` can never share the key Claude Code encodes for them in `~/.claude/projects`. The tag rule is unchanged (`<project>-<label>`); a tag is split by the known project name, never by its first dash.
 - `ccd`'s typo and missing-prefix prompts compare as many leading tag terms as the project name has, so a correct tag for a dashed project no longer triggers a prompt.
 
 ## [4.15.0] - 2026-12-10
@@ -997,10 +1011,7 @@ databases need a one-time migration on every machine, from a plain terminal, fol
   `CCCS_CONFIRM_8DIGIT_GATED_TOOLS` environment variable (comma-separated tool names) instead of
   a hardcoded list baked into this public package - CCST ships with no default gated tools; set
   the variable in your own shell profile / config to restore protection for the tools you want
-  gated. Previously-hardcoded example: `mcp__whatsapp__send_message`,
-  `mcp__google-workspace__send_gmail_message`, `mcp__opentabs__plugin_mark_reviewed`,
-  `mcp__opentabs__gwr_confirm_booking`, `mcp__opentabs__tesco_create_order`,
-  `mcp__opentabs__tesco_place_order`.
+  gated. The previously hardcoded list no longer applies.
 - Reworded the `pm-pdata-do-init` and `pm-pdata-resolve-conflicts` skills to generic
   second-person phrasing, removing personally-identifying wording that had no place in a
   publicly-published package. No change in instructional meaning.
@@ -1083,7 +1094,7 @@ databases need a one-time migration on every machine, from a plain terminal, fol
 
 - `pm-project-layout-reference` skill now documents a shared `<file type>` vocabulary
   (`summary`/`transcript`/`audio`) for `meetings-and-calls/` filenames, promoting `audio` from
-  project-local documentation (maxella) to the cross-project reference. Other project-specific
+  one project's local documentation to the cross-project reference. Other project-specific
   values (`analysis`, `transcript-whisper`, `reasoning-summary`, `notes-email`) are noted as
   precedented extension examples rather than promoted. Takes effect for other sessions only after
   a reinstall (`uv tool install --reinstall cc-session-tools` or equivalent).
@@ -1322,8 +1333,8 @@ at all. This release makes the table uuid-aware so every fork persists as its ow
   auto-closed)" rather than leaving it open behind a plain "clean" that gave no indication
   `dump`/`rehydrate` were still blocked. An ordinary already-in-sync project (no fork) is
   unaffected - diagnose mode stays fully side-effect-free for that, the overwhelmingly common,
-  case. Found and reproduced live working through the `home` project's manual fork-testing
-  walkthrough (multi-laptop pdata sync design doc).
+  case. Found and reproduced live during a manual fork-testing walkthrough
+  (multi-laptop pdata sync design doc).
 
 ## [2.12.3] - 2026-08-31
 
@@ -1367,7 +1378,7 @@ at all. This release makes the table uuid-aware so every fork persists as its ow
   union simply doesn't define one, confirmed by inspecting the installed Claude Code binary's own
   schema (`SessionStart`, `Stop`, and a dozen other events each have one; `SessionEnd` has none).
   `on_session_end` never had a message to show anyway, so the field is now omitted entirely for
-  that event. Found live: reported on both a WSL2 laptop and a MacBook.
+  that event. Found live: reported on both WSL2 and macOS.
 - `ccst hooks run pdata-sync`'s `SessionStart` occupancy gate no longer treats every session's own
   just-started project as "occupied by another session". It excluded `os.getppid()` from the
   occupancy check, but a hook's `command` runs via `/bin/sh -c "<command>"`, and on any system
@@ -1687,8 +1698,8 @@ at all. This release makes the table uuid-aware so every fork persists as its ow
   cwd isn't the project root, so a bare path with no such instruction invited running it inline
   in whatever session called `ccst pdata init` instead.
 - `ccst pdata add`/`ccst pdata update --field name=null` now sets the column to real SQL `NULL`
-  instead of silently storing the four-character string `"null"`. `check-tesco-shop-due`'s
-  SKILL.md already documented `--field next_upcoming_delivery=null` as the way to clear that
+  instead of silently storing the four-character string `"null"`. A consuming skill's
+  SKILL.md already documented `--field next_due=null` as the way to clear a
   field, so the CLI now actually honours it.
 
 ### Documentation
@@ -2375,7 +2386,7 @@ above only detects and surfaces the gap; run `ccst migrate all` yourself from a 
 ### Changed
 
 - `~/.local/share/claude/<subsystem>.db` (SQLite, WAL mode) is now the
-  standard location and format for any new Chris-added data store in this
+  standard location and format for any new user-added data store in this
   repo — see `.claude/CLAUDE.md`'s "Data store conventions" section.
 
 ### Fixed
@@ -2542,13 +2553,13 @@ above only detects and surfaces the gap; run `ccst migrate all` yourself from a 
 - Default directory for 8-digit-gate skill markers changed from
   `~/.claude/hooks/markers/` to `~/.cache/claude/markers/`. Override with
   `CCCS_MARKERS_DIR` (falls back to `$XDG_CACHE_HOME/claude/markers`). Marker
-  writers (e.g. the `do-tesco-shop` skill) must `touch` the new path.
+  writers (e.g. the `do-shop` skill) must `touch` the new path.
 
 ### Added
 
 - **`marker-allow` PreToolUse hook** (`cccs_hooks.marker_allow`). Returns a
   PreToolUse `allow` decision for *exactly* a bare `touch <markers-dir>/<name>`
-  command, so marker-gated skills (e.g. do-tesco-shop) can refresh their
+  command, so marker-gated skills (e.g. do-shop) can refresh their
   short-lived TTL marker under `~/.claude/hooks/markers/` without a permission
   prompt. The match is deliberately tight: any shell metacharacter, extra
   argument, flag, or out-of-directory path disqualifies the command, which then
@@ -2712,7 +2723,7 @@ integration (push notifications when 8-digit confirmation gates fire).
 
 ### Changed
 
-- Gmail self-sends are now exempt from the 8-digit confirmation gate.
+- Emails sent to the user's own address are now exempt from the 8-digit confirmation gate.
 - `move-session` tags sessions with their session name (skill + README updates).
 
 ### Fixed

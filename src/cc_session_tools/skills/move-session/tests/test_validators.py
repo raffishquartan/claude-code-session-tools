@@ -114,7 +114,7 @@ class TestMatchedSessionRoot:
 
 class TestValidateStrictProjectName:
     def test_accepts_lowercase_alphanumeric(self, ms):
-        assert ms.validate_strict_project_name("pbt") == ""
+        assert ms.validate_strict_project_name("gcd") == ""
         assert ms.validate_strict_project_name("project99") == ""
         assert ms.validate_strict_project_name("a1") == ""
 
@@ -142,35 +142,35 @@ class TestValidateStrictTagSuffix:
     def test_rejects_exact_project_name_no_label(self, ms):
         # New rule: tag must be `<project>-<descriptor>` - bare project name
         # alone is rejected because there's no descriptor.
-        err = ms.validate_strict_tag_suffix("pbt", "pbt")
+        err = ms.validate_strict_tag_suffix("gcd", "gcd")
         assert err != ""
 
     def test_accepts_project_dash_prefix(self, ms):
-        assert ms.validate_strict_tag_suffix("pbt-followup", "pbt") == ""
-        assert ms.validate_strict_tag_suffix("pbt-x-y-z", "pbt") == ""
+        assert ms.validate_strict_tag_suffix("gcd-followup", "gcd") == ""
+        assert ms.validate_strict_tag_suffix("gcd-x-y-z", "gcd") == ""
 
     def test_rejects_wrong_prefix(self, ms):
-        err = ms.validate_strict_tag_suffix("other-thing", "pbt")
+        err = ms.validate_strict_tag_suffix("other-thing", "gcd")
         assert "must start with" in err
-        assert "pbt-" in err
+        assert "gcd-" in err
 
     def test_rejects_project_substring_at_other_position(self, ms):
-        err = ms.validate_strict_tag_suffix("foo-pbt", "pbt")
+        err = ms.validate_strict_tag_suffix("foo-gcd", "gcd")
         assert err != ""
 
     def test_rejects_project_no_separator(self, ms):
-        # tag "pbtfoo" doesn't start with "pbt-"
-        err = ms.validate_strict_tag_suffix("pbtfoo", "pbt")
+        # tag "gcdfoo" doesn't start with "gcd-"
+        err = ms.validate_strict_tag_suffix("gcdfoo", "gcd")
         assert err != ""
 
     def test_rejects_dash_with_empty_label(self, ms):
-        # "pbt-" has the prefix but no descriptive label after it.
-        err = ms.validate_strict_tag_suffix("pbt-", "pbt")
+        # "gcd-" has the prefix but no descriptive label after it.
+        err = ms.validate_strict_tag_suffix("gcd-", "gcd")
         assert err != ""
 
     def test_rejects_dash_with_non_alnum_label(self, ms):
-        # "pbt---" has the prefix but the rest contains no alphanumeric.
-        err = ms.validate_strict_tag_suffix("pbt---", "pbt")
+        # "gcd---" has the prefix but the rest contains no alphanumeric.
+        err = ms.validate_strict_tag_suffix("gcd---", "gcd")
         assert err != ""
 
 
@@ -211,21 +211,21 @@ class TestCheckSessionInit:
     def test_passes_under_strict_root_with_matching_tag(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "pbt").mkdir()
+        (cc_root / "gcd").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
-        ok, errors = ms.check_session_init(cc_root / "pbt", "pbt-followup")
+        ok, errors = ms.check_session_init(cc_root / "gcd", "gcd-followup")
         assert ok, errors
 
     def test_fails_under_strict_root_with_wrong_prefix(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "pbt").mkdir()
+        (cc_root / "gcd").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
-        ok, errors = ms.check_session_init(cc_root / "pbt", "other-thing")
+        ok, errors = ms.check_session_init(cc_root / "gcd", "other-thing")
         assert not ok
-        assert any("must start with" in e and "pbt-" in e for e in errors)
+        assert any("must start with" in e and "gcd-" in e for e in errors)
 
     def test_fails_under_strict_root_with_invalid_project_name(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
@@ -298,23 +298,23 @@ class TestCheckSessionDestination:
     def test_fails_under_strict_root_with_wrong_tag_prefix(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "dea").mkdir()
+        (cc_root / "abc").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
         ok, errors = ms.check_session_destination(
-            cc_root / "dea", "20260504-pbt-foo", "20260504-pbt-foo"
+            cc_root / "abc", "20260504-gcd-foo", "20260504-gcd-foo"
         )
         assert not ok
-        assert any("must start with" in e and "dea-" in e for e in errors)
+        assert any("must start with" in e and "abc-" in e for e in errors)
 
     def test_passes_under_strict_root_with_matching_tag(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "pbt").mkdir()
+        (cc_root / "gcd").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
         ok, errors = ms.check_session_destination(
-            cc_root / "pbt", "20260504-pbt-followup", "20260504-pbt-foo"
+            cc_root / "gcd", "20260504-gcd-followup", "20260504-gcd-foo"
         )
         assert ok, errors
 
@@ -330,12 +330,12 @@ class TestCheckSessionDestination:
     def test_force_bypasses_root_and_strict_rules(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "dea").mkdir()
+        (cc_root / "abc").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
         # Wrong tag prefix under strict root; force makes it pass.
         ok, errors = ms.check_session_destination(
-            cc_root / "dea", "20260504-pbt-foo", "20260504-pbt-foo",
+            cc_root / "abc", "20260504-gcd-foo", "20260504-gcd-foo",
             force=True,
         )
         assert ok, errors
@@ -367,10 +367,10 @@ class TestDeriveStrictTag:
         ("20260101-scratch", "scratch", "garden", "20260101-garden"),
         ("20260101-scratch-scratch-x", "scratch", "garden", "20260101-garden-scratch-x"),
         ("20260101-garden", "scratch", "garden", "20260101-garden"),
-        ("20260101-scratch-tidy", "scratch", "evernote-migration", "20260101-evernote-migration-tidy"),
-        ("20260101-evernote-migration-x", "scratch", "evernote-migration", "20260101-evernote-migration-x"),
+        ("20260101-scratch-tidy", "scratch", "photo-archive", "20260101-photo-archive-tidy"),
+        ("20260101-photo-archive-x", "scratch", "photo-archive", "20260101-photo-archive-x"),
         ("20260101-my-app-tidy", "my-app", "garden", "20260101-garden-tidy"),
-        ("20260101-my-app", "my-app", "evernote-migration", "20260101-evernote-migration"),
+        ("20260101-my-app", "my-app", "photo-archive", "20260101-photo-archive"),
         # Only one leading '<src>-' is stripped: src 'my' leaves 'app-x' of 'my-app-x'.
         ("20260101-my-app-x", "my", "garden", "20260101-garden-app-x"),
     ])

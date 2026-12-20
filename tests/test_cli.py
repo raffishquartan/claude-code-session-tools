@@ -20,7 +20,7 @@ def _good_record(
         "uuid": uuid,
         "sessionId": session_id,
         "timestamp": "2026-04-15T10:00:00Z",
-        "cwd": "/x/oneshot",
+        "cwd": "/x/sandbox",
         "message": {
             "id": f"msg_{uuid}",
             "model": model,
@@ -80,7 +80,7 @@ def test_cli_query_prints_markdown(tmp_path, capsys, monkeypatch) -> None:
     )
     assert rc == 0
     out = capsys.readouterr().out
-    assert "oneshot" in out
+    assert "sandbox" in out
     assert "cost_usd" in out
 
 

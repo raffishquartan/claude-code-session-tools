@@ -15,7 +15,7 @@
 > scaling reasons; (2) more fundamentally, `ccs --global`'s enumeration is 100% `sessions.db`-
 > driven, and `sessions.db` is machine-local — a session folder synced in from the other laptop
 > but never opened locally has **no row at all**, so it likely wouldn't even appear in a `ccl`
-> listing regardless of any per-session tagging logic. Chris's replacement design (this
+> listing regardless of any per-session tagging logic. The user's replacement design (this
 > revision): don't touch `ccs`/`ccl` at all. Instead, (a) a SessionStart hook stamps every
 > session with its originating machine as a plain, human-readable sibling file — pure
 > provenance, no listing logic — and (b) `ccd`/`ccr` do one cheap, targeted lookup (never a scan)
@@ -233,7 +233,7 @@ git commit -m "feat: add machine-identity resolution for multi-laptop setups"
 - Create: `src/cc_session_tools/lib/session_origin.py`
 - Test: `tests/test_session_origin.py`
 
-Deliberately a plain-text file, not JSON — Chris's ask was specifically that "a human or Claude
+Deliberately a plain-text file, not JSON — the user's ask was specifically that "a human or Claude
 can look at this file... to see where the session came from," which favours something readable
 with `cat`/a text editor over something requiring JSON parsing.
 

@@ -16,7 +16,7 @@ def _setup_env(monkeypatch, tmp_path):
     needs one."""
     monkeypatch.setenv(store.PROJECT_DB_DIR_ENV, str(tmp_path / "dbs"))
     monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    monkeypatch.setenv(machine_identity.MACHINE_NAME_ENV, "ltxy")
+    monkeypatch.setenv(machine_identity.MACHINE_NAME_ENV, "laptop-a")
 
 
 def _publish_remote_dump(project_root, *, remote_project, machine_id, vector, build):
@@ -47,7 +47,7 @@ def test_diff_pairs_base_and_extension_differences_into_one_record_diff(monkeypa
             # ensure_extension_table's backfill already created a bare ext row for record_id —
             # update it, don't insert a second one.
             repository.update_extension_row(conn, "g", record_id, {"priority": 1})
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -65,8 +65,8 @@ def test_diff_pairs_base_and_extension_differences_into_one_record_diff(monkeypa
         repository.update_extension_row(remote_conn, "g", record_id, {"priority": 2})
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -99,7 +99,7 @@ def test_diff_reports_a_schema_field_present_on_only_one_side(monkeypatch, tmp_p
                     conn, record_group="g", field_name="priority",
                     description="how urgent", added_at=1,
                 )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -117,8 +117,8 @@ def test_diff_reports_a_schema_field_present_on_only_one_side(monkeypatch, tmp_p
             )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 1}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 1}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -143,7 +143,7 @@ def test_diff_flags_delete_vs_update_conflict_distinct_from_a_content_diff(monke
                 conn, record_id=record_id, expected_version=1, content="updated-locally",
                 file_path=None, updated_at=2,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -156,8 +156,8 @@ def test_diff_flags_delete_vs_update_conflict_distinct_from_a_content_diff(monke
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 1}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 1}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -184,7 +184,7 @@ def test_same_id_with_different_created_at_is_an_edit_conflict_not_a_collision(
                 conn, record_group="g", content="local-edit", file_path=None,
                 created_at=100, updated_at=100,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -197,8 +197,8 @@ def test_same_id_with_different_created_at_is_an_edit_conflict_not_a_collision(
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -224,7 +224,7 @@ def test_apply_resolution_adds_missing_extension_column_before_writing_dump_choi
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -241,8 +241,8 @@ def test_apply_resolution_adds_missing_extension_column_before_writing_dump_choi
         repository.update_extension_row(remote_conn, "g", record_id, {"priority": 9})
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     resolve.apply_resolution("proj", {record_id: "dump"})
@@ -274,7 +274,7 @@ def test_apply_resolution_bumps_local_revision_by_exactly_one_for_any_number_of_
                 conn, record_group="g", content="local-2", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 3, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 3, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -290,8 +290,8 @@ def test_apply_resolution_bumps_local_revision_by_exactly_one_for_any_number_of_
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 5}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 5}, build=build,
     )
 
     resolve.apply_resolution("proj", {id1: "dump", id2: "local"})
@@ -301,8 +301,8 @@ def test_apply_resolution_bumps_local_revision_by_exactly_one_for_any_number_of_
         vector = vector_clock_store.read_vector(conn)
     finally:
         conn.close()
-    assert vector["ltxy"] == 4  # bumped by exactly 1 from 3, not by 2 (the record count)
-    assert vector["mbp"] == 5  # dump machine's revision adopted
+    assert vector["laptop-a"] == 4  # bumped by exactly 1 from 3, not by 2 (the record count)
+    assert vector["machine-b"] == 5  # dump machine's revision adopted
 
 
 def test_apply_resolution_takes_elementwise_max_for_a_third_machine_known_to_only_one_side(
@@ -320,7 +320,7 @@ def test_apply_resolution_takes_elementwise_max_for_a_third_machine_known_to_onl
             # it at all (not just at a lower value): merge() must still preserve it via its
             # union-of-keys behaviour, not only via the elementwise max of shared keys.
             vector_clock_store.write_vector(
-                conn, {"ltxy": 3, "mbp": 1, "desktop": 7}, updated_at=1,
+                conn, {"laptop-a": 3, "machine-b": 1, "desktop": 7}, updated_at=1,
             )
     finally:
         conn.close()
@@ -333,8 +333,8 @@ def test_apply_resolution_takes_elementwise_max_for_a_third_machine_known_to_onl
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 5}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 5}, build=build,
     )
 
     resolve.apply_resolution("proj", {record_id: "dump"})
@@ -344,7 +344,7 @@ def test_apply_resolution_takes_elementwise_max_for_a_third_machine_known_to_onl
         vector = vector_clock_store.read_vector(conn)
     finally:
         conn.close()
-    assert vector == {"ltxy": 4, "mbp": 5, "desktop": 7}
+    assert vector == {"laptop-a": 4, "machine-b": 5, "desktop": 7}
 
 
 def test_apply_resolution_writes_a_fresh_dump_reflecting_the_merged_vector(monkeypatch, tmp_path):
@@ -356,7 +356,7 @@ def test_apply_resolution_writes_a_fresh_dump_reflecting_the_merged_vector(monke
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -368,16 +368,16 @@ def test_apply_resolution_writes_a_fresh_dump_reflecting_the_merged_vector(monke
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     resolve.apply_resolution("proj", {record_id: "dump"})
 
     fresh = dump.read_latest(project_root)
     assert fresh.checksum_valid
-    assert fresh.machine_id == "ltxy"
-    assert fresh.vector == {"ltxy": 2, "mbp": 2}
+    assert fresh.machine_id == "laptop-a"
+    assert fresh.vector == {"laptop-a": 2, "machine-b": 2}
 
 
 def test_apply_resolution_rejects_empty_choices_when_the_diff_is_non_empty(monkeypatch, tmp_path):
@@ -392,7 +392,7 @@ def test_apply_resolution_rejects_empty_choices_when_the_diff_is_non_empty(monke
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -405,8 +405,8 @@ def test_apply_resolution_rejects_empty_choices_when_the_diff_is_non_empty(monke
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     with pytest.raises(ValueError, match="at least one"):
@@ -419,7 +419,7 @@ def test_apply_resolution_accepts_empty_choices_when_the_diff_is_genuinely_empty
     """A genuine vector-clock fork (neither side's vector dominates) whose actual record content
     is byte-identical on both sides has nothing for a human to choose between - `choices={}`
     correctly names every record_id in the (empty) diff. Reproduces the real dead end found
-    2026-08-31 (`home` project's fork-testing walkthrough): two machines independently produced
+    2026-08-31 (during a fork-testing walkthrough): two machines independently produced
     the same content after diverging, and `apply_resolution` used to reject `{}` unconditionally,
     leaving `dump`/`rehydrate` refusing forever with only `--force` to unblock it."""
     _setup_env(monkeypatch, tmp_path)
@@ -430,7 +430,7 @@ def test_apply_resolution_accepts_empty_choices_when_the_diff_is_genuinely_empty
                 conn, record_group="g", content="same-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -443,8 +443,8 @@ def test_apply_resolution_accepts_empty_choices_when_the_diff_is_genuinely_empty
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"mbp": 1}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"machine-b": 1}, build=build,
     )
 
     diff = resolve.diff_against_dump("proj")
@@ -459,15 +459,15 @@ def test_apply_resolution_accepts_empty_choices_when_the_diff_is_genuinely_empty
         merged_vector = vector_clock_store.read_vector(conn)
     finally:
         conn.close()
-    # Merge-then-bump (apply_resolution's documented order): elementwise max of {"ltxy": 1} and
-    # {"mbp": 1} is {"ltxy": 1, "mbp": 1}, then local's own entry (ltxy) bumps by one.
-    assert merged_vector == {"ltxy": 2, "mbp": 1}
+    # Merge-then-bump (apply_resolution's documented order): elementwise max of {"laptop-a": 1} and
+    # {"machine-b": 1} is {"laptop-a": 1, "machine-b": 1}, then local's own entry (laptop-a) bumps by one.
+    assert merged_vector == {"laptop-a": 2, "machine-b": 1}
     # Step 3 of the spec's post-resolve update: immediately re-dumped with the merged vector, so
     # the fork is actually gone, not just hidden - a subsequent plain `dump`/`rehydrate` would now
     # succeed without --force.
     republished = dump.read_latest(project_root)
     assert republished.vector == merged_vector
-    assert republished.machine_id == "ltxy"
+    assert republished.machine_id == "laptop-a"
 
 
 def test_apply_resolution_refuses_a_schema_only_fork_instead_of_a_dead_end(monkeypatch, tmp_path):
@@ -483,7 +483,7 @@ def test_apply_resolution_refuses_a_schema_only_fork_instead_of_a_dead_end(monke
     conn = repository.connect("proj")
     try:
         with repository._immediate(conn):
-            vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -495,8 +495,8 @@ def test_apply_resolution_refuses_a_schema_only_fork_instead_of_a_dead_end(monke
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 1}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 1}, build=build,
     )
 
     diff = resolve.diff_against_dump("proj")
@@ -525,7 +525,7 @@ def test_apply_resolution_rejects_unknown_record_id(monkeypatch, tmp_path):
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -537,8 +537,8 @@ def test_apply_resolution_rejects_unknown_record_id(monkeypatch, tmp_path):
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     absent_id = "40090682-d73d-4958-a608-000000000000"
@@ -558,7 +558,7 @@ def test_apply_resolution_settles_a_same_id_edit_conflict(monkeypatch, tmp_path,
                 conn, record_group="g", content="local-edit", file_path=None,
                 created_at=100, updated_at=100,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -571,8 +571,8 @@ def test_apply_resolution_settles_a_same_id_edit_conflict(monkeypatch, tmp_path,
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     assert resolve.apply_resolution("proj", {record_id: choice}) is resolve.ApplyOutcome.APPLIED
@@ -607,7 +607,7 @@ def test_a_fork_where_each_side_added_different_records_lists_them_one_sided(
                 conn, record_group="g", content="added-locally", file_path=None,
                 created_at=5, updated_at=5,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -624,8 +624,8 @@ def test_a_fork_where_each_side_added_different_records_lists_them_one_sided(
         ))
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
     (dump_id,) = dump_ids
     assert dump_id != local_id
@@ -667,7 +667,7 @@ def test_diff_flags_a_group_rename_as_group_mismatch(monkeypatch, tmp_path):
                 conn, record_group="renamed", content="c", file_path=None,
                 created_at=100, updated_at=100,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -680,8 +680,8 @@ def test_diff_flags_a_group_rename_as_group_mismatch(monkeypatch, tmp_path):
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -703,7 +703,7 @@ def test_diff_flags_a_group_mismatch_even_when_created_at_also_differs(monkeypat
                 conn, record_group="g", content="local-new", file_path=None,
                 created_at=100, updated_at=100,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -716,8 +716,8 @@ def test_diff_flags_a_group_mismatch_even_when_created_at_also_differs(monkeypat
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     result = resolve.diff_against_dump("proj")
@@ -737,7 +737,7 @@ def test_apply_resolution_refuses_a_group_mismatch_record(monkeypatch, tmp_path)
                 conn, record_group="renamed", content="c", file_path=None,
                 created_at=100, updated_at=100,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -750,8 +750,8 @@ def test_apply_resolution_refuses_a_group_mismatch_record(monkeypatch, tmp_path)
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     with pytest.raises(ValueError, match="disagree on record_group") as excinfo:
@@ -787,7 +787,7 @@ def test_apply_resolution_refuses_a_partial_resolve_naming_the_missing_record_id
                 conn, record_group="g", content="local-3", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 3, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 3, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -801,8 +801,8 @@ def test_apply_resolution_refuses_a_partial_resolve_naming_the_missing_record_id
             )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 5}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 5}, build=build,
     )
 
     with pytest.raises(ValueError, match=re.escape(f"record_id(s) {', '.join(sorted([id2, id3]))} ")):
@@ -812,10 +812,10 @@ def test_apply_resolution_refuses_a_partial_resolve_naming_the_missing_record_id
     conn = repository.connect("proj")
     try:
         assert repository.get_base_record(conn, id1)["content"] == "local-1"
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 3, "mbp": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 3, "machine-b": 1}
     finally:
         conn.close()
-    assert dump.read_latest(project_root).vector == {"ltxy": 1, "mbp": 5}
+    assert dump.read_latest(project_root).vector == {"laptop-a": 1, "machine-b": 5}
 
 
 def test_apply_resolution_bumps_the_merged_vector_not_the_pre_merge_local_vector(
@@ -834,7 +834,7 @@ def test_apply_resolution_bumps_the_merged_vector_not_the_pre_merge_local_vector
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -845,10 +845,10 @@ def test_apply_resolution_bumps_the_merged_vector_not_the_pre_merge_local_vector
             "VALUES (?, ?, ?, ?, ?, ?)", (record_id, "g", "dump-content", None, 1, 9),
         )
 
-    # dump_vector["ltxy"] (5) > local_vector["ltxy"] (1): the post-`--force`-rollback shape.
+    # dump_vector["laptop-a"] (5) > local_vector["laptop-a"] (1): the post-`--force`-rollback shape.
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 5, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 5, "machine-b": 2}, build=build,
     )
 
     resolve.apply_resolution("proj", {record_id: "dump"})
@@ -860,8 +860,8 @@ def test_apply_resolution_bumps_the_merged_vector_not_the_pre_merge_local_vector
         conn.close()
     # merge-then-bump: max(1, 5) = 5, then +1 = 6. Bump-then-merge would give max(1+1, 5) = 5 —
     # exactly the dump's own value, which the remote reads as LOCAL_DOMINATES and never adopts.
-    assert vector == {"ltxy": 6, "mbp": 2}
-    assert dump.read_latest(project_root).vector == {"ltxy": 6, "mbp": 2}
+    assert vector == {"laptop-a": 6, "machine-b": 2}
+    assert dump.read_latest(project_root).vector == {"laptop-a": 6, "machine-b": 2}
 
 
 def test_diff_against_dump_rejects_a_checksum_invalid_dump(monkeypatch, tmp_path):
@@ -872,7 +872,7 @@ def test_diff_against_dump_rejects_a_checksum_invalid_dump(monkeypatch, tmp_path
             repository.insert_base_record(
                 conn, record_group="g", content="c", file_path=None, created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -883,8 +883,8 @@ def test_diff_against_dump_rejects_a_checksum_invalid_dump(monkeypatch, tmp_path
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 1}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 1}, build=build,
     )
     dump.latest_path(project_root).write_text("TRUNCATED")
 
@@ -908,8 +908,8 @@ def _publish_one_sided_dump_record(project_root):
         repository.update_extension_row(remote_conn, "g", record_id, {"priority": 3})
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
 
@@ -918,7 +918,7 @@ def test_apply_resolution_adopts_a_dump_only_record_with_its_extension_row(monke
     conn = repository.connect("proj")
     try:
         with repository._immediate(conn):
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -961,7 +961,7 @@ def test_apply_resolution_leaves_a_dump_only_record_absent_when_local_is_chosen(
     conn = repository.connect("proj")
     try:
         with repository._immediate(conn):
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -974,10 +974,10 @@ def test_apply_resolution_leaves_a_dump_only_record_absent_when_local_is_chosen(
     conn = repository.connect("proj")
     try:
         assert repository.get_base_record(conn, record_id) is None
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 2, "mbp": 2}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 2, "machine-b": 2}
     finally:
         conn.close()
-    assert dump.read_latest(project_root).vector == {"ltxy": 2, "mbp": 2}
+    assert dump.read_latest(project_root).vector == {"laptop-a": 2, "machine-b": 2}
 
 
 def test_apply_resolution_refuses_choice_dump_for_a_record_the_dump_does_not_have(
@@ -993,7 +993,7 @@ def test_apply_resolution_refuses_choice_dump_for_a_record_the_dump_does_not_hav
                 conn, record_group="g", content="local-only-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 2, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 2, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -1002,8 +1002,8 @@ def test_apply_resolution_refuses_choice_dump_for_a_record_the_dump_does_not_hav
         pass  # the dump has no records at all - only a vector
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     db_path = store.db_path("proj")
@@ -1028,7 +1028,7 @@ def test_apply_resolution_defers_instead_of_writing_while_another_writer_holds_t
                 conn, record_group="g", content="local-content", file_path=None,
                 created_at=1, updated_at=1,
             )
-            vector_clock_store.write_vector(conn, {"ltxy": 1, "mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1, "machine-b": 1}, updated_at=1)
     finally:
         conn.close()
     project_root = store.project_root("proj")
@@ -1040,8 +1040,8 @@ def test_apply_resolution_defers_instead_of_writing_while_another_writer_holds_t
         )
 
     _publish_remote_dump(
-        project_root, remote_project="proj-remote", machine_id="mbp",
-        vector={"ltxy": 1, "mbp": 2}, build=build,
+        project_root, remote_project="proj-remote", machine_id="machine-b",
+        vector={"laptop-a": 1, "machine-b": 2}, build=build,
     )
 
     holder = sqlite3.connect(store.db_path("proj"), timeout=0)
@@ -1059,10 +1059,10 @@ def test_apply_resolution_defers_instead_of_writing_while_another_writer_holds_t
     conn = repository.connect("proj")
     try:
         assert repository.get_base_record(conn, record_id)["content"] == "local-content"
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1, "mbp": 1}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1, "machine-b": 1}
     finally:
         conn.close()
-    assert dump.read_latest(project_root).vector == {"ltxy": 1, "mbp": 2}
+    assert dump.read_latest(project_root).vector == {"laptop-a": 1, "machine-b": 2}
 
 
 def test_diff_lists_records_in_creation_order_not_id_order(monkeypatch, tmp_path):
@@ -1078,7 +1078,7 @@ def test_diff_lists_records_in_creation_order_not_id_order(monkeypatch, tmp_path
                     conn, record_group="g", content="local", file_path=None,
                     created_at=created_at, updated_at=created_at, record_id=record_id,
                 )
-            vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+            vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     finally:
         conn.close()
 
@@ -1089,8 +1089,8 @@ def test_diff_lists_records_in_creation_order_not_id_order(monkeypatch, tmp_path
         )
 
     _publish_remote_dump(
-        store.project_root("proj"), remote_project="proj-remote", machine_id="mbp",
-        vector={"mbp": 1}, build=build,
+        store.project_root("proj"), remote_project="proj-remote", machine_id="machine-b",
+        vector={"machine-b": 1}, build=build,
     )
 
     diff = resolve.diff_against_dump("proj")

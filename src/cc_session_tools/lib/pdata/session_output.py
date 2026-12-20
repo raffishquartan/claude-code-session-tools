@@ -128,7 +128,7 @@ def ensure_session_output_schema(project: str) -> None:
     pm-update-central-files skill's own AUTO item makes — is an unindexed scan across every
     session-output row this project has ever accumulated (the base schema indexes only
     record_group and updated_at). That scan grows without bound for a catch-all project like
-    `oneshot`, contradicting spec Goal G5 ("cost never scales with accumulated history"). Scoping
+    `sandbox`, contradicting spec Goal G5 ("cost never scales with accumulated history"). Scoping
     the index to this one record_group keeps it a session-output-only concern rather than a
     change to the shared base-schema index list."""
     from cc_session_tools.lib.pdata import repository, service

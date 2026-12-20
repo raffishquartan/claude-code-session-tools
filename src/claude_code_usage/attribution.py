@@ -3,7 +3,7 @@
 Tool names follow these conventions in Claude Code logs:
 
 - Native tools: `Bash`, `Read`, `Edit`, `WebSearch`, `Skill`, `Agent`, ...
-- MCP-server tools: `mcp__<server>__<tool>` (e.g. `mcp__opentabs__tesco_view_basket`).
+- MCP-server tools: `mcp__<server>__<tool>` (e.g. `mcp__opentabs__shop_view_basket`).
 - Plugin tools: `mcp__plugin_<plugin>_<plugin>__<tool>` (e.g. `mcp__plugin_github_github__list_issues`).
 
 This module classifies a tool name into one of those three buckets and,

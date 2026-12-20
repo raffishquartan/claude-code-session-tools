@@ -1208,8 +1208,8 @@ current git status. Add one sentence to its existing "Rationale and full design"
 
 ```markdown
 Rationale and full design: `data-stores-design-spec.md` and
-`ccst-migration-and-cli-update-spec.md`, in the `claude` project's session
-`cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/`. This
+`ccst-migration-and-cli-update-spec.md`, written in an earlier design session outside this
+repository. This
 repo's own local migration plan and phase index:
 `docs/superpowers/plans/2026-07-13-data-store-uplift-00-overview.md`.
 ```

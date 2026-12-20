@@ -84,7 +84,7 @@ Scope section):
 - Renaming any *other* skill to a `pm-` prefix, or extending this migration to any project's
   CLAUDE.md beyond CCCS/CCST (the broader per-project inventory in spec §7.2 is separate work).
   A full cross-repo grep for stale `/update-central-files` mentions in other projects' CLAUDE.md
-  files is a known follow-up, not performed by this plan — flag it to Chris if picked up later.
+  files is a known follow-up, not performed by this plan — flag it to the user if picked up later.
 - `ccst pdata export`, `ccst pdata init` (Plan A's own "Project lifecycle" exclusions still hold).
 
 ## Versioning
@@ -605,7 +605,7 @@ def ensure_session_output_schema(project: str) -> None:
     pm-update-central-files skill's own AUTO item makes — is an unindexed scan across every
     session-output row this project has ever accumulated (Plan A's base schema indexes only
     record_group and updated_at). That scan grows without bound for a catch-all project like
-    `oneshot`, contradicting spec Goal G5 ("cost never scales with accumulated history"). Scoping
+    `sandbox`, contradicting spec Goal G5 ("cost never scales with accumulated history"). Scoping
     the index to this one record_group keeps it a session-output-only concern rather than a
     change to Plan A's shared base-schema index list."""
     from cc_session_tools.lib.pdata import repository, service
@@ -1885,8 +1885,8 @@ If either condition is absent, mark correspondence audit as N/A in the Step 3 ta
 
 If both conditions are met:
 
-1. **Recall all correspondence references from this session.** Scan the session WORKLOG.md and recall tool calls from memory for any mention of specific messages retrieved, sent, or discussed - by ID, date, sender, subject, or platform (OFW, Gmail, WhatsApp, SMS, email). Look especially for:
-   - Calls to platform MCP tools that return message content (`our-family-wizard_get_message`, `our-family-wizard_list_messages`, `gmail_read_message`, `whatsapp_list_messages`, or equivalents)
+1. **Recall all correspondence references from this session.** Scan the session WORKLOG.md and recall tool calls from memory for any mention of specific messages retrieved, sent, or discussed - by ID, date, sender, subject, or platform (email, chat apps, SMS). Look especially for:
+   - Calls to platform MCP tools that return message content (for example an email or chat `get_message` / `list_messages` tool)
    - Messages sent via this session
    - WORKLOG entries describing correspondence as "outstanding", "not archived", "retrieved", "read", or "discussed"
    - Message IDs, dates, senders, or subjects mentioned in the context of fetching correspondence

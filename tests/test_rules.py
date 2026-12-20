@@ -25,7 +25,7 @@ class TestEncodeCwd:
         assert rules.encode_cwd("/r/a-b/c.d") == "-r-a-b-c-d"
 
     @pytest.mark.parametrize("path", [
-        "/r/evernote_migration", "/r/my project", "/r/a+b", "/r/it's", "/r/caf\u00e9", "/r/a~b",
+        "/r/photo_archive", "/r/my project", "/r/a+b", "/r/it's", "/r/caf\u00e9", "/r/a~b",
     ])
     def test_every_non_alphanumeric_becomes_a_dash(self, path):
         import re
@@ -33,7 +33,7 @@ class TestEncodeCwd:
         assert rules.encode_cwd(path).replace("-", "").isalnum()
 
     def test_underscore_and_dash_names_share_a_key_as_claude_code_does(self):
-        assert rules.encode_cwd("/r/evernote_migration") == rules.encode_cwd("/r/evernote-migration")
+        assert rules.encode_cwd("/r/photo_archive") == rules.encode_cwd("/r/photo-archive")
 
     def test_other_encoders_agree_with_encode_cwd(self):
         from cc_session_tools.lib import rules as r
@@ -84,15 +84,15 @@ class TestValidateNewTag:
 
 class TestValidateStrictProjectName:
     def test_accepts_lowercase_alphanumeric(self):
-        assert rules.validate_strict_project_name("oneshot") == ""
+        assert rules.validate_strict_project_name("sandbox") == ""
         assert rules.validate_strict_project_name("a1") == ""
 
     def test_rejects_uppercase(self):
-        assert "must match" in rules.validate_strict_project_name("OneShot")
+        assert "must match" in rules.validate_strict_project_name("SandBox")
 
     def test_accepts_single_inner_dashes(self):
         assert rules.validate_strict_project_name("one-shot") == ""
-        assert rules.validate_strict_project_name("evernote-migration") == ""
+        assert rules.validate_strict_project_name("photo-archive") == ""
         assert rules.validate_strict_project_name("a-1-b") == ""
 
     @pytest.mark.parametrize("bad", ["-lead", "trail-", "dou--ble", "-", "one_shot", "One-Shot", ""])
@@ -100,25 +100,25 @@ class TestValidateStrictProjectName:
         assert "must match" in rules.validate_strict_project_name(bad)
 
     def test_dashed_project_tag_suffix_rules(self):
-        assert rules.validate_strict_tag_suffix("evernote-migration-cleanup", "evernote-migration") == ""
-        assert "must start with" in rules.validate_strict_tag_suffix("evernote-cleanup", "evernote-migration")
-        assert "descriptive label" in rules.validate_strict_tag_suffix("evernote-migration-", "evernote-migration")
+        assert rules.validate_strict_tag_suffix("photo-archive-cleanup", "photo-archive") == ""
+        assert "must start with" in rules.validate_strict_tag_suffix("photo-cleanup", "photo-archive")
+        assert "descriptive label" in rules.validate_strict_tag_suffix("photo-archive-", "photo-archive")
 
 
 class TestValidateStrictTagSuffix:
     def test_accepts_project_prefix_with_label(self):
-        assert rules.validate_strict_tag_suffix("oneshot-config-cleanup", "oneshot") == ""
+        assert rules.validate_strict_tag_suffix("sandbox-config-cleanup", "sandbox") == ""
 
     def test_rejects_missing_prefix(self):
-        err = rules.validate_strict_tag_suffix("config-cleanup", "oneshot")
+        err = rules.validate_strict_tag_suffix("config-cleanup", "sandbox")
         assert "must start with" in err
 
     def test_rejects_bare_project_name(self):
-        err = rules.validate_strict_tag_suffix("oneshot-", "oneshot")
+        err = rules.validate_strict_tag_suffix("sandbox-", "sandbox")
         assert "descriptive label" in err
 
     def test_rejects_dashes_only_after_prefix(self):
-        err = rules.validate_strict_tag_suffix("oneshot---", "oneshot")
+        err = rules.validate_strict_tag_suffix("sandbox---", "sandbox")
         assert "alphanumeric character" in err
 
 
@@ -177,38 +177,38 @@ class TestCheckSessionInit:
         proj_root = tmp_path / "proj-root"
         proj_root.mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
-        cwd = proj_root / "oneshot"
+        cwd = proj_root / "sandbox"
         cwd.mkdir()
         ok, errors = rules.check_session_init(cwd.resolve(), "wrong-prefix")
         assert not ok
-        assert any("must start with 'oneshot-'" in e for e in errors)
+        assert any("must start with 'sandbox-'" in e for e in errors)
 
     def test_strict_root_accepts_project_prefixed_tag(self, tmp_path, monkeypatch):
         proj_root = tmp_path / "proj-root"
         proj_root.mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
-        cwd = proj_root / "oneshot"
+        cwd = proj_root / "sandbox"
         cwd.mkdir()
-        ok, errors = rules.check_session_init(cwd.resolve(), "oneshot-do-the-thing")
+        ok, errors = rules.check_session_init(cwd.resolve(), "sandbox-do-the-thing")
         assert ok, errors
 
     def test_strict_root_accepts_dashed_project_with_prefixed_tag(self, tmp_path, monkeypatch):
         proj_root = tmp_path / "proj-root"
         proj_root.mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
-        cwd = proj_root / "evernote-migration"
+        cwd = proj_root / "photo-archive"
         cwd.mkdir()
-        ok, errors = rules.check_session_init(cwd.resolve(), "evernote-migration-tidy-up")
+        ok, errors = rules.check_session_init(cwd.resolve(), "photo-archive-tidy-up")
         assert ok, errors
-        ok, errors = rules.check_session_init(cwd.resolve(), "evernote-tidy-up")
+        ok, errors = rules.check_session_init(cwd.resolve(), "photo-tidy-up")
         assert not ok
-        assert any("must start with 'evernote-migration-'" in e for e in errors)
+        assert any("must start with 'photo-archive-'" in e for e in errors)
 
     def test_strict_root_rejects_underscore_and_doubled_dash_project_dirs(self, tmp_path, monkeypatch):
         proj_root = tmp_path / "proj-root"
         proj_root.mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj_root))
-        for name in ("evernote_migration", "evernote--migration", "evernote-"):
+        for name in ("photo_archive", "photo--archive", "photo-"):
             cwd = proj_root / name
             cwd.mkdir()
             ok, errors = rules.check_session_init(cwd.resolve(), f"{name}-x")

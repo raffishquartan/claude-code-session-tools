@@ -50,17 +50,17 @@ def test_confirm_rejects_a_whitespace_only_name(base_env):
 
 
 def test_confirm_then_show_reports_confirmed_name(base_env):
-    r = _run(base_env, "machine-identity", "confirm", "--name", "ltxy")
+    r = _run(base_env, "machine-identity", "confirm", "--name", "laptop-a")
     assert r.returncode == 0
-    assert "ltxy" in r.stdout
+    assert "laptop-a" in r.stdout
 
     r = _run(base_env, "machine-identity", "show")
     assert r.returncode == 0
-    assert r.stdout.strip() == "ltxy (confirmed)"
+    assert r.stdout.strip() == "laptop-a (confirmed)"
 
 
 def test_env_override_beats_stored_confirmation(base_env):
-    _run(base_env, "machine-identity", "confirm", "--name", "ltxy")
+    _run(base_env, "machine-identity", "confirm", "--name", "laptop-a")
 
     base_env["CCST_MACHINE_NAME"] = "other-box"
     r = _run(base_env, "machine-identity", "show")

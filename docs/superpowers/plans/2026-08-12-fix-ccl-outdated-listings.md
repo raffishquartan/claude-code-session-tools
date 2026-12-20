@@ -6,7 +6,7 @@
 
 **Goal:** Stop `ccl`/`ccs --global` from silently under-reporting recent sessions, make every
 rejection/omission of a bad row loudly visible (to both the user and to Claude Code, if run
-inside a session), and repair the 9 already-corrupted rows in Chris's live `sessions.db`.
+inside a session), and repair the 9 already-corrupted rows in the user's live `sessions.db`.
 
 **Architecture:** Two independent, confirmed bugs compound to produce the symptom (see
 "Diagnosis" below). Fix both at their write-time and read-time boundaries with visible
@@ -28,7 +28,7 @@ both the 9 known-bad rows and any future recurrence can be fixed non-destructive
    var as `Path(CLD_SESSION_DIR).parent.parent`, assuming it is always shaped
    `<project_dir>/cc-sessions/<basename>`. When `CLD_SESSION_DIR` was instead the bare
    two-segment relative string `cc-sessions/<basename>`, `.parent.parent` collapsed to `Path('.')`
-   and that got written straight into the DB. 9 rows in Chris's live
+   and that got written straight into the DB. 9 rows in the user's live
    `~/.local/share/claude/sessions.db` have `project_dir = '.'` today, spanning 2026-08-02
    through 2026-08-12 — the exact mechanism that first produced a relative `CLD_SESSION_DIR`
    wasn't pinned down during diagnosis (not needed — the fix closes the single write chokepoint
@@ -1256,11 +1256,11 @@ convention in _cmd_sessions_migrate."
 
 ---
 
-### Task 6: Repair Chris's live `sessions.db` (manual, confirm-first — not part of automated execution)
+### Task 6: Repair the user's live `sessions.db` (manual, confirm-first — not part of automated execution)
 
-This mutates Chris's real, in-use `~/.local/share/claude/sessions.db`, not a test fixture. Do not
-run this automatically as part of plan execution — surface it back to Chris once Tasks 1-5 are
-merged/installed, and run it only with his go-ahead. `ccst repair sessions --execute` backs up
+This mutates the user's real, in-use `~/.local/share/claude/sessions.db`, not a test fixture. Do not
+run this automatically as part of plan execution — surface it back to the user once Tasks 1-5 are
+merged/installed, and run it only with their go-ahead. `ccst repair sessions --execute` backs up
 `sessions.db` (via `db.backup_to()`) to `~/.local/share/claude/repair-backups/sessions-<UTC
 timestamp>.db` *before* writing anything, per Task 5 Step 7 — confirm that backup file exists
 before treating `--execute` as done:
@@ -1274,7 +1274,7 @@ ccst doctor | grep sessions        # confirm the check now reads OK
 ccl --order-by active --global --limit 20   # confirm the original symptom is gone
 ```
 
-- [ ] **Step 1: Run the five commands above once Tasks 1-5 are installed, after Chris confirms.**
+- [ ] **Step 1: Run the five commands above once Tasks 1-5 are installed, after the user confirms.**
 
 ---
 

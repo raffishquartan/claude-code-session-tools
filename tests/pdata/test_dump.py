@@ -46,7 +46,7 @@ def _build_db(path: Path, *, field_order: list[str], row_order: list[int]) -> sq
                 "VALUES (?, ?, ?, ?, ?)",
                 (row_id, "g", f"content-{row_id}", row_id, row_id),
             )
-        vector_clock_store.write_vector(conn, {"ltxy": 1}, updated_at=1)
+        vector_clock_store.write_vector(conn, {"laptop-a": 1}, updated_at=1)
     return conn
 
 
@@ -81,15 +81,15 @@ def test_read_latest_does_not_mistake_record_content_for_header_metadata(tmp_pat
     not adversarial intent - that must never be read as real vector-clock metadata, since a
     corrupted vector feeds directly into fork/fast-forward decisions elsewhere in this design."""
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
-    evil_content = "line one\n-- vector:macbook=999\n-- machine_id=evil\nline three"
+    evil_content = "line one\n-- vector:laptop-c=999\n-- machine_id=evil\nline three"
     with repository._immediate(con):
         con.execute("UPDATE records SET content = ? WHERE id = 1", (evil_content,))
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     result = dump.read_latest(project_root)
     assert result.checksum_valid is True
-    assert result.machine_id == "ltxy"
-    assert result.vector == {"ltxy": 1}
+    assert result.machine_id == "laptop-a"
+    assert result.vector == {"laptop-a": 1}
 
 
 def test_serialize_output_replays_into_an_identical_fresh_database(tmp_path):
@@ -131,7 +131,7 @@ def test_serialize_handles_extension_tables_and_soft_deleted_rows(tmp_path, monk
     )
     service.update_record(
         project="ext-proj", record_id=rec.id, expected_version=rec.version,
-        content="x", file_path=None, fields={"owner": "chris"},
+        content="x", file_path=None, fields={"owner": "alice"},
     )
     deleted = service.add_record(
         project="ext-proj", record_group="g", content="y", file_path=None, fields={"owner": None},
@@ -141,7 +141,7 @@ def test_serialize_handles_extension_tables_and_soft_deleted_rows(tmp_path, monk
     conn = repository.connect("ext-proj")
     text = dump.serialize(conn)
     assert '"ext_g"' in text
-    assert "'chris'" in text
+    assert "'alice'" in text
     # The soft-deleted row is still a real row - its content and non-NULL deleted_at must both
     # survive the dump, not be silently dropped.
     assert "'y'" in text
@@ -155,11 +155,11 @@ def test_serialize_handles_extension_tables_and_soft_deleted_rows(tmp_path, monk
 def test_write_and_read_latest_roundtrip(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     result = dump.read_latest(project_root)
     assert result.checksum_valid is True
-    assert result.vector == {"ltxy": 1}
-    assert result.machine_id == "ltxy"
+    assert result.vector == {"laptop-a": 1}
+    assert result.machine_id == "laptop-a"
     assert isinstance(result.dumped_at, int)
 
 
@@ -175,7 +175,7 @@ def test_read_latest_exposes_the_embedded_dumped_at_timestamp(tmp_path, monkeypa
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
     monkeypatch.setattr(time, "time", lambda: 1700000000)
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     result = dump.read_latest(project_root)
     assert result.dumped_at == 1700000000
 
@@ -183,7 +183,7 @@ def test_read_latest_exposes_the_embedded_dumped_at_timestamp(tmp_path, monkeypa
 def test_read_latest_detects_a_corrupted_dump(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     dump.latest_path(project_root).write_text("TRUNCATED")
     result = dump.read_latest(project_root)
     assert result.checksum_valid is False
@@ -206,7 +206,7 @@ def test_read_latest_treats_a_missing_checksum_file_as_a_present_untrustworthy_d
     that has never published one."""
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     (dump.dump_dir(project_root) / "latest.sha256").unlink()
     result = dump.read_latest(project_root)
     assert result.checksum_valid is False
@@ -217,7 +217,7 @@ def test_archive_keeps_only_24_most_recent(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
     for i in range(30):
-        dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": i})
+        dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": i})
     archived = list((dump.dump_dir(project_root) / "archive").glob("*.sql"))
     assert len(archived) == 24
 
@@ -233,13 +233,13 @@ def test_archive_retention_keeps_the_newest_ones_not_a_mix(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
     for i in range(30):
-        dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": i})
+        dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": i})
     archive_dir = dump.dump_dir(project_root) / "archive"
     surviving_vectors = set()
     for archived_file in archive_dir.glob("*.sql"):
         for line in archived_file.read_text().splitlines():
-            if line.startswith("-- vector:ltxy="):
-                surviving_vectors.add(int(line.removeprefix("-- vector:ltxy=")))
+            if line.startswith("-- vector:laptop-a="):
+                surviving_vectors.add(int(line.removeprefix("-- vector:laptop-a=")))
     # write_latest call i archives the *previous* latest (vector i-1), so calls 1..29 archive
     # vectors 0..28 (29 archived dumps total, in that creation order) - the 24 most recently
     # created are vectors 5..28.
@@ -255,7 +255,7 @@ def test_archive_retention_keeps_the_newest_ones_not_a_mix(tmp_path):
 def test_decide_publish_allows_a_first_ever_dump() -> None:
     """No dump published yet - read_latest() reports checksum_valid=False for a missing one."""
     assert dump.decide_publish(
-        local_vector={"ltxy": 1},
+        local_vector={"laptop-a": 1},
         existing=dump.DumpInfo(checksum_valid=False, machine_id=None, vector={}),
     ) is None
 
@@ -264,21 +264,21 @@ def test_decide_publish_allows_publishing_over_a_checksum_invalid_dump() -> None
     """A corrupt/truncated published dump has nothing worth preserving - republishing over it
     is the documented fix, not a conflict."""
     assert dump.decide_publish(
-        local_vector={"ltxy": 1},
-        existing=dump.DumpInfo(checksum_valid=False, machine_id="mbp", vector={"mbp": 9}),
+        local_vector={"laptop-a": 1},
+        existing=dump.DumpInfo(checksum_valid=False, machine_id="machine-b", vector={"machine-b": 9}),
     ) is None
 
 
 def test_decide_publish_allows_local_dominating_or_exactly_equal() -> None:
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1})
-    assert dump.decide_publish(local_vector={"ltxy": 2}, existing=existing) is None
-    assert dump.decide_publish(local_vector={"ltxy": 1}, existing=existing) is None
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1})
+    assert dump.decide_publish(local_vector={"laptop-a": 2}, existing=existing) is None
+    assert dump.decide_publish(local_vector={"laptop-a": 1}, existing=existing) is None
 
 
 def test_decide_publish_refuses_a_fork_and_names_it() -> None:
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1, "mbp": 2})
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1, "machine-b": 2})
     assert dump.decide_publish(
-        local_vector={"ltxy": 2, "mbp": 1}, existing=existing,
+        local_vector={"laptop-a": 2, "machine-b": 1}, existing=existing,
     ) is vector_clock.Comparison.FORK
 
 
@@ -286,9 +286,9 @@ def test_decide_publish_refuses_publishing_over_a_dominating_dump() -> None:
     """Not only FORK: a plain publish is not itself a local write (write_latest bumps no
     vector), so overwriting a dump that is strictly ahead would discard revisions local never
     took."""
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1, "mbp": 2})
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1, "machine-b": 2})
     assert dump.decide_publish(
-        local_vector={"ltxy": 1}, existing=existing,
+        local_vector={"laptop-a": 1}, existing=existing,
     ) is vector_clock.Comparison.DUMP_DOMINATES
 
 
@@ -304,34 +304,34 @@ def test_is_no_op_publish_is_false_for_a_missing_dump() -> None:
     """Nothing to be equal to yet - always worth publishing, matching decide_publish()'s own
     unconditional-safe branch for this case."""
     assert dump.is_no_op_publish(
-        local_vector={"ltxy": 1},
+        local_vector={"laptop-a": 1},
         existing=dump.DumpInfo(checksum_valid=False, machine_id=None, vector={}),
     ) is False
 
 
 def test_is_no_op_publish_is_false_for_a_checksum_invalid_dump() -> None:
     assert dump.is_no_op_publish(
-        local_vector={"ltxy": 1},
-        existing=dump.DumpInfo(checksum_valid=False, machine_id="mbp", vector={"mbp": 9}),
+        local_vector={"laptop-a": 1},
+        existing=dump.DumpInfo(checksum_valid=False, machine_id="machine-b", vector={"machine-b": 9}),
     ) is False
 
 
 def test_is_no_op_publish_is_true_when_local_exactly_equals_the_published_vector() -> None:
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1})
-    assert dump.is_no_op_publish(local_vector={"ltxy": 1}, existing=existing) is True
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1})
+    assert dump.is_no_op_publish(local_vector={"laptop-a": 1}, existing=existing) is True
 
 
 def test_is_no_op_publish_is_false_when_local_strictly_dominates() -> None:
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1})
-    assert dump.is_no_op_publish(local_vector={"ltxy": 2}, existing=existing) is False
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1})
+    assert dump.is_no_op_publish(local_vector={"laptop-a": 2}, existing=existing) is False
 
 
 def test_is_no_op_publish_is_false_for_a_fork_or_dump_dominating() -> None:
     """Not the check's job to decide safety - decide_publish() already refuses these; a caller
     checks decide_publish() first and only reaches is_no_op_publish() once that says safe."""
-    existing = dump.DumpInfo(checksum_valid=True, machine_id="mbp", vector={"ltxy": 1, "mbp": 2})
-    assert dump.is_no_op_publish(local_vector={"ltxy": 2, "mbp": 1}, existing=existing) is False
-    assert dump.is_no_op_publish(local_vector={"ltxy": 1}, existing=existing) is False
+    existing = dump.DumpInfo(checksum_valid=True, machine_id="machine-b", vector={"laptop-a": 1, "machine-b": 2})
+    assert dump.is_no_op_publish(local_vector={"laptop-a": 2, "machine-b": 1}, existing=existing) is False
+    assert dump.is_no_op_publish(local_vector={"laptop-a": 1}, existing=existing) is False
 
 
 def test_format_dumped_at_renders_the_shared_human_format() -> None:
@@ -359,7 +359,7 @@ def _format4_db(tmp_path: Path, monkeypatch, project: str = "fmt") -> sqlite3.Co
 def test_write_latest_publishes_under_v4_with_a_format_header(tmp_path, monkeypatch):
     conn = _format4_db(tmp_path, monkeypatch)
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
 
     v4 = project_root / ".pdata-db-dump" / "v4"
     assert dump.dump_dir(project_root) == v4
@@ -387,7 +387,7 @@ def test_publishing_format4_leaves_the_format3_dump_byte_identical(tmp_path, mon
     conn = _format4_db(tmp_path, monkeypatch)
     for revision in range(1, 4):  # the second and third publishes archive into v4/archive
         dump.write_latest(
-            conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": revision},
+            conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": revision},
         )
 
     after = {k: v for k, v in snapshot_dir(legacy_dir).items() if not k.startswith("v4")}
@@ -420,7 +420,7 @@ def test_read_latest_refuses_an_unknown_format_header(tmp_path, monkeypatch):
 
     conn = _format4_db(tmp_path, monkeypatch)
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     latest = dump.latest_path(project_root)
     text = latest.read_text().replace("-- pdata_format=4", "-- pdata_format=9", 1)
     latest.write_text(text)
@@ -435,12 +435,12 @@ def test_the_migrated_from_format3_vector_round_trips(tmp_path, monkeypatch):
     with repository._immediate(conn):
         vector_clock_store.write_migration_origin(conn, {"machine-a": 3, "machine-b": 7})
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     text = dump.latest_path(project_root).read_text()
     assert "-- migrated_from_format3_vector:machine-a=3\n" in text
     info = dump.read_latest(project_root)
     assert info.migrated_from_format3_vector == {"machine-a": 3, "machine-b": 7}
-    assert info.vector == {"ltxy": 1}
+    assert info.vector == {"laptop-a": 1}
 
 
 def test_every_publish_carries_the_migration_origin_from_the_database(tmp_path, monkeypatch):
@@ -450,12 +450,12 @@ def test_every_publish_carries_the_migration_origin_from_the_database(tmp_path, 
     with repository._immediate(conn):
         vector_clock_store.write_migration_origin(conn, {"machine-a": 3})
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     with repository._immediate(conn):
         repository.insert_base_record(
             conn, record_group="g", content="later", file_path=None, created_at=2, updated_at=2,
         )
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 2})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 2})
     assert dump.read_latest(project_root).migrated_from_format3_vector == {"machine-a": 3}
 
 
@@ -472,14 +472,14 @@ def test_a_database_without_the_origin_tables_publishes_no_origin(tmp_path, monk
     conn.execute("DROP TABLE pdata_migrated_from")
     assert vector_clock_store.read_migration_origin(conn) is None
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     assert dump.read_latest(project_root).migrated_from_format3_vector is None
 
 
 def test_a_dump_not_migrated_from_format3_has_no_recorded_vector(tmp_path, monkeypatch):
     conn = _format4_db(tmp_path, monkeypatch)
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     assert dump.read_latest(project_root).migrated_from_format3_vector is None
 
 
@@ -492,7 +492,7 @@ def test_write_latest_refuses_a_format3_database_and_writes_nothing(tmp_path):
     conn.row_factory = sqlite3.Row
     project_root = tmp_path / "proj"
     with pytest.raises(ValueError, match="format 3"):
-        dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={})
+        dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={})
     assert not (project_root / ".pdata-db-dump").exists()
 
 
@@ -503,7 +503,7 @@ def test_an_interrupted_publish_keeps_the_previous_dump_whole(tmp_path, monkeypa
 
     conn = _format4_db(tmp_path, monkeypatch)
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     directory = dump.dump_dir(project_root)
     before = {name: (directory / name).read_bytes() for name in ("latest.sql", "latest.sha256")}
 
@@ -514,14 +514,14 @@ def test_an_interrupted_publish_keeps_the_previous_dump_whole(tmp_path, monkeypa
 
     monkeypatch.setattr(Path, "replace", failing_replace)
     with pytest.raises(OSError, match="simulated"):
-        dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 2})
+        dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 2})
     monkeypatch.setattr(Path, "replace", real_replace)
 
     assert {name: (directory / name).read_bytes() for name in before} == before
     assert sorted(p.name for p in directory.iterdir() if p.is_file()) == [
         "latest.sha256", "latest.sql",
     ]
-    assert dump.read_latest(project_root).vector == {"ltxy": 1}
+    assert dump.read_latest(project_root).vector == {"laptop-a": 1}
 
 
 def test_an_empty_migration_origin_is_recorded_and_published_explicitly(tmp_path, monkeypatch):
@@ -532,7 +532,7 @@ def test_an_empty_migration_origin_is_recorded_and_published_explicitly(tmp_path
         vector_clock_store.write_migration_origin(conn, {})
     assert vector_clock_store.read_migration_origin(conn) == {}
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     text = dump.latest_path(project_root).read_text()
     assert "-- migrated_from_format=3\n" in text
     assert "-- migrated_from_format3_vector:" not in text
@@ -548,7 +548,7 @@ def test_a_dump_header_with_origin_vector_lines_only_is_read_as_migrated(tmp_pat
     with repository._immediate(conn):
         vector_clock_store.write_migration_origin(conn, {"machine-a": 3})
     project_root = tmp_path / "proj"
-    dump.write_latest(conn, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(conn, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     latest = dump.latest_path(project_root)
     text = latest.read_text().replace("-- migrated_from_format=3\n", "", 1)
     latest.write_text(text)

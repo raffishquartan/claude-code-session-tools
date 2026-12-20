@@ -1380,12 +1380,12 @@ class TestStrictRootAutoRename:
     def test_dashed_destination_project_gets_derived_tag(
             self, tmp_home, roots_file, strict_root, make_session):
         src_dir, _, uuid = self._src(make_session)
-        dst_cwd = strict_root / "evernote-migration"
+        dst_cwd = strict_root / "photo-archive"
         dst_cwd.mkdir()
         rc, out, err = _run("--src-session", str(src_dir), "--dst-cwd", str(dst_cwd),
                             "--uuid", uuid, "--execute", env={"HOME": str(tmp_home)})
         assert rc == 0, f"{err}\n{out}"
-        assert (dst_cwd / "cc-sessions" / "20260101-evernote-migration-tidy-garage").is_dir()
+        assert (dst_cwd / "cc-sessions" / "20260101-photo-archive-tidy-garage").is_dir()
 
     def test_no_auto_rename_restores_hard_failure(
             self, tmp_home, roots_file, strict_root, make_session):

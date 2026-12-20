@@ -60,7 +60,7 @@ real `--write` would otherwise deposit outside the sandbox.
 - The backlog in spec §9 (backup mechanism for per-project `.db` files as a general concern,
   common-store timestamp columns, a web UI, etc.) — this plan's own backup step (§7.1 step 5) is
   in scope; the general-purpose backup *mechanism* backlog item is not.
-- `pod-reference-people`'s cross-project data gap (spec §10) — unrelated to init/migration.
+- A people-reference skill's cross-project data gap (spec §10) — unrelated to init/migration.
 
 ## Versioning (read before the last task)
 
@@ -97,7 +97,7 @@ for this plan:
 2. **`--rehearse <path>` redirects the project root directly to `<path>`.** Spec §7.1 step 0 says
    "Copy the whole project directory elsewhere; run the full procedure... against the copy" — the
    copy itself is a preparatory action for whoever runs the procedure (the `pm-project-init`
-   skill or Chris directly, via a plain `cp -r`), not something `ccst pdata init` automates. This
+   skill or the user directly, via a plain `cp -r`), not something `ccst pdata init` automates. This
    keeps `--rehearse`'s own contract to one concern: read/write against `<path>` instead of
    `<CCST_PROJECTS_ROOT>/<project>`.
 3. **Rehearsal DB and backup isolation each reuse an env-var seam.** DB access reuses Plan A's
@@ -339,7 +339,7 @@ def test_project_db_dir_override_clears_when_previously_unset(monkeypatch, tmp_p
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `cd /home/chris/repos/claude-code-session-tools/.worktrees/pdata-core && uv run pytest tests/pdata/test_init_paths.py -v`
+Run: `cd /home/alice/repos/claude-code-session-tools/.worktrees/pdata-core && uv run pytest tests/pdata/test_init_paths.py -v`
 Expected: FAIL with `ModuleNotFoundError: No module named 'cc_session_tools.lib.pdata.init_paths'`
 
 - [ ] **Step 3: Write minimal implementation**
@@ -2634,7 +2634,7 @@ def _render_diff_report(
     *, written_entries: list[ManifestEntry], entry_rows: dict[str, list[tuple[int, ImportRow]]],
 ) -> str:
     """Spec §7.1 step 4's human-readable diff report — old content vs. what landed
-    in the DB — for Chris to review. Printed by the CLI as part of a successful
+    in the DB — for the user to review. Printed by the CLI as part of a successful
     `--write`'s output (Task 10), immediately after verification passed and before
     the process would otherwise exit; there is no separate interactive confirmation
     gate ahead of backup/cutover (`--write` stays the single atomic operation
@@ -3066,8 +3066,8 @@ report looks wrong, that's a bug in `ccst pdata init`, not something to work aro
 
 ## 1. Rehearse first for a project's first-ever migration
 
-For a project's very first `ccst pdata init` run - especially a high-stakes one (e.g. `pbt`,
-`maxella`) - copy the project directory elsewhere first and rehearse against the copy:
+For a project's very first `ccst pdata init` run - especially a high-stakes one (for example a
+project with years of records) - copy the project directory elsewhere first and rehearse against the copy:
 
 ```sh
 cp -r ~/cc/<project> /tmp/rehearsal-<project>
@@ -3137,7 +3137,7 @@ them by hand rather than deleting and reclassifying everything.
 
 ## 5. Get explicit approval before `--write`
 
-Summarise the finished proposal in plain language for Chris - which files become which
+Summarise the finished proposal in plain language for the user - which files become which
 `record_group`s, roughly how many rows each will produce, which files stay folder-owned - and get
 explicit approval. **Never invoke `--write` without it.**
 
@@ -3148,7 +3148,7 @@ ccst pdata init --project <project> [--rehearse <path>] --write
 ```
 
 - **Exit 0:** everything imported, verified, backed up, and cut over. Report the backup tar path
-  and the list of cut-over files to Chris.
+  and the list of cut-over files to the user.
 - **Exit 1:** verification failed. Nothing was cut over and no live rows were left behind (they
   were soft-deleted). Read the printed reasons - usually a bad `file_path_column`, a wrong
   `content_column`, or a header that needed a different field name - fix the proposal entry, and
@@ -3158,8 +3158,8 @@ ccst pdata init --project <project> [--rehearse <path>] --write
 ## 7. After a successful cutover
 
 Archived originals live at `<project-root>/.pdata-migrated/` and are **never auto-deleted** (spec
-§7.1 step 7). `ccst doctor` will keep WARNing about them until Chris explicitly deletes them
-himself - that WARN is expected and not urgent. Do not delete the archive without his explicit
+§7.1 step 7). `ccst doctor` will keep WARNing about them until the user explicitly deletes them
+themselves - that WARN is expected and not urgent. Do not delete the archive without their explicit
 instruction.
 
 ## 8. Rollback, if something's found wrong post-cutover
@@ -3174,7 +3174,7 @@ There is no `--rollback` flag. Recover by hand:
 3. Fix whatever was wrong in the proposal (classification, strategy, field mapping) before
    re-attempting.
 
-## Never do without explicit Chris approval
+## Never do without explicit approval from the user
 
 - Invoke `--write` on an unreviewed proposal.
 - Delete anything under `.pdata-migrated/`.
@@ -3271,7 +3271,7 @@ This plan deliberately classifies and imports only synthetic fixture projects in
 it never decides what any of the 10 real `~/cc/<project>` directories' files should become. That
 operational work is driven by the `pm-project-init` skill (Task 13), informed by
 `2026-07-29-per-project-data-store-inventory.md`'s per-project proposals, one project at a time,
-starting with a rehearsed run for the highest-stakes projects (`maxella`, `pbt`) per spec §7.1
+starting with a rehearsed run for the highest-stakes projects per spec §7.1
 step 0.
 
     assert "project" in r.stderr

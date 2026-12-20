@@ -8,9 +8,8 @@ superpowers writing-plans workflow.
 
 ## Motivating case (why this came up)
 
-While working a PBT project session on 2026-07-08, I needed to make sure a
-specific action (updating an ICO data-protection complaint) happens by a fixed
-future date - 19 September 2026 - roughly ten weeks out. I checked whether
+While working a project session, the user needed to make sure a specific action
+(sending a periodic report) happens by a fixed future date, roughly ten weeks out. I checked whether
 `ccsched` could register that as a "fire once, on this date" job and found it
 can't: `ccsched add --cadence` only accepts the recurring grammar in
 `cadence.py` (`every:`, `every:@from=`, `daily@`, `weekly:`, `monthly:<dom>@`,
@@ -67,22 +66,21 @@ It's the cadence grammar that's missing the one-shot case, not the mechanism.
   infrastructure regardless of whether the laptop is on"), and `/loop`
   (session-local polling).
 
-  **Open question RESOLVED 2026-07-08, in a follow-up turn of the same PBT
+  **Open question RESOLVED 2026-07-08, in a follow-up turn of the same project
   session that raised this request.** `/schedule` is backed by the
   `RemoteTrigger` tool (`POST /v1/code/triggers`), which is genuinely
   server-side and NOT the same ephemeral backend as `CronCreate`. Confirmed
-  by listing the PBT project's live triggers: one-shot jobs are fully
+  by listing one project's live triggers: one-shot jobs are fully
   supported (`run_once_at: "<ISO8601>"`, `ended_reason: "run_once_fired"`
   once fired), each trigger spins up a fresh Claude Code session in its own
   `environment_id` at the scheduled UTC instant, and MCP connectors (e.g.
   Gmail) can be attached so that session can genuinely take an external
-  action - such as sending Chris an email - not just re-inject a reminder
-  prompt. Concrete example already in production use for this exact project
-  (`trig_01AGCjmcQdsHihViKHa59gRU`, "PBT reminder - 27 Jul - Article 16
-  response due"): a one-shot trigger with a Gmail MCP connector, prompted to
-  "send ONE short plain-text email to cfogelberg@gmail.com and then stop."
-  10 similar one-shot/recurring triggers exist for that project's WS-03
-  monitoring cadence, several already fired successfully
+  action - such as sending the user an email - not just re-inject a reminder
+  prompt. Concrete example of the pattern
+  (a reminder trigger): a one-shot trigger with a Gmail MCP connector, prompted to
+  "send ONE short plain-text email to user@example.com and then stop."
+  Similar one-shot and recurring
+  triggers exist for that project, several already fired successfully
   (`ended_reason: "run_once_fired"`).
 
   **Conclusion: `/schedule` already fully solves the "fire once, on a fixed

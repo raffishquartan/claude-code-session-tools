@@ -8,7 +8,7 @@ Status: DRAFT, awaiting review. Diagnosis this spec responds to:
 `ccst pdata init --project <name> --write` can fail partway through with no useful console
 output, and a failure during its final backup step is not handled: it escapes as a raw, uncaught
 exception, leaving already-committed DB rows unrolled-back and a corrupt tar.gz sitting at the
-same filename a valid backup would use. Confirmed against a real run on `home` (2026-08-19).
+same filename a valid backup would use. Confirmed against a real migration run (2026-08-19).
 
 ## Scope
 

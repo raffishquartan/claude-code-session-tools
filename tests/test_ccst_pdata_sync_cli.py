@@ -30,7 +30,7 @@ def base_env(tmp_path, monkeypatch):
     # test_ccst_pdata_reconcile_cli.py's base_env pattern.
     monkeypatch.setenv(store.PROJECT_DB_DIR_ENV, str(tmp_path / "project-db"))
     monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     # dump/rehydrate now call sync_notify.notify_conflict() on FORK/CHECKSUM_INVALID, which
     # writes a real ledger row and attempts a real Telegram send unless isolated - without this,
     # every conflict test in this file would write into the developer's actual
@@ -141,7 +141,7 @@ def test_dump_rejects_bad_project_name(base_env):
 
 
 def test_dump_happy_path_first_ever_dump(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
 
     r = _run(base_env, "pdata", "dump", "--project", "proj")
 
@@ -149,16 +149,16 @@ def test_dump_happy_path_first_ever_dump(base_env):
     assert "published" in r.stdout
     info = dump.read_latest(store.project_root("proj"))
     assert info.checksum_valid
-    assert info.vector == {"ltxy": 1}
-    assert info.machine_id == "ltxy"
+    assert info.vector == {"laptop-a": 1}
+    assert info.machine_id == "laptop-a"
 
 
 def test_dump_refuses_on_fork_without_force(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "dump", "--project", "proj")
@@ -167,7 +167,7 @@ def test_dump_refuses_on_fork_without_force(base_env):
     assert "ccst pdata resolve --project proj" in r.stderr
     # nothing was overwritten - the dump on disk is still the remote one.
     info = dump.read_latest(project_root)
-    assert info.machine_id == "mbp"
+    assert info.machine_id == "machine-b"
     # notify_conflict() fired for real through the CLI, not just in sync_notify's own unit
     # tests - the SessionStart digest channel (ledger.record) is reachable from production code.
     rows = ledger.read_recent(job_id="pdata-sync:proj")
@@ -183,7 +183,7 @@ def test_dump_refuses_when_dump_dominates_without_force(base_env):
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "dump", "--project", "proj")
@@ -193,11 +193,11 @@ def test_dump_refuses_when_dump_dominates_without_force(base_env):
 
 
 def test_dump_force_overwrites_a_fork(base_env):
-    _build_local("proj", content="local-wins", vector={"ltxy": 1})
+    _build_local("proj", content="local-wins", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "dump", "--project", "proj", "--force")
@@ -205,17 +205,17 @@ def test_dump_force_overwrites_a_fork(base_env):
     assert r.returncode == 0, r.stderr
     info = dump.read_latest(project_root)
     assert info.checksum_valid
-    assert info.machine_id == "ltxy"
+    assert info.machine_id == "laptop-a"
     # a plain dump republishes the local vector unchanged - it is not itself a local write.
-    assert info.vector == {"ltxy": 1}
+    assert info.vector == {"laptop-a": 1}
 
 
 def test_dump_all_projects_compact_summary(base_env):
-    _build_local("clean-proj", vector={"ltxy": 1})
-    _build_local("forked-proj", vector={"ltxy": 1})
+    _build_local("clean-proj", vector={"laptop-a": 1})
+    _build_local("forked-proj", vector={"laptop-a": 1})
     _publish_remote_dump(
         store.project_root("forked-proj"), remote_project="forked-proj-remote",
-        content="remote", vector={"mbp": 1}, machine_id="mbp",
+        content="remote", vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "dump", "--all-projects")
@@ -225,11 +225,11 @@ def test_dump_all_projects_compact_summary(base_env):
 
 
 def test_dump_all_projects_force(base_env):
-    _build_local("clean-proj", vector={"ltxy": 1})
-    _build_local("forked-proj", vector={"ltxy": 1})
+    _build_local("clean-proj", vector={"laptop-a": 1})
+    _build_local("forked-proj", vector={"laptop-a": 1})
     _publish_remote_dump(
         store.project_root("forked-proj"), remote_project="forked-proj-remote",
-        content="remote", vector={"mbp": 1}, machine_id="mbp",
+        content="remote", vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "dump", "--all-projects", "--force")
@@ -256,13 +256,13 @@ def test_rehydrate_happy_path_fast_forwards(base_env):
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="from-remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "rehydrate", "--project", "proj")
 
     assert r.returncode == 0, r.stderr
-    assert "fast-forwarded from mbp" in r.stdout
+    assert "fast-forwarded from machine-b" in r.stdout
     conn = repository.connect("proj")
     try:
         rows = repository.list_base_records(
@@ -274,11 +274,11 @@ def test_rehydrate_happy_path_fast_forwards(base_env):
 
 
 def test_rehydrate_no_op_when_local_already_ahead(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="stale",
-        vector={}, machine_id="mbp",
+        vector={}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "rehydrate", "--project", "proj")
@@ -288,32 +288,32 @@ def test_rehydrate_no_op_when_local_already_ahead(base_env):
 
 
 def test_rehydrate_conflict_prints_resolve_message(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "rehydrate", "--project", "proj")
 
     assert r.returncode == 1
     assert "ccst pdata resolve --project proj" in r.stderr
-    assert "mbp" in r.stderr
+    assert "machine-b" in r.stderr
 
 
 def test_rehydrate_force_overrides_a_fork(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "rehydrate", "--project", "proj", "--force")
 
     assert r.returncode == 0, r.stderr
-    assert "fast-forwarded from mbp" in r.stdout
+    assert "fast-forwarded from machine-b" in r.stdout
 
 
 def test_rehydrate_checksum_invalid_prints_dump_force_message(base_env):
@@ -330,7 +330,7 @@ def test_rehydrate_deferred_is_not_treated_as_an_error(base_env):
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     db_path = store.db_path("proj")
     holder = None
@@ -356,12 +356,12 @@ def test_rehydrate_all_projects_compact_summary(base_env):
     _build_local("ff-proj")
     _publish_remote_dump(
         store.project_root("ff-proj"), remote_project="ff-proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
-    _build_local("fork-proj", vector={"ltxy": 1})
+    _build_local("fork-proj", vector={"laptop-a": 1})
     _publish_remote_dump(
         store.project_root("fork-proj"), remote_project="fork-proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "rehydrate", "--all-projects")
@@ -393,7 +393,7 @@ def test_resolve_has_no_force_flag(base_env):
 
 
 def test_resolve_diagnostic_mode_clean_when_no_diff(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     dump_pub = _run(base_env, "pdata", "dump", "--project", "proj")
     assert dump_pub.returncode == 0, dump_pub.stderr
     published = dump.read_latest(store.project_root("proj"))
@@ -414,16 +414,16 @@ def test_resolve_diagnostic_mode_clean_when_no_diff(base_env):
 def test_resolve_diagnostic_mode_closes_a_fork_automatically_when_content_already_matches(
     base_env,
 ):
-    """Reproduces the real dead end found 2026-08-31 (`home` project's fork-testing walkthrough):
+    """Reproduces the real dead end found 2026-08-31 (during a fork-testing walkthrough):
     two machines each made a local write since they last synced (a genuine fork - neither vector
     dominates), but the resulting content is identical on both sides, so there is nothing for a
     human to choose between. `ccst pdata resolve` must close it automatically rather than report
     "clean" while leaving `dump`/`rehydrate` refusing forever with only `--force` to unblock it."""
-    _build_local("proj", content="same-content", vector={"ltxy": 1})
+    _build_local("proj", content="same-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="same-content",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     # Confirm the fork is real before resolving it - `dump` refuses.
@@ -440,15 +440,15 @@ def test_resolve_diagnostic_mode_closes_a_fork_automatically_when_content_alread
     postcheck = _run(base_env, "pdata", "dump", "--project", "proj")
     assert postcheck.returncode == 0, postcheck.stderr
     info = dump.read_latest(project_root)
-    assert info.vector == {"ltxy": 2, "mbp": 1}
+    assert info.vector == {"laptop-a": 2, "machine-b": 1}
 
 
 def test_resolve_diagnostic_all_projects_reports_auto_closed_fork(base_env):
-    _build_local("proj", content="same-content", vector={"ltxy": 1})
+    _build_local("proj", content="same-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="same-content",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "resolve", "--all-projects")
@@ -458,7 +458,7 @@ def test_resolve_diagnostic_all_projects_reports_auto_closed_fork(base_env):
 
 
 def test_resolve_diagnostic_mode_reports_outstanding_records_and_schema_fields(base_env):
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
 
     def build(remote_conn):
@@ -478,8 +478,8 @@ def test_resolve_diagnostic_mode_reports_outstanding_records_and_schema_fields(b
     try:
         with repository._immediate(conn):
             build(conn)
-            vector_clock_store.write_vector(conn, {"mbp": 1}, updated_at=1)
-        dump.write_latest(conn, project_root=project_root, machine_id="mbp", vector={"mbp": 1})
+            vector_clock_store.write_vector(conn, {"machine-b": 1}, updated_at=1)
+        dump.write_latest(conn, project_root=project_root, machine_id="machine-b", vector={"machine-b": 1})
     finally:
         conn.close()
 
@@ -495,7 +495,7 @@ def test_resolve_diagnostic_mode_reports_outstanding_records_and_schema_fields(b
 def test_resolve_diagnostic_mode_reports_a_group_mismatch_without_calling_it_a_collision(
     base_env,
 ):
-    _build_local("proj", content="same", vector={"ltxy": 1})
+    _build_local("proj", content="same", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     conn = repository.connect("proj-remote")
     try:
@@ -504,8 +504,8 @@ def test_resolve_diagnostic_mode_reports_a_group_mismatch_without_calling_it_a_c
                 conn, record_group="renamed", content="same", file_path=None,
                 created_at=1, updated_at=1, record_id=_SHARED_RECORD_ID,
             )
-            vector_clock_store.write_vector(conn, {"mbp": 1}, updated_at=1)
-        dump.write_latest(conn, project_root=project_root, machine_id="mbp", vector={"mbp": 1})
+            vector_clock_store.write_vector(conn, {"machine-b": 1}, updated_at=1)
+        dump.write_latest(conn, project_root=project_root, machine_id="machine-b", vector={"machine-b": 1})
     finally:
         conn.close()
 
@@ -530,14 +530,14 @@ def test_resolve_diagnostic_reports_checksum_invalid_error(base_env):
 
 
 def test_resolve_diagnostic_all_projects_compact_summary(base_env):
-    _build_local("clean-proj", vector={"ltxy": 1})
+    _build_local("clean-proj", vector={"laptop-a": 1})
     dump_pub = _run(base_env, "pdata", "dump", "--project", "clean-proj")
     assert dump_pub.returncode == 0, dump_pub.stderr
 
-    _build_local("diff-proj", content="local", vector={"ltxy": 1})
+    _build_local("diff-proj", content="local", vector={"laptop-a": 1})
     _publish_remote_dump(
         store.project_root("diff-proj"), remote_project="diff-proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "resolve", "--all-projects")
@@ -564,7 +564,7 @@ def test_resolve_choice_rejects_malformed_shape(base_env):
 
 
 def test_resolve_choice_apply_happy_path(base_env):
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
 
     conn = repository.connect("proj")
@@ -583,9 +583,9 @@ def test_resolve_choice_apply_happy_path(base_env):
                 "updated_at) VALUES (?, 'g', 'dump-content', NULL, 1, 2)",
                 (record_id,),
             )
-            vector_clock_store.write_vector(remote_conn, {"mbp": 1}, updated_at=1)
+            vector_clock_store.write_vector(remote_conn, {"machine-b": 1}, updated_at=1)
         dump.write_latest(
-            remote_conn, project_root=project_root, machine_id="mbp", vector={"mbp": 1},
+            remote_conn, project_root=project_root, machine_id="machine-b", vector={"machine-b": 1},
         )
     finally:
         remote_conn.close()
@@ -609,11 +609,11 @@ def test_resolve_choice_apply_happy_path(base_env):
 
 
 def test_resolve_choice_apply_prints_apply_resolution_error_verbatim(base_env):
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(
@@ -658,14 +658,14 @@ def test_sync_check_fast_forwards_when_the_dump_is_ahead(base_env):
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="from-remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     before = dump.latest_path(project_root).read_text()
 
     r = _run(base_env, "pdata", "sync-check", "--project", "proj")
 
     assert r.returncode == 0, r.stderr
-    assert "fast-forwarded from mbp" in r.stdout
+    assert "fast-forwarded from machine-b" in r.stdout
     conn = repository.connect("proj")
     try:
         rows = repository.list_base_records(
@@ -679,26 +679,26 @@ def test_sync_check_fast_forwards_when_the_dump_is_ahead(base_env):
 
 
 def test_sync_check_publishes_when_local_is_ahead(base_env):
-    _build_local("proj", vector={"ltxy": 2})
+    _build_local("proj", vector={"laptop-a": 2})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="stale",
-        vector={"ltxy": 1}, machine_id="mbp",
+        vector={"laptop-a": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "sync-check", "--project", "proj")
 
     assert r.returncode == 0, r.stderr
-    assert "published (machine_id=ltxy)" in r.stdout
+    assert "published (machine_id=laptop-a)" in r.stdout
     info = dump.read_latest(project_root)
-    assert info.machine_id == "ltxy"
-    assert info.vector == {"ltxy": 2}
+    assert info.machine_id == "laptop-a"
+    assert info.vector == {"laptop-a": 2}
 
 
 def test_sync_check_skips_an_unchanged_republish(base_env):
     """The reason this subcommand exists rather than reusing `ccst pdata dump --all-projects`:
     an hourly job must not rewrite latest.sql for every idle project, every hour, forever."""
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     first = _run(base_env, "pdata", "sync-check", "--project", "proj")
     assert first.returncode == 0, first.stderr
     assert "published" in first.stdout
@@ -716,11 +716,11 @@ def test_sync_check_skips_an_unchanged_republish(base_env):
 
 
 def test_sync_check_reports_a_fork_as_a_conflict(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(base_env, "pdata", "sync-check", "--project", "proj")
@@ -728,18 +728,18 @@ def test_sync_check_reports_a_fork_as_a_conflict(base_env):
     assert r.returncode == 1
     assert "ccst pdata resolve --project proj" in r.stderr
     # nothing was overwritten - the dump on disk is still the remote one.
-    assert dump.read_latest(project_root).machine_id == "mbp"
+    assert dump.read_latest(project_root).machine_id == "machine-b"
     rows = ledger.read_recent(job_id="pdata-sync:proj")
     assert len(rows) == 1
     assert "fork" in str(rows[0]["error"])
 
 
 def test_sync_check_reports_a_corrupt_dump_as_a_conflict(base_env):
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     latest = dump.latest_path(project_root)
     latest.write_text(latest.read_text() + "\n-- tampered\n")
@@ -753,7 +753,7 @@ def test_sync_check_reports_a_corrupt_dump_as_a_conflict(base_env):
 def test_sync_check_publishes_a_first_dump_instead_of_calling_it_corrupt(base_env):
     """A project that has never been dumped is the normal state right after `ccst pdata init`.
     It must publish, not report a checksum conflict every hour forever."""
-    _build_local("proj", vector={"ltxy": 1})
+    _build_local("proj", vector={"laptop-a": 1})
     assert not dump.latest_path(store.project_root("proj")).exists()
 
     r = _run(base_env, "pdata", "sync-check", "--project", "proj")
@@ -770,7 +770,7 @@ def test_sync_check_defers_without_calling_it_a_conflict(base_env):
     project_root = store.project_root("proj")
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     import sqlite3
 
@@ -798,7 +798,7 @@ def test_sync_check_skips_a_project_a_live_session_is_working_in(base_env, tmp_p
     project_root.mkdir(parents=True, exist_ok=True)
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="from-remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
     occupant = subprocess.Popen(["sleep", "30"], cwd=str(project_root))
     try:
@@ -819,7 +819,7 @@ def test_sync_check_skips_a_project_a_live_session_is_working_in(base_env, tmp_p
             assert [row["content"] for row in rows] == ["local"]
         finally:
             conn.close()
-        assert dump.read_latest(project_root).machine_id == "mbp"
+        assert dump.read_latest(project_root).machine_id == "machine-b"
     finally:
         occupant.terminate()
         occupant.wait(timeout=10)
@@ -829,14 +829,14 @@ def test_sync_check_all_projects_compact_summary(base_env):
     _build_local("ff-proj")
     _publish_remote_dump(
         store.project_root("ff-proj"), remote_project="ff-proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
-    _build_local("fork-proj", vector={"ltxy": 1})
+    _build_local("fork-proj", vector={"laptop-a": 1})
     _publish_remote_dump(
         store.project_root("fork-proj"), remote_project="fork-proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
-    _build_local("new-proj", vector={"ltxy": 1})
+    _build_local("new-proj", vector={"laptop-a": 1})
 
     r = _run(base_env, "pdata", "sync-check", "--all-projects")
 
@@ -852,7 +852,7 @@ def test_sync_check_all_projects_compact_summary(base_env):
 def test_sync_check_all_projects_records_an_error_and_continues(base_env, tmp_path):
     """One unreadable project must not abort the whole unattended batch - the
     _cmd_pdata_dump/_cmd_pdata_rehydrate established shape."""
-    _build_local("good-proj", vector={"ltxy": 1})
+    _build_local("good-proj", vector={"laptop-a": 1})
     # A .db that is not a SQLite database at all: discover_projects() finds it, opening it fails.
     (tmp_path / "project-db" / "broken-proj.db").write_text("not a database")
 
@@ -865,7 +865,7 @@ def test_sync_check_all_projects_records_an_error_and_continues(base_env, tmp_pa
 
 
 def test_resolve_choice_apply_rejects_invalid_choice_value(base_env):
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
 
     conn = repository.connect("proj")
@@ -878,7 +878,7 @@ def test_resolve_choice_apply_rejects_invalid_choice_value(base_env):
 
     _publish_remote_dump(
         project_root, remote_project="proj-remote", content="remote",
-        vector={"mbp": 1}, machine_id="mbp",
+        vector={"machine-b": 1}, machine_id="machine-b",
     )
 
     r = _run(

@@ -107,9 +107,9 @@ def test_push_outcome_ran_without_detail_pushes_bare_message(
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "chat")
     calls, post = _spy_post()
-    assert notify.push_outcome("tesco", Outcome.RAN, None, post=post) is True
+    assert notify.push_outcome("shop", Outcome.RAN, None, post=post) is True
     _, data = calls[0]
-    assert b"tesco" in data
+    assert b"shop" in data
     assert b"ran" in data
 
 
@@ -130,7 +130,7 @@ def test_push_outcome_returns_false_without_credentials(
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     monkeypatch.setenv("CCCS_CREDS_PATH", str(tmp_path / "nope"))
     calls, post = _spy_post()
-    assert notify.push_outcome("tesco", Outcome.RAN, None, post=post) is False
+    assert notify.push_outcome("shop", Outcome.RAN, None, post=post) is False
     assert calls == []
 
 
@@ -141,4 +141,4 @@ def test_push_outcome_returns_false_on_post_failure(monkeypatch: pytest.MonkeyPa
     def failing_post(url: str, data: bytes) -> None:
         raise OSError("network down")
 
-    assert notify.push_outcome("tesco", Outcome.RAN, None, post=failing_post) is False
+    assert notify.push_outcome("shop", Outcome.RAN, None, post=failing_post) is False

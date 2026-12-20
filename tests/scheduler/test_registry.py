@@ -10,10 +10,10 @@ from cc_session_tools.lib.scheduler import store
 from cc_session_tools.lib.scheduler.jobspec import CoalesceKind, validate_job_fields
 
 
-def _spec(job_id: str = "tesco-shop-check"):
+def _spec(job_id: str = "shop-check"):
     return validate_job_fields(
         job_id=job_id, cadence="daily@09:00", coalesce="one",
-        command=["ccst", "hooks", "run", "check-tesco-due"],
+        command=["ccst", "hooks", "run", "check-shop-due"],
         surface=True, enabled=True, catchup_window="7d", timeout="60s",
     )
 
@@ -28,8 +28,8 @@ def test_add_then_load_round_trips(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     reg.add_job(_spec())
     loaded = reg.load_registry()
     assert len(loaded) == 1
-    assert loaded[0].job_id == "tesco-shop-check"
-    assert loaded[0].command == ("ccst", "hooks", "run", "check-tesco-due")
+    assert loaded[0].job_id == "shop-check"
+    assert loaded[0].command == ("ccst", "hooks", "run", "check-shop-due")
     assert loaded[0].coalesce is CoalesceKind.ONE
     assert loaded[0].surface is True
     assert loaded[0].enabled is True
@@ -186,7 +186,7 @@ def test_rename_updates_job_id_preserving_other_fields(
     loaded = {s.job_id: s for s in reg.load_registry()}
     assert set(loaded) == {"new-name"}
     assert loaded["new-name"].cadence == "daily@09:00"
-    assert loaded["new-name"].command == ("ccst", "hooks", "run", "check-tesco-due")
+    assert loaded["new-name"].command == ("ccst", "hooks", "run", "check-shop-due")
 
 
 def test_rename_unknown_id_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -249,7 +249,7 @@ def test_add_job_sets_created_at_and_default_version(
 ) -> None:
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(tmp_path))
     reg.add_job(_spec())
-    row = _row("tesco-shop-check")
+    row = _row("shop-check")
     assert row["created_at"] is not None
     assert row["updated_at"] is None  # not yet updated, only inserted
     assert row["version"] == 1
@@ -261,7 +261,7 @@ def test_replace_job_bumps_updated_at_and_version(
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(tmp_path))
     reg.add_job(_spec())
     reg.replace_job(_spec())  # default version=1 matches the just-added row
-    row = _row("tesco-shop-check")
+    row = _row("shop-check")
     assert row["updated_at"] is not None
     assert row["version"] == 2
 
@@ -302,8 +302,8 @@ def test_set_enabled_bumps_updated_at_not_version(
 ) -> None:
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(tmp_path))
     reg.add_job(_spec())
-    reg.set_enabled("tesco-shop-check", False)
-    row = _row("tesco-shop-check")
+    reg.set_enabled("shop-check", False)
+    row = _row("shop-check")
     assert row["updated_at"] is not None
     assert row["version"] == 1  # not a CAS-guarded write path
 

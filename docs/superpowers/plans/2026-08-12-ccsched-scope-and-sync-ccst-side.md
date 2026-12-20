@@ -466,7 +466,7 @@ Append to `tests/scheduler/test_ccsched_cli.py`:
 def test_add_defaults_to_local_scope(tmp_path: Path) -> None:
     sched, hooks = _dirs(tmp_path)
     _add_ok(tmp_path)
-    res = _run(["show", "tesco"], sched, hooks)
+    res = _run(["show", "shop"], sched, hooks)
     assert res.returncode == 0, res.stderr
     assert "scope:" in res.stdout
     assert "local" in res.stdout
@@ -498,9 +498,9 @@ def test_add_rejects_an_unknown_scope(tmp_path: Path) -> None:
 def test_edit_changes_scope(tmp_path: Path) -> None:
     sched, hooks = _dirs(tmp_path)
     _add_ok(tmp_path)
-    res = _run(["edit", "tesco", "--scope", "cross-machine"], sched, hooks)
+    res = _run(["edit", "shop", "--scope", "cross-machine"], sched, hooks)
     assert res.returncode == 0, res.stderr
-    assert "cross-machine" in _run(["show", "tesco"], sched, hooks).stdout
+    assert "cross-machine" in _run(["show", "shop"], sched, hooks).stdout
 
 
 def test_edit_preserves_scope_when_not_passed(tmp_path: Path) -> None:
@@ -1653,8 +1653,8 @@ Cover, matching the file's established style:
 
 - [ ] **Step 3: Verify no personal identifiers**
 
-Run: `git diff README.md | grep -nE "chris|Chris|cfog|/home/chris|/mnt/c/Users" || echo CLEAN`
-Expected: `CLEAN`.
+Run: `python3 scripts/check_pii.py README.md`
+Expected: exit 0.
 
 - [ ] **Step 4: Commit**
 
@@ -1789,9 +1789,9 @@ that is unrelated work and would land unreviewed alongside a release.
 - [ ] **Step 2: Check for personal identifiers across the whole branch diff**
 
 ```bash
-git diff origin/main..HEAD | grep -nE "chris|Chris|cfog|/home/chris|/mnt/c/Users|@gmail|@physicsx" || echo CLEAN
+python3 scripts/check_pii.py --require-terms
 ```
-Expected: `CLEAN`. If anything matches, remove it before pushing.
+Expected: exit 0. If anything matches, remove it before pushing.
 
 - [ ] **Step 3: Push**
 

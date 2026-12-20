@@ -14,8 +14,8 @@ def test_empty_reports_is_empty_string() -> None:
 
 
 def test_ran_surfaced_job_appears() -> None:
-    out = format_digest([_ran("tesco-shop-check")])
-    assert "ran tesco-shop-check" in out
+    out = format_digest([_ran("shop-check")])
+    assert "ran shop-check" in out
     assert "1d overdue" in out
 
 
@@ -84,7 +84,7 @@ def test_findings_surface_even_when_job_configured_silent() -> None:
 
 
 def test_ran_without_findings_unaffected() -> None:
-    out = format_digest([_ran("tesco-shop-check")])
+    out = format_digest([_ran("shop-check")])
     assert "ran with findings" not in out
 
 
@@ -132,7 +132,7 @@ def test_ran_line_carries_age_suffix_when_set() -> None:
 def test_ran_line_without_age_is_unaffected() -> None:
     """No age set (the pre-existing default) must render byte-identical to
     before this field existed - no stray suffix text."""
-    out = format_digest([_ran("tesco-shop-check")])
+    out = format_digest([_ran("shop-check")])
     assert "ago" not in out
 
 
@@ -195,7 +195,7 @@ def test_coalesced_launch_shows_count_and_age_not_n_lines() -> None:
 def test_uncoalesced_run_has_no_count_suffix() -> None:
     """count defaults to 0 (the pre-existing shape) - a single ordinary run
     must not grow a '×1' suffix."""
-    out = format_digest([_ran("tesco-shop-check")])
+    out = format_digest([_ran("shop-check")])
     assert "×" not in out
 
 

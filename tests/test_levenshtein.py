@@ -2,31 +2,31 @@ from cc_session_tools.lib.levenshtein import distance
 
 
 def test_distance_identical_strings_is_zero():
-    assert distance("oneshot", "oneshot") == 0
+    assert distance("sandbox", "sandbox") == 0
 
 
 def test_distance_one_substitution():
-    assert distance("oneshot", "oneshet") == 1
+    assert distance("sandbox", "sandbex") == 1
 
 
 def test_distance_two_substitutions():
-    assert distance("oneshot", "oneshes") == 2
+    assert distance("sandbox", "sandbes") == 2
 
 
 def test_distance_one_insertion():
-    assert distance("oneshot", "oneshott") == 1
+    assert distance("sandbox", "sandboxx") == 1
 
 
 def test_distance_one_deletion():
-    assert distance("oneshot", "neshot") == 1
+    assert distance("sandbox", "andbox") == 1
 
 
 def test_distance_empty_to_word():
-    assert distance("", "oneshot") == 7
+    assert distance("", "sandbox") == 7
 
 
 def test_distance_word_to_empty():
-    assert distance("oneshot", "") == 7
+    assert distance("sandbox", "") == 7
 
 
 def test_distance_completely_different():
@@ -34,4 +34,4 @@ def test_distance_completely_different():
 
 
 def test_distance_is_symmetric():
-    assert distance("oneshet", "oneshot") == distance("oneshot", "oneshet")
+    assert distance("sandbex", "sandbox") == distance("sandbox", "sandbex")

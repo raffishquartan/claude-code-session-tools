@@ -30,7 +30,7 @@ SECTION_TO_CATEGORY = {
 # (Workflow/Agent/Bash/...) + session-start injections (e.g. the superpowers
 # using-superpowers body). Cannot be measured directly from inside a session.
 #
-# Calibrated 2026-06-20 via CALIBRATION.md from the oneshot "find-baseline"
+# Calibrated 2026-06-20 via CALIBRATION.md on one measured install, in a fresh
 # session: a cold first turn ("hi", cache_read=0) reported F = input 25,481 +
 # cache_creation 34,624 = 60,105 Anthropic tokens for the FULL persistent
 # context. A full-capture analyzer run in that session measured M = 22,197

@@ -18,8 +18,8 @@ report looks wrong, that's a bug in `ccst pdata init`, not something to work aro
 
 ## 1. Rehearse first for a project's first-ever migration
 
-For a project's very first `ccst pdata init` run - especially a high-stakes one (e.g. `pbt`,
-`maxella`) - copy the project directory elsewhere first and rehearse against the copy:
+For a project's very first `ccst pdata init` run - especially a high-stakes one (for example a
+project with years of records) - copy the project directory elsewhere first and rehearse against the copy:
 
 ```sh
 cp -r ~/cc/<project> /tmp/rehearsal-<project>
@@ -67,7 +67,7 @@ intend to merge.
 A CSV whose first row is actually prose/provenance text (a `#`-prefixed comment, or a multi-
 sentence caveat wrapped in CSV quoting) rather than real column names produces a `[db-owned]`
 entry whose proposed field names read as garbled sentence fragments (e.g.
-`pending_chris_s_manual_review`, `generated_2026_08_12_do_not_edit`) rather than short domain
+`pending_owner_s_manual_review`, `generated_2026_08_12_do_not_edit`) rather than short domain
 nouns - syntactically valid-looking identifiers that don't obviously scream "wrong" on a fast
 skim. The dry-run report flags a likely case of this automatically (a "worth double-checking"
 annotation on the entry's line), but always eyeball field-name **shape**, not just presence, for

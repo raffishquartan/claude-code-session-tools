@@ -13,7 +13,7 @@
 
 ## 1. Problem
 
-Periodic jobs (Tesco-shop checks, calendar syncs, and similar) need to run on a fixed
+Periodic jobs (shop checks, calendar syncs, and similar) need to run on a fixed
 cadence, but this laptop is frequently off, asleep, or offline. Plain cron assumes the
 machine is on at the scheduled instant:
 
@@ -37,8 +37,8 @@ slowing down session start**.
    was back-filled, and what failed.
 6. New jobs can be **registered into a general registry**; the substrate is not hard-wired
    to today's handful of jobs.
-7. The cadence grammar covers the user's real schedules, including **fortnightly cadences
-   anchored to a fixed date** (the Max/Ella custody changeover) and **nth-weekday-of-month**
+7. The cadence grammar covers common real schedules, including **fortnightly cadences
+   anchored to a fixed date** (every two weeks from a given date) and **nth-weekday-of-month**
    ("3rd Thursday"), which cron cannot express.
 8. Ships inside CCST with the same packaging/installer/upgrade story as existing tooling.
 
@@ -54,7 +54,7 @@ slowing down session start**.
   subprocess, not an interactive tool-using Claude conversation. Recurring work that needs
   Claude's judgment is split: the deterministic *check* is a job that surfaces a nudge; the
   agentic *do* stays interactive (or uses the built-in `/schedule` cloud-agent path). E.g.
-  `check-tesco-shop-due` (a command) is a job; `do-tesco-shop` (a conversation) is not.
+  `check-shop-due` (a command) is a job; `do-shop` (a conversation) is not.
 - Cross-machine sync. Single local machine.
 
 ## 4. Architecture overview
@@ -121,8 +121,8 @@ and clean per-job tables matter.
 
 ```toml
 [[job]]
-id = "maxella-fortnightly-reminder"   # unique kebab id; primary key
-cadence = "every:2w@from=2026-01-09"  # see §7
+id = "fortnightly-reminder"   # unique kebab id; primary key
+cadence = "every:2w@from=2030-01-07"  # see §7
 coalesce = "one"                      # "one" | "each"  (see §8)
 command = ["ccst", "hooks", "run", "..."]   # any argv, run detached
 surface = true                        # include this job's completed runs in the digest
@@ -145,7 +145,7 @@ in **local wall-clock**; all stored timestamps are UTC. `<dur>` is an integer + 
 | Form | Meaning |
 |------|---------|
 | `every:<dur>` | fixed interval since `last_success` (drifts if a run is late); e.g. `every:6h` |
-| `every:<dur>@from=<YYYY-MM-DD>` | **anchored** interval — instants at `from, from+dur, from+2·dur, …`; drift-free. `every:2w@from=2026-01-09` = fortnightly from 9 Jan 2026 (the custody cadence) |
+| `every:<dur>@from=<YYYY-MM-DD>` | **anchored** interval — instants at `from, from+dur, from+2·dur, …`; drift-free. `every:2w@from=2030-01-07` = every two weeks from 7 Jan 2030 |
 | `daily@HH:MM` | once per local day |
 | `weekly:<dow>@HH:MM` | once per week (`dow` ∈ mon..sun) |
 | `monthly:<dom>@HH:MM` | once per month on day-of-month `dom` |
@@ -246,7 +246,7 @@ The "thick" model: a durable ledger plus a no-prompt surface.
 - **Digest** — the hook emits a compact `hookSpecificOutput.additionalContext` block, one
   line per ledger entry newer than the session cursor (completed runs, failures, deferrals,
   and optionally just-launched jobs):
-  - `✓ ran tesco-shop-check (1d overdue)`
+  - `✓ ran shop-check (1d overdue)`
   - `✗ calendar-sync failed (2nd consecutive) — see fires.jsonl`
   - `⏳ job foo: 7 backfills deferred`
   - `▶ launched calendar-sync (running in background)` — optional, for just-launched jobs
@@ -285,7 +285,7 @@ cadence form, remind the author of the idempotency contract, and — critically 
 agent → built-in `/schedule`; poll within one live session → `/loop`.
 
 No other skills are needed: reconcile/launch/surface are pure automation, and existing
-job-skills (`check-tesco-shop-due`, `sync-personal-blocked-time-to-work-calendar`) are not
+job-skills (`check-shop-due`, a calendar-sync skill) are not
 rewritten — they become registry entries whose `command` points at their existing entrypoints.
 
 ## 13. Delivery hooks
@@ -361,7 +361,7 @@ Matches the existing pytest + subprocess + `tmp_path` convention; `CC_SCHEDULER_
   in-scope fortnightly / nth-weekday forms (§7).
 - **Telegram phone-push / away-from-laptop delivery** — out of scope; needs an always-on
   external host (§3).
-- **Migrating existing always-fire SessionStart job-hooks** (Tesco, calendar) into cadenced
+- **Migrating existing always-fire SessionStart job-hooks** (shop check, calendar) into cadenced
   registry jobs — a documented follow-up via the skill, not part of this build. The skill must
   warn about the transition double-fire window: a job that still fires as a plain SessionStart
   hook *and* as a registry entry runs twice until the old hook is removed, so migration order

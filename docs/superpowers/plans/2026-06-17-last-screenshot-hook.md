@@ -13,7 +13,7 @@ Licensed for personal use only.
 
 **Tech Stack:** Python 3.12, stdlib only (`re`, `json`, `os`, `pathlib`, `time`); pytest; the existing `cccs_hooks` / `ccst` hook framework.
 
-**Commit policy for this plan:** Per Chris's instruction, **do not commit anything**. Build and run tests in the working tree; leave all changes uncommitted for Chris to review and commit himself when he asks.
+**Commit policy for this plan:** Per the user's instruction, **do not commit anything**. Build and run tests in the working tree; leave all changes uncommitted for the user to review and commit themselves when they ask.
 
 **Spec:** `docs/superpowers/specs/2026-06-16-last-screenshot-hook-design.md`
 
@@ -383,7 +383,7 @@ Expected: PASS. Fix any doctor/bundle-parity test that now expects `last-screens
 
 - [ ] **Step 1:** Register into live settings: `ccst hooks install --hook last-screenshot` (review the diff first).
 - [ ] **Step 2:** Set the screenshot dir. Add to `~/.claude/settings.json` `env` block:
-  `"CCST_SCREENSHOT_DIR": "<the user's screenshots folder>"` (Chris supplies the value; do not hardcode it in any committed file).
+  `"CCST_SCREENSHOT_DIR": "<the user's screenshots folder>"` (the user supplies the value; do not hardcode it in any committed file).
 - [ ] **Step 3: Manual smoke test** in a fresh CC session:
   - Type a prompt containing `>lss` -> confirm Claude is told the newest screenshot's path and offers to read it.
   - Type a prompt that mentions `>lss` meta-style ("what's the >lss hook?") -> confirm no image is read.
@@ -397,4 +397,4 @@ Expected: PASS. Fix any doctor/bundle-parity test that now expects `last-screens
 - `python -m pytest tests/ -q` is fully green.
 - `>lss` in a real prompt surfaces the newest screenshot's path; meta-talk does not.
 - No personal path committed; the concrete directory lives only in local settings.
-- All changes left **uncommitted** for Chris to review.
+- All changes left **uncommitted** for the user to review.

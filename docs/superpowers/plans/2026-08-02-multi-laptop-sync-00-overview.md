@@ -6,8 +6,7 @@
 > you're implementing. REQUIRED SUB-SKILL for every plan: `superpowers:subagent-driven-development`
 > (recommended) or `superpowers:executing-plans`.
 
-**Goal:** let Chris move his `ccst pdata` per-project data between two laptops (Windows/WSL2 +
-Mac) via explicit push/pull commands, flag `cc-sessions/<tag>/` folders that were created on the
+**Goal:** let the user move their `ccst pdata` per-project data between two machines via explicit push/pull commands, flag `cc-sessions/<tag>/` folders that were created on the
 *other* laptop when listing/resuming them, and give the machine-local CCST-infra databases
 (`sessions.db`, `ccmsg.db`, `ccsched.db`, `telemetry.db`, `command-cache.db`) a local disaster-
 recovery backup.
@@ -90,12 +89,12 @@ dependency and both target platforms (Linux/WSL2, macOS — see `pyproject.toml`
 there is no Windows-native classifier) ship `pgrep`; `lsof` is treated as best-effort (skipped
 with a debug note if absent, per spec §4.4's "and/or").
 
-**Design note, flagged for Chris's sign-off, not silently resolved:** the spec's process check is
+**Design note, flagged for the user's sign-off, not silently resolved:** the spec's process check is
 "no `claude` process running **on this machine**" (`pgrep -x claude`), not "no other process holds
 this specific `.db` file open". Concretely: this means `ccst pdata sync push` cannot be run *from
 inside* a live Claude Code session (its own `claude` process would always trip the gate) — it must
 be run from a plain shell after quitting Claude Code entirely. This matches the workflow the spec
-describes ("Chris does right before switching laptops"), but is worth confirming before Plan 1
+describes ("the user does right before switching laptops"), but is worth confirming before Plan 1
 lands, since it rules out "ask Claude Code to push for me" as a usage pattern. Plan 1's CLI error
 message states this explicitly so it's never a silent/confusing failure.
 
@@ -124,7 +123,7 @@ The spec (§6) flags "should `ccst doctor` gain a check for pdata-sync staleness
 not a settled requirement. **Deliberately left out of Plans 1-3** — none of the three goals in
 spec §2 require it, and doctor already WARNs about `pdata verify` staleness
 (`lib/doctor.py:553`, `check_pdata_verify`) which is a related but distinct signal. Revisit as a
-follow-up plan if Chris wants it after living with plain `ccst pdata sync` for a while.
+follow-up plan if the user wants it after living with plain `ccst pdata sync` for a while.
 
 ## Deliverables checklist (for the human tracking overall progress)
 

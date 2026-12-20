@@ -7,7 +7,7 @@
 > cross-plan decisions this plan builds on (module ownership, env vars, timestamp format, the
 > `db.backup_to()` copy primitive).
 
-**Goal:** let Chris run `ccst pdata sync push --project NAME` on one laptop and `ccst pdata sync
+**Goal:** let the user run `ccst pdata sync push --project NAME` on one laptop and `ccst pdata sync
 pull --project NAME` (or `pull --all-projects`) on the other, moving one project's
 `project-db/<project>.db` between machines via timestamped snapshots stored inside the project's
 own synced folder — safely, never mid-write.

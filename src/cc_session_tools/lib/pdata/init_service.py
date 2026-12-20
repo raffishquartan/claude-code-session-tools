@@ -104,7 +104,7 @@ def dry_run(*, project: str, rehearse: Path | None = None) -> DryRunResult:
 # classify._slugify_field_name) — an ordinary column name slugifies to something short.
 # A garbled header (prose/provenance text on the "header" row, spec pdata/
 # init-classification-report) instead produces long, many-word sentence-fragment names
-# like `pending_chris_s_manual_review`. Neither threshold alone is exact, but a name
+# like `pending_owner_s_manual_review`. Neither threshold alone is exact, but a name
 # tripping either is worth a reviewer's second look.
 _SUSPICIOUS_FIELD_NAME_CHAR_THRESHOLD = 40
 _SUSPICIOUS_FIELD_NAME_WORD_THRESHOLD = 5
@@ -296,7 +296,7 @@ def _recover_from_failed_cutover(
 
 
 def _check_db_not_locked(project: str) -> None:
-    """Pre-flight concurrency guard (inter-session message 20260819T114156Z-3ec7,
+    """Pre-flight concurrency guard (raised in an inter-session report,
     gap #2): refuse to start --write if another connection already holds a write
     lock on the project's .db right now — e.g. a concurrent --write, or
     pdata-verify-all's scheduled cadence firing against the same project — rather

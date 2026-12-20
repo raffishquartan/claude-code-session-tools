@@ -14,12 +14,12 @@ from cc_session_tools.lib.scheduler import cursor, registry, state, store, throt
 def _seed_old_dir(old: Path) -> None:
     old.mkdir(parents=True, exist_ok=True)
     (old / "jobs.toml").write_text(
-        '# header\n[[job]]\nid = "tesco"\ncadence = "daily@09:00"\n'
+        '# header\n[[job]]\nid = "shop"\ncadence = "daily@09:00"\n'
         'coalesce = "one"\ncommand = ["true"]\nsurface = true\nenabled = true\n'
         'catchup_window = "7d"\ntimeout = "120s"\n'
     )
     (old / "state.json").write_text(json.dumps({
-        "tesco": {
+        "shop": {
             "registered_at": "2026-06-17T09:00:00Z", "last_success": "2026-06-19T09:00:00Z",
             "last_attempt": "2026-06-19T09:00:00Z", "consecutive_failures": 0,
             "suspended": False, "in_flight": None,
@@ -30,7 +30,7 @@ def _seed_old_dir(old: Path) -> None:
     (curs / "sess-a.json").write_text(json.dumps({"offset": 4}))
     (curs / "sess-b.json").write_text(json.dumps({"offset": 9}))
     (old / ".reconcile.sess-a.ts").write_text("2026-06-20T10:00:00Z")
-    (old / ".run.tesco.lock").write_text('{"pid": 1, "started": "x"}')  # must NOT migrate
+    (old / ".run.shop.lock").write_text('{"pid": 1, "started": "x"}')  # must NOT migrate
 
 
 def test_dry_run_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,10 +53,10 @@ def test_migrates_all_stores_and_verifies(tmp_path: Path, monkeypatch: pytest.Mo
     assert rc == 0
     # Registry.
     specs = registry.load_registry()
-    assert [s.job_id for s in specs] == ["tesco"]
+    assert [s.job_id for s in specs] == ["shop"]
     assert specs[0].command == ("true",)
     # State.
-    js = state.get_state("tesco")
+    js = state.get_state("shop")
     assert js.last_success == "2026-06-19T09:00:00Z"
     # Cursors.
     assert cursor.read_cursor("sess-a") == 4
@@ -102,7 +102,7 @@ def test_rerun_after_migration_is_safe(tmp_path: Path, monkeypatch: pytest.Monke
     # Old dir now gone -> second run is a no-op, not a crash.
     assert mig.run_migration(old_dir=old, db_path=store.db_path(), dry_run=False,
                              backup_dir=tmp_path / "backups") == 0
-    assert [s.job_id for s in registry.load_registry()] == ["tesco"]  # not duplicated
+    assert [s.job_id for s in registry.load_registry()] == ["shop"]  # not duplicated
 
 
 def test_migration_records_completion_marker(
@@ -136,7 +136,7 @@ def test_refuses_to_reimport_when_marker_already_recorded(
     rc = mig.run_migration(old_dir=old, db_path=store.db_path(), dry_run=False,
                            backup_dir=tmp_path / "backups")
     assert rc == 1
-    assert [s.job_id for s in registry.load_registry()] == ["tesco"]  # not duplicated
+    assert [s.job_id for s in registry.load_registry()] == ["shop"]  # not duplicated
 
 
 def test_verification_failure_leaves_marker_unset(

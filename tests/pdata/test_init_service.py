@@ -137,7 +137,7 @@ def test_dry_run_reports_classified_entries(monkeypatch, tmp_path):
 
 def test_looks_like_garbled_header_flags_sentence_fragment_field_names():
     assert init_service._looks_like_garbled_header([
-        "pending_chris_s_manual_review", "generated_2026_08_12_do_not_edit",
+        "pending_owner_s_manual_review", "generated_2026_08_12_do_not_edit",
     ]) is True
 
 
@@ -254,7 +254,7 @@ def test_write_without_prior_dry_run_raises(monkeypatch, tmp_path):
 
 
 def test_write_refuses_when_db_is_already_locked_by_another_connection(monkeypatch, tmp_path):
-    """Pre-flight guard (inter-session message 20260819T114156Z-3ec7, gap #2): if
+    """Pre-flight guard (raised in an inter-session report, gap #2): if
     another connection already holds a write lock on the project's .db (e.g. a
     concurrent `--write`, or pdata-verify-all's scheduled cadence firing mid-migration),
     write() must refuse immediately with a clear error before touching anything —
@@ -388,7 +388,7 @@ def test_write_marks_cut_over_entries_migrated_in_the_persisted_manifest(monkeyp
 def test_write_second_round_skips_already_migrated_entries_and_imports_only_new_ones(
     monkeypatch, tmp_path,
 ):
-    """Reproduces ccmsg 20260907T112447Z-fe6b §2: a second --write round, after a prior
+    """Reproduces an inter-session report's §2: a second --write round, after a prior
     successful one, must not re-attempt (and roll back) the already-migrated entry."""
     from cc_session_tools.lib.pdata import manifest, service
 
@@ -826,8 +826,8 @@ def test_init_adopts_from_an_existing_valid_dump_instead_of_classifying(monkeypa
     # Build a dump as if another machine had already published one.
     con = repository.connect("proj")  # writes to a DB this test then discards
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_root, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     (tmp_path / "dbs" / "proj.db").unlink()  # simulate: no local .db yet on *this* machine
 
@@ -837,7 +837,7 @@ def test_init_adopts_from_an_existing_valid_dump_instead_of_classifying(monkeypa
     assert result.failure is None
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"macbook": 3}
+        assert vector_clock_store.read_vector(conn) == {"laptop-c": 3}
     finally:
         conn.close()
 
@@ -857,8 +857,8 @@ def test_init_refuses_to_classify_when_the_existing_dump_fails_its_checksum(monk
 
     con = repository.connect("proj")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_root, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     (tmp_path / "dbs" / "proj.db").unlink()
     (dump.dump_dir(project_root) / "latest.sha256").write_text("0" * 64)  # corrupt it
@@ -886,8 +886,8 @@ def test_init_raises_rather_than_claiming_success_when_rehydrate_does_not_fast_f
 
     con = repository.connect("proj")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_root, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     (tmp_path / "dbs" / "proj.db").unlink()
 

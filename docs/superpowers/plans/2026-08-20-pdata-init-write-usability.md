@@ -4,7 +4,7 @@
 
 **Goal:** Make every `ccst pdata init --write` log end in an unambiguous `SUCCESS`/`ERROR: ...`
 line, print the self-verify command on success, and give backups a human-readable filename —
-three small, independent fixes found while completing `home`'s pdata migration on 2.7.1.
+three small, independent fixes found while completing a project's pdata migration on 2.7.1.
 
 **Architecture:** `cli/ccst.py`'s `_cmd_pdata_init` gets an explicit sentinel `print()` at each of
 its three known exit points inside the `with write_log.WriteLog(...)` block; `write_log.py`'s

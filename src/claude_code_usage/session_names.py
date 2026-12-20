@@ -16,7 +16,7 @@ Public API:
 
     load_live_names(sessions_dir) -> dict[uuid, name]
     update_persistent_cache(cache_path, sessions_dir=None) -> dict[uuid, name]
-    fallback_name(uuid) -> str       # "sess-ddab284a" for unknown UUIDs
+    fallback_name(uuid) -> str       # "sess-abcd1234" for unknown UUIDs
     format_session(uuid, name_map, fmt) -> str  # "name", "uuid", "both"
 """
 

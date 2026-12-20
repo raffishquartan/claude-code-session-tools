@@ -61,17 +61,17 @@ def _local_contents(project: str) -> list[str]:
 
 def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1, "mbp": 5}, machine_id="mbp",
+        vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
 
     result = rehydrate.rehydrate("proj")
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
-    assert result.from_machine == "mbp"
+    assert result.from_machine == "machine-b"
     # The adopted dump's own embedded dumped_at, not latest.sql's filesystem mtime - what the
     # SessionStart hook shows the user is "when did the *source* machine publish this", which
     # mtime (local download/OneDrive-sync-settle time) does not answer.
@@ -80,7 +80,7 @@ def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
     assert _local_contents("proj") == ["remote-content"]
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1, "mbp": 5}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1, "machine-b": 5}
     finally:
         conn.close()
 
@@ -88,8 +88,8 @@ def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "local_vector",
     [
-        {"ltxy": 2},  # strictly dominates the dump's {"ltxy": 1}
-        {"ltxy": 1},  # exactly equal to the dump's {"ltxy": 1}
+        {"laptop-a": 2},  # strictly dominates the dump's {"laptop-a": 1}
+        {"laptop-a": 1},  # exactly equal to the dump's {"laptop-a": 1}
     ],
 )
 def test_local_dominates_or_equal_is_a_noop(monkeypatch, tmp_path, local_vector):
@@ -98,7 +98,7 @@ def test_local_dominates_or_equal_is_a_noop(monkeypatch, tmp_path, local_vector)
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1}, machine_id="mbp",
+        vector={"laptop-a": 1}, machine_id="machine-b",
     )
     db_path = store.db_path("proj")
     before = db_path.read_bytes()
@@ -118,21 +118,21 @@ def test_force_true_overrides_fork_and_fast_forwards(monkeypatch, tmp_path):
     refuses to touch. Flagged by code review as the one branch most likely to matter the first
     time this runs for real and least likely to be caught by accident."""
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 2, "mbp": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 2, "machine-b": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1, "mbp": 2}, machine_id="mbp",
+        vector={"laptop-a": 1, "machine-b": 2}, machine_id="machine-b",
     )
 
     result = rehydrate.rehydrate("proj", force=True)
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
-    assert result.from_machine == "mbp"
+    assert result.from_machine == "machine-b"
     assert _local_contents("proj") == ["remote-content"]
     conn = repository.connect("proj")
     try:
-        assert vector_clock_store.read_vector(conn) == {"ltxy": 1, "mbp": 2}
+        assert vector_clock_store.read_vector(conn) == {"laptop-a": 1, "machine-b": 2}
     finally:
         conn.close()
 
@@ -142,11 +142,11 @@ def test_force_true_on_local_dominates_still_fast_forwards(monkeypatch, tmp_path
     a less destructive case than the fork override above, since force bypasses both short-
     circuits and both deserve their own assertion rather than assuming symmetry."""
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 2})
+    _build_local("proj", content="local-content", vector={"laptop-a": 2})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1}, machine_id="mbp",
+        vector={"laptop-a": 1}, machine_id="machine-b",
     )
 
     result = rehydrate.rehydrate("proj", force=True)
@@ -157,13 +157,13 @@ def test_force_true_on_local_dominates_still_fast_forwards(monkeypatch, tmp_path
 
 def test_genuine_fork_is_refused_and_names_the_dumps_machine(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
-    # Each side has a revision the other lacks: local is ahead on "ltxy", the dump is ahead on
-    # "mbp" — neither vector dominates the other.
-    _build_local("proj", content="local-content", vector={"ltxy": 2, "mbp": 1})
+    # Each side has a revision the other lacks: local is ahead on "laptop-a", the dump is ahead on
+    # "machine-b" — neither vector dominates the other.
+    _build_local("proj", content="local-content", vector={"laptop-a": 2, "machine-b": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1, "mbp": 2}, machine_id="mbp",
+        vector={"laptop-a": 1, "machine-b": 2}, machine_id="machine-b",
     )
     db_path = store.db_path("proj")
     before = db_path.read_bytes()
@@ -171,18 +171,18 @@ def test_genuine_fork_is_refused_and_names_the_dumps_machine(monkeypatch, tmp_pa
     result = rehydrate.rehydrate("proj")
 
     assert result.outcome is rehydrate.RehydrateOutcome.FORK
-    assert result.from_machine == "mbp"
+    assert result.from_machine == "machine-b"
     assert db_path.read_bytes() == before
     assert _local_contents("proj") == ["local-content"]
 
 
 def test_checksum_invalid_is_refused_and_leaves_local_untouched(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1, "mbp": 5}, machine_id="mbp",
+        vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
     dump.latest_path(project_root).write_text("TRUNCATED")
     db_path = store.db_path("proj")
@@ -198,11 +198,11 @@ def test_checksum_invalid_is_refused_and_leaves_local_untouched(monkeypatch, tmp
 
 def test_deferred_when_another_connection_holds_the_write_lock(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"ltxy": 1, "mbp": 5}, machine_id="mbp",
+        vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
     db_path = store.db_path("proj")
     before = db_path.read_bytes()
@@ -253,7 +253,7 @@ def test_a_format3_database_meeting_a_format4_dump_is_a_pending_migration(
     project_root = store.project_root("proj")
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
-        vector={"mbp": 5}, machine_id="mbp",
+        vector={"machine-b": 5}, machine_id="machine-b",
     )
     db_path = store.db_path("proj")
     before = db_path.read_bytes()
@@ -296,7 +296,7 @@ def test_a_format4_database_never_loads_a_format3_dump_from_the_v4_location(
     monkeypatch, tmp_path, force,
 ):
     _setup_env(monkeypatch, tmp_path)
-    _build_local("proj", content="local-content", vector={"ltxy": 1})
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
     project_root = store.project_root("proj")
     _copy_legacy_dump_into_v4(project_root)
     db_path = store.db_path("proj")

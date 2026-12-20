@@ -4,10 +4,10 @@
 > (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use
 > checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Let `ccst pdata`'s 10 `~/cc`-rooted projects stay in sync across Chris's two laptops
+**Goal:** Let every `~/cc`-rooted `ccst pdata` project stay in sync across the user's machines
 automatically - an N-machine vector clock detects clean catch-up vs. genuine conflict, dumps/
 rehydrates ride OneDrive's existing sync of the project folder, and a conflict is always
-surfaced to Chris, never silently resolved.
+surfaced to the user, never silently resolved.
 
 **Architecture:** A new `pdata_meta` table (the vector clock) lives inside every in-scope
 project's `.db`. A thin, explicitly-ordered dump routine (not raw `iterdump()`) serialises a
@@ -99,15 +99,15 @@ def test_compare_handles_machine_known_to_only_one_side():
 
 
 def test_bump_own_increments_only_the_named_machine():
-    v = {"ltxy": 3, "macbook": 5}
-    bump_own(v, "ltxy")
-    assert v == {"ltxy": 4, "macbook": 5}
+    v = {"laptop-a": 3, "laptop-c": 5}
+    bump_own(v, "laptop-a")
+    assert v == {"laptop-a": 4, "laptop-c": 5}
 
 
 def test_bump_own_creates_the_row_for_a_brand_new_machine():
     v: dict[str, int] = {}
-    bump_own(v, "ltxy")
-    assert v == {"ltxy": 1}
+    bump_own(v, "laptop-a")
+    assert v == {"laptop-a": 1}
 
 
 def test_merge_takes_elementwise_max():
@@ -209,21 +209,21 @@ def test_bump_own_and_read_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     conn = repository.connect("proj")
     with repository._immediate(conn):
-        vector_clock_store.bump_own(conn, "ltxy")
-        vector_clock_store.bump_own(conn, "ltxy")
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 2}
+        vector_clock_store.bump_own(conn, "laptop-a")
+        vector_clock_store.bump_own(conn, "laptop-a")
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 2}
 
 
 def test_write_vector_overwrites_every_row(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     conn = repository.connect("proj")
     with repository._immediate(conn):
-        vector_clock_store.write_vector(conn, {"ltxy": 3, "macbook": 1}, updated_at=100)
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 3, "macbook": 1}
+        vector_clock_store.write_vector(conn, {"laptop-a": 3, "laptop-c": 1}, updated_at=100)
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 3, "laptop-c": 1}
     with repository._immediate(conn):
-        vector_clock_store.write_vector(conn, {"ltxy": 4}, updated_at=200)
-    # macbook's row must be gone - write_vector replaces the whole table, it doesn't merge.
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 4}
+        vector_clock_store.write_vector(conn, {"laptop-a": 4}, updated_at=200)
+    # laptop-c's row must be gone - write_vector replaces the whole table, it doesn't merge.
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 4}
 ```
 
 - [ ] **Step 2: Run to verify failure**
@@ -314,24 +314,24 @@ git commit -m "pdata sync: add pdata_meta table and its read/write helpers"
 ```python
 def test_add_record_bumps_own_revision(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     service.add_record(project="proj", record_group="g", content="x")
     conn = repository.connect("proj")
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 1}
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 1}
 
 
 def test_two_writes_bump_twice(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     service.add_record(project="proj", record_group="g", content="x")
     service.add_record(project="proj", record_group="g", content="y")
     conn = repository.connect("proj")
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 2}
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 2}
 
 
 def test_update_delete_restore_and_schema_add_field_each_bump_once(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     rec = service.add_record(project="proj", record_group="g", content="x")
     service.update_record(project="proj", record_id=rec.id, version=rec.version, content="y")
     service.delete_record(project="proj", record_id=rec.id)
@@ -339,7 +339,7 @@ def test_update_delete_restore_and_schema_add_field_each_bump_once(tmp_path, mon
     service.schema_add_field(project="proj", record_group="g", field_name="f", column_type="TEXT")
     conn = repository.connect("proj")
     # 1 (add) + 1 (update) + 1 (delete) + 1 (restore) + 1 (schema_add_field) = 5
-    assert vector_clock_store.read_vector(conn) == {"ltxy": 5}
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 5}
 ```
 
 Each test's exact call signature must match `service.py`'s real function signatures - read them
@@ -397,9 +397,9 @@ from cc_session_tools.lib import machine_identity
 
 
 def test_resolve_uses_stored_value_if_present(tmp_path, monkeypatch):
-    monkeypatch.setenv("CCST_MACHINE_NAME", "ltxy")
+    monkeypatch.setenv("CCST_MACHINE_NAME", "laptop-a")
     result = machine_identity.resolve()
-    assert result.machine_id == "ltxy"
+    assert result.machine_id == "laptop-a"
     assert result.confirmed is True
 
 
@@ -411,22 +411,22 @@ def test_resolve_falls_back_to_hostname_unconfirmed(monkeypatch):
 
 
 def test_check_collision_flags_a_different_known_machine():
-    vector = {"macbook": 3}
-    assert machine_identity.check_collision(proposed="ltxy", known_vector=vector) is True
-    assert machine_identity.check_collision(proposed="macbook", known_vector=vector) is False
+    vector = {"laptop-c": 3}
+    assert machine_identity.check_collision(proposed="laptop-a", known_vector=vector) is True
+    assert machine_identity.check_collision(proposed="laptop-c", known_vector=vector) is False
 
 
 def test_check_collision_is_fine_with_a_name_already_recorded_as_itself():
-    vector = {"ltxy": 5}
-    assert machine_identity.check_collision(proposed="ltxy", known_vector=vector) is False
+    vector = {"laptop-a": 5}
+    assert machine_identity.check_collision(proposed="laptop-a", known_vector=vector) is False
 ```
 
 ```python
 # tests/test_ccst_machine_identity_cli.py - subprocess-based, matching
 # tests/test_ccst_pdata_reconcile_cli.py's _run()/base_env pattern exactly
 def test_confirm_writes_the_stored_value(base_env, tmp_path):
-    ...  # ccst machine-identity confirm --name ltxy --store <tmp_path>/machine-identity.json
-    ...  # then: ccst machine-identity show prints "ltxy (confirmed)"
+    ...  # ccst machine-identity confirm --name laptop-a --store <tmp_path>/machine-identity.json
+    ...  # then: ccst machine-identity show prints "laptop-a (confirmed)"
 ```
 
 - [ ] **Step 2: Run to verify failure**
@@ -549,17 +549,17 @@ def test_dump_has_no_pragma_or_file_level_settings(tmp_path):
 def test_write_and_read_latest_roundtrip(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     result = dump.read_latest(project_root)
     assert result.checksum_valid is True
-    assert result.vector == {"ltxy": 1}
-    assert result.machine_id == "ltxy"
+    assert result.vector == {"laptop-a": 1}
+    assert result.machine_id == "laptop-a"
 
 
 def test_read_latest_detects_a_corrupted_dump(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
-    dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": 1})
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": 1})
     (project_root / ".pdata-db-dump" / "latest.sql").write_text("TRUNCATED")
     result = dump.read_latest(project_root)
     assert result.checksum_valid is False
@@ -569,7 +569,7 @@ def test_archive_keeps_only_24_most_recent(tmp_path):
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
     project_root = tmp_path / "proj"
     for i in range(30):
-        dump.write_latest(con, project_root=project_root, machine_id="ltxy", vector={"ltxy": i})
+        dump.write_latest(con, project_root=project_root, machine_id="laptop-a", vector={"laptop-a": i})
     archived = list((project_root / ".pdata-db-dump" / "archive").glob("*.sql"))
     assert len(archived) == 24
 ```
@@ -1036,15 +1036,15 @@ def test_init_adopts_from_an_existing_valid_dump_instead_of_classifying(tmp_path
     # Build a dump as if another machine had already published one.
     con = repository.connect("proj")  # writes to a DB this test then discards
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_root, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_root, machine_id="laptop-c", vector={"laptop-c": 3})
     (tmp_path / "dbs" / "proj.db").unlink()  # simulate: no local .db yet on *this* machine
 
     result = init_service.write(project="proj", rehearse=None)
 
     assert result.adopted_from_dump is True
     conn = repository.connect("proj")
-    assert vector_clock_store.read_vector(conn) == {"macbook": 3}
+    assert vector_clock_store.read_vector(conn) == {"laptop-c": 3}
 ```
 
 (Exact `init_service.write(...)`'s real signature and return type must be read from the existing
@@ -1156,7 +1156,7 @@ Expected: all pass.
 - [ ] **Step 5: Extend the skill doc** - add a new `## Cross-machine fork` section to
   `pm-pdata-conflict-resolution/SKILL.md`, alongside (not replacing) its existing single-file
   section, describing when `ccst pdata resolve` triggers this vs. the existing exit-3 case, and
-  reusing that section's existing "never auto-merge, always surface to Chris" framing verbatim
+  reusing that section's existing "never auto-merge, always surface to the user" framing verbatim
   rather than restating it differently.
 
 - [ ] **Step 6: `mypy --strict`, then commit**
@@ -1292,18 +1292,18 @@ git commit -m "pdata sync: register the hourly sync job as a bundled ccsched job
 - [ ] **Step 1:** `pytest -q` - full suite green.
 - [ ] **Step 2:** `mypy --strict` across every new/modified module (not just the per-task spot
   checks already run).
-- [ ] **Step 3:** Manually verify against `home` following the spec's "Manual end-to-end
-  verification" section, all 9 numbered steps, on both real laptops - not automatable, do not
+- [ ] **Step 3:** Manually verify against a real project following the spec's "Manual end-to-end
+  verification" section, all 9 numbered steps, on both real machines - not automatable, do not
   skip.
 - [ ] **Step 4:** `pyproject.toml` version bump and a `CHANGELOG.md` `## [2.12.0]` entry
   summarising the feature (this is the point this plan's earlier note about "changelog once real
   implementation lands" refers to).
 - [ ] **Step 5:** Commit, push, open the PR merging this feature branch back to `main` (per
-  Chris's established workflow this session - confirm the target branch name before opening it).
+  The user's established workflow this session - confirm the target branch name before opening it).
 
 ---
 
 ## Plan Review Loop
 
 Dispatch a single plan-document-reviewer subagent against this file + the spec document before
-starting execution. Fix and re-dispatch on Issues Found, up to 3 iterations, then surface to Chris.
+starting execution. Fix and re-dispatch on Issues Found, up to 3 iterations, then surface to the user.

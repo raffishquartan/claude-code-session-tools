@@ -8,15 +8,15 @@ from cc_session_tools.lib import sessions
 
 
 def test_is_session_basename_accepts_yyyymmdd_dash_tag():
-    assert sessions.is_session_basename("20260504-oneshot-foo") is True
+    assert sessions.is_session_basename("20260504-sandbox-foo") is True
 
 
 def test_is_session_basename_accepts_to_form():
-    assert sessions.is_session_basename("20260504-to-20260509-oneshot-foo") is True
+    assert sessions.is_session_basename("20260504-to-20260509-sandbox-foo") is True
 
 
 def test_is_session_basename_rejects_no_date_prefix():
-    assert sessions.is_session_basename("oneshot-foo") is False
+    assert sessions.is_session_basename("sandbox-foo") is False
 
 
 def test_is_session_basename_rejects_short_date():
@@ -32,11 +32,11 @@ def test_session_start_date_returns_none_for_invalid():
 
 
 def test_session_tag_extracts_tag_from_simple_form():
-    assert sessions.session_tag("20260504-oneshot-foo") == "oneshot-foo"
+    assert sessions.session_tag("20260504-sandbox-foo") == "sandbox-foo"
 
 
 def test_session_tag_extracts_tag_from_to_form():
-    assert sessions.session_tag("20260504-to-20260509-oneshot-foo") == "oneshot-foo"
+    assert sessions.session_tag("20260504-to-20260509-sandbox-foo") == "sandbox-foo"
 
 
 def test_session_tag_returns_none_for_invalid():

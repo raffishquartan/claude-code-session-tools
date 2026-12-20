@@ -281,7 +281,7 @@ def test_write_uses_git_mv_when_project_root_is_a_git_repo(monkeypatch, tmp_path
     (corr / "2025.03.14-note.md").write_text("x")
     subprocess.run(["git", "init", "-q"], cwd=project_root, check=True)
     subprocess.run(["git", "add", "-A"], cwd=project_root, check=True)
-    subprocess.run(["git", "-c", "user.email=t@t.com", "-c", "user.name=t",
+    subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t",
                     "commit", "-q", "-m", "init"], cwd=project_root, check=True)
 
     reorganize.write(project="demo", project_root=project_root, folder="correspondence",

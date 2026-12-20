@@ -11,12 +11,13 @@ stores onto SQLite (WAL mode), one `.db` file per subsystem, all relocated under
 `~/.local/share/claude/` — replacing the current mix of `~/.claude/...`, `~/.cache/claude/...`,
 and `~/.cache/cc-session-tools/...` paths.
 
-**Source specs** (read for full rationale — this overview doesn't repeat it):
-- `/mnt/c/Users/cfoge/OneDrive/claude/claude/cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/data-stores-design-spec.md`
-- `/mnt/c/Users/cfoge/OneDrive/claude/claude/cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/ccst-migration-and-cli-update-spec.md`
-- `/mnt/c/Users/cfoge/OneDrive/claude/claude/cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/ccmsg-concurrency-requirements.md`
-- `/mnt/c/Users/cfoge/OneDrive/claude/claude/cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/ccsched-concurrency-requirements.md`
-- `/mnt/c/Users/cfoge/OneDrive/claude/claude/cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/ccst-claude-flags-cache-requirements.md`
+**Source specs** (written in an earlier design session, outside this repository; read for full
+rationale — this overview doesn't repeat it):
+- `data-stores-design-spec.md`
+- `ccst-migration-and-cli-update-spec.md`
+- `ccmsg-concurrency-requirements.md`
+- `ccsched-concurrency-requirements.md`
+- `ccst-claude-flags-cache-requirements.md`
 
 **Hard constraint across every phase:** external CLI interfaces (`ccmsg`/`ccsched` arguments and
 output shapes) must not change. Only the storage backend changes. Other sessions and hooks

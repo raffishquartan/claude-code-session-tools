@@ -1,12 +1,12 @@
 # ccsched job scope (local vs cross-machine) and CCCS sync
 
-Status: approved by Chris in session `20260812-fix-ccst`, 2026-08-12.
+Status: approved by the user in session `20260812-fix-ccst`, 2026-08-12.
 
 ## Problem
 
 `ccsched` jobs live in a per-machine SQLite store (`ccsched.db`) with no concept of scope —
-every job is implicitly local to the machine it was registered on. Chris runs Claude Code on
-two laptops kept in sync by `claude-code-config-sync` (CCCS), a git repo that is the source of
+every job is implicitly local to the machine it was registered on. The user may run Claude Code on
+two machines kept in sync by `claude-code-config-sync` (CCCS), a git repo that is the source of
 truth for `settings.json`, `CLAUDE.md`, skills, and hooks. Some jobs genuinely only make sense
 on one machine (e.g. anything touching a machine-specific mount); others should run identically
 on both. There is currently no way to declare a job cross-machine, and no mechanism for CCCS to
@@ -22,7 +22,7 @@ commands, without attempting to solve the broader `settings.json` case.
 
 - Solving CCCS's general machine-specific-`settings.json`-values problem (noted above as
   future work the new machine-values file could extend to).
-- Any form of automatic `git commit`/`git push` on Chris's behalf. Every git write stays a
+- Any form of automatic `git commit`/`git push` on the user's behalf. Every git write stays a
   human/session-initiated action.
 - Conflict resolution UI beyond what CCCS's existing drift model already provides (repo-wins
   for pull, warn-only for push).
@@ -63,13 +63,13 @@ either without a scope-shaped special case.
 
 CCCS gains `config/ccsched-jobs.json`: a JSON array of job objects, same shape as `BundledJob`,
 holding only `scope: "cross-machine"` jobs — CCCS has no reason to know about local-scope jobs.
-Chris hand-edits this file (or a machine's `ccsched add --scope cross-machine` writes to it, see
+The user hand-edits this file (or a machine's `ccsched add --scope cross-machine` writes to it, see
 §4) and commits it like any other CCCS-tracked config file.
 
 ### 3. Machine-specific values via `{{PLACEHOLDER}}` templating
 
 A cross-machine job's `command` argv elements may contain `{{PLACEHOLDER}}` tokens (e.g.
-`{{HOME}}/scripts/foo.sh`, matching the install-time-templating convention Chris's own CLAUDE.md
+`{{HOME}}/scripts/foo.sh`, matching the install-time-templating convention the user's own CLAUDE.md
 already establishes). Resolution happens at reconciliation time (§5) against a new machine-local,
 **not git-tracked** values file — not CCCS's `config/settings.local.json`, which
 `TODO.md` already flags as wrongly-scoped (project-scope-only, not machine-scope, per the Claude

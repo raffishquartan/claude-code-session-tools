@@ -16,7 +16,7 @@ both dry-run and `--write` success, and the skills-update prompt's path on `--wr
 Spec: `docs/superpowers/specs/2026-08-20-pdata-migration-prompts-design.md`
 
 **Gating note:** Task 3 (the two prompts' actual content) is blocked on a design conversation
-with Chris about `~/cc/<project>` conventions (held per his answer on 2026-08-20 — do not draft
+with the user about `~/cc/<project>` conventions (held per their answer on 2026-08-20 — do not draft
 prompt content or send anything via ccmsg about this before that conversation happens). Tasks 1-2
 do not depend on it and can proceed immediately; this plan is ordered so Tasks 1-2 land as a
 complete, shippable unit even if Task 3 is deferred to a follow-up session.
@@ -107,7 +107,7 @@ Run: `uv run pytest tests/test_ccst_pdata_init_cli.py -q`
 
 ### Task 3 (gated): Write the two prompts' real content
 
-**Do not start this task until the `~/cc/<project>` conventions conversation with Chris has
+**Do not start this task until the `~/cc/<project>` conventions conversation with the user has
 happened.** When it has:
 
 - [ ] Re-survey `~/cc/*` in full (not just top-level listing) for CLAUDE.md doc-reference
@@ -122,9 +122,9 @@ happened.** When it has:
   `~/.claude/skills/`, matched to the project by name/content) that reads/writes the
   pre-migration flat-file paths directly, and update it to use `ccst pdata` commands instead.
 - [ ] Replace both placeholder files from Task 1 with this real content.
-- [ ] Test against `home`: run both prompts for real against `~/cc/home`. Expect the CLAUDE.md
-  prompt to find little (Chris has already hand-updated `home/CLAUDE.md`) and the skills prompt to
-  find real work (the three Tesco skills' literal old-path references).
+- [ ] Test against an already-migrated project: run both prompts for real against it. Expect the
+  CLAUDE.md prompt to find little (if its `CLAUDE.md` was already hand-updated) and the skills prompt to
+  find real work (the consuming skills' literal old-path references).
 
 ---
 

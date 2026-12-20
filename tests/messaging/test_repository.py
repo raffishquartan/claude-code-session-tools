@@ -34,7 +34,7 @@ from cc_session_tools.lib.messaging.message import Message
 
 def _msg(mid: str, **over) -> Message:
     base = dict(
-        id=mid, schema=1, from_project="oneshot", from_session="20260615-x",
+        id=mid, schema=1, from_project="sandbox", from_session="20260615-x",
         from_uuid="sender-uuid", to_kind="project", to_value="alpha",
         to_location="projects/alpha", subject="Hello there",
         sent_at="2026-06-20T00:00:00Z", status="sent", read_at=None,
