@@ -22,7 +22,9 @@ array of rules, see :mod:`cc_session_tools.lib.confirm_gate_exceptions`); CCST
 ships none built in. A rule can require a fresh skill marker under
 ``~/.cache/claude/markers/`` (override with ``CCST_MARKERS_DIR``; 1-hour TTL by
 file mtime), a self-send, input fields equal to env vars, or field prefixes. An
-invalid value applies no exceptions and says so on stderr (fail closed).
+invalid value applies no exceptions and says so on stderr (fail closed). A marker
+shows only that something touched the file in the last hour - the ``marker-allow``
+hook lets the agent itself do that without a prompt - so it is never user consent.
 
 The gated-tool list itself comes from ``CCST_CONFIRM_8DIGIT_GATED_TOOLS`` (a
 comma-separated list of tool names) - never hardcoded, because this module
@@ -32,7 +34,9 @@ variable is unset, no tool is gated.
 
 Fail-safe: when the transcript cannot be located the hook ALWAYS exits 2
 with a clear message, regardless of CCST_ENFORCE_8DIGIT, because we cannot
-verify confirmation without it.
+verify confirmation without it. With ``CCST_ENFORCE_8DIGIT=block``, any
+unexpected error also exits 2: Claude Code treats every other non-zero exit
+as non-blocking, so a crash would otherwise let the gated call through.
 """
 from __future__ import annotations
 
@@ -96,21 +100,34 @@ def _marker_fresh(name: str) -> bool:
     return age <= _MARKER_TTL_S
 
 
+# Every input key a self-send may carry. self_send understands Gmail-shaped mail tools only; a key
+# outside this set might name another recipient (reply_to, recipients, ...), so it refuses.
+_SELF_SEND_KEYS = frozenset(
+    {
+        "to", "cc", "bcc", "from_email", "from_name", "user_google_email",
+        "subject", "body", "body_format", "thread_id", "in_reply_to", "references", "attachments",
+    }
+)
+
+
 def _is_self_send(tool_input: dict[str, object]) -> bool:
     """True if the message goes solely to the user's own address, from that address, with no
     cc/bcc - it cannot reach anyone else. The self address is ``NOTIFY_EMAIL``; unset means
     never. The sender is an explicit Send-As alias (``from_email``) if given, else the
-    authenticated account (``user_google_email``)."""
+    authenticated account (``user_google_email``). Any input key outside ``_SELF_SEND_KEYS``,
+    or a ``to``/sender/``cc``/``bcc`` value that is not a plain string, means no."""
     self_email = os.environ.get("NOTIFY_EMAIL", "").strip().lower()
-    if not self_email:
+    if not self_email or not set(tool_input) <= _SELF_SEND_KEYS:
         return False
-    to = str(tool_input.get("to", "")).strip().lower()
-    sender = str(
-        tool_input.get("from_email") or tool_input.get("user_google_email") or ""
-    ).strip().lower()
-    cc = str(tool_input.get("cc") or "").strip()
-    bcc = str(tool_input.get("bcc") or "").strip()
-    return to == self_email and sender == self_email and not cc and not bcc
+    to = tool_input.get("to")
+    sender = tool_input.get("from_email") or tool_input.get("user_google_email")
+    if not isinstance(to, str) or not isinstance(sender, str):
+        return False
+    for copy_field in ("cc", "bcc"):
+        copied = tool_input.get(copy_field)
+        if copied is not None and (not isinstance(copied, str) or copied.strip()):
+            return False
+    return to.strip().lower() == self_email and sender.strip().lower() == self_email
 
 
 def _rule_matches(rule: ExceptionRule, tool_name: str, tool_input: dict[str, object]) -> bool:
@@ -264,6 +281,20 @@ def verify(
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run()
+    except Exception as e:
+        if os.environ.get("CCST_ENFORCE_8DIGIT", "warn").strip().lower() != "block":
+            raise
+        print(
+            f"[8digit-block] unexpected error in the confirmation gate "
+            f"({type(e).__name__}: {e}); blocking the call (fail closed)",
+            file=sys.stderr,
+        )
+        return 2
+
+
+def _run() -> int:
     raw = sys.stdin.read()
     try:
         data = json.loads(raw) if raw.strip() else {}
