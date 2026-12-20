@@ -783,6 +783,10 @@ Development uses git worktrees and `uv`; see `.claude/CLAUDE.md` in this repo fo
 workflow, versioning policy and release process. Changes follow an OpenSpec proposal process
 under `openspec/`. Release history is in [CHANGELOG.md](CHANGELOG.md).
 
+The repository is public, so personal details must never be committed. Install the guard hooks
+once per clone with `python3 scripts/pii_hooks.py install`; setup checks, what each hook covers and
+an error-to-fix table are in [docs/personal-details-guard.md](docs/personal-details-guard.md).
+
 ## License
 
 MIT

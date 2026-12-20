@@ -1,26 +1,88 @@
 # claude-code-session-tools — Claude Code instructions
 
-## No personal identifiers in this repo's own documents
+## Personal information: rules for this public repository
 
-This repo is a public GitHub repo and a public PyPI package (`cc-session-tools`) - the global
-"no personal identifiers in committed code" coding standard applies here with full force, and
-explicitly extends beyond `.py` source to every openspec artifact this repo's workflow produces
-(`proposal.md`, `spec.md`, `design.md`, `tasks.md`) and to any other committed document
-(`SKILL.md` files, code comments/docstrings, README, this file). Refer to the user in the second
-person ("you" / "the user"), never by name, and never describe personal or machine-specific setup
-details (device names, specific personal tool/service integrations, etc.) - write as if for any
-installer of this package, not this one maintainer's own machine. If a genuinely personal
-configuration value is unavoidable (e.g. which MCP tools a deployment wants gated), make it an
-externally-supplied environment variable or config file rather than a hardcoded value - see
-`CCST_CONFIRM_8DIGIT_GATED_TOOLS` in `src/hooks/confirm_8digit.py` for the pattern.
+**This repository is public on GitHub and published to PyPI as `cc-session-tools`. Anything
+committed, pushed or written into a pull request is published, and removing it later needs a history
+rewrite and a force-push that breaks every clone. Never put a real personal detail into it.** Any
+real personal detail needs the user's explicit confirmation, given in the user's own message for
+that specific detail, before it is written anywhere listed below. A placeholder or an invented
+example never needs approval.
 
-`scripts/check_pii.py` enforces this. Run `python3 scripts/check_pii.py --require-terms` before
-every commit and push: `--require-terms` fails when the private term list
-(`~/.config/ccst/pii-terms`, or `CCST_PII_TERMS_FILE`) is missing, so a clean result means names
-were checked too. CI and the release workflow have no private term list, so they check only the
-general patterns (home paths, email addresses, UK mobiles) and never catch a real name, and the
-release check runs after the commits are already public. The local run is the control that
-catches names.
+### What counts as a personal detail
+
+- Names of real people: the user, family members, friends, contacts, colleagues.
+- Email addresses, phone numbers, postal addresses, dates of birth, payment card digits.
+- The user's employer, clients, private project names and private repository names.
+- Legal, medical, financial or family matters, even described without names.
+- The user's own setup: which personal skills, tools, services, accounts or integrations they use,
+  device and machine names, usernames.
+- Home-directory paths (`/home/<name>`, `/Users/<name>`, `C:\Users\<name>`, `/mnt/c/Users/<name>`)
+  and encoded forms such as `-Users-<name>-repos`, and any path that reveals a machine's layout.
+- Real identifiers: account, session, message, calendar or order ids, tokens, API keys.
+
+### What to use instead
+
+- Prose: "the user" or "you", never a name. Write for any installer of this package, not for one
+  machine.
+- People in examples: `Alex`, or the placeholder users `alice`, `bob`, `carol`.
+- Home paths: `/home/alice`, `/Users/bob`, `/home/<name>`, `~/...`; derive the real home at run
+  time (`Path.home()`).
+- Emails: `someone@example.com` (also `example.org`, `example.net`, `*.example`, `*.invalid`,
+  `*.test`, forge no-reply addresses).
+- Phone numbers: `07700 900000` to `07700 900999`, the range reserved for fiction.
+- Projects and repositories: `project-alpha`, `project-bravo`, `project-charlie`.
+- Tools and services in tests: invented names, not the user's real integrations.
+- A value that is genuinely personal configuration: an environment variable or config file the
+  installer supplies, never a hardcoded value (pattern: `CCST_CONFIRM_8DIGIT_GATED_TOOLS` in
+  `src/hooks/confirm_8digit.py`).
+
+`scripts/check_pii.py` accepts exactly these placeholders (its `PLACEHOLDER_USERS`,
+`EMAIL_DOMAINS` and mobile range); a new dummy user outside that set fails the check.
+
+### Where the rules apply
+
+Everything that can be published: source, comments and docstrings, tests and fixtures, `SKILL.md`
+files, README and `docs/`, every openspec artifact (`proposal.md`, `design.md`, `spec.md`,
+`tasks.md`, archives included), CHANGELOG, this file, commit messages, branch and tag names, tag
+messages, pull request titles, bodies and comments, and release notes.
+
+### The guard: hooks and the private term list
+
+- Install once per clone: `python3 scripts/pii_hooks.py install`. It writes pre-commit,
+  commit-msg and pre-push hooks into the clone's git folder and points this repository's
+  `core.hooksPath` at them. Each hook first runs the machine's own hook of the same name (for
+  example a global secret scanner), then `scripts/check_pii.py --hook`. Check with
+  `python3 scripts/pii_hooks.py status`.
+- pre-commit checks staged added lines and file names; commit-msg checks the message; pre-push
+  checks every new commit, its message, branch and tag names and tag messages, so a commit made
+  with hooks skipped is still caught before it is published.
+- Names cannot be recognised by pattern. They are caught only by the private term list, one
+  regular expression per line, at `~/.config/ccst/pii-terms` (or the file named by
+  `CCST_PII_TERMS_FILE`). It lives outside the repository and its terms are never printed. When a
+  new personal term appears in the work (a name, project, employer, place), add it to that list,
+  never to a file in this repository.
+- When a list exists, install sets `ccst.piiRequireTerms=true`, so the hooks fail if the list goes
+  missing. A contributor without a list can still commit; the hooks then check the general
+  patterns only, as CI does.
+- Before every commit and push also run `python3 scripts/check_pii.py --require-terms` over the
+  whole tree. CI and the release workflow have no private list and never catch a real name.
+- Never bypass a hook: no `--no-verify`, no `-c core.hooksPath=...`, no editing the generated
+  hooks. A finding is fixed by changing the content. If a finding is a false positive, use a
+  placeholder that passes, or change the check in its own reviewed commit.
+
+Setup, a check for each step and an error-to-fix table: `docs/personal-details-guard.md`.
+
+### If something leaks
+
+1. Stop. Do not push, and do not open or update a pull request.
+2. Not yet pushed: fix the content and amend or rebase the commits that carry it.
+3. Already pushed or published: tell the user at once, naming the commits, refs, pull requests or
+   releases involved. Do not force-push, rewrite history, delete releases or yank packages without
+   the user's explicit approval. The fix is a history rewrite (`git filter-repo --replace-text`)
+   and a force-push; a published package version can only be yanked; a leaked secret must be
+   rotated.
+4. Add the leaked term to the private term list so it is caught next time.
 
 ## Development workflow
 
