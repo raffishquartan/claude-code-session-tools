@@ -169,10 +169,10 @@ def test_malformed_snapshot_is_missing_when_overdue(si: Env, hook: Callable[[], 
 def test_component_with_unexpected_text_makes_snapshot_malformed(si: Env, hook: Callable[[], str]) -> None:
     si.interactive_review(40)
     write_snapshot(si, 3, 3)
-    replace_key(si, "MSGS_UNCLAIMED_14D", "Legal matter X")
+    replace_key(si, "MSGS_UNCLAIMED_14D", "Private matter X")
     msg = system_message(hook())
     assert "signals unknown" in msg
-    assert "Legal" not in msg
+    assert "Private" not in msg
 
 
 def test_only_auto_lines_since_interactive_review(si: Env, hook: Callable[[], str]) -> None:

@@ -1,7 +1,7 @@
 """Tests for the bash-hard-deny PreToolUse hook.
 
 Ports every case from the original bats suites
-(claude-code-config-sync/tests/test-bash-hard-deny.bats and
+(test-bash-hard-deny.bats and
 test-bash-hard-deny-fires-jsonl.bats) 1:1, plus net-new coverage for the
 opentabs/gh-delete/curl-DELETE categories that had no bats coverage, and the
 fires.jsonl path fix.
@@ -321,7 +321,7 @@ def test_allows_file_with_destructive_refs_only_in_comments(
 
 # --- Self-cleanup exemption: script removing its OWN tempfile-created scratch
 # --- file/dir should not be flagged as a destructive operation (bug: the
-# --- gmail-email-to-pdf skill's os.remove() of its own tempfile.mkstemp()
+# --- an email-to-PDF script's os.remove() of its own tempfile.mkstemp()
 # --- output was blocked outright by this hook).
 
 
@@ -788,7 +788,7 @@ def test_allows_heredoc_shutil_move_within_tmp(monkeypatch: pytest.MonkeyPatch) 
 
 def test_blocks_opentabs_mark_reviewed(monkeypatch: pytest.MonkeyPatch) -> None:
     _assert_blocked(
-        monkeypatch, "opentabs tool call plugin_mark_reviewed gwr", "plugin_mark_reviewed"
+        monkeypatch, "opentabs tool call plugin_mark_reviewed example-plugin", "plugin_mark_reviewed"
     )
 
 
@@ -803,7 +803,7 @@ def test_blocks_opentabs_mark_reviewed_after_separator(
 
 
 def test_block_message_echoes_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    cmd = "opentabs tool call plugin_mark_reviewed gwr"
+    cmd = "opentabs tool call plugin_mark_reviewed example-plugin"
     rc, _out, err = _run_bash(monkeypatch, cmd)
     assert rc == 2
     assert cmd in err  # the message copy-pastes the exact command back
@@ -816,7 +816,7 @@ def test_allows_opentabs_other_tool_call(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_allows_word_boundary_myopentabs(monkeypatch: pytest.MonkeyPatch) -> None:
     # `myopentabs` must not match (preceding char is a word char).
-    _assert_allowed(monkeypatch, "myopentabs tool call plugin_mark_reviewed gwr")
+    _assert_allowed(monkeypatch, "myopentabs tool call plugin_mark_reviewed example-plugin")
 
 
 # ---------- Net-new coverage: gh api DELETE ----------

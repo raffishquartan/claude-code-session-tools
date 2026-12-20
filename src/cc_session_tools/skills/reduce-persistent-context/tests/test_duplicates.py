@@ -16,7 +16,7 @@ def test_detects_pair_by_description(tmp_path):
 
 
 def test_distinct_skills_not_flagged(tmp_path):
-    for n, desc in [("a", "Book a train ticket."), ("b", "Reconcile expenses.")]:
+    for n, desc in [("a", "Convert units."), ("b", "Summarise logs.")]:
         d = tmp_path / n
         d.mkdir()
         (d / "SKILL.md").write_text(f"---\nname: {n}\ndescription: {desc}\n---\nbody")

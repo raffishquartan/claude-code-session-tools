@@ -1,12 +1,12 @@
 ### DEFERRED_TOOL_NAMES
 WebFetch
 WebSearch
-mcp__opentabs__shop_search_products
-mcp__opentabs__shop_add_to_basket
-mcp__amazon-shopping__amazon_search
+mcp__example-web__search_products
+mcp__example-web__add_item
+mcp__example-shop__search
 
 ### SESSIONSTART_HOOKS
-SessionStart hook: shop reminder, sync status, etc.
+SessionStart hook: daily reminder, sync status, etc.
 
 ### MCP_INSTRUCTIONS
-opentabs: interact with web apps through the authenticated browser session.
+example-web: interact with web apps through the authenticated browser session.

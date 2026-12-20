@@ -1,6 +1,6 @@
 """PreToolUse hook: auto-approve the ``touch`` that refreshes a skill marker.
 
-Marker-gated skills (e.g. do-shop) keep a short-lived marker fresh under
+Marker-gated skills keep a short-lived marker fresh under
 ``~/.cache/claude/markers/`` (see :mod:`hooks.markers`) by ``touch``-ing
 it. That path is outside any project working directory, so without this hook
 every refresh prompts for Bash permission. This hook returns a PreToolUse

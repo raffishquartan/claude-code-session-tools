@@ -4,14 +4,14 @@ import report
 
 
 def test_unused_high_cost_is_strong():
-    recs = [Contributor("opentabs", "mcp_names", 9000)]
-    ranked = report.rank(recs, {"opentabs": 0}, dup_pairs=[])
+    recs = [Contributor("example-web", "mcp_names", 9000)]
+    ranked = report.rank(recs, {"example-web": 0}, dup_pairs=[])
     assert ranked[0]["tier"] == "strong"
 
 
 def test_used_high_cost_is_trim():
-    recs = [Contributor("opentabs", "mcp_names", 9000)]
-    ranked = report.rank(recs, {"opentabs": 500}, dup_pairs=[])
+    recs = [Contributor("example-web", "mcp_names", 9000)]
+    ranked = report.rank(recs, {"example-web": 500}, dup_pairs=[])
     assert ranked[0]["tier"] == "trim"
 
 

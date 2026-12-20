@@ -58,7 +58,7 @@ def test_filter_by_project_returns_only_matching_rows() -> None:
     df = _df(
         [
             _row(project_name="sandbox", input_tokens=1_000_000, output_tokens=0),
-            _row(project_name="cccs", input_tokens=2_000_000, output_tokens=0),
+            _row(project_name="example-repo", input_tokens=2_000_000, output_tokens=0),
         ]
     )
     result = query.run_query(df, project="sandbox")
@@ -108,7 +108,7 @@ def test_group_by_project_and_model_cells() -> None:
         [
             _row(project_name="sandbox", model="claude-opus-4-7", input_tokens=1_000_000, output_tokens=0),
             _row(project_name="sandbox", model="claude-sonnet-4-6", input_tokens=2_000_000, output_tokens=0),
-            _row(project_name="cccs", model="claude-opus-4-7", input_tokens=4_000_000, output_tokens=0),
+            _row(project_name="example-repo", model="claude-opus-4-7", input_tokens=4_000_000, output_tokens=0),
         ]
     )
     result = query.run_query(df, group_by=["project", "model"])
@@ -120,7 +120,7 @@ def test_group_by_tool_explodes_and_attributes() -> None:
         [
             # message with 2 tool uses; output_tokens=400 -> 200 each
             _row(
-                tool_calls=["Bash", "mcp__opentabs__t1"],
+                tool_calls=["Bash", "mcp__example-web__t1"],
                 input_tokens=0,
                 output_tokens=400,
                 model="claude-opus-4-7",
@@ -129,20 +129,20 @@ def test_group_by_tool_explodes_and_attributes() -> None:
     )
     result = query.run_query(df, group_by=["tool"]).set_index("tool")
     assert result.loc["Bash", "output_tokens"] == 200.0
-    assert result.loc["mcp__opentabs__t1", "output_tokens"] == 200.0
+    assert result.loc["mcp__example-web__t1", "output_tokens"] == 200.0
 
 
 def test_group_by_mcp_aggregates_per_server() -> None:
     df = _df(
         [
             _row(
-                tool_calls=["mcp__opentabs__a", "mcp__opentabs__b"],
+                tool_calls=["mcp__example-web__a", "mcp__example-web__b"],
                 input_tokens=0,
                 output_tokens=400,
                 model="claude-opus-4-7",
             ),
             _row(
-                tool_calls=["mcp__whatsapp__a"],
+                tool_calls=["mcp__example-chat__a"],
                 input_tokens=0,
                 output_tokens=400,
                 model="claude-opus-4-7",
@@ -150,8 +150,8 @@ def test_group_by_mcp_aggregates_per_server() -> None:
         ]
     )
     result = query.run_query(df, group_by=["mcp"]).set_index("identifier")
-    assert result.loc["opentabs", "output_tokens"] == 400.0
-    assert result.loc["whatsapp", "output_tokens"] == 400.0
+    assert result.loc["example-web", "output_tokens"] == 400.0
+    assert result.loc["example-chat", "output_tokens"] == 400.0
 
 
 def test_include_children_folds_child_tokens_into_parent_row() -> None:
@@ -313,10 +313,10 @@ def test_group_by_session_and_tool_no_tool_calls_column_does_not_crash() -> None
 def test_filter_by_mcp_keeps_only_that_server() -> None:
     df = _df(
         [
-            _row(tool_calls=["mcp__opentabs__a"], output_tokens=400, model="claude-opus-4-7"),
-            _row(tool_calls=["mcp__whatsapp__a"], output_tokens=400, model="claude-opus-4-7"),
+            _row(tool_calls=["mcp__example-web__a"], output_tokens=400, model="claude-opus-4-7"),
+            _row(tool_calls=["mcp__example-chat__a"], output_tokens=400, model="claude-opus-4-7"),
         ]
     )
-    result = query.run_query(df, mcp="opentabs", group_by=["tool"])
+    result = query.run_query(df, mcp="example-web", group_by=["tool"])
     assert len(result) == 1
-    assert "opentabs" in result.iloc[0]["tool"]
+    assert "example-web" in result.iloc[0]["tool"]

@@ -12,12 +12,12 @@ from cc_session_tools.lib.scheduler import ledger
 def test_record_then_read_recent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CCST_HOOKS_DIR", str(tmp_path))
     ledger.record(ledger.LedgerEntry(
-        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="report", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=42, error=None,
     ))
-    rows = ledger.read_recent(job_id="shop")
+    rows = ledger.read_recent(job_id="report")
     assert len(rows) == 1
-    assert rows[0]["job_id"] == "shop"
+    assert rows[0]["job_id"] == "report"
     assert rows[0]["event"] == "run"
 
 
@@ -31,13 +31,13 @@ def test_record_then_read_uses_default_dir_when_env_unset(
     monkeypatch.delenv("CCST_HOOKS_DIR", raising=False)
     monkeypatch.setattr(telemetry_store, "_DEFAULT_HOOKS_DIR", tmp_path)
     ledger.record(ledger.LedgerEntry(
-        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="report", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=42, error=None,
     ))
     assert (tmp_path / "telemetry.db").is_file()
-    rows = ledger.read_recent(job_id="shop")
+    rows = ledger.read_recent(job_id="report")
     assert len(rows) == 1
-    assert rows[0]["job_id"] == "shop"
+    assert rows[0]["job_id"] == "report"
 
 
 def test_read_recent_only_sees_catchup_events_table(

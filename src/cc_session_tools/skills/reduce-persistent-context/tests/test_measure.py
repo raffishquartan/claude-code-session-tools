@@ -61,17 +61,17 @@ def test_captured_all_sections_ok():
 def test_deferred_tools_split_per_server():
     section = (
         "WebFetch\n"
-        "mcp__opentabs__shop_search_products\n"
-        "mcp__opentabs__shop_add_to_basket\n"
-        "mcp__amazon-shopping__amazon_search\n"
+        "mcp__example-web__search_products\n"
+        "mcp__example-web__add_item\n"
+        "mcp__example-shop__search\n"
     )
     recs = measure.parse_deferred_tools(section)
     by_name = {r.name: r for r in recs}
-    assert by_name["opentabs"].category == "mcp_names"
-    assert by_name["amazon-shopping"].category == "mcp_names"
+    assert by_name["example-web"].category == "mcp_names"
+    assert by_name["example-shop"].category == "mcp_names"
     assert by_name["builtin-deferred"].category == "deferred_tools"
-    # opentabs has two tools, amazon-shopping one -> opentabs costs more
-    assert by_name["opentabs"].tokens > by_name["amazon-shopping"].tokens
+    # example-web has two tools, example-shop one -> example-web costs more
+    assert by_name["example-web"].tokens > by_name["example-shop"].tokens
 
 
 def test_harness_is_estimated():

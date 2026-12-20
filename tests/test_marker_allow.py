@@ -27,8 +27,8 @@ def markers(tmp_path: Path) -> Path:
 
 
 def test_match_absolute_path(markers: Path) -> None:
-    cmd = f"touch {markers}/shop_active"
-    assert match_marker_touch(cmd, markers) == "shop_active"
+    cmd = f"touch {markers}/report_active"
+    assert match_marker_touch(cmd, markers) == "report_active"
 
 
 def test_match_strips_surrounding_whitespace(markers: Path) -> None:
@@ -40,8 +40,8 @@ def test_match_tilde_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     # With HOME=tmp_path, ~ expands to tmp_path and markers is its child.
     monkeypatch.setenv("HOME", str(tmp_path))
     markers = tmp_path / ".claude" / "hooks" / "markers"
-    cmd = "touch ~/.claude/hooks/markers/telegram_notify"
-    assert match_marker_touch(cmd, markers) == "telegram_notify"
+    cmd = "touch ~/.claude/hooks/markers/example_marker"
+    assert match_marker_touch(cmd, markers) == "example_marker"
 
 
 @pytest.mark.parametrize("name", ["a", "a.b", "a_b-c", "marker.lock", "X9"])
@@ -137,14 +137,14 @@ def test_main_allows_marker_touch(
     (tmp_path / ".cache" / "claude" / "markers").mkdir(parents=True)
     payload = {
         "tool_name": "Bash",
-        "tool_input": {"command": "touch ~/.cache/claude/markers/shop_active"},
+        "tool_input": {"command": "touch ~/.cache/claude/markers/report_active"},
     }
     out = _run_main(monkeypatch, tmp_path, payload)
     decision = json.loads(out)
     hso = decision["hookSpecificOutput"]
     assert hso["hookEventName"] == "PreToolUse"
     assert hso["permissionDecision"] == "allow"
-    assert "shop_active" in hso["permissionDecisionReason"]
+    assert "report_active" in hso["permissionDecisionReason"]
 
 
 def test_main_silent_on_compound_command(
