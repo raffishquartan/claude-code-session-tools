@@ -21,25 +21,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `CCST_CONFIRM_8DIGIT_EXCEPTIONS`: a JSON array of rules, each naming a `tool` and a `marker`
   and/or `self_send` condition, optionally narrowed by `field_equals_env` and `field_prefix`.
-  An invalid value applies no exceptions and says why on stderr. See the README's
-  "Confirmation gate exceptions".
-- `ccst doctor` reports the configured exceptions (`confirm-8digit:exceptions`) and FAILs when
-  the value is invalid.
-
-### Changed
-
-- Tests use invented tool, service and project names throughout.
-
-## [4.18.7] - 2026-12-20
-
-### Added
-
+  An invalid value, including a key set to `null` or a value nested too deeply to parse,
+  applies no exceptions and says why on stderr. See the README's "Confirmation gate
+  exceptions", which also explains why a marker is not user consent.
+- `ccst doctor` reports the configured exceptions (`confirm-8digit:exceptions`), FAILs when the
+  value is invalid, and WARNs when a rule names a tool that is not gated.
 - `scripts/check_pii.py` fails on personal details in the repository; the test suite and the release
   workflow run it. Approved placeholders pass; private terms live in a file outside the repository.
+  A `CCST_PII_TERMS_FILE` that is set but is not a readable file, or a path argument that is not a
+  file, exits 2. Symbolic links are checked by their target path, not followed.
 
 ### Changed
 
+- With `CCST_ENFORCE_8DIGIT=block`, any unexpected error inside the `confirm-8digit` hook blocks
+  the call (exit 2). Before, a crash exited 1, which Claude Code treats as non-blocking.
+- A `self_send` rule exempts only Gmail-shaped input: any key outside a fixed list, or a
+  recipient that is not a single plain string, means no exemption.
 - Personal details throughout the repository are replaced with placeholders.
+- Tests use invented tool, service and project names throughout.
 - `reduce-persistent-context` no longer ships a hardcoded list of duplicate skill-name pairs, which
   were specific to one setup. It now finds duplicate skills by description similarity only, so two
   skills with similar names but different descriptions are no longer reported.
