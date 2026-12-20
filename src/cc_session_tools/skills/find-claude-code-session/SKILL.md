@@ -7,7 +7,7 @@ description: Use when locating a previous Claude Code session - "find my session
 
 Locate a prior `cc-sessions/<YYYYMMDD>-<tag>/` directory by name or content, then offer the user a `ccr <fragment>` command to resume it.
 
-This skill wraps the `ccs` CLI (on PATH after installing `cc-session-tools`). The CLI is the source of truth - this skill just teaches you when and how to call it.
+This skill wraps the `ccs` CLI (on PATH after installing `claude-code-session-tools`). The CLI is the source of truth - this skill just teaches you when and how to call it.
 
 ## When to use
 
@@ -51,7 +51,7 @@ Common fixes the user may need:
 **If stderr does NOT contain `[CST-ROOTS-CONFIG-ERROR]`:**
 The CLI returned an unrecognised error. Tell the user:
 
-> `ccs` returned an unrecognised error. The `find-claude-code-session` skill may be out of date relative to the `cc-session-tools` CLI. Try `ccs --version` and `ccs --help`, then update the skill at `~/repos/claude-code-session-tools/src/cc_session_tools/skills/find-claude-code-session/SKILL.md` to handle the new error format.
+> `ccs` returned an unrecognised error. The `find-claude-code-session` skill may be out of date relative to the `claude-code-session-tools` CLI. Try `ccs --version` and `ccs --help`, then update the skill at `~/repos/claude-code-session-tools/src/cc_session_tools/skills/find-claude-code-session/SKILL.md` to handle the new error format.
 
 ## Recipe ladder - escalate, stop at first hit
 

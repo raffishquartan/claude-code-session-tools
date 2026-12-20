@@ -19,6 +19,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from cc_session_tools import DISTRIBUTION_NAME
 from cc_session_tools.lib import bun_tools, hooks_path
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
@@ -591,7 +592,7 @@ def check_pypi_version(installed_version: str, timeout: float = 3.0) -> CheckRes
         import httpx  # optional dep — present in the installed wheel
 
         r = httpx.get(
-            "https://pypi.org/pypi/cc-session-tools/json",
+            f"https://pypi.org/pypi/{DISTRIBUTION_NAME}/json",
             timeout=timeout,
             follow_redirects=True,
         )
@@ -1107,7 +1108,7 @@ def pdata_uuid_migration_remedy(project: str) -> str:
     return (
         f"run `{formats.MIGRATE_COMMAND} --project {project}` (dry run), then "
         f"`{formats.MIGRATE_COMMAND} --write --project {project}`, from a plain terminal with "
-        f"no `claude` session running; follow {formats.RUNBOOK_PATH} in the cc-session-tools "
+        f"no `claude` session running; follow {formats.RUNBOOK_PATH} in the claude-code-session-tools "
         f"repository (every machine sharing the project must be converged first)"
     )
 

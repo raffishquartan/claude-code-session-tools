@@ -291,7 +291,7 @@ def _assert_assumed_wording(reason: str) -> None:
     assert "assumes the default $0.50/MTok cache-read price" in visible
     assert "~$0.08/turn" in visible
     assert "src/hooks/model_info.py" in visible
-    assert "uv tool upgrade cc-session-tools" in visible
+    assert "uv tool upgrade claude-code-session-tools" in visible
     assert "uv tool install --reinstall" in visible
 
 

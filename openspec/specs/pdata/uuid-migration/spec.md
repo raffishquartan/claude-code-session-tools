@@ -139,7 +139,7 @@ When `install-everything.sh` finishes and any pdata project is still format 3, i
 framed, unmissable banner before its final "Done" text that says migration is required before any
 `claude` session is started, lists the unmigrated projects, and gives the exact commands (the dry
 run, then `--write`) and the runbook path. When every project is migrated or none has a database,
-it SHALL print no such banner. A plain upgrade (`uv tool install cc-session-tools --upgrade`) that
+it SHALL print no such banner. A plain upgrade (`uv tool install claude-code-session-tools --upgrade`) that
 bypasses the script SHALL still be caught by the format gate, the `pending-migration` hook and
 `ccst doctor`.
 

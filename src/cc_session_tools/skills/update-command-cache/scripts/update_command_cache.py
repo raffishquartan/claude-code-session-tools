@@ -12,7 +12,7 @@ Usage:
     python3 update_command_cache.py flip <sha> <safe|suspicious|dangerous> [--yes]
     python3 update_command_cache.py promote <sha> [--verdict safe] [--risks ...] [--preview ...]
 
-Must be run through an interpreter that has cc-session-tools installed (`uv run
+Must be run through an interpreter that has claude-code-session-tools installed (`uv run
 python3 <path>` in a repo checkout, or the venv `uv tool install` creates) -
 `hooks` and `cc_session_tools.lib` are ordinary top-level installed packages,
 not importable from a bare system `python3` that never had the package

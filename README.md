@@ -1,7 +1,7 @@
-# cc-session-tools (CCST)
+# claude-code-session-tools (CCST)
 
-[![PyPI](https://img.shields.io/pypi/v/cc-session-tools.svg)](https://pypi.org/project/cc-session-tools/)
-[![Python](https://img.shields.io/pypi/pyversions/cc-session-tools.svg)](https://pypi.org/project/cc-session-tools/)
+[![PyPI](https://img.shields.io/pypi/v/claude-code-session-tools.svg)](https://pypi.org/project/claude-code-session-tools/)
+[![Python](https://img.shields.io/pypi/pyversions/claude-code-session-tools.svg)](https://pypi.org/project/claude-code-session-tools/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Tools for running Claude Code at scale as your default way of working, not just a
@@ -79,9 +79,9 @@ and a POSIX shell (macOS or Linux; Windows via WSL).
 ### 1. Install the package
 
 ```sh
-uv tool install cc-session-tools   # recommended
-# or: pipx install cc-session-tools
-# or: pip install cc-session-tools
+uv tool install claude-code-session-tools   # recommended
+# or: pipx install claude-code-session-tools
+# or: pip install claude-code-session-tools
 ```
 
 This puts the commands `ccd`, `ccr`, `ccdapi`, `ccrapi`, `ccs`, `ccmsg`, `ccsched`, `ccst`,
@@ -797,7 +797,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
   version drift against PyPI, and whether the install is in sync. By default it prints only
   problems. Mute a known, accepted warning with `ccst doctor --mute <check>`. A bundled job
   runs `ccst doctor --drift` weekly so problems reach you without you asking.
-- **Upgrading**: `uv tool upgrade cc-session-tools` (or `pip install -U cc-session-tools`).
+- **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run
   `ccst install-everything` (dry run) any time to preview what it would change.
 - **Data migrations**: a major version that changes on-disk data ships a `ccst doctor` FAIL
@@ -806,7 +806,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 - **Uninstalling**: `ccst hooks uninstall --apply`, `ccst skills uninstall --apply`,
   `ccst claude-md uninstall --apply` and `ccst shell uninstall --apply` remove what CCST
   added (everything is dry run until you pass `--apply`), then
-  `uv tool uninstall cc-session-tools`. Your session directories and data stores are left in
+  `uv tool uninstall claude-code-session-tools`. Your session directories and data stores are left in
   place.
 
 ## How it fits together

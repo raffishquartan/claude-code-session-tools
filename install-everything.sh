@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install-everything.sh — first-time install of cc-session-tools.
+# install-everything.sh — first-time install of claude-code-session-tools.
 #
 # Installs the CLIs, bundled skills, hooks, and the ccl shell function in one
 # shot. Idempotent: safe to re-run after an upgrade.
@@ -18,7 +18,7 @@
 # to pick up the ccl() function.
 #
 # For FUTURE UPGRADES (once the CLIs are already installed), you only need:
-#   uv tool install cc-session-tools --upgrade
+#   uv tool install claude-code-session-tools --upgrade
 # ccst syncs its own config on the next command you run.
 
 set -euo pipefail
@@ -44,20 +44,31 @@ step() { echo ""; echo "=== $* ==="; }
 
 # ── Step 1: Install / upgrade CLIs ──────────────────────────────────────────
 step "1/3  CLIs"
+if command -v uv >/dev/null 2>&1 && uv tool list 2>/dev/null | grep -q '^cc-session-tools '; then
+    echo "ERROR: the old package cc-session-tools is installed. It ships the same commands, so the" >&2
+    echo "new package cannot be installed beside it. Run these, then re-run this script:" >&2
+    echo "  uv tool uninstall cc-session-tools" >&2
+    exit 1
+fi
+if command -v pipx >/dev/null 2>&1 && pipx list --short 2>/dev/null | grep -q '^cc-session-tools '; then
+    echo "ERROR: the old package cc-session-tools is installed. Run 'pipx uninstall cc-session-tools'," >&2
+    echo "then re-run this script." >&2
+    exit 1
+fi
 if command -v uv >/dev/null 2>&1; then
     if [[ $FROM_SOURCE -eq 1 ]]; then
         echo "Installing from source: $REPO_DIR"
         uv tool install --reinstall "$REPO_DIR"
     else
-        uv tool install cc-session-tools
+        uv tool install claude-code-session-tools
     fi
 elif command -v pipx >/dev/null 2>&1; then
     if [[ $FROM_SOURCE -eq 1 ]]; then
         pipx install --force "$REPO_DIR"
     elif [[ $UPGRADE -eq 1 ]]; then
-        pipx upgrade cc-session-tools
+        pipx upgrade claude-code-session-tools
     else
-        pipx install cc-session-tools
+        pipx install claude-code-session-tools
     fi
 else
     echo "ERROR: neither uv nor pipx found. Install one first:" >&2
@@ -89,5 +100,5 @@ echo "Restart your shell (or: source ~/.bashrc  /  source ~/.zshrc)"
 echo "to start using 'ccl' and 'ccl --global'."
 echo ""
 echo "For future upgrades, you only need:"
-echo "  uv tool install cc-session-tools --upgrade"
+echo "  uv tool install claude-code-session-tools --upgrade"
 echo "  (ccst syncs its own config on the next command you run.)"
