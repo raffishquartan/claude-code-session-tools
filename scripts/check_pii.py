@@ -60,7 +60,6 @@ CHECKED_HOOKS = {
     "pre-commit": "pre-commit", "pre-merge-commit": "pre-commit", "commit-msg": "commit-msg",
     "pre-push": "pre-push",
 }
-HOOKS = ("pre-commit", "commit-msg", "pre-push")
 REQUIRE_SETTING = "ccst.piiRequireTerms"
 
 # A home folder starts a path, follows "..", or follows a string escape such as "\n". It does not
