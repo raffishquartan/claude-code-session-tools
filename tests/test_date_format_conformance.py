@@ -54,6 +54,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("cc_session_tools/lib/pdata/dump.py", _HUMAN): "human-iso",
     ("cc_session_tools/lib/pdata/init_service.py", _MACHINE): "machine-iso",
     ("cc_session_tools/lib/pdata/readiness.py", "%Y%m%d"): "detection-parse",
+    ("cc_session_tools/skills/pm-project-mirror-reference/scripts/render_report.py", _HUMAN): "input-parse",
     ("cc_session_tools/lib/pdata/reorganize.py", "%Y"): "folder-name",
     ("cc_session_tools/lib/pdata/reorganize.py", "%m"): "folder-name",
     ("cc_session_tools/lib/pdata/migrate_uuid.py", _BACKUP_UTC): "backup-stamp",

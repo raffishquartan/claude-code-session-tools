@@ -169,7 +169,7 @@ def _validate_item(kind: str, item: Any) -> str:
             original = item.get("original")
             if not _text(original):
                 raise _fail(item_id, "original is required")
-            if item.get("channel") == "email" and status == "archived" and not original.startswith(GMAIL_PREFIX):
+            if item.get("channel") == "email" and status == "archived" and not str(original).startswith(GMAIL_PREFIX):
                 raise _fail(item_id, f"original for an email must start with {GMAIL_PREFIX}")
     else:
         if item.get("row") is not None and (
