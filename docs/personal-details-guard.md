@@ -5,7 +5,7 @@ email addresses, UK mobile numbers, and any term from a private list kept outsid
 and `scripts/pii_hooks.py` installs git hooks that run it on every commit and push. The rules on
 what counts as a personal detail and which placeholders to use are in `.claude/CLAUDE.md`.
 
-Both scripts use only the Python standard library and need `python3` on `PATH`.
+Both scripts use only the Python standard library and need `python3` (3.9 or later) on `PATH`.
 
 ## Setup
 

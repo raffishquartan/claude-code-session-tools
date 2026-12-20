@@ -68,22 +68,28 @@ def _failure(result: subprocess.CompletedProcess[str]) -> HooksPathError:
     return HooksPathError(result.stderr.strip() or f"git exited {result.returncode}")
 
 
-def _relative_base(directory: Path, options: Sequence[str]) -> tuple[bool, Path | None]:
-    """``(in a repository, the folder git resolves a relative hooks path against)``: the
-    top of the working tree, or the git directory of a bare repository."""
+def _relative_bases(
+    directory: Path, options: Sequence[str]
+) -> tuple[bool, Path | None, Path | None]:
+    """``(in a repository, the folder git resolves a relative hooks path against, the
+    folder a relative config file name is relative to)``. git names a config file from the
+    top of the working tree, or from the git directory when run inside it or in a bare
+    repository."""
     probe = _git(directory, options, "rev-parse", "--is-bare-repository", "--absolute-git-dir")
     if probe.returncode != 0:
         if "not a git repository" in probe.stderr:
-            return False, None
+            return False, None, None
         raise _failure(probe)
     bare, git_dir = probe.stdout.splitlines()
     if bare == "true":
-        return True, Path(git_dir)
+        return True, Path(git_dir), Path(git_dir)
     top = _git(directory, options, "rev-parse", "--show-toplevel")
     if top.returncode == 0:
-        return True, Path(top.stdout.removesuffix("\n"))
+        tree = Path(top.stdout.removesuffix("\n"))
+        return True, tree, tree
     # Run from inside the .git folder itself.
-    return True, Path(git_dir).parent if Path(git_dir).name == ".git" else None
+    parent = Path(git_dir).parent if Path(git_dir).name == ".git" else None
+    return True, parent, Path(git_dir)
 
 
 def find_problem(
@@ -113,14 +119,14 @@ def find_problem(
         raise _failure(found)
     scope, origin, value = found.stdout.split("\0")[:3]
 
-    in_repository, base = _relative_base(directory, git_options)
+    in_repository, base, config_base = _relative_bases(directory, git_options)
     if not in_repository and require_repository:
         return None
     config_file: Path | None = None
     if origin.startswith("file:"):
         config_file = Path(origin.removeprefix("file:"))
         if not config_file.is_absolute():  # git names a repository's own config relatively
-            config_file = (base or directory) / config_file
+            config_file = (config_base or directory) / config_file
     if not value:
         return HooksPathProblem("empty", None, scope, config_file)
 

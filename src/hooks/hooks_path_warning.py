@@ -6,10 +6,14 @@ the text goes to the user as ``systemMessage`` and to the assistant as ``additio
 with no permission decision, and it always exits 0. A failure to check is reported the same
 way. The detection rule is in ``cc_session_tools.lib.hooks_path``.
 
-The command is followed through ``cd``, ``git -C``, ``--git-dir``, ``--work-tree`` and
-``-c core.hooksPath=``. It is not followed through git aliases, scripts, ``bash -c``,
-``eval``, ``xargs``, ``pushd``, ``GIT_*`` environment variables, or a directory the shell
-computes.
+The command is followed through ``cd`` (within its subshell), ``git -C``, ``--git-dir``,
+``--work-tree``, ``-c core.hooksPath=`` and the wrappers ``command``, ``env``, ``exec``,
+``nice``, ``nohup``, ``sudo``, ``time``, ``timeout`` and ``gtimeout``. It is not followed
+through git aliases, shell functions, scripts, ``bash -c``, ``eval``, ``xargs``,
+``env -S``, ``sudo -i``, other wrappers (such as ``setsid``, ``stdbuf``, ``ionice`` or
+``find -exec``), ``pushd``, ``GIT_*`` environment variables, or a directory the shell
+computes. A ``cd`` in a pipeline or a background job is taken to last. Under ``sudo`` the
+configuration is still read as the current user.
 """
 from __future__ import annotations
 
@@ -17,13 +21,14 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from cc_session_tools.lib import hooks_path
 from hooks.shell_parse import SimpleCommand, Word, split_commands
 
 _CHECKED_SUBCOMMANDS = frozenset({"commit", "push"})
-_PREFIXES = frozenset({"!", "{", "command", "env", "time", "if", "then", "elif", "else", "while", "until", "do"})
+_KEYWORDS = frozenset({"!", "{", "if", "then", "elif", "else", "while", "until", "do"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 _PATH_OPTIONS = ("--git-dir", "--work-tree")
 _OTHER_OPTIONS_WITH_VALUE = frozenset({"--namespace", "--config-env", "--super-prefix"})
@@ -36,16 +41,107 @@ def _literal(word: Word) -> str | None:
     return os.path.expanduser(word.value) if word.tilde else word.value
 
 
-def _after_cd(current: Path | None, args: list[Word]) -> Path | None:
-    operands = [w for w in args if w.value not in ("-L", "-P", "-e", "--")]
-    if not operands:
-        return Path.home()
-    target = _literal(operands[0])
+@dataclass(frozen=True, slots=True)
+class _Wrapper:
+    """How to step over a command that runs the command in its arguments."""
+
+    short_values: str = ""  # short options that take a value
+    long_values: tuple[str, ...] = ()  # long options that take a separate value
+    operands: int = 0  # operands before the wrapped command
+    chdir: tuple[str, ...] = ()  # options naming the directory the command runs in
+    stop: tuple[str, ...] = ()  # options after which the command cannot be followed
+    shell: bool = False  # the wrapped command may be a builtin such as cd
+
+
+_TIMEOUT = _Wrapper("sk", ("--signal", "--kill-after"), operands=1)
+_WRAPPERS = {
+    "command": _Wrapper(stop=("-v", "-V"), shell=True),
+    "time": _Wrapper("fo", ("--format", "--output"), shell=True),
+    "env": _Wrapper(
+        "CPSu", ("--chdir", "--unset", "--split-string"),
+        chdir=("-C", "--chdir"), stop=("-S", "--split-string"),
+    ),
+    "exec": _Wrapper("a"),
+    "nice": _Wrapper("n", ("--adjustment",)),
+    "nohup": _Wrapper(),
+    "sudo": _Wrapper(
+        "CDRTUghprtu",
+        ("--chdir", "--chroot", "--close-from", "--command-timeout", "--group", "--host",
+         "--other-user", "--prompt", "--role", "--type", "--user"),
+        chdir=("-D", "--chdir"), stop=("-e", "-i", "-l", "--edit", "--list", "--login"),
+    ),
+    "timeout": _TIMEOUT,
+    "gtimeout": _TIMEOUT,
+}
+
+
+def _attached(text: str) -> Word:
+    """The value written in the same word as its option."""
+    return Word(text, text, (), text.startswith("~"), False)
+
+
+def _take_option(words: list[Word], wrapper: _Wrapper) -> list[tuple[str, Word | None]]:
+    """Remove the first option from *words*, with its value, as ``(name, value)`` pairs:
+    one for a long option, one per letter for a cluster of short ones."""
+    text = words.pop(0).value
+    if text.startswith("--"):
+        name, equals, value = text.partition("=")
+        if equals:
+            return [(name, _attached(value))]
+        return [(name, words.pop(0) if name in wrapper.long_values and words else None)]
+    found: list[tuple[str, Word | None]] = []
+    for index, letter in enumerate(text[1:], 1):
+        if letter in wrapper.short_values:
+            rest = text[index + 1:]
+            operand = _attached(rest) if rest else words.pop(0) if words else None
+            return [*found, (f"-{letter}", operand)]
+        found.append((f"-{letter}", None))
+    return found
+
+
+def _resolve(current: Path | None, word: Word) -> Path | None:
+    """The directory *word* names from *current*, or None when it is not determined."""
+    target = _literal(word)
     if target is None or target == "-":
         return None
     if os.path.isabs(target):
         return Path(target)
     return None if current is None else current / target
+
+
+def _unwrap(words: list[Word], current: Path | None) -> tuple[list[Word], Path | None, bool] | None:
+    """Step over keywords, assignments and wrappers: ``(command words, the directory the
+    command runs in, whether the shell itself runs it)``, or None when it cannot be
+    followed."""
+    words = list(words)
+    in_shell = True
+    while words:
+        if words[0].value in _KEYWORDS or _ASSIGNMENT.match(words[0].raw):
+            words.pop(0)
+            continue
+        wrapper = _WRAPPERS.get(os.path.basename(words[0].value))
+        if wrapper is None:
+            break
+        words.pop(0)
+        in_shell = in_shell and wrapper.shell
+        while words and words[0].value.startswith("-"):
+            if words[0].value == "--":
+                words.pop(0)
+                break
+            for name, operand in _take_option(words, wrapper):
+                if name in wrapper.stop:
+                    return None
+                if name in wrapper.chdir and operand is not None:
+                    current = _resolve(current, operand)
+        del words[:wrapper.operands]
+    return words, current, in_shell
+
+
+def _after_cd(current: Path | None, args: list[Word]) -> Path | None:
+    operands = [w for w in args if w.value not in ("-L", "-P", "-e", "--")]
+    if not operands:
+        return Path.home()
+    return _resolve(current, operands[0])
 
 
 def _git_options(args: list[Word], current: Path | None) -> tuple[Path, list[str]] | None:
@@ -85,16 +181,21 @@ def _git_options(args: list[Word], current: Path | None) -> tuple[Path, list[str
 
 def _invocations(commands: list[SimpleCommand], cwd: Path) -> list[tuple[Path, list[str]]]:
     found: list[tuple[Path, list[str]]] = []
-    current: Path | None = cwd
+    # Where each subshell is. One starts where the nearest enclosing one is, and takes its
+    # own cd with it when it ends.
+    directories: dict[tuple[int, ...], Path | None] = {(): cwd}
     for command in commands:
-        words = list(command.words)
-        while words and (words[0].value in _PREFIXES or _ASSIGNMENT.match(words[0].raw)):
-            words.pop(0)
-        if not words:
+        scope = command.subshell
+        for depth in range(1, len(scope) + 1):
+            directories.setdefault(scope[:depth], directories[scope[:depth - 1]])
+        unwrapped = _unwrap(list(command.words), directories[scope])
+        if unwrapped is None or not unwrapped[0]:
             continue
+        words, current, in_shell = unwrapped
         name = words[0].value
         if name == "cd":
-            current = _after_cd(current, words[1:])
+            if in_shell:
+                directories[scope] = _after_cd(current, words[1:])
         elif name == "git" or name.endswith("/git"):
             invocation = _git_options(words[1:], current)
             if invocation is not None:
