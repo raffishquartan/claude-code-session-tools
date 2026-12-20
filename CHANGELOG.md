@@ -31,13 +31,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A `CCST_PII_TERMS_FILE` that is set but is not a readable file, or a path argument that is not a
   file, exits 2. Symbolic links are checked by their target path, not followed.
 - Git hooks that keep personal details out of what is committed and pushed:
-  `python3 scripts/pii_hooks.py install` (also `uninstall` and `status`). pre-commit checks staged
-  added lines and file names, commit-msg the message, pre-push every new commit, ref name and tag
-  message, so commits made with hooks skipped are caught before publication. Each hook first runs
-  the machine's own hook of the same name (global or system `core.hooksPath`, else `.git/hooks`)
-  with the same arguments and input. Setting `ccst.piiRequireTerms` makes the private term list
-  mandatory; the installer sets it when a list exists. See `docs/personal-details-guard.md`.
-- `scripts/check_pii.py --hook pre-commit|commit-msg|pre-push`, the checks those hooks run.
+  `python3 scripts/pii_hooks.py install` (also `uninstall` and `status`). pre-commit and
+  pre-merge-commit check staged added lines and file names, commit-msg the message, pre-push every
+  new commit (content, message, author and committer), ref name, annotated tag and any blob or
+  tree a tag points at, so commits made with hooks skipped are caught before publication. Content
+  is checked whatever the gitattributes say. The shims live in `~/.config/ccst/git-hooks`, so the
+  clone can be moved. Every hook first runs the machine's own hook of the same name (global or
+  system `core.hooksPath`, include files followed, else `.git/hooks`) with the same arguments and
+  input; every hook git looks up by name is chained this way except `push-to-checkout` and
+  `proc-receive`. Setting `ccst.piiRequireTerms` makes the private term list mandatory; the
+  installer sets it when a list exists. See `docs/personal-details-guard.md`.
+- `scripts/check_pii.py --hook pre-commit|pre-merge-commit|commit-msg|pre-push`, the checks those
+  hooks run.
 
 ### Changed
 

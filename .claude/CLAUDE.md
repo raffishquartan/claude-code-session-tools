@@ -28,8 +28,11 @@ example never needs approval.
 - People in examples: `Alex`, or the placeholder users `alice`, `bob`, `carol`.
 - Home paths: `/home/alice`, `/Users/bob`, `/home/<name>`, `~/...`; derive the real home at run
   time (`Path.home()`).
-- Emails: `someone@example.com` (also `example.org`, `example.net`, `*.example`, `*.invalid`,
-  `*.test`, forge no-reply addresses).
+- Emails: `someone@example.com` (also `example.org`, `example.net`, their subdomains, `*.example`,
+  `*.invalid`, `*.test`, `*.localhost`, forge no-reply addresses).
+- Your git identity in this repository: a handle and a forge no-reply address
+  (`git config user.email <id>+<user>@users.noreply.github.com`), never a real name or a personal
+  address.
 - Phone numbers: `07700 900000` to `07700 900999`, the range reserved for fiction.
 - Projects and repositories: `project-alpha`, `project-bravo`, `project-charlie`.
 - Tools and services in tests: invented names, not the user's real integrations.
@@ -37,26 +40,33 @@ example never needs approval.
   installer supplies, never a hardcoded value (pattern: `CCST_CONFIRM_8DIGIT_GATED_TOOLS` in
   `src/hooks/confirm_8digit.py`).
 
-`scripts/check_pii.py` accepts exactly these placeholders (its `PLACEHOLDER_USERS`,
-`EMAIL_DOMAINS` and mobile range); a new dummy user outside that set fails the check.
+`scripts/check_pii.py` decides what passes: its `PLACEHOLDER_USERS` (the users above plus generic
+words such as `example`, `user`, `username`, `someone`, `jane.doe`), `EMAIL_DOMAINS`,
+`EMAIL_SUFFIXES`, `ALLOWED_ADDRESSES` and the mobile range. Use the placeholders listed above; a new
+dummy user outside `PLACEHOLDER_USERS` fails the check.
 
 ### Where the rules apply
 
 Everything that can be published: source, comments and docstrings, tests and fixtures, `SKILL.md`
 files, README and `docs/`, every openspec artifact (`proposal.md`, `design.md`, `spec.md`,
-`tasks.md`, archives included), CHANGELOG, this file, commit messages, branch and tag names, tag
-messages, pull request titles, bodies and comments, and release notes.
+`tasks.md`, archives included), CHANGELOG, this file, commit messages, commit author and committer
+names and emails, branch and tag names, tag messages and taggers, pull request titles, bodies and
+comments, and release notes.
 
 ### The guard: hooks and the private term list
 
-- Install once per clone: `python3 scripts/pii_hooks.py install`. It writes pre-commit,
-  commit-msg and pre-push hooks into the clone's git folder and points this repository's
-  `core.hooksPath` at them. Each hook first runs the machine's own hook of the same name (for
-  example a global secret scanner), then `scripts/check_pii.py --hook`. Check with
-  `python3 scripts/pii_hooks.py status`.
-- pre-commit checks staged added lines and file names; commit-msg checks the message; pre-push
-  checks every new commit, its message, branch and tag names and tag messages, so a commit made
-  with hooks skipped is still caught before it is published.
+- Install once per clone, and again after restoring a clone or moving to another machine:
+  `python3 scripts/pii_hooks.py install`. It writes a shim for every git hook into
+  `~/.config/ccst/git-hooks` and points this repository's `core.hooksPath` at that `~` path, so the
+  clone can be moved. Each shim first runs the machine's own hook of the same name (for example a
+  global secret scanner); pre-commit, pre-merge-commit, commit-msg and pre-push then run
+  `scripts/check_pii.py --hook`. Check with `python3 scripts/pii_hooks.py status`; if that folder
+  is missing, git runs no hook at all.
+- pre-commit and pre-merge-commit check staged added lines and file names; commit-msg checks the
+  message; pre-push checks every new commit (content, message, author and committer), branch and
+  tag names, tag messages and taggers, and anything a tag points at, so a commit made with hooks
+  skipped is still caught before it is published. Content is checked whatever `.gitattributes`
+  says; only files with NUL bytes are skipped.
 - Names cannot be recognised by pattern. They are caught only by the private term list, one
   regular expression per line, at `~/.config/ccst/pii-terms` (or the file named by
   `CCST_PII_TERMS_FILE`). It lives outside the repository and its terms are never printed. When a
