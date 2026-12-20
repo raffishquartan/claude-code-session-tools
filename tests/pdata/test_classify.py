@@ -55,13 +55,13 @@ def test_csv_content_and_file_path_columns_recognized(tmp_path):
 
 
 def test_json_object_classified_singleton(tmp_path):
-    (tmp_path / "state.json").write_text(json.dumps({"last_shop": "2026-01-01", "count": 3}))
+    (tmp_path / "state.json").write_text(json.dumps({"last_run": "2026-01-01", "count": 3}))
     entry = classify.walk_and_classify(tmp_path)[0]
     assert entry.classification == "db-owned"
     assert entry.strategy == "json-singleton"
     assert entry.record_group == "state"
     field_types = {f.name: f.sql_type for f in entry.fields}
-    assert field_types["last_shop"] == "TEXT"
+    assert field_types["last_run"] == "TEXT"
     assert field_types["count"] == "INTEGER"
 
 

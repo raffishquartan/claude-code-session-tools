@@ -38,22 +38,11 @@ def find_duplicate_pairs(skills_dir: Path) -> list[DuplicatePair]:
     present = {d.name for d in skills_dir.iterdir()
               if (d / "SKILL.md").exists()}
     pairs: list[DuplicatePair] = []
-    seen: set[frozenset[str]] = set()
-
-    def add(a: str, b: str, reason: str) -> None:
-        key = frozenset((a, b))
-        if key in seen:
-            return
-        seen.add(key)
-        canon, redun = _pick_canonical(skills_dir, a, b)
-        pairs.append(DuplicatePair(canon, redun, reason))
-
     names = sorted(present)
     for i, a in enumerate(names):
         for b in names[i + 1:]:
-            if frozenset((a, b)) in seen:
-                continue
             if _jaccard(_desc(skills_dir / a / "SKILL.md"),
                         _desc(skills_dir / b / "SKILL.md")) >= SIMILARITY_THRESHOLD:
-                add(a, b, "description similarity")
+                canon, redun = _pick_canonical(skills_dir, a, b)
+                pairs.append(DuplicatePair(canon, redun, "description similarity"))
     return pairs

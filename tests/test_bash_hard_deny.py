@@ -1,7 +1,7 @@
 """Tests for the bash-hard-deny PreToolUse hook.
 
 Ports every case from the original bats suites
-(claude-code-config-sync/tests/test-bash-hard-deny.bats and
+(test-bash-hard-deny.bats and
 test-bash-hard-deny-fires-jsonl.bats) 1:1, plus net-new coverage for the
 opentabs/gh-delete/curl-DELETE categories that had no bats coverage, and the
 fires.jsonl path fix.
@@ -321,7 +321,7 @@ def test_allows_file_with_destructive_refs_only_in_comments(
 
 # --- Self-cleanup exemption: script removing its OWN tempfile-created scratch
 # --- file/dir should not be flagged as a destructive operation (bug: the
-# --- email-to-pdf skill's os.remove() of its own tempfile.mkstemp()
+# --- an email-to-PDF script's os.remove() of its own tempfile.mkstemp()
 # --- output was blocked outright by this hook).
 
 

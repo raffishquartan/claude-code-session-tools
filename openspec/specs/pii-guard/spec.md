@@ -24,12 +24,17 @@ email domains, forge no-reply addresses and the reserved fictional mobile range,
 
 ### Requirement: Private terms come from outside the repository
 The check SHALL also reject any term listed in the file named by `CCST_PII_TERMS_FILE`, defaulting to
-`~/.config/ccst/pii-terms`, and SHALL NOT print the matched term. When the file is absent the general
-patterns still run.
+`~/.config/ccst/pii-terms`, and SHALL NOT print the matched term. When the default file is absent the
+general patterns still run. When `CCST_PII_TERMS_FILE` is set (a leading `~` is expanded) but does not
+name a readable file, the check SHALL exit 2.
 
 #### Scenario: No private list, as in CI
-- **WHEN** the file does not exist
+- **WHEN** `CCST_PII_TERMS_FILE` is unset and the default file does not exist
 - **THEN** only the general patterns are applied
+
+#### Scenario: A configured list that is missing
+- **WHEN** `CCST_PII_TERMS_FILE` names a path that is absent or is a directory
+- **THEN** the check exits 2 naming the variable
 
 #### Scenario: A listed term appears
 - **WHEN** a tracked file contains a listed term, in any letter case
@@ -49,7 +54,17 @@ there are none.
 
 ### Requirement: Paths are checked and never leak a term
 The check SHALL apply private terms to file paths, and SHALL hide a path that matches. It SHALL scan
-tracked and untracked unignored files from the repository root, skipping binary files.
+tracked and untracked unignored files from the repository root as they are in the working tree,
+skipping binary files. A symbolic link SHALL NOT be followed; its target path SHALL be checked as
+text. A path argument that does not exist or is not a file SHALL exit 2.
+
+#### Scenario: A symbolic link
+- **WHEN** a path argument is a symbolic link whose target path names a real-looking home directory
+- **THEN** the check fails, reporting the link's symlink target, and does not read the target file
+
+#### Scenario: A mistyped path argument
+- **WHEN** a path argument does not exist
+- **THEN** the check exits 2 naming it
 
 #### Scenario: A term in a file name
 - **WHEN** a file name contains a listed term

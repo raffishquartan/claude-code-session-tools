@@ -2,7 +2,7 @@
 
 Reads a CC PreToolUse JSON payload from stdin and decides whether to allow,
 warn, or block the tool call. The decision rests on three transcript-based
-checks (skill-marker exceptions short-circuit them):
+checks (configured exceptions short-circuit them):
 
   1. The latest user turn in the parent transcript is *exactly* 8 digits.
   2. The assistant turn immediately preceding that user turn offered the
@@ -17,9 +17,14 @@ way, pushes the same message as a Telegram notification via
 code or stderr message on its own failure), so the block/warn reaches the
 user even when they are away from the terminal.
 
-Skill-marker exceptions live under ``~/.cache/claude/markers/`` (override with
-the ``CCST_MARKERS_DIR`` env var) and have a 1-hour TTL based on file mtime.
-Each marker permits a narrowly-scoped tool + input combination per CLAUDE.md.
+Exceptions come only from the ``CCST_CONFIRM_8DIGIT_EXCEPTIONS`` env var (a JSON
+array of rules, see :mod:`cc_session_tools.lib.confirm_gate_exceptions`); CCST
+ships none built in. A rule can require a fresh skill marker under
+``~/.cache/claude/markers/`` (override with ``CCST_MARKERS_DIR``; 1-hour TTL by
+file mtime), a self-send, input fields equal to env vars, or field prefixes. An
+invalid value applies no exceptions and says so on stderr (fail closed). A marker
+shows only that something touched the file in the last hour - the ``marker-allow``
+hook lets the agent itself do that without a prompt - so it is never user consent.
 
 The gated-tool list itself comes from ``CCST_CONFIRM_8DIGIT_GATED_TOOLS`` (a
 comma-separated list of tool names) - never hardcoded, because this module
@@ -29,7 +34,9 @@ variable is unset, no tool is gated.
 
 Fail-safe: when the transcript cannot be located the hook ALWAYS exits 2
 with a clear message, regardless of CCST_ENFORCE_8DIGIT, because we cannot
-verify confirmation without it.
+verify confirmation without it. With ``CCST_ENFORCE_8DIGIT=block``, any
+unexpected error also exits 2: Claude Code treats every other non-zero exit
+as non-blocking, so a crash would otherwise let the gated call through.
 """
 from __future__ import annotations
 
@@ -39,8 +46,17 @@ import json
 import os
 import sys
 import time
+from collections.abc import Sequence
 from typing import Literal
 
+from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as EXCEPTIONS_ENV_VAR
+from cc_session_tools.lib.confirm_gate_exceptions import (
+    GATED_TOOLS_ENV_VAR,
+    ExceptionRule,
+    describe_rule,
+    parse_exceptions,
+    parse_gated_tools,
+)
 from cc_session_tools.lib.scheduler.notify import send_telegram
 from hooks.markers import markers_dir
 from hooks.transcript import (
@@ -64,8 +80,7 @@ def _gated_tools_from_env() -> list[str]:
     since the concrete list is a deployment's own personal-policy
     configuration, not something this public package hardcodes.
     """
-    raw = os.environ.get("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "")
-    return [name.strip() for name in raw.split(",") if name.strip()]
+    return parse_gated_tools(os.environ.get(GATED_TOOLS_ENV_VAR))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -74,13 +89,11 @@ class VerificationResult:
     message: str  # printed to stderr; empty on clean allow
 
 
-# ---------- skill-marker exceptions ----------
+# ---------- configured exceptions ----------
 
 
 def _marker_fresh(name: str) -> bool:
     p = markers_dir() / name
-    if not p.exists():
-        return False
     try:
         age = time.time() - p.stat().st_mtime
     except OSError:
@@ -88,66 +101,62 @@ def _marker_fresh(name: str) -> bool:
     return age <= _MARKER_TTL_S
 
 
-def _check_marker_exception(
-    tool_name: str, tool_input: dict[str, object]
-) -> str | None:
-    """Return a non-empty reason string if a marker exception applies and
-    the tool/input combination matches its strict scope. Otherwise None."""
-
-    if tool_name in ("mcp__opentabs__shop_create_order", "mcp__opentabs__shop_place_order"):
-        if _marker_fresh("report_active"):
-            return "report_active marker (do-shop skill)"
-
-    if tool_name == "mcp__whatsapp__send_message" and _marker_fresh("telegram_notify"):
-        recipient = str(tool_input.get("recipient", ""))
-        chat_id = os.environ.get("TELEGRAM_CHAT_ID", "")
-        if chat_id and recipient == chat_id:
-            return "telegram_notify marker (notify-user skill)"
-
-    if tool_name == "mcp__google-workspace__send_gmail_message":
-        subject = str(tool_input.get("subject", ""))
-        if _marker_fresh("calendar_sync_email") and subject.startswith(
-            "[Cld] Calendar sync "
-        ):
-            return "calendar_sync_email marker"
-        if _marker_fresh("sleep_nudges_email") and subject.startswith(
-            "[Cld] Sleep Nudge"
-        ):
-            return "sleep_nudges_email marker"
-
-    return None
+# Every input key a self-send may carry. self_send understands Gmail-shaped mail tools only; a key
+# outside this set might name another recipient (reply_to, recipients, ...), so it refuses.
+_SELF_SEND_KEYS = frozenset(
+    {
+        "to", "cc", "bcc", "from_email", "from_name", "user_google_email",
+        "subject", "body", "body_format", "thread_id", "in_reply_to", "references", "attachments", "include_signature",
+    }
+)
 
 
-# ---------- self-send exception ----------
-
-
-def _check_self_send_exception(
-    tool_name: str, tool_input: dict[str, object]
-) -> str | None:
-    """Return a reason string if this is a Gmail send addressed solely to the
-    user's own address, from their own address, with no cc/bcc. Otherwise None.
-
-    A message whose only recipient is the sender cannot exfiltrate anything, so
-    it is exempt from the 8-digit gate. The self address comes from the
-    ``NOTIFY_EMAIL`` environment variable - never hardcoded, because this module
-    ships in a public repo. If ``NOTIFY_EMAIL`` is unset the exemption never
-    fires and the call falls through to the normal transcript-based gate.
-    """
-    if tool_name != "mcp__google-workspace__send_gmail_message":
-        return None
+def _is_self_send(tool_input: dict[str, object]) -> bool:
+    """True if the message goes solely to the user's own address, from that address, with no
+    cc/bcc - it cannot reach anyone else. The self address is ``NOTIFY_EMAIL``; unset means
+    never. The sender is an explicit Send-As alias (``from_email``) if given, else the
+    authenticated account (``user_google_email``). Any input key outside ``_SELF_SEND_KEYS``,
+    or a ``to``/sender/``cc``/``bcc`` value that is not a plain string, means no."""
     self_email = os.environ.get("NOTIFY_EMAIL", "").strip().lower()
-    if not self_email:
-        return None
-    to = str(tool_input.get("to", "")).strip().lower()
-    # Effective sender: an explicit Send-As alias if given, else the
-    # authenticated account. Either must equal the self address.
-    sender = str(
-        tool_input.get("from_email") or tool_input.get("user_google_email") or ""
-    ).strip().lower()
-    cc = str(tool_input.get("cc") or "").strip()
-    bcc = str(tool_input.get("bcc") or "").strip()
-    if to == self_email and sender == self_email and not cc and not bcc:
-        return f"self-send to {self_email} (no cc/bcc)"
+    if not self_email or not set(tool_input) <= _SELF_SEND_KEYS:
+        return False
+    to = tool_input.get("to")
+    sender = tool_input.get("from_email") or tool_input.get("user_google_email")
+    if not isinstance(to, str) or not isinstance(sender, str):
+        return False
+    for copy_field in ("cc", "bcc"):
+        copied = tool_input.get(copy_field)
+        if copied is not None and (not isinstance(copied, str) or copied.strip()):
+            return False
+    return to.strip().lower() == self_email and sender.strip().lower() == self_email
+
+
+def _rule_matches(rule: ExceptionRule, tool_name: str, tool_input: dict[str, object]) -> bool:
+    if rule.tool != tool_name:
+        return False
+    if rule.marker is not None and not _marker_fresh(rule.marker):
+        return False
+    if rule.self_send and not _is_self_send(tool_input):
+        return False
+    for field, env_name in rule.field_equals_env:
+        expected = os.environ.get(env_name, "")
+        if not expected or str(tool_input.get(field, "")) != expected:
+            return False
+    for field, prefix in rule.field_prefix:
+        if not str(tool_input.get(field, "")).startswith(prefix):
+            return False
+    return True
+
+
+def _check_exceptions(
+    tool_name: str,
+    tool_input: dict[str, object],
+    exceptions: Sequence[ExceptionRule],
+) -> str | None:
+    """Return a reason string for the first configured rule that matches, else None."""
+    for rule in exceptions:
+        if _rule_matches(rule, tool_name, tool_input):
+            return f"configured exception ({describe_rule(rule)})"
     return None
 
 
@@ -183,7 +192,9 @@ def _gap_ok(turns: list[Turn], user_idx: int) -> bool:
 
 
 def verify(
-    hook_input: dict[str, object], gated_tools: list[str]
+    hook_input: dict[str, object],
+    gated_tools: list[str],
+    exceptions: Sequence[ExceptionRule] = (),
 ) -> VerificationResult:
     tool_name = str(hook_input.get("tool_name", ""))
     tool_input_raw = hook_input.get("tool_input")
@@ -201,21 +212,12 @@ def verify(
     if tool_name not in gated_tools:
         return VerificationResult(exit_code=0, message="")
 
-    # 1. Skill-marker exceptions short-circuit before any transcript lookup.
-    marker_reason = _check_marker_exception(tool_name, tool_input)
-    if marker_reason is not None:
+    # 1. Configured exceptions short-circuit before any transcript lookup.
+    exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
+    if exception_reason is not None:
         return VerificationResult(
             exit_code=0,
-            message=f"[8digit-allow] {tool_name}: {marker_reason}",
-        )
-
-    # 1b. A self-send (to == from == NOTIFY_EMAIL, no cc/bcc) cannot reach
-    #     anyone but the user, so it is exempt regardless of transcript state.
-    self_send_reason = _check_self_send_exception(tool_name, tool_input)
-    if self_send_reason is not None:
-        return VerificationResult(
-            exit_code=0,
-            message=f"[8digit-allow] {tool_name}: {self_send_reason}",
+            message=f"[8digit-allow] {tool_name}: {exception_reason}",
         )
 
     # 2. Locate transcript. Missing transcript ALWAYS blocks - we cannot
@@ -280,6 +282,20 @@ def verify(
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run()
+    except Exception as e:
+        if os.environ.get("CCST_ENFORCE_8DIGIT", "warn").strip().lower() != "block":
+            raise
+        print(
+            f"[8digit-block] unexpected error in the confirmation gate "
+            f"({type(e).__name__}: {e}); blocking the call (fail closed)",
+            file=sys.stderr,
+        )
+        return 2
+
+
+def _run() -> int:
     raw = sys.stdin.read()
     try:
         data = json.loads(raw) if raw.strip() else {}
@@ -289,7 +305,15 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(data, dict):
         print("[8digit-warn] hook input is not a JSON object", file=sys.stderr)
         return 0
-    result = verify(data, gated_tools=_gated_tools_from_env())
+    gated_tools = _gated_tools_from_env()
+    parsed = parse_exceptions(os.environ.get(EXCEPTIONS_ENV_VAR))
+    if parsed.error is not None and str(data.get("tool_name", "")) in gated_tools:
+        print(
+            f"[8digit-warn] {EXCEPTIONS_ENV_VAR} is invalid ({parsed.error}); "
+            f"no exceptions applied",
+            file=sys.stderr,
+        )
+    result = verify(data, gated_tools=gated_tools, exceptions=parsed.rules)
     if result.message:
         print(result.message, file=sys.stderr)
     return result.exit_code

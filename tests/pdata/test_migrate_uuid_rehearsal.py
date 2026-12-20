@@ -27,7 +27,7 @@ from cc_session_tools.lib.pdata import dump, formats
 
 from .legacy_fixture import make_format3_db, snapshot_dir, write_format3_dump
 
-PROJECT = "household"
+PROJECT = "example-project"
 
 
 def _machine_env(tmp_path: Path, name: str) -> dict[str, str]:
@@ -128,7 +128,7 @@ def test_two_machines_migrate_to_identical_ids_and_then_sync_without_a_fork(
     assert "re-run with --write" in out
     out = _ccst(a, "pdata", "migrate-uuid", "--all-projects", "--write")
     assert f"{PROJECT}: migrated to format 4" in out
-    assert "migration-backups/pdata-household-pre-4.0.0-" in out
+    assert "migration-backups/pdata-example-project-pre-4.0.0-" in out
     _ccst(a, "pdata", "verify", "--all-projects")
     out = _ccst(a, "pdata", "sync-check", "--project", PROJECT)
     assert "unchanged" in out

@@ -55,11 +55,11 @@ def _timeout_runner(argv, timeout) -> RunOutcome:
 
 
 def test_success_advances_state_and_clears_in_flight(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("shop")
-    _seed("shop")
+    _add("report")
+    _seed("report")
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("shop", instants=1, now=now, runner=_ok_runner)
-    after = st.load_all_state()["shop"]
+    wk.run_job("report", instants=1, now=now, runner=_ok_runner)
+    after = st.load_all_state()["report"]
     assert after.last_success is not None
     assert after.consecutive_failures == 0
     assert after.in_flight is None  # always cleared
@@ -67,11 +67,11 @@ def test_success_advances_state_and_clears_in_flight(monkeypatch: pytest.MonkeyP
 
 def test_multi_instant_coalesced_run_records_backfill(monkeypatch: pytest.MonkeyPatch) -> None:
     # Several daily instants are owed; a coalesce:one run records BACKFILL, not RUN.
-    _add("shop")
-    _seed("shop")  # registered 3 days before now
+    _add("report")
+    _seed("report")  # registered 3 days before now
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("shop", instants=1, now=now, runner=_ok_runner)
-    rows = ld.read_recent(job_id="shop")
+    wk.run_job("report", instants=1, now=now, runner=_ok_runner)
+    rows = ld.read_recent(job_id="report")
     assert rows[-1]["event"] == ld.LedgerEvent.BACKFILL.value
 
 
@@ -170,8 +170,8 @@ def test_eleventh_consecutive_failure_does_not_renotify(monkeypatch: pytest.Monk
 
 
 def test_healthy_job_never_suspends(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("shop")
-    _seed("shop")
+    _add("report")
+    _seed("report")
     notified: list[tuple[str, int]] = []
 
     def fake_notify(job_id: str, n: int) -> bool:
@@ -179,8 +179,8 @@ def test_healthy_job_never_suspends(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("shop", instants=1, now=now, runner=_ok_runner, notify_suspended=fake_notify)
-    after = st.load_all_state()["shop"]
+    wk.run_job("report", instants=1, now=now, runner=_ok_runner, notify_suspended=fake_notify)
+    after = st.load_all_state()["report"]
     assert after.suspended is False
     assert notified == []
 
@@ -239,11 +239,11 @@ def test_exit_code_outside_success_set_still_counts_as_failure(
 
 
 def test_plain_zero_exit_records_no_findings(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("shop")
-    _seed("shop")
+    _add("report")
+    _seed("report")
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("shop", instants=1, now=now, runner=_ok_runner)
-    assert ld.read_recent(job_id="shop")[-1]["error"] is None
+    wk.run_job("report", instants=1, now=now, runner=_ok_runner)
+    assert ld.read_recent(job_id="report")[-1]["error"] is None
 
 
 def test_clean_zero_exit_with_stdout_is_now_captured(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,8 +283,8 @@ def test_second_worker_exits_when_lock_held_by_live_pid(monkeypatch: pytest.Monk
 
 
 def test_successful_run_pushes_ran_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
-    _add("shop")
-    _seed("shop")
+    _add("report")
+    _seed("report")
     pushed: list[tuple[str, Outcome, str | None]] = []
 
     def fake_push(job_id: str, outcome: Outcome, detail: str | None = None) -> bool:
@@ -292,8 +292,8 @@ def test_successful_run_pushes_ran_outcome(monkeypatch: pytest.MonkeyPatch) -> N
         return True
 
     now = datetime(2026, 6, 20, 10, 0, tzinfo=UTC)
-    wk.run_job("shop", instants=1, now=now, runner=_ok_runner, notify_push=fake_push)
-    assert pushed == [("shop", Outcome.RAN, None)]
+    wk.run_job("report", instants=1, now=now, runner=_ok_runner, notify_push=fake_push)
+    assert pushed == [("report", Outcome.RAN, None)]
 
 
 def test_successful_run_pushes_regardless_of_surface_flag(monkeypatch: pytest.MonkeyPatch) -> None:

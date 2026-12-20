@@ -14,6 +14,14 @@ configuration value is unavoidable (e.g. which MCP tools a deployment wants gate
 externally-supplied environment variable or config file rather than a hardcoded value - see
 `CCST_CONFIRM_8DIGIT_GATED_TOOLS` in `src/hooks/confirm_8digit.py` for the pattern.
 
+`scripts/check_pii.py` enforces this. Run `python3 scripts/check_pii.py --require-terms` before
+every commit and push: `--require-terms` fails when the private term list
+(`~/.config/ccst/pii-terms`, or `CCST_PII_TERMS_FILE`) is missing, so a clean result means names
+were checked too. CI and the release workflow have no private term list, so they check only the
+general patterns (home paths, email addresses, UK mobiles) and never catch a real name, and the
+release check runs after the commits are already public. The local run is the control that
+catches names.
+
 ## Development workflow
 
 This repo uses git worktrees for feature development. The `.worktrees/` directory

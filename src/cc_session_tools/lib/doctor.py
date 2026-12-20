@@ -21,6 +21,13 @@ from typing import TYPE_CHECKING, Any
 
 from cc_session_tools.lib import bun_tools
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
+from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
+from cc_session_tools.lib.confirm_gate_exceptions import (
+    GATED_TOOLS_ENV_VAR,
+    describe_rule,
+    parse_exceptions,
+    parse_gated_tools,
+)
 from cc_session_tools.lib.db import connect as _db_connect
 from cc_session_tools.lib.db import migration_applied as _migration_applied
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
@@ -230,6 +237,84 @@ def check_settings_json(settings_path: Path) -> CheckResult:
         return CheckResult(name=name, status=Status.FAIL, reason=f"invalid JSON: {e}")
     except OSError as e:
         return CheckResult(name=name, status=Status.FAIL, reason=f"cannot read: {e}")
+
+
+# Claude Code merges ``env`` from several settings files; doctor reads only these two sources.
+_GATE_SOURCES_NOTE = (
+    "read from ~/.claude/settings.json env, else this shell; settings.local.json, project and "
+    "managed settings are not read"
+)
+
+
+def _settings_env_string(settings: dict[str, Any], var: str) -> object:
+    env_block = settings.get("env")
+    return env_block.get(var) if isinstance(env_block, dict) else None
+
+
+def check_confirm_gate_exceptions(
+    settings: dict[str, Any],
+    process_value: str | None,
+    gated_process_value: str | None = None,
+) -> CheckResult:
+    """Report the 8-digit gate's configured exceptions; FAIL when the value is invalid, WARN when
+    a rule names a tool that is not gated (the rule then has no effect).
+
+    Hooks receive ``settings.json`` ``env``, while the shell running ``ccst doctor`` usually
+    does not, so the value there wins over the process environment. The same applies to the
+    gated-tool list. Other settings layers (``settings.local.json``, project, managed) are not
+    read, which the OK reasons say.
+    """
+    name = "confirm-8digit:exceptions"
+    settings_value = _settings_env_string(settings, GATE_EXCEPTIONS_ENV_VAR)
+    if settings_value is not None and not isinstance(settings_value, str):
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"settings.json env {GATE_EXCEPTIONS_ENV_VAR} must be a string holding a "
+            "JSON array; the gate applies no exceptions",
+        )
+    gated_value = _settings_env_string(settings, GATED_TOOLS_ENV_VAR)
+    if gated_value is not None and not isinstance(gated_value, str):
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"settings.json env {GATED_TOOLS_ENV_VAR} must be a comma-separated string",
+        )
+    if settings_value is not None:
+        raw: str | None = settings_value
+        source = "settings.json env"
+    else:
+        raw = process_value
+        source = "environment"
+    parsed = parse_exceptions(raw)
+    if parsed.error is not None:
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"{source} {GATE_EXCEPTIONS_ENV_VAR} is invalid ({parsed.error}); "
+            "the gate applies no exceptions",
+        )
+    if not parsed.rules:
+        return CheckResult(
+            name=name,
+            status=Status.OK,
+            reason=f"none configured (every gated call needs a code; {_GATE_SOURCES_NOTE})",
+        )
+    gated = parse_gated_tools(gated_value if gated_value is not None else gated_process_value)
+    ungated = [describe_rule(rule) for rule in parsed.rules if rule.tool not in gated]
+    if ungated:
+        return CheckResult(
+            name=name,
+            status=Status.WARN,
+            reason=f"rule(s) for a tool not in {GATED_TOOLS_ENV_VAR}, which have no effect: "
+            f"{'; '.join(ungated)}",
+        )
+    summary = "; ".join(describe_rule(rule) for rule in parsed.rules)
+    return CheckResult(
+        name=name,
+        status=Status.OK,
+        reason=f"{len(parsed.rules)} rule(s) from {source}: {summary} ({_GATE_SOURCES_NOTE})",
+    )
 
 
 def _hook_command_present(settings: dict[str, Any], command: str) -> bool:
@@ -1366,6 +1451,12 @@ def run_all_checks(
 
     # ...and the reverse direction: entries for hooks that no longer exist.
     results.extend(check_no_stale_hooks(settings_data))
+
+    results.append(
+        check_confirm_gate_exceptions(
+            settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR), env.get(GATED_TOOLS_ENV_VAR)
+        )
+    )
 
     # Skill symlinks
     if skills_source_dir is not None and skills_source_dir.is_dir():

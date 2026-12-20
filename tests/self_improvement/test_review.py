@@ -77,11 +77,11 @@ elif mode == "overbudget":
 else:
     out = [
         "Here are my findings:",
-        line("skill", "manual shop steps repeated -> extend skills/shop/SKILL.md"),
+        line("skill", "manual report steps repeated -> extend skills/report/SKILL.md"),
         line("bogus", "unknown lever -> ignored"),
         line("none", "one-off noise -> dropped"),
         line("hook", "no arrow in this line"),
-        line("skill", "manual shop steps repeated -> extend skills/shop/SKILL.md"),
+        line("skill", "manual report steps repeated -> extend skills/report/SKILL.md"),
         line("permission", "rg prompts every session -> allow rg in settings.json"),
         "  " + line("hook", "indented line -> ignored"),
     ]
@@ -341,7 +341,7 @@ def test_only_valid_new_lines_are_appended_under_inbox(h: Harness, transcript: P
     assert h.auto_lines() == 11
     for absent in ("bogus", "] none:", "no arrow", "indented line", "\r"):
         assert absent not in after
-    assert after.count("manual shop steps") == 1
+    assert after.count("manual report steps") == 1
     assert after.count("rg prompts every session") == 1
     after_lines = after.splitlines()
     entries_at = after_lines.index("## Entries")

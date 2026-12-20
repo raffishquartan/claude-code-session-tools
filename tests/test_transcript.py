@@ -179,12 +179,12 @@ def test_find_intervening_gated_call_present() -> None:
             role="tool_use",
             content="",
             timestamp="t",
-            tool_name="mcp__whatsapp__send_message",
+            tool_name="mcp__example__send_message",
         ),
     ]
     assert (
         find_intervening_gated_call(
-            turns, user_idx=0, gated_tools=["mcp__whatsapp__send_message"]
+            turns, user_idx=0, gated_tools=["mcp__example__send_message"]
         )
         is True
     )
@@ -197,7 +197,7 @@ def test_find_intervening_gated_call_absent() -> None:
     ]
     assert (
         find_intervening_gated_call(
-            turns, user_idx=0, gated_tools=["mcp__whatsapp__send_message"]
+            turns, user_idx=0, gated_tools=["mcp__example__send_message"]
         )
         is False
     )
@@ -209,13 +209,13 @@ def test_find_intervening_gated_call_only_after_user_idx() -> None:
             role="tool_use",
             content="",
             timestamp="t",
-            tool_name="mcp__whatsapp__send_message",
+            tool_name="mcp__example__send_message",
         ),
         Turn(role="user", content="12345678", timestamp="t"),
     ]
     assert (
         find_intervening_gated_call(
-            turns, user_idx=1, gated_tools=["mcp__whatsapp__send_message"]
+            turns, user_idx=1, gated_tools=["mcp__example__send_message"]
         )
         is False
     )

@@ -766,6 +766,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     env_vars = {
         "CLAUDE_SESSION_TOOLS_REPO_ROOT": os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"),
         "CLAUDE_SESSION_TOOLS_PROJ_ROOT": os.environ.get("CLAUDE_SESSION_TOOLS_PROJ_ROOT"),
+        "CCST_CONFIRM_8DIGIT_EXCEPTIONS": os.environ.get("CCST_CONFIRM_8DIGIT_EXCEPTIONS"),
     }
 
     # The six migrated/new data stores (data-store SQLite uplift). Each accessor

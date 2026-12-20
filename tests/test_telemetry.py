@@ -65,8 +65,8 @@ def test_log_event_twice_inserts_two_rows(tmp_hooks_dir: Path) -> None:
 
 
 def test_log_event_preserves_shortened_cwd(tmp_hooks_dir: Path) -> None:
-    log_event(_make_entry(cwd_short="repos/cccs"), hooks_dir=tmp_hooks_dir)
-    assert _rows(tmp_hooks_dir)[0]["cwd_short"] == "repos/cccs"
+    log_event(_make_entry(cwd_short="repos/example-repo"), hooks_dir=tmp_hooks_dir)
+    assert _rows(tmp_hooks_dir)[0]["cwd_short"] == "repos/example-repo"
 
 
 # ---------- log_event: never raises ----------

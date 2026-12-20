@@ -44,7 +44,7 @@ def test_render_report_returns_markdown_with_expected_sections(monkeypatch) -> N
             for i in range(3)
         ]
         + [
-            _row(message_id=f"n{i}", project_name="cccs", model="claude-sonnet-4-6", input_tokens=1_000_000, output_tokens=0)
+            _row(message_id=f"n{i}", project_name="example-repo", model="claude-sonnet-4-6", input_tokens=1_000_000, output_tokens=0)
             for i in range(2)
         ]
     )
