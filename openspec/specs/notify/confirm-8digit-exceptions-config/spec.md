@@ -61,11 +61,30 @@ rule matches.
 - **THEN** the call is exempt; with a cc, a bcc, another recipient, or `NOTIFY_EMAIL` unset it
   is checked
 
+#### Scenario: Self-send with an unknown field
+- **WHEN** a `self_send` call's input has a key outside `to`, `cc`, `bcc`, `from_email`,
+  `from_name`, `user_google_email`, `subject`, `body`, `body_format`, `thread_id`,
+  `in_reply_to`, `references` and `attachments` (for example `reply_to`), or a `to`, sender,
+  `cc` or `bcc` value that is not a plain string
+- **THEN** the call is checked
+
 ### Requirement: Invalid configuration applies no exceptions
 When the variable is set and not valid under the rule format (not JSON, not an array, an entry
-that is not an object, an unknown key, a wrong type, an empty object or prefix, or a rule with
-neither `marker` nor `self_send`), the gate SHALL apply no exceptions at all and SHALL print the
-reason on stderr for each gated call.
+that is not an object, an unknown key, a wrong type including `null`, an empty object or prefix,
+a rule with neither `marker` nor `self_send`, or nesting too deep to parse), the gate SHALL apply
+no exceptions at all and SHALL print the reason on stderr for each gated call.
+
+#### Scenario: Deeply nested value
+- **WHEN** the variable holds 100000 `[` characters and `CCST_ENFORCE_8DIGIT=block`
+- **THEN** the hook does not crash: it reports the value as invalid and blocks the gated call
+
+### Requirement: The gate fails closed in block mode
+With `CCST_ENFORCE_8DIGIT=block`, an unexpected error while checking a call SHALL exit 2 (block)
+with the error on stderr, because Claude Code treats any other non-zero exit as non-blocking.
+
+#### Scenario: Internal fault
+- **WHEN** verification raises an unexpected exception in block mode
+- **THEN** the hook exits 2
 
 #### Scenario: One bad entry disables every rule
 - **WHEN** the array holds one valid rule and one entry with an unknown key
@@ -79,7 +98,12 @@ reason on stderr for each gated call.
 ### Requirement: The current rules can be inspected
 `ccst doctor` SHALL report the configured exceptions, read from `settings.json` `env` or else
 the process environment: OK with a summary of each rule when valid or unset, FAIL with the
-validation reason when invalid.
+validation reason when invalid, and WARN naming each rule whose tool is not in
+`CCST_CONFIRM_8DIGIT_GATED_TOOLS` (read the same way), because such a rule never applies.
+
+#### Scenario: Rule for an ungated tool
+- **WHEN** a valid rule names `mcp__example__send_mail` and the gated list does not include it
+- **THEN** `ccst doctor` reports a WARN naming that rule
 
 #### Scenario: Invalid value
 - **WHEN** `settings.json` `env` sets `CCST_CONFIRM_8DIGIT_EXCEPTIONS` to text that is not JSON
