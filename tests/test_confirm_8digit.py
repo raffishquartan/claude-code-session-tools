@@ -658,6 +658,47 @@ def test_self_send_no_notify_email_not_exempt(
     assert result.exit_code == 2
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"reply_to": "other@example.com"},
+        {"recipients": ["other@example.com"]},
+        {"extra_to": "other@example.com"},
+        {"to": ["self@example.com"]},
+        {"to": "self@example.com, other@example.com"},
+        {"cc": ["other@example.com"]},
+    ],
+    ids=["reply_to", "recipients", "extra_to", "to-list", "to-two-addresses", "cc-list"],
+)
+def test_self_send_refuses_unknown_or_malformed_recipient_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, object]
+) -> None:
+    """self_send reads only Gmail-shaped fields, so any key it does not know (which might carry
+    a recipient), or a recipient field that is not a plain string, means no exemption."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(_self_send_input(**overrides), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
+    assert result.exit_code == 2
+
+
+def test_self_send_accepts_every_known_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(
+        _self_send_input(
+            from_email="self@example.com", from_name="Self", body_format="html", cc="", bcc=None,
+            thread_id="t", in_reply_to="m", references="m", attachments=[],
+        ),
+        _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
+    )
+    assert result.exit_code == 0, result.message
+
+
 # ---------- exceptions come only from configuration ----------
 
 
@@ -814,6 +855,55 @@ def test_main_invalid_exceptions_silent_for_non_gated_tool(
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
     assert main() == 0
     assert capsys.readouterr().err == ""
+
+
+def test_main_deeply_nested_exceptions_value_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """json.loads raises RecursionError, not JSONDecodeError, on deep nesting. The value must be
+    reported as invalid and the gated call still blocked, not crash the hook (a crash is a
+    non-blocking exit for Claude Code)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_EXCEPTIONS", "[" * 100_000)
+    payload = _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main() == 2
+    assert "no exceptions applied" in capsys.readouterr().err
+
+
+def _raise_unexpected(*args: object, **kwargs: object) -> None:
+    raise RuntimeError("simulated fault")
+
+
+def test_main_unexpected_error_blocks_in_block_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setattr("hooks.confirm_8digit.verify", _raise_unexpected)
+    payload = _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main() == 2
+    err = capsys.readouterr().err
+    assert "[8digit-block]" in err
+    assert "simulated fault" in err
+
+
+def test_main_unexpected_error_propagates_in_warn_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Warn mode never blocks, so an internal fault surfaces as a traceback (non-blocking)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "warn")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setattr("hooks.confirm_8digit.verify", _raise_unexpected)
+    payload = _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    with pytest.raises(RuntimeError, match="simulated fault"):
+        main()
 
 
 # ---------- Telegram notification on block/warn ----------
