@@ -184,6 +184,30 @@ def test_pre_commit_does_not_flag_removed_lines(box: Sandbox) -> None:
     assert box.git("commit", "-q", "-m", "delete file", check=False).returncode == 0
 
 
+@pytest.mark.parametrize("attribute", ["-diff", "binary", "diff=opaque"])
+def test_a_diff_attribute_does_not_hide_content(box: Sandbox, attribute: str) -> None:
+    box.git("config", "diff.opaque.binary", "true")
+    info = box.repo / ".git" / "info"
+    info.mkdir(exist_ok=True)
+    (info / "attributes").write_text(f"* {attribute}\n", encoding="utf-8")
+    result = box.commit("notes.txt", "contact " + REAL_EMAIL + "\n")
+    assert result.returncode != 0
+    assert "notes.txt:1: email" in result.stdout + result.stderr
+    box.git("commit", "-q", "--no-verify", "-m", "add notes")
+    result = box.git("push", "-q", "origin", "main", check=False)
+    assert result.returncode != 0
+    assert "notes.txt:1: email" in result.stdout + result.stderr
+
+
+def test_a_file_with_a_nul_byte_is_skipped_as_binary(box: Sandbox) -> None:
+    (box.repo / "image.dat").write_bytes(b"\0\1" + REAL_EMAIL.encode() + b"\n")
+    box.git("add", "image.dat")
+    result = box.git("commit", "-q", "-m", "add image", check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = box.git("push", "-q", "origin", "main", check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_clean_commit_and_push_pass_although_the_location_holds_a_term(box: Sandbox) -> None:
     assert TERM in str(box.repo)
     assert box.commit("notes.md", "clean\n", "add notes").returncode == 0
@@ -208,8 +232,43 @@ def test_commit_msg_hides_a_private_term(box: Sandbox) -> None:
     assert TERM not in output.lower().replace(str(box.base).lower(), "")
 
 
-def test_commit_msg_scans_lines_git_may_keep(box: Sandbox) -> None:
-    """git commit -F keeps comment and scissors lines, so the hook cannot skip them."""
+def _editor(box: Sandbox, first_line: str) -> dict[str, str]:
+    """An editor that puts first_line above git's template and keeps the template's comments."""
+    script = box.base / "editor.py"
+    script.write_text(
+        "import sys\n"
+        "path = sys.argv[1]\n"
+        "text = open(path, encoding='utf-8').read()\n"
+        f"open(path, 'w', encoding='utf-8').write({first_line!r} + '\\n' + text)\n",
+        encoding="utf-8",
+    )
+    return {**box.env, "GIT_EDITOR": f'"{sys.executable}" "{script}"'}
+
+
+def test_commit_msg_ignores_the_editor_template_when_renaming_a_term_file(box: Sandbox) -> None:
+    box.write(f"{TERM}-notes.txt", "clean\n")
+    box.git("add", "-A")
+    box.git("commit", "-q", "--no-verify", "-m", "add notes")
+    box.git("mv", f"{TERM}-notes.txt", "notes.txt")
+    result = subprocess.run(
+        ["git", "commit", "-q"], cwd=box.repo, env=_editor(box, "rename stray notes file"),
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    message = box.git("log", "-1", "--format=%B").stdout
+    assert message.strip() == "rename stray notes file"
+
+
+def test_commit_msg_checks_comment_lines_when_cleanup_keeps_them(box: Sandbox) -> None:
+    box.git("config", "commit.cleanup", "whitespace")
+    result = box.commit("notes.md", "clean\n", "add notes\n# from " + REAL_EMAIL)
+    assert result.returncode != 0
+    assert "commit message:2: email" in result.stdout + result.stderr
+
+
+def test_lines_kept_below_a_scissors_line_are_caught_at_push(box: Sandbox) -> None:
+    """git commit -F keeps comment and scissors lines that commit-msg skips; pre-push checks the
+    message as stored."""
     message = box.base / "message.txt"
     message.write_text(
         "add notes\n# ------------------------ >8 ------------------------\n"
@@ -218,9 +277,11 @@ def test_commit_msg_scans_lines_git_may_keep(box: Sandbox) -> None:
     )
     box.write("notes.md", "clean\n")
     box.git("add", "notes.md")
-    result = box.git("commit", "-q", "--cleanup=scissors", "-F", str(message), check=False)
+    box.git("commit", "-q", "--cleanup=scissors", "-F", str(message), check=False)
+    assert REAL_EMAIL in box.git("log", "-1", "--format=%B").stdout
+    result = box.git("push", "-q", "origin", "main", check=False)
     assert result.returncode != 0
-    assert "commit message:3: email" in result.stdout + result.stderr
+    assert "message:3: email" in result.stdout + result.stderr
 
 
 # --- pre-push --------------------------------------------------------------------------------
@@ -281,6 +342,69 @@ def test_pre_push_passes_a_clean_annotated_tag(box: Sandbox) -> None:
     box.git("tag", "-a", "v1.0.0", "-m", "release")
     result = box.git("push", "-q", "origin", "v1.0.0", check=False)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _blob(box: Sandbox, text: str) -> str:
+    return box.git("hash-object", "-w", "--stdin", input=text).stdout.strip()
+
+
+def test_pre_push_checks_a_tag_on_a_blob(box: Sandbox) -> None:
+    box.git("tag", "loose", _blob(box, "contact " + REAL_EMAIL + "\n"))
+    result = box.git("push", "-q", "origin", "loose", check=False)
+    assert result.returncode != 0
+    assert "tagged blob:1: email" in result.stdout + result.stderr
+    assert box.git("rev-parse", "-q", "--verify", "loose", cwd=box.remote,
+                   check=False).returncode != 0
+
+
+def test_pre_push_checks_an_annotated_tag_on_a_tree(box: Sandbox) -> None:
+    blob = _blob(box, "contact " + REAL_EMAIL + "\n")
+    named = _blob(box, "clean\n")
+    tree = box.git("mktree", input=f"100644 blob {blob}\tnotes.txt\n"
+                                   f"100644 blob {named}\t{TERM}.txt\n").stdout.strip()
+    box.git("tag", "-a", "snapshot", "-m", "snapshot", tree)
+    result = box.git("push", "-q", "origin", "snapshot", check=False)
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "notes.txt:1: email" in output
+    assert "private-term in path (entry 1)" in output
+
+
+def test_pre_push_passes_a_clean_tag_on_a_blob(box: Sandbox) -> None:
+    box.git("tag", "loose", _blob(box, "clean\n"))
+    result = box.git("push", "-q", "origin", "loose", check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_pre_push_checks_author_and_committer(box: Sandbox) -> None:
+    env = {**box.env, "GIT_AUTHOR_NAME": TERM.title()}
+    box.write("notes.md", "clean\n")
+    box.git("add", "notes.md")
+    subprocess.run(["git", "commit", "-q", "-m", "add notes"], cwd=box.repo, env=env, check=True)
+    result = box.git("push", "-q", "origin", "main", check=False)
+    assert result.returncode != 0
+    output = result.stdout + result.stderr
+    assert "author name: private-term (entry 1)" in output
+    assert TERM not in output.lower().replace(str(box.base).lower(), "")
+
+
+def test_pre_push_allows_a_no_reply_address_holding_a_term(box: Sandbox) -> None:
+    address = f"1234+{TERM}" + AT + "users.noreply.github.com"
+    env = {**box.env, "GIT_AUTHOR_EMAIL": address, "GIT_COMMITTER_EMAIL": address}
+    box.write("notes.md", "clean\n")
+    box.git("add", "notes.md")
+    subprocess.run(["git", "commit", "-q", "-m", "add notes"], cwd=box.repo, env=env, check=True)
+    result = box.git("push", "-q", "origin", "main", check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_pre_push_checks_a_tagger(box: Sandbox) -> None:
+    env = {**box.env, "GIT_COMMITTER_EMAIL": TERM + AT + "mailprovider.com"}
+    subprocess.run(["git", "tag", "-a", "v1.0.0", "-m", "release"], cwd=box.repo, env=env,
+                   check=True)
+    result = box.git("push", "-q", "origin", "v1.0.0", check=False)
+    assert result.returncode != 0
+    assert "tagger email: private-term (entry 1)" in result.stdout + result.stderr
 
 
 def test_pre_push_allows_deleting_a_remote_branch(box: Sandbox) -> None:

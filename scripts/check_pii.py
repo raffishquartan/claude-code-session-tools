@@ -13,14 +13,19 @@ target path is scanned as text. Binary files (any file containing a NUL byte) ar
 metadata inside PDFs or images is not checked. A path argument that does not exist or is not a
 file is an error (exit 2).
 
-Hook mode is what the hooks installed by scripts/pii_hooks.py run. pre-commit checks the added
-lines of the staged diff and the names of staged files; commit-msg checks every line of the
-message file, comment lines included; pre-push checks, for every pushed ref, each
-commit that is not on the remote yet (added lines against the first parent, added file names, the
-message), the ref names and annotated tag messages. Removed lines and deleted files are never
-flagged, and the location of the clone, the remote URL and git's temporary files are never
-scanned. When the repository setting ccst.piiRequireTerms is true, hook mode behaves as with
---require-terms.
+Hook mode is what the hooks installed by scripts/pii_hooks.py run (pre-merge-commit runs the
+pre-commit check). pre-commit checks the added lines of the staged diff and the names of staged
+files; commit-msg checks the message lines git will keep (comment lines and anything below a
+scissors line are skipped when commit.cleanup strips them); pre-push checks, for every pushed ref,
+each commit that is not on the remote yet (added lines against the first parent, added file names,
+the message as stored, author and committer), the ref names, annotated tags (message and tagger)
+and every file of a blob or tree a tag points at. Diffs are read as text whatever the
+gitattributes say; a file whose added content holds a NUL byte is skipped as binary. Removed lines
+and deleted files are never flagged, and the location of the clone, the remote URL and git's
+temporary files are never scanned. Author, committer and tagger names and emails are checked
+against the private term list only, and an approved address (such as a forge no-reply address) is
+not checked at all. When the repository setting ccst.piiRequireTerms is true, hook mode behaves as
+with --require-terms.
 
 Two layers: general patterns (home paths, email addresses, UK mobiles) with built-in placeholder
 allowances, and an optional private term list, one regular expression per line, in the file named
@@ -35,6 +40,7 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import subprocess
 import sys
 from collections.abc import Iterable, Iterator
@@ -49,6 +55,11 @@ EMAIL_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
 ALLOWED_ADDRESSES = frozenset({"noreply@anthropic.com", "git@github.com"})
 # Folders under /Users or /home that belong to the system, not to a person.
 SYSTEM_HOME_FOLDERS = frozenset({"shared", "guest", "public"})
+# The hooks that run a check, and the check each runs: a merge commit gets the pre-commit check.
+CHECKED_HOOKS = {
+    "pre-commit": "pre-commit", "pre-merge-commit": "pre-commit", "commit-msg": "commit-msg",
+    "pre-push": "pre-push",
+}
 HOOKS = ("pre-commit", "commit-msg", "pre-push")
 REQUIRE_SETTING = "ccst.piiRequireTerms"
 
@@ -69,16 +80,22 @@ MOBILE = re.compile(r"(?<![\w.])(?:\+44[ -]?(?:\(0\)[ -]?)?7|07)\d(?:[ -]?\d){8}
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 ZERO_SHA = re.compile(r"^0+$")
 C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
-# Every diff the hooks parse is produced with these, so user configuration (colour, external diff
-# tools, rename detection, a relative diff, custom prefixes) cannot change what is parsed.
+# Every diff the hooks parse is produced with these, so user configuration and gitattributes
+# (colour, external diff tools, textconv, a -diff or binary attribute, rename detection, a relative
+# diff, custom prefixes) cannot change what is parsed.
 DIFF_OPTIONS = (
-    "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative",
-    "--src-prefix=a/", "--dst-prefix=b/",
+    "-p", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+    "--no-relative", "--src-prefix=a/", "--dst-prefix=b/",
 )
+SCISSORS = " ------------------------ >8 ------------------------"
+# commit.cleanup values that drop comment lines and the scissors tail from an edited message.
+STRIPPING_CLEANUPS = frozenset({"default", "strip", "scissors"})
 
 
 def _allowed_email(address: str) -> bool:
     lowered = address.lower()
+    if "@" not in lowered:
+        return False
     if lowered in ALLOWED_ADDRESSES:
         return True
     domain = lowered.rsplit("@", 1)[1]
@@ -261,7 +278,8 @@ def _parse_patch(patch: str) -> tuple[list[str], dict[str, list[tuple[int, str]]
         elif in_hunk and line.startswith("+"):
             added.setdefault(current, []).append((number, line[1:]))
             number += 1
-    return names, added
+    text = {name: lines for name, lines in added.items() if not any("\0" in t for _, t in lines)}
+    return names, text
 
 
 def _patch_findings(prefix: str, patch: str, terms: list[re.Pattern[str]]) -> Iterator[str]:
@@ -276,14 +294,33 @@ def _hook_pre_commit(terms: list[re.Pattern[str]]) -> list[str]:
     return list(_patch_findings("", _git("diff", "--cached", *DIFF_OPTIONS), terms))
 
 
+def _config(key: str) -> str:
+    return _git("config", "--get", key, check=False).strip()
+
+
+def _message_lines(text: str) -> Iterator[tuple[int, str]]:
+    """The lines git keeps when the message was edited. With commit.cleanup default, strip or
+    scissors, git drops comment lines and everything from the scissors line down; the editor
+    template lists changed paths there. git commit -m and -F keep them, which a hook cannot see,
+    so pre-push checks the message as stored. With an automatic comment character every line
+    counts."""
+    comment = _config("core.commentString") or _config("core.commentChar") or "#"
+    cleanup = _config("commit.cleanup") or "default"
+    for number, line in enumerate(text.splitlines(), 1):
+        if comment != "auto" and cleanup in STRIPPING_CLEANUPS:
+            if line == comment + SCISSORS:
+                return
+            if line.startswith(comment):
+                continue
+        yield number, line
+
+
 def _hook_commit_msg(message_file: str, terms: list[re.Pattern[str]]) -> list[str]:
-    """Every line, comments and anything below a scissors line included: whether git strips them
-    depends on how the commit was made (git commit -F keeps them), which a hook cannot see."""
     try:
         text = Path(message_file).read_bytes().decode("utf-8", "replace")
     except OSError as e:
         raise UsageError(f"cannot read the commit message: {e.strerror}") from None
-    return list(_lines("commit message", enumerate(text.splitlines(), 1), terms))
+    return list(_lines("commit message", _message_lines(text), terms))
 
 
 def _ref_findings(ref: str, terms: list[re.Pattern[str]]) -> tuple[str, list[str]]:
@@ -297,6 +334,69 @@ def _ref_findings(ref: str, terms: list[re.Pattern[str]]) -> tuple[str, list[str
 def _exists(sha: str) -> bool:
     return subprocess.run(["git", "cat-file", "-e", sha], capture_output=True, check=False) \
         .returncode == 0
+
+
+def _identity(label: str, name: str, email: str, terms: list[re.Pattern[str]]) -> list[str]:
+    """Private terms in an author, committer or tagger. An approved address, such as a forge
+    no-reply address that embeds the account name, is not checked."""
+    found = [f"{label} name: private-term (entry {n})" for n in _term_entries(name, terms)]
+    if not _allowed_email(email):
+        found += [f"{label} email: private-term (entry {n})" for n in _term_entries(email, terms)]
+    return found
+
+
+def _blobs(shas: list[str]) -> list[bytes]:
+    """The contents of the given blobs, in order, read by one git cat-file --batch."""
+    data = subprocess.run(
+        ["git", "cat-file", "--batch"], input="".join(s + "\n" for s in shas).encode(),
+        capture_output=True, check=True,
+    ).stdout
+    contents: list[bytes] = []
+    position = 0
+    for _ in shas:
+        end = data.index(b"\n", position)
+        size = int(data[position:end].split()[2])
+        contents.append(data[end + 1:end + 1 + size])
+        position = end + 1 + size + 1
+    return contents
+
+
+def _blob_lines(label: str, content: bytes, terms: list[re.Pattern[str]]) -> list[str]:
+    if b"\0" in content:
+        return []
+    return list(_lines(label, enumerate(content.decode("utf-8", "replace").splitlines(), 1), terms))
+
+
+def _object_findings(label: str, kind: str, sha: str, terms: list[re.Pattern[str]]) -> list[str]:
+    """Everything in a blob or tree that a tag publishes directly."""
+    if kind == "blob":
+        return _blob_lines(f"{label}: tagged blob", _blobs([sha])[0], terms)
+    entries = [
+        entry.split("\t", 1)
+        for entry in _git("ls-tree", "-r", "-z", "--full-tree", sha).split("\0") if entry
+    ]
+    files = [(fields.split()[2], path) for fields, path in entries if fields.split()[1] == "blob"]
+    found: list[str] = []
+    for (_, path), content in zip(files, _blobs([blob for blob, _ in files]), strict=True):
+        name, name_found = _name(path, terms, general=True)
+        found += [f"{label}: tagged tree {f}" for f in name_found]
+        found += _blob_lines(f"{label}: tagged tree {name}", content, terms)
+    return found
+
+
+def _peel(label: str, sha: str, terms: list[re.Pattern[str]]) -> tuple[str, str, list[str]]:
+    """Follow annotated tags to the object they point at, checking each tag's message and tagger.
+    Returns that object's type, its name and the findings."""
+    found: list[str] = []
+    while (kind := _git("cat-file", "-t", sha).strip()) == "tag":
+        header, _, message = _git("cat-file", "tag", sha).partition("\n\n")
+        found += _lines(f"{label}: tag message", enumerate(message.splitlines(), 1), terms)
+        fields = dict(line.split(" ", 1) for line in header.splitlines() if " " in line)
+        tagger = re.match(r"(.*) <(.*)>", fields.get("tagger", ""))
+        if tagger:
+            found += _identity(f"{label}: tagger", tagger.group(1), tagger.group(2), terms)
+        sha = fields["object"]
+    return kind, sha, found
 
 
 def _hook_pre_push(remote: str, ref_lines: str, terms: list[re.Pattern[str]]) -> list[str]:
@@ -314,25 +414,34 @@ def _hook_pre_push(remote: str, ref_lines: str, terms: list[re.Pattern[str]]) ->
             ref_label, ref_found = _ref_findings(ref, terms)
             label = label or ref_label
             found += ref_found
-        if _git("cat-file", "-t", local_sha).strip() == "tag":
-            body = _git("cat-file", "tag", local_sha).split("\n\n", 1)
-            if len(body) == 2:
-                found += _lines(f"{label}: tag message", enumerate(body[1].splitlines(), 1), terms)
+        kind, target, tag_found = _peel(label, local_sha, terms)
+        found += tag_found
+        if kind != "commit":
+            found += _object_findings(label, kind, target, terms)
+            continue
         exclude = ["--not", f"--remotes={remote}"]
         if not ZERO_SHA.match(remote_sha) and _exists(remote_sha):
             exclude.append(remote_sha)
-        for sha in _git("rev-list", local_sha, *exclude).split():
+        for sha in _git("rev-list", target, *exclude).split():
             commits[sha] = None
     if not commits:
         return found
+    # Patches are read with --text, so they may hold NUL bytes: fields are split on a token that
+    # is unpredictable per run rather than on NUL.
+    token = f"ccst-{secrets.token_hex(16)}"
+    fields_per_commit = 7
     output = _git(
         "log", "--no-walk=unsorted", "--stdin", "--root", "--diff-merges=first-parent",
-        "--format=%x00%H%x00%B%x00", *DIFF_OPTIONS, input="\n".join(commits) + "\n",
+        f"--format={token}%H{token}%an{token}%ae{token}%cn{token}%ce{token}%B{token}",
+        *DIFF_OPTIONS, input="\n".join(commits) + "\n",
     )
-    chunks = output.split("\0")[1:]
-    for index in range(0, len(chunks) - 2, 3):
-        sha, message, patch = chunks[index], chunks[index + 1], chunks[index + 2]
+    chunks = output.split(token)[1:]
+    for index in range(0, len(chunks) - fields_per_commit + 1, fields_per_commit):
+        sha, author, author_email, committer, committer_email, message, patch = \
+            chunks[index:index + fields_per_commit]
         prefix = f"commit {sha[:12]} "
+        found += _identity(prefix + "author", author, author_email, terms)
+        found += _identity(prefix + "committer", committer, committer_email, terms)
         found += _lines(prefix + "message", enumerate(message.splitlines(), 1), terms)
         found += _patch_findings(prefix, patch, terms)
     return found
@@ -343,7 +452,7 @@ def _require_setting() -> bool:
 
 
 def _run_hook(hook: str, args: list[str], terms: list[re.Pattern[str]]) -> list[str]:
-    if hook == "pre-commit" and not args:
+    if hook in ("pre-commit", "pre-merge-commit") and not args:
         return _hook_pre_commit(terms)
     if hook == "commit-msg" and len(args) == 1:
         return _hook_commit_msg(args[0], terms)
@@ -357,8 +466,8 @@ def main(argv: list[str]) -> int:
     argv = [a for a in argv if a != "--require-terms"]
     hook = None
     if argv[:1] == ["--hook"]:
-        if len(argv) < 2 or argv[1] not in HOOKS:
-            print(f"error: --hook needs one of {', '.join(HOOKS)}", file=sys.stderr)
+        if len(argv) < 2 or argv[1] not in CHECKED_HOOKS:
+            print(f"error: --hook needs one of {', '.join(CHECKED_HOOKS)}", file=sys.stderr)
             return 2
         hook, argv = argv[1], argv[2:]
     try:
