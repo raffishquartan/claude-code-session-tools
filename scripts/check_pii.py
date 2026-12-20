@@ -345,7 +345,8 @@ def _identity(label: str, name: str, email: str, terms: list[re.Pattern[str]]) -
 
 
 def _blobs(shas: list[str]) -> list[bytes]:
-    """The contents of the given blobs, in order, read by one git cat-file --batch."""
+    """The contents of the given blobs, one per name and in order, read by one git cat-file
+    --batch."""
     data = subprocess.run(
         ["git", "cat-file", "--batch"], input="".join(s + "\n" for s in shas).encode(),
         capture_output=True, check=True,
@@ -376,7 +377,8 @@ def _object_findings(label: str, kind: str, sha: str, terms: list[re.Pattern[str
     ]
     files = [(fields.split()[2], path) for fields, path in entries if fields.split()[1] == "blob"]
     found: list[str] = []
-    for (_, path), content in zip(files, _blobs([blob for blob, _ in files]), strict=True):
+    # No zip(strict=True): the hooks run whatever python3 is on PATH, which may be 3.9.
+    for (_, path), content in zip(files, _blobs([blob for blob, _ in files])):
         name, name_found = _name(path, terms, general=True)
         found += [f"{label}: tagged tree {f}" for f in name_found]
         found += _blob_lines(f"{label}: tagged tree {name}", content, terms)

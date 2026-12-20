@@ -19,7 +19,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from cc_session_tools.lib import bun_tools
+from cc_session_tools.lib import bun_tools, hooks_path
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
@@ -342,6 +342,19 @@ def check_hook_registered(
         status=Status.WARN,
         reason=f"{command!r} not found in settings.json",
     )
+
+
+def check_hooks_path(directory: Path) -> CheckResult:
+    """WARN when git's effective core.hooksPath in *directory* names no folder, so git
+    silently runs no hooks. Outside a repository an absolute value is still checked."""
+    name = "git:hooks-path"
+    try:
+        problem = hooks_path.find_problem(directory, require_repository=False)
+    except hooks_path.HooksPathError as exc:
+        return CheckResult(name=name, status=Status.WARN, reason=f"could not check core.hooksPath: {exc}")
+    if problem is None:
+        return CheckResult(name=name, status=Status.OK, reason="core.hooksPath is unset or names a folder")
+    return CheckResult(name=name, status=Status.WARN, reason=problem.message())
 
 
 def check_no_stale_hooks(settings: dict[str, Any]) -> list[CheckResult]:
@@ -1358,6 +1371,7 @@ def run_all_checks(
     failed_attempt: FailedAttempt | None = None,
     claude_md_path: Path | None = None,
     self_improvement_backlog: Path | None = None,
+    git_directory: Path | None = None,
 ) -> list[CheckResult]:
     """Run the full doctor suite and return results.
 
@@ -1405,6 +1419,8 @@ def run_all_checks(
         is skipped.
     self_improvement_backlog:
         The self-improvement backlog; when None, the loop set-up check is skipped.
+    git_directory:
+        Where to check git's core.hooksPath; when None, that check is skipped.
     """
     results: list[CheckResult] = []
 
@@ -1451,6 +1467,9 @@ def run_all_checks(
 
     # ...and the reverse direction: entries for hooks that no longer exist.
     results.extend(check_no_stale_hooks(settings_data))
+
+    if git_directory is not None:
+        results.append(check_hooks_path(git_directory))
 
     results.append(
         check_confirm_gate_exceptions(

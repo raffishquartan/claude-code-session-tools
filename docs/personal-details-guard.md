@@ -5,7 +5,7 @@ email addresses, UK mobile numbers, and any term from a private list kept outsid
 and `scripts/pii_hooks.py` installs git hooks that run it on every commit and push. The rules on
 what counts as a personal detail and which placeholders to use are in `.claude/CLAUDE.md`.
 
-Both scripts use only the Python standard library and need `python3` on `PATH`.
+Both scripts use only the Python standard library and need `python3` (3.9 or later) on `PATH`.
 
 ## Setup
 
@@ -109,7 +109,9 @@ but have no private list.
   clone is restored on a machine that does not have it, git silently runs no hook at all, including
   your own global hooks: git does not report a hooks path that does not exist, and nothing in the
   clone can run to say so. `status` reports it (`not pointing at an existing ...`); run `install`
-  again after restoring a clone or moving to another machine.
+  again after restoring a clone or moving to another machine. With CCST's `hooks-path-warning`
+  hook installed, Claude Code sessions also warn (see the README, "Missing git hooks folder"),
+  and so does `ccst doctor`; a commit or push you make outside Claude Code gets no warning.
 - The private term list cannot catch a name it does not hold; see `.claude/CLAUDE.md`.
 
 ## Uninstalling

@@ -825,6 +825,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         failed_attempt=install_sync.get_failed_attempt(),
         claude_md_path=Path.home() / ".claude" / "CLAUDE.md",
         self_improvement_backlog=self_improvement_state.backlog_path(),
+        git_directory=Path.cwd(),
     )
 
     if args.drift or getattr(args, "mode", None) == "drift":

@@ -38,6 +38,12 @@
             "command": "ccst hooks run self-improvement-nudge",
             "timeout": 5,
             "statusMessage": "Checking whether a self-improvement review is due..."
+          },
+          {
+            "type": "command",
+            "command": "ccst hooks run hooks-path-warning",
+            "timeout": 5,
+            "statusMessage": "Checking that git hooks can run..."
           }
         ]
       }
@@ -99,6 +105,12 @@
             "command": "ccst hooks run bash-security-review",
             "timeout": 30,
             "statusMessage": "Reviewing shell command for security risks..."
+          },
+          {
+            "type": "command",
+            "command": "ccst hooks run hooks-path-warning",
+            "timeout": 5,
+            "statusMessage": "Checking that git hooks can run..."
           }
         ]
       },

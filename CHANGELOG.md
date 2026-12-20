@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A warning when git's effective `core.hooksPath` names a folder that does not exist, is not a
+  folder or is empty, so git silently runs no hooks: from the new `hooks-path-warning` hook at
+  session start and before Claude runs `git commit` or `git push` (it never blocks), and from
+  `ccst doctor` (`git:hooks-path`). If 5.0.0 is already installed, add the hook with
+  `ccst hooks install --apply`.
 - `CCST_CONFIRM_8DIGIT_EXCEPTIONS`: a JSON array of rules, each naming a `tool` and a `marker`
   and/or `self_send` condition, optionally narrowed by `field_equals_env` and `field_prefix`.
   An invalid value, including a key set to `null` or a value nested too deeply to parse,

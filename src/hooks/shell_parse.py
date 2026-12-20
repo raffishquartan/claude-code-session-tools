@@ -8,7 +8,8 @@ backslash escapes and line continuations, ``#`` comments, the separators ``;`` `
 arguments), heredoc bodies (data, except for the command substitutions an unquoted
 delimiter lets the shell expand), and the expansions ``$(...)``, backticks, ``<(...)``,
 ``>(...)``, ``${...}`` and ``$((...))``. Every command substitution body is parsed
-recursively and its commands are returned alongside the outer ones.
+recursively and its commands are returned alongside the outer ones. Each command records
+which subshell (group or substitution) it runs in.
 
 Each word keeps its quote-removed value, with every expansion replaced by
 :data:`DYNAMIC`, so callers can tell a literal path from one the shell will compute.
@@ -17,7 +18,9 @@ Malformed input (an unterminated quote, substitution or backtick) raises
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import count
 
 DYNAMIC = "\x00"
 """Stands in, inside :attr:`Word.value`, for any text the shell computes at run time."""
@@ -73,7 +76,10 @@ class SimpleCommand:
     redirected from a file or process (``<``, ``<&``, ``<>``), whether it has a
     heredoc, whether it is the name of a function definition (``f() { ...; }``), and
     whether it evaluates arithmetic (``((...))``, ``$((...))``), where bash also expands
-    variables whose values may hold command substitutions."""
+    variables whose values may hold command substitutions.
+
+    ``subshell`` identifies the ``( ... )`` groups and substitutions around the command,
+    outermost first, empty at top level, so callers can tell how far a ``cd`` reaches."""
 
     words: tuple[Word, ...]
     herestrings: tuple[Word, ...] = ()
@@ -81,6 +87,7 @@ class SimpleCommand:
     has_heredoc: bool = False
     defines_function: bool = False
     arithmetic: bool = False
+    subshell: tuple[int, ...] = ()
 
 
 def _is_case_header(words: list[Word]) -> bool:
@@ -140,8 +147,13 @@ class _PendingHeredoc:
 
 
 class _Parser:
-    def __init__(self, text: str, *, case_statements: bool = True) -> None:
+    def __init__(
+        self, text: str, *, case_statements: bool = True,
+        subshell: tuple[int, ...] = (), subshell_ids: Iterator[int] | None = None,
+    ) -> None:
         self.s = text
+        self.subshell = subshell
+        self.subshell_ids = count() if subshell_ids is None else subshell_ids
         self.case_statements = case_statements
         self.i = 0
         self.commands: list[SimpleCommand] = []
@@ -157,6 +169,9 @@ class _Parser:
         """Parse commands until *stop* at depth zero, or end of text. *stop* is ``)``,
         or :data:`_CASE_END` for a ``case`` list, which ``;;`` ``;&`` ``;;&`` or
         ``esac`` ends."""
+        outer = self.subshell
+        if stop == ")":
+            self.subshell = (*outer, next(self.subshell_ids))
         words: list[Word] = []
         here: list[Word] = []
         # Local, not on self: a substitution in a redirection target parses a nested list.
@@ -204,6 +219,7 @@ class _Parser:
                 redirected = False
                 self.i += 1
                 if stop == ")":
+                    self.subshell = outer
                     return
             else:
                 start = self.i
@@ -285,7 +301,7 @@ class _Parser:
         if words or here or self._arithmetic_seen:
             self.commands.append(SimpleCommand(
                 tuple(words), tuple(here), self._stdin_redirected, self._has_heredoc,
-                self._defines_function, self._arithmetic_seen,
+                self._defines_function, self._arithmetic_seen, self.subshell,
             ))
             words.clear()
             here.clear()
@@ -351,7 +367,10 @@ class _Parser:
 
     def _scan_expansions(self, body: str) -> None:
         """Parse the command substitutions inside an unquoted-delimiter heredoc body."""
-        sub = _Parser(body, case_statements=self.case_statements)
+        sub = _Parser(
+            body, case_statements=self.case_statements,
+            subshell=self.subshell, subshell_ids=self.subshell_ids,
+        )
         builder = _WordBuilder()
         while sub.i < len(body):
             c = body[sub.i]
@@ -550,7 +569,11 @@ class _Parser:
                 j += 2
                 continue
             if c == "`":
-                sub = _Parser("".join(inner), case_statements=self.case_statements)
+                sub = _Parser(
+                    "".join(inner), case_statements=self.case_statements,
+                    subshell=(*self.subshell, next(self.subshell_ids)),
+                    subshell_ids=self.subshell_ids,
+                )
                 sub.parse_list(stop=None)
                 self.commands.extend(sub.commands)
                 self.i = j + 1
