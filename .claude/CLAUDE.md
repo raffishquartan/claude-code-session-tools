@@ -65,7 +65,7 @@ other ad hoc `uv run` command during dev/testing — in the base repo or a
 worktree — should be prefixed with `CCST_NO_AUTO_SYNC=1`:
 
 ```sh
-CCST_NO_AUTO_SYNC=1 uv run python -m cc_session_tools.cli.ccst pdata schema list --project home
+CCST_NO_AUTO_SYNC=1 uv run python -m cc_session_tools.cli.ccst pdata schema list --project demo
 ```
 
 ### After merging a PR
@@ -102,8 +102,8 @@ Any new data store added to this repo (or moved here from elsewhere) must:
   opening it with a raw `sqlite3` shell isn't finished.
 
 Rationale and full design: `data-stores-design-spec.md` and
-`ccst-migration-and-cli-update-spec.md`, in the `claude` project's session
-`cc-sessions/20260712-claude-finalise-common-extra-claude-data-store-requirements/out/`.
+`ccst-migration-and-cli-update-spec.md`, written in an earlier design session outside this
+repository; the local plan is `docs/superpowers/plans/2026-07-13-data-store-uplift-00-overview.md`.
 
 ## Version policy
 

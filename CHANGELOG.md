@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.18.7] - 2026-12-20
+
+### Added
+
+- `scripts/check_pii.py` fails on personal details in the repository; the test suite and the release
+  workflow run it. Approved placeholders pass; private terms live in a file outside the repository.
+
+### Changed
+
+- Personal details throughout the repository are replaced with placeholders.
+- `reduce-persistent-context` no longer ships a hardcoded list of duplicate skill-name pairs, which
+  were specific to one setup. It now finds duplicate skills by description similarity only, so two
+  skills with similar names but different descriptions are no longer reported.
+
 ## [4.18.6] - 2026-12-12
 
 ### Changed
@@ -997,10 +1011,7 @@ databases need a one-time migration on every machine, from a plain terminal, fol
   `CCCS_CONFIRM_8DIGIT_GATED_TOOLS` environment variable (comma-separated tool names) instead of
   a hardcoded list baked into this public package - CCST ships with no default gated tools; set
   the variable in your own shell profile / config to restore protection for the tools you want
-  gated. Previously-hardcoded example: `mcp__whatsapp__send_message`,
-  `mcp__google-workspace__send_gmail_message`, `mcp__opentabs__plugin_mark_reviewed`,
-  `mcp__opentabs__example-plugin_confirm_booking`, `mcp__opentabs__shop_create_order`,
-  `mcp__opentabs__shop_place_order`.
+  gated. The previously hardcoded list no longer applies.
 - Reworded the `pm-pdata-do-init` and `pm-pdata-resolve-conflicts` skills to generic
   second-person phrasing, removing personally-identifying wording that had no place in a
   publicly-published package. No change in instructional meaning.
@@ -1083,7 +1094,7 @@ databases need a one-time migration on every machine, from a plain terminal, fol
 
 - `pm-project-layout-reference` skill now documents a shared `<file type>` vocabulary
   (`summary`/`transcript`/`audio`) for `meetings-and-calls/` filenames, promoting `audio` from
-  project-local documentation (project-alpha) to the cross-project reference. Other project-specific
+  one project's local documentation to the cross-project reference. Other project-specific
   values (`analysis`, `transcript-whisper`, `reasoning-summary`, `notes-email`) are noted as
   precedented extension examples rather than promoted. Takes effect for other sessions only after
   a reinstall (`uv tool install --reinstall cc-session-tools` or equivalent).
@@ -1322,8 +1333,8 @@ at all. This release makes the table uuid-aware so every fork persists as its ow
   auto-closed)" rather than leaving it open behind a plain "clean" that gave no indication
   `dump`/`rehydrate` were still blocked. An ordinary already-in-sync project (no fork) is
   unaffected - diagnose mode stays fully side-effect-free for that, the overwhelmingly common,
-  case. Found and reproduced live working through the `demo` project's manual fork-testing
-  walkthrough (multi-laptop pdata sync design doc).
+  case. Found and reproduced live during a manual fork-testing walkthrough
+  (multi-laptop pdata sync design doc).
 
 ## [2.12.3] - 2026-08-31
 
@@ -1687,8 +1698,8 @@ at all. This release makes the table uuid-aware so every fork persists as its ow
   cwd isn't the project root, so a bare path with no such instruction invited running it inline
   in whatever session called `ccst pdata init` instead.
 - `ccst pdata add`/`ccst pdata update --field name=null` now sets the column to real SQL `NULL`
-  instead of silently storing the four-character string `"null"`. `check-shop-due`'s
-  SKILL.md already documented `--field next_upcoming_delivery=null` as the way to clear that
+  instead of silently storing the four-character string `"null"`. A consuming skill's
+  SKILL.md already documented `--field next_due=null` as the way to clear a
   field, so the CLI now actually honours it.
 
 ### Documentation
@@ -2712,7 +2723,7 @@ integration (push notifications when 8-digit confirmation gates fire).
 
 ### Changed
 
-- Gmail self-sends are now exempt from the 8-digit confirmation gate.
+- Emails sent to the user's own address are now exempt from the 8-digit confirmation gate.
 - `move-session` tags sessions with their session name (skill + README updates).
 
 ### Fixed

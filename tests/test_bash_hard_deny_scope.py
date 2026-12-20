@@ -109,9 +109,9 @@ def test_tmp_allowance_needs_shared_tmp_in_context(shared: Path) -> None:
 @pytest.mark.parametrize(
     "cmd",
     [
-        "ccmsg claim 20261210T105150Z-62b0 --uuid abc --session s",
-        "ccmsg archive 20261210T105150Z-62b0",
-        "ccmsg read 20261210T105150Z-62b0",
+        "ccmsg claim 20260101T000000Z-0001 --uuid abc --session s",
+        "ccmsg archive 20260101T000000Z-0001",
+        "ccmsg read 20260101T000000Z-0001",
         "ccmsg send --to project=x --subject 'fix python rm' <<'EOF'\n"
         "The hook blocks os.remove(path) and rm -rf x in product code.\nEOF",
         "gh pr comment 1 --body \"$(cat <<'EOF'\nuse python; os.remove(x) is blocked\nEOF\n)\"",

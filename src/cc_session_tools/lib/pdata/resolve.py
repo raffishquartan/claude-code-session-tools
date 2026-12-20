@@ -320,7 +320,7 @@ def _apply_resolution(
     # that case (there are zero). Rejecting it unconditionally left that case with no way through
     # `apply_resolution` at all — `dump`/`rehydrate` would refuse forever with only `--force` (a
     # blunt overwrite that risks discarding a real edit neither side actually has to lose here)
-    # to unblock it. Found 2026-08-31 working the `demo` project's fork-testing walkthrough; see
+    # to unblock it. Found 2026-08-31 during a fork-testing walkthrough; see
     # CHANGELOG.
     if not choices and diff.records:
         raise ValueError("apply_resolution requires at least one record_id in choices")

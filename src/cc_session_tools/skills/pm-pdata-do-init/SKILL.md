@@ -18,8 +18,8 @@ report looks wrong, that's a bug in `ccst pdata init`, not something to work aro
 
 ## 1. Rehearse first for a project's first-ever migration
 
-For a project's very first `ccst pdata init` run - especially a high-stakes one (e.g. `gcd`,
-`project-alpha`) - copy the project directory elsewhere first and rehearse against the copy:
+For a project's very first `ccst pdata init` run - especially a high-stakes one (for example a
+project with years of records) - copy the project directory elsewhere first and rehearse against the copy:
 
 ```sh
 cp -r ~/cc/<project> /tmp/rehearsal-<project>

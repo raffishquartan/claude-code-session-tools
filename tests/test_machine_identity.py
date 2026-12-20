@@ -68,9 +68,9 @@ def test_resolve_falls_back_to_hostname_on_non_string_machine_id(tmp_path, monke
 
 
 def test_check_collision_flags_a_different_known_machine():
-    vector = {"macbook": 3}
+    vector = {"laptop-c": 3}
     assert machine_identity.check_collision(proposed="laptop-a", known_vector=vector) is True
-    assert machine_identity.check_collision(proposed="macbook", known_vector=vector) is False
+    assert machine_identity.check_collision(proposed="laptop-c", known_vector=vector) is False
 
 
 def test_check_collision_is_fine_with_a_name_already_recorded_as_itself():

@@ -65,23 +65,23 @@ def test_monthly_one_per_month() -> None:
 
 
 def test_anchored_interval_is_drift_free() -> None:
-    # Fortnightly from 9 Jan 2026; instants land on the fixed 14-day grid
+    # Every two weeks from 7 Jan 2030; instants land on the fixed 14-day grid
     # regardless of baseline, never drifting.
-    c = parse_cadence("every:2w@from=2026-01-09")
-    baseline = _dt(2026, 1, 9, 0, 0)
-    now = _dt(2026, 2, 7, 0, 0)               # 23 Jan + 6 Feb owed → 2
+    c = parse_cadence("every:2w@from=2030-01-07")
+    baseline = _dt(2030, 1, 7, 0, 0)
+    now = _dt(2030, 2, 5, 0, 0)               # 21 Jan + 4 Feb owed → 2
     result = owed(c, baseline, now, catchup_window=timedelta(days=90))
-    assert result.instants == [_dt(2026, 1, 23), _dt(2026, 2, 6)]
+    assert result.instants == [_dt(2030, 1, 21), _dt(2030, 2, 4)]
 
 
 def test_anchored_interval_baseline_after_anchor_stays_on_grid() -> None:
     # Even if the last success was off-grid, the next instants are on the
     # original anchor grid (drift-free), not baseline + interval.
-    c = parse_cadence("every:2w@from=2026-01-09")
-    baseline = _dt(2026, 1, 20, 12, 0)        # mid-cycle, off the grid
-    now = _dt(2026, 2, 7, 0, 0)               # 23 Jan + 6 Feb owed → 2
+    c = parse_cadence("every:2w@from=2030-01-07")
+    baseline = _dt(2030, 1, 18, 12, 0)        # mid-cycle, off the grid
+    now = _dt(2030, 2, 5, 0, 0)               # 21 Jan + 4 Feb owed → 2
     result = owed(c, baseline, now, catchup_window=timedelta(days=90))
-    assert result.instants == [_dt(2026, 1, 23), _dt(2026, 2, 6)]
+    assert result.instants == [_dt(2030, 1, 21), _dt(2030, 2, 4)]
 
 
 def test_monthly_nth_weekday_third_thursday() -> None:
@@ -130,11 +130,11 @@ def test_next_due_after_baseline() -> None:
 
 
 def test_next_due_anchored_every() -> None:
-    # Grid: 2026-01-09, 2026-01-23, 2026-02-06, ...
-    c = parse_cadence("every:2w@from=2026-01-09")
-    baseline = _dt(2026, 1, 9, 0, 0)
-    now = _dt(2026, 1, 21, 12, 0)  # between Jan 9 and Jan 23
-    assert next_due(c, baseline, now) == _dt(2026, 1, 23, 0, 0)
+    # Grid: 2030-01-07, 2030-01-21, 2030-02-04, ...
+    c = parse_cadence("every:2w@from=2030-01-07")
+    baseline = _dt(2030, 1, 7, 0, 0)
+    now = _dt(2030, 1, 19, 12, 0)  # between Jan 7 and Jan 21
+    assert next_due(c, baseline, now) == _dt(2030, 1, 21, 0, 0)
 
 
 def test_next_due_weekly() -> None:

@@ -8,8 +8,8 @@ import pytest
 from cc_session_tools.lib import sessions_db
 from cc_session_tools.lib.messaging.session_ref import SessionRefError, resolve_session_ref
 
-UUID_A = "a80f8695-1111-4222-8333-444444444444"
-UUID_B = "a80f8695-9999-4222-8333-555555555555"
+UUID_A = "fedc4321-1111-4222-8333-444444444444"
+UUID_B = "fedc4321-9999-4222-8333-555555555555"
 UUID_C = "0c1d2e3f-1111-4222-8333-666666666666"
 
 
@@ -74,7 +74,7 @@ def test_fork_with_two_uuids_is_ambiguous_and_lists_candidates(db_path: Path) ->
 
 def test_prefix_shared_by_two_sessions_is_ambiguous(db_path: Path) -> None:
     with pytest.raises(SessionRefError, match="matches 2 sessions"):
-        _resolve("a80f8695", db_path)
+        _resolve("fedc4321", db_path)
 
 
 def test_unknown_name_reports_no_match(db_path: Path) -> None:
@@ -99,12 +99,12 @@ def test_value_in_no_accepted_form_names_the_forms(ref: str, db_path: Path) -> N
 
 
 def test_find_by_uuid_prefix_returns_every_matching_row(db_path: Path) -> None:
-    rows = sessions_db.find_by_uuid_prefix("a80f8695", path=db_path)
+    rows = sessions_db.find_by_uuid_prefix("fedc4321", path=db_path)
     assert {r.uuid for r in rows} == {UUID_A, UUID_B}
 
 
 def test_find_by_uuid_prefix_on_nonexistent_db_returns_empty(tmp_path: Path) -> None:
-    assert sessions_db.find_by_uuid_prefix("a80f8695", path=tmp_path / "absent.db") == []
+    assert sessions_db.find_by_uuid_prefix("fedc4321", path=tmp_path / "absent.db") == []
 
 
 def test_session_name_with_uppercase_is_matched_as_written(tmp_path: Path) -> None:

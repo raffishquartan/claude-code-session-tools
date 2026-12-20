@@ -27,8 +27,8 @@ def markers(tmp_path: Path) -> Path:
 
 
 def test_match_absolute_path(markers: Path) -> None:
-    cmd = f"touch {markers}/report_active"
-    assert match_marker_touch(cmd, markers) == "report_active"
+    cmd = f"touch {markers}/shop_active"
+    assert match_marker_touch(cmd, markers) == "shop_active"
 
 
 def test_match_strips_surrounding_whitespace(markers: Path) -> None:
@@ -137,14 +137,14 @@ def test_main_allows_marker_touch(
     (tmp_path / ".cache" / "claude" / "markers").mkdir(parents=True)
     payload = {
         "tool_name": "Bash",
-        "tool_input": {"command": "touch ~/.cache/claude/markers/report_active"},
+        "tool_input": {"command": "touch ~/.cache/claude/markers/shop_active"},
     }
     out = _run_main(monkeypatch, tmp_path, payload)
     decision = json.loads(out)
     hso = decision["hookSpecificOutput"]
     assert hso["hookEventName"] == "PreToolUse"
     assert hso["permissionDecision"] == "allow"
-    assert "report_active" in hso["permissionDecisionReason"]
+    assert "shop_active" in hso["permissionDecisionReason"]
 
 
 def test_main_silent_on_compound_command(

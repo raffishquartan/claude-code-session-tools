@@ -298,14 +298,14 @@ class TestCheckSessionDestination:
     def test_fails_under_strict_root_with_wrong_tag_prefix(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "dea").mkdir()
+        (cc_root / "abc").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
         ok, errors = ms.check_session_destination(
-            cc_root / "dea", "20260504-gcd-foo", "20260504-gcd-foo"
+            cc_root / "abc", "20260504-gcd-foo", "20260504-gcd-foo"
         )
         assert not ok
-        assert any("must start with" in e and "dea-" in e for e in errors)
+        assert any("must start with" in e and "abc-" in e for e in errors)
 
     def test_passes_under_strict_root_with_matching_tag(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
@@ -330,12 +330,12 @@ class TestCheckSessionDestination:
     def test_force_bypasses_root_and_strict_rules(self, ms, tmp_path, monkeypatch):
         cc_root = tmp_path / "cc"
         cc_root.mkdir()
-        (cc_root / "dea").mkdir()
+        (cc_root / "abc").mkdir()
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(cc_root))
 
         # Wrong tag prefix under strict root; force makes it pass.
         ok, errors = ms.check_session_destination(
-            cc_root / "dea", "20260504-gcd-foo", "20260504-gcd-foo",
+            cc_root / "abc", "20260504-gcd-foo", "20260504-gcd-foo",
             force=True,
         )
         assert ok, errors

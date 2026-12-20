@@ -296,7 +296,7 @@ def _recover_from_failed_cutover(
 
 
 def _check_db_not_locked(project: str) -> None:
-    """Pre-flight concurrency guard (inter-session message 20260819T114156Z-3ec7,
+    """Pre-flight concurrency guard (raised in an inter-session report,
     gap #2): refuse to start --write if another connection already holds a write
     lock on the project's .db right now — e.g. a concurrent --write, or
     pdata-verify-all's scheduled cadence firing against the same project — rather

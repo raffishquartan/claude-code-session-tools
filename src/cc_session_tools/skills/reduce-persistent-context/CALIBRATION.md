@@ -55,9 +55,9 @@ consistency instead, see "Alternative" at the bottom.
 
 ## Measured results log
 
-- **2026-06-20** — session `20260620-sandbox-find-baseline` (`~/cc/sandbox`),
-  transcript `~/.claude/projects/<encoded-cwd>/9db664e2-...jsonl` (path pattern —
-  see Step 3 above for how to locate your own).
+- **2026-06-20** — one measured install, in a fresh session's transcript
+  (`~/.claude/projects/<encoded-cwd>/<session-uuid>.jsonl` - see Step 3 above for how
+  to locate your own).
   First assistant turn ("hi", cold, `cache_read`=0):
   `input_tokens` 25,481 + `cache_creation_input_tokens` 34,624 = **F = 60,105**
   Anthropic tokens (full persistent context). A full-capture analyzer run in the

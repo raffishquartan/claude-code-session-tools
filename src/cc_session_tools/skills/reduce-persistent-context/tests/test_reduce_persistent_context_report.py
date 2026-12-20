@@ -16,10 +16,10 @@ def test_used_high_cost_is_trim():
 
 
 def test_redundant_dup_is_strong():
-    recs = [Contributor("count-file-tokens", "skill_desc", 80)]
-    pairs = [DuplicatePair("count-tokens", "count-file-tokens", "known pair")]
+    recs = [Contributor("count-file-words", "skill_desc", 80)]
+    pairs = [DuplicatePair("count-words", "count-file-words", "description similarity")]
     ranked = report.rank(recs, {}, dup_pairs=pairs)
-    row = next(r for r in ranked if r["name"] == "count-file-tokens")
+    row = next(r for r in ranked if r["name"] == "count-file-words")
     assert row["tier"] == "strong"
 
 

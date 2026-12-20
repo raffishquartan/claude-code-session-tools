@@ -2,9 +2,8 @@
 
 Root B holds everything this repo's tooling creates that (a) isn't Claude
 Code's own native store under ~/.claude, and (b) isn't safe to assume
-machine-portable. See data-stores-design-spec.md Sections 1-2 (session
-20260712-claude-finalise-common-extra-claude-data-store-requirements) for
-the full placement rationale. Never assumed to sync across machines.
+machine-portable. See data-stores-design-spec.md Sections 1-2 (written in an
+earlier design session) for the full placement rationale. Never assumed to sync across machines.
 """
 
 from __future__ import annotations

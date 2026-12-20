@@ -419,7 +419,7 @@ def test_apply_resolution_accepts_empty_choices_when_the_diff_is_genuinely_empty
     """A genuine vector-clock fork (neither side's vector dominates) whose actual record content
     is byte-identical on both sides has nothing for a human to choose between - `choices={}`
     correctly names every record_id in the (empty) diff. Reproduces the real dead end found
-    2026-08-31 (`demo` project's fork-testing walkthrough): two machines independently produced
+    2026-08-31 (during a fork-testing walkthrough): two machines independently produced
     the same content after diverging, and `apply_resolution` used to reject `{}` unconditionally,
     leaving `dump`/`rehydrate` refusing forever with only `--force` to unblock it."""
     _setup_env(monkeypatch, tmp_path)

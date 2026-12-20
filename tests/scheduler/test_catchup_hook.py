@@ -54,10 +54,10 @@ def test_session_start_launches_detached_and_does_not_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
-    state.save_all_state({"report": state.JobState(
+    state.save_all_state({"shop": state.JobState(
         registered_at="2026-06-17T09:00:00Z", last_success=None,
         last_attempt=None, consecutive_failures=0, in_flight=None)})
     monkeypatch.setattr(catchup, "_now", lambda: datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc))
@@ -67,16 +67,16 @@ def test_session_start_launches_detached_and_does_not_block(
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "u", "cwd": "/tmp"})
     _capture(monkeypatch)
     assert catchup.main() == 0
-    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "report"]
+    assert spawn.calls and spawn.calls[0][:3] == ["ccsched", "_run-job", "shop"]
     # No worker ran in-process, so last_success is NOT advanced by the hook itself.
-    assert state.load_all_state()["report"].last_success is None
+    assert state.load_all_state()["shop"].last_success is None
 
 
 def test_surface_emits_digest_from_ledger_since_cursor_and_advances(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     monkeypatch.setattr(catchup, "_now", lambda: datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc))
@@ -89,20 +89,20 @@ def test_surface_emits_digest_from_ledger_since_cursor_and_advances(
     _stdin(monkeypatch, {"hook_event_name": "UserPromptSubmit", "session_id": "u", "cwd": "/tmp"})
     out0 = _capture(monkeypatch)
     assert catchup.main() == 0
-    assert all("report" not in e for e in out0)
+    assert all("shop" not in e for e in out0)
     # A worker completes a run after this session's baseline was established.
     ledger.record(ledger.LedgerEntry(
-        job_id="report", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
+        job_id="shop", event=ledger.LedgerEvent.RUN, owed=1, ran=1,
         exit_code=0, duration_ms=1, error=None))
     out = _capture(monkeypatch)
     _stdin(monkeypatch, {"hook_event_name": "UserPromptSubmit", "session_id": "u", "cwd": "/tmp"})
     assert catchup.main() == 0
-    assert any("report" in e for e in out)
+    assert any("shop" in e for e in out)
     # Surfaced once: a second reap for the same session sees nothing new.
     out2 = _capture(monkeypatch)
     _stdin(monkeypatch, {"hook_event_name": "UserPromptSubmit", "session_id": "u", "cwd": "/tmp"})
     assert catchup.main() == 0
-    assert all("report" not in e for e in out2)
+    assert all("shop" not in e for e in out2)
 
 
 def test_hook_mode_skips_reconcile_and_surface_entirely(
@@ -115,12 +115,12 @@ def test_hook_mode_skips_reconcile_and_surface_entirely(
     generating throwaway cursor/reconcile-throttle rows for output no one
     will see."""
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     # A registered_at 3 days in the past means this job is definitely owed a
     # run right now - proving the guard, not an accidental "nothing owed yet".
-    state.save_all_state({"report": state.JobState(
+    state.save_all_state({"shop": state.JobState(
         registered_at="2026-06-17T09:00:00Z", last_success=None,
         last_attempt=None, consecutive_failures=0, in_flight=None)})
     monkeypatch.setenv("CLD_SESSION_MODE", "hook")
@@ -186,9 +186,9 @@ def test_hook_never_raises_on_corrupt_db(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_emit_sets_system_message_when_digest_nonempty(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    catchup._emit("[cc-scheduler] scheduled-task catch-up:\n✗ report failed", "UserPromptSubmit")
+    catchup._emit("[cc-scheduler] scheduled-task catch-up:\n✗ shop failed", "UserPromptSubmit")
     payload = json.loads(capsys.readouterr().out)
-    assert payload["systemMessage"] == "[cc-scheduler] scheduled-task catch-up:\n✗ report failed"
+    assert payload["systemMessage"] == "[cc-scheduler] scheduled-task catch-up:\n✗ shop failed"
     assert payload["hookSpecificOutput"]["additionalContext"] == payload["systemMessage"]
 
 
@@ -227,18 +227,18 @@ def test_session_start_surfaces_last_24h_even_if_it_predates_seeded_cursor(
     SessionStart digest if it happened within the last 24h - even though this
     brand-new session's cursor gets seeded past it before surface() runs."""
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     fixed_now = datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc)
     recent_ts = (fixed_now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_run_row(tmp_path, ts=recent_ts, job_id="report")
+    _insert_run_row(tmp_path, ts=recent_ts, job_id="shop")
     monkeypatch.setattr(catchup, "_now", lambda: fixed_now)
     monkeypatch.setattr(reconcile, "spawn_detached", _Spawn())
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "brand-new", "cwd": "/tmp"})
     out = _capture(monkeypatch)
     assert catchup.main() == 0
-    assert any("report" in e for e in out)
+    assert any("shop" in e for e in out)
 
 
 def _insert_fail_row(tmp_path: Path, *, ts: str, job_id: str) -> None:
@@ -279,18 +279,18 @@ def test_session_start_lookback_excludes_entries_older_than_24h(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     fixed_now = datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc)
     old_ts = (fixed_now - timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_run_row(tmp_path, ts=old_ts, job_id="report")
+    _insert_run_row(tmp_path, ts=old_ts, job_id="shop")
     monkeypatch.setattr(catchup, "_now", lambda: fixed_now)
     monkeypatch.setattr(reconcile, "spawn_detached", _Spawn())
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "brand-new", "cwd": "/tmp"})
     out = _capture(monkeypatch)
     assert catchup.main() == 0
-    assert all("report" not in e for e in out)
+    assert all("shop" not in e for e in out)
 
 
 def test_user_prompt_submit_never_widens_lookback(
@@ -299,18 +299,18 @@ def test_user_prompt_submit_never_widens_lookback(
     """The 24h widen only applies to SessionStart - UserPromptSubmit keeps
     its exact current cursor-only behaviour, even for a brand-new session."""
     registry.add_job(validate_job_fields(
-        job_id="report", cadence="daily@09:00", coalesce="one", command=["true"],
+        job_id="shop", cadence="daily@09:00", coalesce="one", command=["true"],
         surface=True, enabled=True, catchup_window="30d", timeout="5s",
     ))
     fixed_now = datetime(2026, 6, 20, 10, 0, tzinfo=timezone.utc)
     recent_ts = (fixed_now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    _insert_run_row(tmp_path, ts=recent_ts, job_id="report")
+    _insert_run_row(tmp_path, ts=recent_ts, job_id="shop")
     monkeypatch.setattr(catchup, "_now", lambda: fixed_now)
     monkeypatch.setattr(reconcile, "spawn_detached", _Spawn())
     _stdin(monkeypatch, {"hook_event_name": "UserPromptSubmit", "session_id": "brand-new", "cwd": "/tmp"})
     out = _capture(monkeypatch)
     assert catchup.main() == 0
-    assert all("report" not in e for e in out)
+    assert all("shop" not in e for e in out)
 
 
 @pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit"])

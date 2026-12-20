@@ -295,8 +295,8 @@ def test_pdata_init_write_adopts_from_an_existing_dump(base_env, tmp_path, monke
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
     con = repository.connect("demo")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_dir, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").unlink()  # no local .db yet
 
@@ -306,7 +306,7 @@ def test_pdata_init_write_adopts_from_an_existing_dump(base_env, tmp_path, monke
     assert "Wrote 0 record" not in r.stdout
     assert "Backup: None" not in r.stdout
     assert "Adopting existing pdata from sync dump" in r.stdout
-    assert "macbook" in r.stdout
+    assert "laptop-c" in r.stdout
     assert "SUCCESS" in r.stdout
 
 
@@ -323,8 +323,8 @@ def test_pdata_init_dry_run_reports_pending_adoption_instead_of_classifying(
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
     con = repository.connect("demo")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_dir, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").unlink()  # no local .db yet
 
@@ -332,7 +332,7 @@ def test_pdata_init_dry_run_reports_pending_adoption_instead_of_classifying(
 
     assert r.returncode == 0, r.stderr
     assert "a published sync dump already exists" in r.stdout
-    assert "macbook" in r.stdout
+    assert "laptop-c" in r.stdout
     assert "--write" in r.stdout
     assert "Proposal:" not in r.stdout
     assert "classified" not in r.stdout
@@ -362,8 +362,8 @@ def test_pdata_init_write_still_adopts_after_an_earlier_dry_run(base_env, tmp_pa
     # connection rather than deleting and recreating it.
     con = repository.connect("demo")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_dir, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
 
     # Step 3: --write here must still adopt, not fall through to classify/import because of the
@@ -372,7 +372,7 @@ def test_pdata_init_write_still_adopts_after_an_earlier_dry_run(base_env, tmp_pa
 
     assert r_write.returncode == 0, r_write.stderr
     assert "Adopting existing pdata from sync dump" in r_write.stdout
-    assert "macbook" in r_write.stdout
+    assert "laptop-c" in r_write.stdout
     assert "SUCCESS" in r_write.stdout
 
 
@@ -383,8 +383,8 @@ def _publish_dump(base_env, project_dir, monkeypatch, *, with_record):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
     con = repository.connect("demo")
     with repository._immediate(con):
-        vector_clock_store.write_vector(con, {"macbook": 3}, updated_at=100)
-    dump.write_latest(con, project_root=project_dir, machine_id="macbook", vector={"macbook": 3})
+        vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
+    dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
     db_file = Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db"
     if with_record:
@@ -457,7 +457,7 @@ def _format3_dump_for_demo(tmp_path: Path) -> Path:
     project_dir = tmp_path / "projects" / "demo"
     project_dir.mkdir(parents=True)
     source = make_format3_db(tmp_path / "elsewhere" / "demo.db")
-    write_format3_dump(source, project_dir, machine_id="macbook", vector={"macbook": 3})
+    write_format3_dump(source, project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     return project_dir
 
 

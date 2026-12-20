@@ -44,14 +44,14 @@ the project's own orientation docs, not its accumulated working history.
 
 Look in what you read for the project's data described in flat-file terms:
 
-- A literal path: "grocery data lives in `data/report/*.csv`", "see `data/orders.csv`".
+- A literal path: "order history lives in `data/orders/*.csv`", "see `data/orders.csv`".
 - A file format with no path: "the CSV file", "the spreadsheet", "the JSON export".
 - A vague folder reference: "the data folder", "raw data lives under `data/`".
 
 Each is a candidate only if the thing it describes was actually migrated. Not every folder
 reference is stale: a project can legitimately keep a `data/` folder for content deliberately left
-folder-owned (`pm-project-layout-reference` §4, "Relationship to pdata": `demo` is pdata-migrated
-and still has a live `correspondence/` folder beside its `data/`). Cross-check each candidate
+folder-owned (`pm-project-layout-reference` §4, "Relationship to pdata": a project can be
+pdata-migrated and still have a live `correspondence/` folder beside its `data/`). Cross-check each candidate
 against what was migrated before deciding it is stale, using whichever is available:
 
 - `ccst pdata list --project <name> --group <record_group>` for the groups you would expect;
