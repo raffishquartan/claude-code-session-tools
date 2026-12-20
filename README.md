@@ -139,6 +139,7 @@ Open a new terminal, `cd` into a project under one of your roots, and you are re
 These are not needed to get started; see [Configuration](#configuration) for details.
 
 - `CCST_CONFIRM_8DIGIT_GATED_TOOLS` - which tools require the 8-digit confirmation code.
+- `CCST_CONFIRM_8DIGIT_EXCEPTIONS` - which gated calls may skip the code, and on what condition.
 - `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` - push scheduled-job outcomes or other messages
   via Telegram.
 - `CCST_SCREENSHOT_DIR` - where the `>lss` prompt token looks for your latest screenshot.
@@ -381,7 +382,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   8-digit code and you type it back in your own message before the call runs. Gate tools
   with `CCST_CONFIRM_8DIGIT_GATED_TOOLS="tool_a,tool_b"` (none are gated by default). A code
   that came from another agent or a file never counts. The author uses this to stop Claude
-  Code from merging PR's without consent.
+  Code from merging PR's without consent. Nothing is exempt from the code unless you
+  configure an exception (see [Confirmation gate exceptions](#confirmation-gate-exceptions)).
 - **`context-window-warning`** - a non-blocking nudge toward `/compact` at 150k and 200k
   tokens. Silence it for a session with `/context-override`.
 - **`worklog-guard`** - blocks a manual `/compact` when the session's `WORKLOG.md` is stale.
@@ -391,6 +393,49 @@ ccst hooks install               # dry run
 ccst hooks install --apply       # merge CCST's hooks into ~/.claude/settings.json
 ccst hooks uninstall --apply     # remove only CCST's entries; yours are never touched
 ```
+
+### Confirmation gate exceptions
+
+CCST exempts no gated call from the code by default. To let a skill run a gated tool without
+a code, for example while it holds a short-lived marker file, list the exceptions in
+`CCST_CONFIRM_8DIGIT_EXCEPTIONS`, a JSON array set in `~/.claude/settings.json` `env` next to
+`CCST_CONFIRM_8DIGIT_GATED_TOOLS`. Values in `env` are strings, so the JSON is escaped:
+
+```json
+{
+  "env": {
+    "CCST_CONFIRM_8DIGIT_GATED_TOOLS": "mcp__example__place_order,mcp__example__send_mail",
+    "CCST_CONFIRM_8DIGIT_EXCEPTIONS": "[{\"tool\": \"mcp__example__place_order\", \"marker\": \"example_order_active\"}, {\"tool\": \"mcp__example__send_mail\", \"marker\": \"example_report\", \"field_prefix\": {\"subject\": \"[Report] \"}}, {\"tool\": \"mcp__example__send_mail\", \"self_send\": true}]"
+  }
+}
+```
+
+Each rule has these keys. Every condition a rule states must hold; any one matching rule
+exempts the call.
+
+| Key                | Required                     | Meaning                                                                                                       |
+| ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `tool`             | yes                          | exact tool name                                                                                               |
+| `marker`           | this or `self_send`          | a file of that name in the markers directory (`~/.cache/claude/markers/`, or `CCST_MARKERS_DIR`), under 1 hour old |
+| `self_send`        | this or `marker`             | `true`: the input's `to` and sender (`from_email`, else `user_google_email`) both equal `NOTIFY_EMAIL`, no `cc`/`bcc` |
+| `field_equals_env` | no                           | `{"field": "ENV_NAME"}`: the input field equals that variable, which must be set                             |
+| `field_prefix`     | no                           | `{"field": "prefix"}`: the input field starts with the prefix                                                 |
+
+A skill refreshes its marker with `touch ~/.cache/claude/markers/<name>`, which the
+`marker-allow` hook approves without a prompt.
+
+**Check it**: `ccst doctor --all` shows a `confirm-8digit:exceptions` line listing every rule,
+or FAILs with the reason when the value is invalid. An invalid value applies no exceptions at
+all (fail closed), and each gated call prints the reason.
+
+| Message                                                            | Fix                                                                                     |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `... is invalid (not valid JSON: ...)`                             | check the escaping: every `"` inside the string is `\"`                                 |
+| `... is invalid (must be a JSON array of rule objects)`            | wrap the rules in `[ ... ]`, even a single rule                                         |
+| `... entry N has unknown key(s) ...`                               | remove or correct the key; only the five keys above are accepted                        |
+| `... entry N needs "marker" or "self_send" ...`                    | add a condition; to exempt a tool always, remove it from `CCST_CONFIRM_8DIGIT_GATED_TOOLS` |
+| `... entry N "marker" must be a plain file name ...`               | use a bare name (letters, digits, `.`, `_`, `-`), not a path                            |
+| a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
 ### Other hooks
 
@@ -681,6 +726,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CLAUDE_SESSION_TOOLS_REPO_ROOT`         | loose session root (code repositories)                                       |
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live    |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
+| `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |
