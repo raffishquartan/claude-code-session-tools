@@ -274,7 +274,9 @@ def test_gate_exceptions_unset_is_ok() -> None:
 
 def test_gate_exceptions_valid_from_settings_lists_rules() -> None:
     result = check_confirm_gate_exceptions(
-        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": _VALID_EXCEPTIONS}}, None
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": _VALID_EXCEPTIONS}},
+        None,
+        gated_process_value="mcp__example__place_order",
     )
     assert result.status == Status.OK
     assert "1 rule(s) from settings.json env" in result.reason
@@ -289,7 +291,9 @@ def test_gate_exceptions_settings_wins_over_process_env() -> None:
 
 
 def test_gate_exceptions_falls_back_to_process_env() -> None:
-    result = check_confirm_gate_exceptions({"env": {}}, _VALID_EXCEPTIONS)
+    result = check_confirm_gate_exceptions(
+        {"env": {}}, _VALID_EXCEPTIONS, gated_process_value="mcp__example__place_order"
+    )
     assert result.status == Status.OK
     assert "from environment" in result.reason
 
@@ -309,6 +313,54 @@ def test_gate_exceptions_non_string_settings_value_fails() -> None:
     )
     assert result.status == Status.FAIL
     assert "must be a string" in result.reason
+
+
+def test_gate_exceptions_unset_names_the_settings_it_reads() -> None:
+    result = check_confirm_gate_exceptions({}, None)
+    assert "settings.local.json" in result.reason
+
+
+def test_gate_exceptions_rule_for_an_ungated_tool_warns() -> None:
+    raw = json.dumps(
+        [
+            {"tool": "mcp__example__place_order", "marker": "example_active"},
+            {"tool": "mcp__example__send_mail", "self_send": True},
+        ]
+    )
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": raw,
+                 "CCST_CONFIRM_8DIGIT_GATED_TOOLS": "mcp__example__place_order"}},
+        None,
+    )
+    assert result.status == Status.WARN
+    assert "mcp__example__send_mail: self-send" in result.reason
+    assert "CCST_CONFIRM_8DIGIT_GATED_TOOLS" in result.reason
+
+
+def test_gate_exceptions_gated_list_falls_back_to_process_env() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": _VALID_EXCEPTIONS}},
+        None,
+        gated_process_value="mcp__example__other",
+    )
+    assert result.status == Status.WARN
+    assert "mcp__example__place_order: marker example_active" in result.reason
+
+
+def test_gate_exceptions_every_rule_gated_is_ok() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": _VALID_EXCEPTIONS}},
+        None,
+        gated_process_value="mcp__example__place_order, mcp__example__other",
+    )
+    assert result.status == Status.OK
+
+
+def test_gate_exceptions_deeply_nested_value_fails() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": "[" * 100_000}}, None
+    )
+    assert result.status == Status.FAIL
 
 
 def test_run_all_checks_includes_gate_exceptions(tmp_path: Path) -> None:

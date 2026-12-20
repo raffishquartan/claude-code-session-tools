@@ -51,9 +51,11 @@ from typing import Literal
 
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
+    GATED_TOOLS_ENV_VAR,
     ExceptionRule,
     describe_rule,
     parse_exceptions,
+    parse_gated_tools,
 )
 from cc_session_tools.lib.scheduler.notify import send_telegram
 from hooks.markers import markers_dir
@@ -78,8 +80,7 @@ def _gated_tools_from_env() -> list[str]:
     since the concrete list is a deployment's own personal-policy
     configuration, not something this public package hardcodes.
     """
-    raw = os.environ.get("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "")
-    return [name.strip() for name in raw.split(",") if name.strip()]
+    return parse_gated_tools(os.environ.get(GATED_TOOLS_ENV_VAR))
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
