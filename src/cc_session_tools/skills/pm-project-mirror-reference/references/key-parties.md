@@ -25,7 +25,7 @@ This section holds the rules for every mirror skill and for `meetings-and-calls.
 | `display_name` | Canonical name to use in new drafts and file names. |
 | `entity_type` | person, organisation or team-mailbox. |
 | `org_key` | `party_key` of the employing or affiliated organisation, empty if none. |
-| `role_title` | Short role, for example "Associate Solicitor". |
+| `role_title` | Short role, for example "Account Manager". |
 | `party_category` | One of: own-legal-team, opposing-side, court-or-authority, school-or-childcare, health-professional, family, witness, adviser, owner (the project's own user), other. |
 | `status` | active, inactive or superseded. |
 | `status_date` | Date `status` last changed (yyyy-MM-dd). |

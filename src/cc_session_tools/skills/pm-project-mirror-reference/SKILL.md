@@ -1,8 +1,7 @@
 ---
 name: pm-project-mirror-reference
-description: Shared reference for the project mirror skills (mirror-project-correspondence-records, mirror-project-dictum-records, triage-untagged-project-dictum-records). Defines the per-project key-parties and key-party-selectors pdata groups, the project-profile questions, the record-writing and close-out procedure, and the report renderer. Read it when a mirror skill points here, or before creating or changing key-parties records. Reference only - it does not mirror anything itself.
+description: Shared reference for the project mirror skills (mirror-project-correspondence-records, mirror-project-dictum-records, triage-untagged-project-dictum-records, mirror-project-messaging-app-records). Defines the per-project key-parties and key-party-selectors pdata groups, the project-profile questions, the record-writing and close-out procedure, and the report renderer. Read it when a mirror skill points here, or before creating or changing key-parties records. Reference only - it does not mirror anything itself.
 ---
-
 
 # Project mirror reference
 
@@ -12,6 +11,7 @@ Shared parts of the mirror and triage skills, kept once so they cannot drift.
 |---|---|
 | Who counts as a key person, which channel selectors they have, how to look them up, how to create and seed the groups | `references/key-parties.md` |
 | What to read from a project's CLAUDE.md, the order records are written in, coordination logs, WORKLOG entry, the cross-check output | `references/closeout.md` |
+| Recording fields, the relevance scale, group names and existing groups for calls and meetings | `references/meetings-and-calls.md` |
 | The report tables (correspondence and recordings) with set reconciliation | `scripts/render_report.py` |
 
 ## Rules that apply to every mirror skill
