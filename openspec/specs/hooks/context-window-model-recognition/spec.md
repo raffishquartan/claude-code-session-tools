@@ -82,7 +82,7 @@ the hook saw in backticks (or say `no model id was recorded` when it is empty), 
 outside `A-Z a-z 0-9 . _ : < > [ ] -` replaced by `?`; mark the percentage `unreliable`; and say the
 dollar estimate `assumes the default $0.50/MTok cache-read price` and the window `200k`, both
 derived from the same values the hook uses. The visible nudge line SHALL also name
-`src/hooks/model_info.py` as the file to update and give `uv tool upgrade cc-session-tools`
+`src/hooks/model_info.py` as the file to update and give `uv tool upgrade claude-code-session-tools`
 (installed from PyPI with uv) and `uv tool install --reinstall <path to your checkout>` (local
 checkout) as the ways to refresh the installed ccst, without any personal path. Neither text SHALL
 describe the window as that of "an unrecognized model". The message for a known model SHALL be
@@ -92,7 +92,7 @@ unchanged.
 - **WHEN** the warning fires at 162,000 tokens on model `claude-sonnet-9-9`
 - **THEN** both texts contain `` `claude-sonnet-9-9` ``, `ASSUMED`, `may be much larger`,
   `unreliable` and `assumes the default $0.50/MTok cache-read price`; the estimate is ~$0.08/turn;
-  the visible line contains `src/hooks/model_info.py`, `uv tool upgrade cc-session-tools` and
+  the visible line contains `src/hooks/model_info.py`, `uv tool upgrade claude-code-session-tools` and
   `uv tool install --reinstall`; neither text contains "unrecognized model" or "unrecognised model"
 
 #### Scenario: A dated snapshot of an unknown id

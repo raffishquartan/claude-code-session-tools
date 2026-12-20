@@ -74,7 +74,7 @@ The script SHALL NOT write a `.pending-rename` marker, and CCST SHALL NOT provid
 - **THEN** it is rejected as an unknown hook, and `ccst hooks install` removes a `settings.json` entry that names it
 
 ### Requirement: The script has a supported invocation that works on a standard install
-`ccst move-session <args>` SHALL run the bundled script with `<args>` unchanged, including calls whose first argument is an option, and exit with the script's exit code, using an interpreter that has `cc-session-tools` installed. If the script is killed by a signal, `ccst move-session` SHALL exit with 128 plus the signal number. `ccst move-session --help` SHALL print the script's own usage. `SKILL.md`'s quick reference and the in-session refusal recipe SHALL use this form rather than bare `python3 <path>`.
+`ccst move-session <args>` SHALL run the bundled script with `<args>` unchanged, including calls whose first argument is an option, and exit with the script's exit code, using an interpreter that has `claude-code-session-tools` installed. If the script is killed by a signal, `ccst move-session` SHALL exit with 128 plus the signal number. `ccst move-session --help` SHALL print the script's own usage. `SKILL.md`'s quick reference and the in-session refusal recipe SHALL use this form rather than bare `python3 <path>`.
 
 #### Scenario: Forwarded arguments starting with an option
 - **WHEN** `ccst move-session --src-session <dir> --rename-tag <tag>` is run

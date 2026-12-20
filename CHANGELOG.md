@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking**: the PyPI package is now `claude-code-session-tools` (it was `cc-session-tools`);
+  only releases from 5.0.0 exist under the new name. The commands (`ccd`, `ccr`, `ccs`, `ccst`,
+  `ccmsg`, `ccsched`) and the import package `cc_session_tools` are unchanged. Both names ship the same
+  commands, so the old tool must go first: `uv tool uninstall cc-session-tools`, then
+  `uv tool install claude-code-session-tools`, then `ccst install-everything --apply` (the sync
+  repoints the skill links, which sit inside the tool folder). `install-everything.sh` stops with
+  these steps when it finds the old package.
 - `pm-update-central-files` now points to the correspondence skill by its new name,
   `mirror-project-correspondence-records` (the skill itself ships outside this package).
 

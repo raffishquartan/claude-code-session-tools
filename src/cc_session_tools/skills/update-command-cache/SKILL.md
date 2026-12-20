@@ -68,7 +68,7 @@ these dominates the candidate list by fire count - check `sample_session` before
 ## Invocation
 
 This script `import`s `hooks` and `cc_session_tools.lib` directly - it needs an interpreter that
-actually has `cc-session-tools` installed, not a bare system `python3` (which will fail with
+actually has `claude-code-session-tools` installed, not a bare system `python3` (which will fail with
 `ModuleNotFoundError: No module named 'hooks'`). Find that interpreter from whichever `ccst`
 is already on `PATH` - its console-script shebang line names the exact venv Python that has the
 package, regardless of install method (`uv tool install`, `pipx`, `pip --user`):

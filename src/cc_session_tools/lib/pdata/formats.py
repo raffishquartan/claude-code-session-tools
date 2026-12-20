@@ -109,7 +109,7 @@ def _migrate_instructions(project: str) -> str:
     return (
         f"From a plain terminal with no `claude` session running, run "
         f"`{MIGRATE_COMMAND} --project {project}` (dry run), then the same with --write. See "
-        f"{RUNBOOK_PATH} in the cc-session-tools repository."
+        f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
 
@@ -131,7 +131,7 @@ def _format3_only_explanation(project: str) -> str:
         f"next sync. If no machine holds that database any more, install "
         f"{LAST_FORMAT3_RELEASE}, run `ccst pdata rehydrate --project {project}` to load the "
         f"format {PDATA_FORMAT_INTEGER_IDS} dump, then upgrade and migrate here. See "
-        f"{RUNBOOK_PATH} in the cc-session-tools repository."
+        f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
 
@@ -147,7 +147,7 @@ def _unfinished_explanation(project: str) -> str:
         f"but that run did not finish (its {UUID_IDS_MIGRATION} marker is not recorded), so it "
         f"is not verified yet and nothing reads, publishes or syncs it. From a plain terminal "
         f"with no `claude` session running, run `{MIGRATE_COMMAND} --project {project} --write` "
-        f"to finish it. See {RUNBOOK_PATH} in the cc-session-tools repository."
+        f"to finish it. See {RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
 

@@ -1,5 +1,5 @@
 """Tests for `ccst move-session`, which forwards its arguments unchanged to the
-bundled move-session script under the interpreter that has cc-session-tools
+bundled move-session script under the interpreter that has claude-code-session-tools
 installed."""
 from __future__ import annotations
 

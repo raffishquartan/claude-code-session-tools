@@ -40,4 +40,4 @@ Replace `NNNNNNNN` with the output of the script. Then wait for the user's reply
 
 ## Why the script path works
 
-`~/.claude/skills/generate-8digit-code/` is a symlink (created by `ccst skills install`) into the installed `cc-session-tools` source tree, so the script path resolves correctly regardless of where the package was installed.
+`~/.claude/skills/generate-8digit-code/` is a symlink (created by `ccst skills install`) into the installed `claude-code-session-tools` source tree, so the script path resolves correctly regardless of where the package was installed.

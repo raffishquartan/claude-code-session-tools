@@ -78,7 +78,7 @@ something the skill takes responsibility for.
 
 All script invocations in this SKILL.md use `ccst move-session <args>`. It runs
 the bundled `scripts/move_session.py` with the arguments unchanged, under the
-Python interpreter that has `cc-session-tools` installed, and exits with the
+Python interpreter that has `claude-code-session-tools` installed, and exits with the
 script's exit code. Running the script with a bare `python3` fails on a
 `uv tool` or `pipx` install, because that interpreter cannot import
 `cc_session_tools`. `ccst move-session --help` prints the script's own usage.

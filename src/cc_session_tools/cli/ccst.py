@@ -4441,7 +4441,7 @@ MOVE_SESSION_NOUN = "move-session"
 
 def _cmd_move_session(script_args: list[str]) -> int:
     """Run the bundled move-session script with ``script_args`` unchanged,
-    under this interpreter (the one that has cc-session-tools installed), and
+    under this interpreter (the one that has claude-code-session-tools installed), and
     return its exit code.
 
     Dispatched before argparse because the script owns its own command line:

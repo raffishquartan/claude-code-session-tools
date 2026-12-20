@@ -72,7 +72,7 @@ def test_no_broken_repo_relative_sys_path_bootstrap() -> None:
     `sys.path` entry as `Path(__file__).parents[3] / "src"`, which resolves to a nonexistent
     directory (`.../cc_session_tools/src`) and does nothing useful - `hooks` and
     `cc_session_tools.lib` are real top-level installed packages (like `hooks.stats`, exposed
-    via the `cccs-stats` console-script entry point) that any interpreter with `cc-session-tools`
+    via the `cccs-stats` console-script entry point) that any interpreter with `claude-code-session-tools`
     installed already imports directly, with no bootstrap. A bare system `python3` that lacks the
     package installed fails with `ModuleNotFoundError` regardless of any path hack - that failure
     is expected and correct, not something to paper over with more path manipulation."""
@@ -83,7 +83,7 @@ def test_no_broken_repo_relative_sys_path_bootstrap() -> None:
 
 def test_script_runs_as_real_subprocess_with_package_installed(tmp_path: Path) -> None:
     """The script must run correctly with no bootstrap of its own, under any interpreter that
-    actually has cc-session-tools installed - here, the same interpreter pytest itself runs
+    actually has claude-code-session-tools installed - here, the same interpreter pytest itself runs
     under (the dev checkout's venv)."""
     result = subprocess.run(
         [sys.executable, str(_SCRIPT_PATH), "list"],

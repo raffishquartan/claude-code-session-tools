@@ -2,7 +2,7 @@
 
 ## Personal information: rules for this public repository
 
-**This repository is public on GitHub and published to PyPI as `cc-session-tools`. Anything
+**This repository is public on GitHub and published to PyPI as `claude-code-session-tools`. Anything
 committed, pushed or written into a pull request is published, and removing it later needs a history
 rewrite and a force-push that breaks every clone. Never put a real personal detail into it.** Any
 real personal detail needs the user's explicit confirmation, given in the user's own message for
@@ -150,6 +150,10 @@ CCST_NO_AUTO_SYNC=1 uv run python -m cc_session_tools.cli.ccst pdata schema list
 
 ### After merging a PR
 
+On a machine that still has the old `cc-session-tools` tool installed, run `uv tool uninstall
+cc-session-tools` once first: both names ship the same commands, so installing the new name beside
+the old one fails.
+
 Reinstall the global tool from the canonical source:
 
 ```sh
@@ -209,13 +213,13 @@ conventional commit prefixes: `feat:`, `fix:`, `ci:`, `docs:`, `build:`,
 ## Releasing
 
 When bumping `pyproject.toml`'s `version`, run `uv lock` and commit the regenerated
-`uv.lock` in the same commit — its own `cc-session-tools` self-entry mirrors that version
+`uv.lock` in the same commit — its own `claude-code-session-tools` self-entry mirrors that version
 and is otherwise left stale until the next unrelated `uv run` silently regenerates it.
 
 See `.github/workflows/release.yml`. Before the first release, configure a PyPI
 Trusted Publisher at pypi.org → Account Settings → Publishing:
 
-- Project name: `cc-session-tools`
+- Project name: `claude-code-session-tools`
 - Owner: `raffishquartan`
 - Repository: `claude-code-session-tools`
 - Workflow filename: `release.yml`

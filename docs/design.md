@@ -1,8 +1,8 @@
-# cc-session-tools design
+# claude-code-session-tools design
 
 ## Overview
 
-`cc-session-tools` is a Python package plus three bundled Claude Code skills covering
+`claude-code-session-tools` is a Python package plus three bundled Claude Code skills covering
 two concerns: (1) session management - starting, resuming, finding, and relocating
 Claude Code session directories; (2) usage analytics - parsing session JSONL files to
 produce token and dollar breakdowns by project, session, model, MCP server, and tool.
@@ -150,7 +150,7 @@ On a tag change (RENAME or MOVE+RENAME) the script appends the `custom-title` an
 `agent-name` records that `/rename` writes to the transcript the session resumes into,
 so the picker shows the new tag on first resume. It refuses a tag change while any live
 Claude Code process holds the session. Run it as `ccst move-session <args>`, which uses
-the interpreter that has `cc-session-tools` installed.
+the interpreter that has `claude-code-session-tools` installed.
 
 ### `skills/claude-usage/`
 
@@ -161,7 +161,7 @@ the result in plain English without exposing raw tables unless asked. It reconci
 dollar totals against `ccusage` for cross-validation.
 
 Dependency on the CLI: `claude-code-usage` must be on `PATH` (satisfied when
-`cc-session-tools` is installed as a package).
+`claude-code-session-tools` is installed as a package).
 
 ---
 

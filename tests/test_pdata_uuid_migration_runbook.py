@@ -43,7 +43,7 @@ def test_runbook_exists_at_the_published_path() -> None:
     "ccst pdata verify --all-projects",
     "ccst pdata rehydrate --project <project>",
     f"uv tool install cc-session-tools=={formats.LAST_FORMAT3_RELEASE}",
-    "uv tool install cc-session-tools --upgrade",
+    "uv tool install claude-code-session-tools --upgrade",
     "migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db",
 ])
 def test_runbook_names_each_command(runbook: str, command: str) -> None:

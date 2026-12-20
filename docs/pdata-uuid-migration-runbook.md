@@ -121,7 +121,7 @@ Do this on the machine you picked to go first, after step 0 has settled everywhe
 4.1. Upgrade. Either:
 
 ```sh
-uv tool install cc-session-tools --upgrade
+uv tool install claude-code-session-tools --upgrade
 ```
 
 or, from a clone of this repository, `bash install-everything.sh --upgrade` (it ends with the
@@ -354,7 +354,7 @@ For a machine already on 4.0.0 whose format 3 database has changes nobody else h
 uv tool install cc-session-tools==3.16.2
 ccst --version                                    # ccst 3.16.2
 ccst pdata sync-check --all-projects              # repeat (step 0.4) until every project is unchanged
-uv tool install cc-session-tools --upgrade
+uv tool install claude-code-session-tools --upgrade
 ccst --version                                    # ccst 4.0.0
 ccst pdata migrate-uuid --all-projects            # the dry run should now show [ok] converged
 ```

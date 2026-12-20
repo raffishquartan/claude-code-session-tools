@@ -197,7 +197,7 @@ def _reinstall_recipe(project: str) -> str:
         f"install {formats.LAST_FORMAT3_RELEASE} (`uv tool install "
         f"cc-session-tools=={formats.LAST_FORMAT3_RELEASE}`), run `ccst pdata sync-check "
         f"--project {project}` until it reports \"unchanged\", then upgrade again (`uv tool "
-        f"install cc-session-tools --upgrade`) and re-run `{formats.MIGRATE_COMMAND} --project "
+        f"install claude-code-session-tools --upgrade`) and re-run `{formats.MIGRATE_COMMAND} --project "
         f"{project}`"
     )
 
@@ -898,7 +898,7 @@ def install_banner(projects: Sequence[str]) -> list[str]:
         "Until they are migrated, `ccst pdata` record commands, sync and the pdata scheduled",
         "jobs refuse them. Every machine sharing a project must be converged first, so follow",
         "the runbook, from a plain terminal, once on each machine:",
-        f"  {formats.RUNBOOK_PATH} in the cc-session-tools repository",
+        f"  {formats.RUNBOOK_PATH} in the claude-code-session-tools repository",
         f"  {formats.RUNBOOK_URL}",
         "Its migration commands are:",
         f"  {formats.MIGRATE_COMMAND} --all-projects            (dry run - changes nothing)",

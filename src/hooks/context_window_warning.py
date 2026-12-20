@@ -207,7 +207,7 @@ def _reason(
 
 REMEDIATION_HINT = (
     "To fix: add the id to src/hooks/model_info.py in claude-code-session-tools; if ccst is just out "
-    "of date, run `uv tool upgrade cc-session-tools` (installed from PyPI with uv) or "
+    "of date, run `uv tool upgrade claude-code-session-tools` (installed from PyPI with uv) or "
     "`uv tool install --reinstall <path to your checkout>` (local checkout)."
 )
 
