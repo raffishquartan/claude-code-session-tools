@@ -74,7 +74,7 @@ cc_session_tools = ["skills/**/*", "config/*"]
 cc_session_tools = ["**/tests/*", "**/__pycache__/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "tests/scheduler", "src/cc_session_tools/skills/move-session/tests", "src/cc_session_tools/skills/list-empty-sessions/tests", "src/cc_session_tools/skills/delete-sessions/tests", "src/cc_session_tools/skills/generate-8digit-code/tests", "src/cc_session_tools/skills/reduce-persistent-context/tests", "src/cc_session_tools/skills/update-command-cache/tests", "src/cc_session_tools/skills/extract-pptx/tests", "src/cc_session_tools/skills/extract-to-text/tests"]
+testpaths = ["tests", "tests/scheduler", "src/cc_session_tools/skills/move-session/tests", "src/cc_session_tools/skills/list-empty-sessions/tests", "src/cc_session_tools/skills/delete-sessions/tests", "src/cc_session_tools/skills/generate-8digit-code/tests", "src/cc_session_tools/skills/reduce-persistent-context/tests", "src/cc_session_tools/skills/update-command-cache/tests", "src/cc_session_tools/skills/extract-pptx/tests", "src/cc_session_tools/skills/extract-to-text/tests", "src/cc_session_tools/skills/pm-project-mirror-reference/tests"]
 addopts = "-q"
 pythonpath = ["src"]
 

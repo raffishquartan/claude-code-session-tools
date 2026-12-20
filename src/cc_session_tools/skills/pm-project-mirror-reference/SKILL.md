@@ -1,0 +1,32 @@
+---
+name: pm-project-mirror-reference
+description: Shared reference for the project mirror skills (mirror-project-correspondence-records, mirror-project-dictum-records, triage-untagged-project-dictum-records). Defines the per-project key-parties and key-party-selectors pdata groups, the project-profile questions, the record-writing and close-out procedure, and the report renderer. Read it when a mirror skill points here, or before creating or changing key-parties records. Reference only - it does not mirror anything itself.
+---
+
+
+# Project mirror reference
+
+Shared parts of the mirror and triage skills, kept once so they cannot drift.
+
+| Need | File |
+|---|---|
+| Who counts as a key person, which channel selectors they have, how to look them up, how to create and seed the groups | `references/key-parties.md` |
+| What to read from a project's CLAUDE.md, the order records are written in, coordination logs, WORKLOG entry, the cross-check output | `references/closeout.md` |
+| The report tables (correspondence and recordings) with set reconciliation | `scripts/render_report.py` |
+
+## Rules that apply to every mirror skill
+
+1. A verdict is reached before anything is written (files, records, labels, tags).
+2. Subagents classify and capture; the orchestrating session writes pdata, coordination, people and label records, one at a time.
+3. Records are matched on their natural key before adding, so a re-run never duplicates.
+4. New people are proposed in the report and added only after the user confirms.
+5. The cross-check against project records and the central-files close-out are offered, never assumed.
+6. Examples and test fixtures use fictional names only.
+
+## Report renderer
+
+```
+python3 ~/.claude/skills/pm-project-mirror-reference/scripts/render_report.py <report.json>
+```
+
+The input shape and the validation rules are in the script's docstring. It exits 2 with one line on stderr and prints nothing when a date is not ISO, a status is unknown, a path is relative, an archived item has no basis, or the candidate ids and item ids differ as sets. Paste its output as the report; do not hand-write the tables.

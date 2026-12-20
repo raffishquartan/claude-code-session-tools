@@ -709,7 +709,8 @@ Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
   `pm-pdata-do-audit-and-prepare-to-migrate`, `pm-pdata-design-schema`,
   `pm-pdata-resolve-conflicts`, `pm-pdata-do-update-consuming-skills`,
   `pm-pdata-do-update-project-docs`, `pm-project-layout-reference`,
-  `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
+  `pm-project-mirror-reference` (the shared reference for the project mirror skills, which live
+  outside this package; includes a report renderer), `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
   `pm-pdata-do-manual-migration`
 - **Multi-agent patterns**: `select-agent-model` (which model tier for a subagent),
   `do-executor-critic-assessor-loop` (an iterate-and-critique quality loop)
