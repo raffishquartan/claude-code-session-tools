@@ -14,7 +14,7 @@ def _good_record() -> dict:
         "uuid": "u-1",
         "sessionId": "s-1",
         "timestamp": "2026-05-09T10:36:44.339Z",
-        "cwd": "/mnt/c/Users/alice/OneDrive/claude/sandbox",
+        "cwd": "/home/alice/projects/sandbox",
         "gitBranch": "main",
         "version": "2.0.0",
         "message": {
@@ -48,7 +48,7 @@ def test_parse_record_normalises_billable_record() -> None:
     row = parser.parse_record(_good_record())
     assert row is not None
     assert row["session_id"] == "s-1"
-    assert row["project_cwd"] == "/mnt/c/Users/alice/OneDrive/claude/sandbox"
+    assert row["project_cwd"] == "/home/alice/projects/sandbox"
     assert row["project_name"] == "sandbox"
     assert row["model"] == "claude-opus-4-7"
     assert row["input_tokens"] == 6

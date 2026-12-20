@@ -97,7 +97,7 @@ Recipes:
 | "Opus vs Sonnet usage in April"                       | `claude-code-usage query --since 2026-04-01 --until 2026-05-01 --group-by model`          |
 | "MCP usage by project for Feb / Mar / Apr by month"   | `claude-code-usage query --since 2026-02-01 --until 2026-05-01 --group-by project,mcp,month` |
 | "Sessions in sandbox in April 2026"                   | `claude-code-usage query --project sandbox --since 2026-04-01 --until 2026-05-01 --group-by session` |
-| "Top sessions in gardening by cost"                 | `claude-code-usage query --project gardening --group-by session`                        |
+| "Top sessions in research by cost"                 | `claude-code-usage query --project research --group-by session`                        |
 | "What's the UUID for the test-claude-usage session?"  | `claude-code-usage query --session test-claude-usage --group-by session --session-format both` |
 | "Show today's sessions with UUIDs"                    | `claude-code-usage query --since "$(date +%F)" --group-by session --session-format both`  |
 | "How much does opentabs eat in tokens?"               | `claude-code-usage query --mcp opentabs --group-by month`                                 |
@@ -251,7 +251,7 @@ section for that path.
 
 The mtime-keyed parquet cache makes re-runs sub-second:
 
-- Cold parse of `~/.claude/projects` (1.7 GB / 7,256 files): ~11 s
+- Cold parse of a large `~/.claude/projects` (a few GB, thousands of files): ~10 s
 - Warm with no changes: < 1 s
 - Warm with a few new sessions since last run: ~3 s
 

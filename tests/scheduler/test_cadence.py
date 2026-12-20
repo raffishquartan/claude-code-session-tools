@@ -22,17 +22,17 @@ def test_every_parses_interval() -> None:
 
 
 def test_every_anchored_parses_interval_and_date() -> None:
-    c = parse_cadence("every:2w@from=2026-01-09")
+    c = parse_cadence("every:2w@from=2030-01-07")
     assert c.kind is CadenceKind.EVERY_ANCHORED
     assert c.interval == timedelta(weeks=2)
-    assert c.anchor == date(2026, 1, 9)
+    assert c.anchor == date(2030, 1, 7)
 
 
 def test_every_anchored_accepts_sub_day_unit() -> None:
-    c = parse_cadence("every:6h@from=2026-01-09")
+    c = parse_cadence("every:6h@from=2030-01-07")
     assert c.kind is CadenceKind.EVERY_ANCHORED
     assert c.interval == timedelta(hours=6)
-    assert c.anchor == date(2026, 1, 9)
+    assert c.anchor == date(2030, 1, 7)
 
 
 def test_daily_parses_wall_clock() -> None:
@@ -84,7 +84,7 @@ def test_monthly_nth_weekday_last() -> None:
         "every:2w@from=",            # missing date
         "every:2w@from=2026-13-09",  # bad month
         "every:2w@from=not-a-date",  # malformed date
-        "every:@from=2026-01-09",    # missing duration
+        "every:@from=2030-01-07",    # missing duration
         "daily@9",                   # missing minutes
         "daily@24:00",               # hour out of range
         "daily@09:60",               # minute out of range

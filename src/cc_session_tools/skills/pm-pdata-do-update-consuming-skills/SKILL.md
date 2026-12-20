@@ -49,11 +49,11 @@ Substitute the project's actual name and the pre-migration path(s) from the proj
 `ccst-pdata-init-write.log`, or from the classification report `ccst pdata init` produced. If
 neither is available, check `<project-root>/.pdata-migrated/`: the migration archives the
 original pre-cutover files there, unchanged, under their original relative paths. For example, a
-project `demo` that migrated its Grocery order history would search for `~/cc/home/data/report/*.csv`
-or `home/data/report` across every skill's `SKILL.md` and scripts.
+project `demo` that migrated its order history would search for `~/cc/demo/data/orders/*.csv`
+or `demo/data/orders` across every skill's `SKILL.md` and scripts.
 
 Match by literal path only. Do not widen the search to skills whose name merely sounds related to
-the project or its domain: a skill named `do-shop` is not evidence on its own that it
+the project or its domain: a skill named `place-order` is not evidence on its own that it
 touches this project's files. Only a literal path match is.
 
 If Step 2 finds no matches at all, say so in the report and stop. There is nothing to do.

@@ -414,7 +414,7 @@ def test_resolve_diagnostic_mode_clean_when_no_diff(base_env):
 def test_resolve_diagnostic_mode_closes_a_fork_automatically_when_content_already_matches(
     base_env,
 ):
-    """Reproduces the real dead end found 2026-08-31 (`demo` project's fork-testing walkthrough):
+    """Reproduces the real dead end found 2026-08-31 (during a fork-testing walkthrough):
     two machines each made a local write since they last synced (a genuine fork - neither vector
     dominates), but the resulting content is identical on both sides, so there is nothing for a
     human to choose between. `ccst pdata resolve` must close it automatically rather than report

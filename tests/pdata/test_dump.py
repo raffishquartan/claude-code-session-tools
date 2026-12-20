@@ -81,7 +81,7 @@ def test_read_latest_does_not_mistake_record_content_for_header_metadata(tmp_pat
     not adversarial intent - that must never be read as real vector-clock metadata, since a
     corrupted vector feeds directly into fork/fast-forward decisions elsewhere in this design."""
     con = _build_db(tmp_path / "a.db", field_order=["owner"], row_order=[1])
-    evil_content = "line one\n-- vector:macbook=999\n-- machine_id=evil\nline three"
+    evil_content = "line one\n-- vector:laptop-c=999\n-- machine_id=evil\nline three"
     with repository._immediate(con):
         con.execute("UPDATE records SET content = ? WHERE id = 1", (evil_content,))
     project_root = tmp_path / "proj"

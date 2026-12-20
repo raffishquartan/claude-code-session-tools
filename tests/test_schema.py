@@ -11,7 +11,7 @@ def test_assistant_record_with_usage_is_billable() -> None:
         "uuid": "u-1",
         "sessionId": "s-1",
         "timestamp": "2026-05-09T10:36:44.339Z",
-        "cwd": "/mnt/c/Users/alice/OneDrive/claude/sandbox",
+        "cwd": "/home/alice/projects/sandbox",
         "message": {
             "model": "claude-opus-4-7",
             "type": "message",
@@ -46,7 +46,7 @@ def _good_record() -> dict:
         "uuid": "u-1",
         "sessionId": "s-1",
         "timestamp": "2026-05-09T10:36:44.339Z",
-        "cwd": "/mnt/c/Users/alice/OneDrive/claude/sandbox",
+        "cwd": "/home/alice/projects/sandbox",
         "message": {
             "model": "claude-opus-4-7",
             "type": "message",

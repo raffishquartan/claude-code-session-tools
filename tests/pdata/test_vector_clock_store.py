@@ -20,9 +20,9 @@ def test_write_vector_overwrites_every_row(tmp_path, monkeypatch):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     conn = repository.connect("proj")
     with repository._immediate(conn):
-        vector_clock_store.write_vector(conn, {"laptop-a": 3, "macbook": 1}, updated_at=100)
-    assert vector_clock_store.read_vector(conn) == {"laptop-a": 3, "macbook": 1}
+        vector_clock_store.write_vector(conn, {"laptop-a": 3, "laptop-c": 1}, updated_at=100)
+    assert vector_clock_store.read_vector(conn) == {"laptop-a": 3, "laptop-c": 1}
     with repository._immediate(conn):
         vector_clock_store.write_vector(conn, {"laptop-a": 4}, updated_at=200)
-    # macbook's row must be gone — write_vector replaces the whole table, it doesn't merge.
+    # laptop-c's row must be gone — write_vector replaces the whole table, it doesn't merge.
     assert vector_clock_store.read_vector(conn) == {"laptop-a": 4}

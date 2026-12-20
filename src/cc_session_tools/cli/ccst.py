@@ -1282,7 +1282,7 @@ def _run_pdata_verb(args: argparse.Namespace) -> int:
 def _parse_field_assignment(raw: str) -> tuple[str, str | None]:
     """Parse "k=v" into (k, v). The literal token `null` (unquoted, lowercase) is interpreted
     as SQL NULL rather than the four-character string "null" - this is the documented way to
-    clear/unset a field via --field (see check-shop-due's SKILL.md for a real caller that
+    clear/unset a field via --field (a scheduled-check skill is a typical caller that
     relies on it). A field genuinely needing to store the text "null" cannot be written via
     --field; there's no escape hatch for that case since --field has no quoting syntax at all.
     Raises ValueError on malformed input."""

@@ -16,7 +16,7 @@ def _sample() -> Message:
         schema=1,
         from_project="sandbox",
         from_session="20260615-sandbox-inter-session-message-skill",
-        from_uuid="8dbed047-0000-0000-0000-000000000000",
+        from_uuid="cafe0001-0000-0000-0000-000000000000",
         to_kind="session",
         to_value="aaaa1111-2222-3333-4444-555566667777",
         to_location="projects/sandbox",

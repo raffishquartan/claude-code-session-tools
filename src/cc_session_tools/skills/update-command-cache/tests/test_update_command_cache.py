@@ -68,7 +68,7 @@ def test_collect_candidates_skips_already_cached(tmp_path: Path, monkeypatch: py
 
 
 def test_no_broken_repo_relative_sys_path_bootstrap() -> None:
-    """Regression test for ccmsg 20260912T122716Z-c24b bug 1: the script computed its own
+    """Regression test for an inter-session report's bug 1: the script computed its own
     `sys.path` entry as `Path(__file__).parents[3] / "src"`, which resolves to a nonexistent
     directory (`.../cc_session_tools/src`) and does nothing useful - `hooks` and
     `cc_session_tools.lib` are real top-level installed packages (like `hooks.stats`, exposed

@@ -25,7 +25,7 @@ A tag suffix for a strict-root project SHALL start with `<project>-` followed by
 
 #### Scenario: Valid and invalid suffix
 - **WHEN** the project is `photo-archive`
-- **THEN** `photo-archive-cleanup` is accepted and `evernote-cleanup` is rejected with "must start with 'photo-archive-'"
+- **THEN** `photo-archive-cleanup` is accepted and `photo-cleanup` is rejected with "must start with 'photo-archive-'"
 
 #### Scenario: Derived tag
 - **WHEN** a session tagged `20260101-scratch-tidy` moves from `scratch` into `photo-archive`

@@ -21,11 +21,11 @@ Triggers (run `ccs` immediately, do not ask follow-up questions first):
 - "/find-claude-code-session [query]"
 - User references prior CC work without naming the session (proactive use - look it up before asking them).
 
-## When NOT to use - prefer `journal-lookup`
+## When NOT to use - prefer a journal or calendar source
 
-If the user asks **"what was I doing on date X"** with no specific CC session in mind, use `journal-lookup` (Evernote daily journal) instead. `ccs` finds the *session record*; `journal-lookup` finds *what the user did that day*. The user's daily journal is the broader record - sessions are only one kind of activity.
+If the user asks **"what was I doing on date X"** with no specific CC session in mind, use a journal, diary or calendar tool instead, if one is available. `ccs` finds the *session record*; a journal finds *what the user did that day*. It is the broader record - sessions are only one kind of activity.
 
-If unclear, use both: `ccs <date>` first (fast), and if it returns nothing, fall back to `journal-lookup`.
+If unclear, use both: `ccs <date>` first (fast), and if it returns nothing, fall back to the journal or calendar source.
 
 ## The three search modes
 
@@ -71,31 +71,31 @@ Stop the moment a step produces hits. Don't run `--global` if local already answ
 
 `ccs` does a **literal substring grep** (no regex). Pick distinctive substrings, not phrases:
 
-- ✅ `ccs bashrc` - distinctive, will match `20260504-sandbox-improve-ccd-again` if "bashrc" appears in any tagged session or content
+- ✅ `ccs bashrc` - distinctive, will match `20260504-demo-improve-ccd-again` if "bashrc" appears in any tagged session or content
 - ✅ `ccs improve-ccd` - first-term-after-project still works because tag convention is `<project>-<descriptor>`
 - ✅ `ccs 202604` - date-prefix queries find every April 2026 session
 - ✅ `ccs 20260504` - specific-day query
 - ❌ `ccs "the session where I cleaned up bashrc"` - phrase queries almost never match a basename
 
-The user's tag convention is `<project>-<descriptor>` (e.g. `sandbox-improve-ccd-again`, `cccs-config-cleanup`). The first descriptor word is usually enough. If they tell you the project, drop it from the query - `cd ~/repos/<project>` first, then `ccs <descriptor-word>`.
+The user's tag convention is `<project>-<descriptor>` (e.g. `demo-improve-ccd-again`, `dotfiles-config-cleanup`). The first descriptor word is usually enough. If they tell you the project, drop it from the query - `cd ~/repos/<project>` first, then `ccs <descriptor-word>`.
 
 ## Result formatting
 
 Always present hits as something the user can paste into `ccr` to resume.
 
-`ccr <fragment>` accepts any substring of a session basename, so the simplest copy-able fragment for each hit is the descriptor portion of the tag (e.g. for `20260504-sandbox-improve-ccd-again`, suggest `ccr improve-ccd-again`; the date and project prefix are usually redundant in `ccr`'s search space).
+`ccr <fragment>` accepts any substring of a session basename, so the simplest copy-able fragment for each hit is the descriptor portion of the tag (e.g. for `20260504-demo-improve-ccd-again`, suggest `ccr improve-ccd-again`; the date and project prefix are usually redundant in `ccr`'s search space).
 
 **One hit:**
 ```
-Found `20260504-sandbox-improve-ccd-again` - resume with `ccr improve-ccd-again`.
+Found `20260504-demo-improve-ccd-again` - resume with `ccr improve-ccd-again`.
 ```
 
 **Multiple hits:**
 ```
 Found 3 sessions matching `bashrc`:
-  - 20260504-sandbox-improve-ccd-again - `ccr improve-ccd-again`
-  - 20260420-cccs-bashrc-tidy           - `ccr bashrc-tidy`
-  - 20260315-sandbox-bashrc-experiments - `ccr bashrc-experiments`
+  - 20260504-demo-improve-ccd-again    - `ccr improve-ccd-again`
+  - 20260420-dotfiles-bashrc-tidy      - `ccr bashrc-tidy`
+  - 20260315-demo-bashrc-experiments   - `ccr bashrc-experiments`
 ```
 
 For `--global` results, `ccs` already appends `(~/path/to/project)` - keep that in your output, since the user needs to know which project to `cd` into before `ccr`.
@@ -106,7 +106,7 @@ For `--contents` results, the matching line(s) appear indented under each sessio
 ```
 No sessions match `<query>`. Suggest:
   - try a different substring (current was `<query>`)
-  - widen with `journal-lookup` if you're really after "what did I do" rather than "which session"
+  - widen to a journal or calendar source if you're really after "what did I do" rather than "which session"
 ```
 
 ## What you do after finding the session

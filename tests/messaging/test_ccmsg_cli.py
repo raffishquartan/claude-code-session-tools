@@ -306,7 +306,7 @@ def test_send_to_unresolvable_session_exits_2_and_stores_nothing(tmp_path: Path,
 
 
 def test_read_prints_sender_uuid_after_from_line(tmp_path: Path) -> None:
-    sender = "a80f8695-1111-4222-8333-444444444444"
+    sender = "fedc4321-1111-4222-8333-444444444444"
     res = _run(
         ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
          "--from-project", "sandbox", "--from-session", "tag", "--from-uuid", sender,

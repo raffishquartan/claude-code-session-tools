@@ -1,17 +1,18 @@
 import duplicates
 
 
-def test_detects_known_pair(tmp_path):
-    for n, body in [("count-tokens", "x" * 500), ("count-file-tokens", "y" * 50)]:
+def test_detects_pair_by_description(tmp_path):
+    for n, body in [("count-words", "x" * 500), ("count-file-words", "y" * 50)]:
         d = tmp_path / n
         d.mkdir()
         (d / "SKILL.md").write_text(
-            f"---\nname: {n}\ndescription: Count tokens in any file type.\n---\n{body}")
+            f"---\nname: {n}\ndescription: Count words in any file type.\n---\n{body}")
     pairs = duplicates.find_duplicate_pairs(tmp_path)
     assert len(pairs) == 1
     p = pairs[0]
-    assert p.canonical == "count-tokens"      # larger body wins
-    assert p.redundant == "count-file-tokens"
+    assert p.canonical == "count-words"      # larger body wins
+    assert p.redundant == "count-file-words"
+    assert p.reason == "description similarity"
 
 
 def test_distinct_skills_not_flagged(tmp_path):

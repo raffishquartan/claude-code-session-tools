@@ -66,7 +66,7 @@ def test_migrate_splits_generic_and_catchup_rows(tmp_path: Path) -> None:
     source.mkdir()
     dest = tmp_path / "dest"
     (source / "fires.jsonl").write_text(
-        _generic_line("2026-07-01T00:00:00Z") + "\n" + _catchup_line("2026-07-01T00:00:01Z", "report") + "\n"
+        _generic_line("2026-07-01T00:00:00Z") + "\n" + _catchup_line("2026-07-01T00:00:01Z", "shop") + "\n"
     )
     rc = mig.migrate(source_dir=source, dest_dir=dest, dry_run=False)
     assert rc == 0
@@ -273,7 +273,7 @@ def test_migrate_advances_scheduler_cursors_past_imported_catchup_rows(
     assert ledger.read_since(cursor.read_cursor("live-session"))[0] == []
 
     (source / "fires.jsonl").write_text(
-        _catchup_line("2026-06-01T00:00:00Z", "report") + "\n"
+        _catchup_line("2026-06-01T00:00:00Z", "shop") + "\n"
         + _catchup_line("2026-06-02T00:00:00Z", "example-job") + "\n"
     )
     assert mig.migrate(source_dir=source, dest_dir=dest, dry_run=False) == 0

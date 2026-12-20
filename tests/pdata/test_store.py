@@ -23,7 +23,7 @@ def test_db_path_rejects_unsafe_project_names(bad_name):
 
 
 def test_db_path_accepts_normal_project_names():
-    # Must not raise for the real project names this system deals with.
+    # Must not raise for ordinary project names (short, dashed, and common words).
     for name in ("gcd", "project-alpha", "project-bravo", "sandbox", "claude", "home"):
         store.db_path(name)
 
