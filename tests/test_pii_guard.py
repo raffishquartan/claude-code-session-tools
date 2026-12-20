@@ -74,6 +74,7 @@ def test_real_looking_details_are_rejected(tmp_path: Path, content: str, kind: s
         "dir -home-alice-repos-x",
         "run with --home-dir-override and --Users-only",
         "/Users/Shared/x",
+        "/Users/Guest/x C:\\Users\\Public\\x",
     ],
 )
 def test_placeholders_pass_without_approval(tmp_path: Path, content: str) -> None:

@@ -36,7 +36,7 @@ EMAIL_DOMAINS = ("example.com", "example.org", "example.net", "users.noreply.git
 EMAIL_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
 ALLOWED_ADDRESSES = frozenset({"noreply@anthropic.com", "git@github.com"})
 # Folders under /Users or /home that belong to the system, not to a person.
-SYSTEM_HOME_FOLDERS = frozenset({"shared"})
+SYSTEM_HOME_FOLDERS = frozenset({"shared", "guest", "public"})
 
 # A home folder starts a path, follows "..", or follows a string escape such as "\n". It does not
 # follow a word character, ">" or "}" (so "<tmp>/home/..." and "~/cc/home/..." pass) or "-".

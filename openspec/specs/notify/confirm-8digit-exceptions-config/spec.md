@@ -64,7 +64,7 @@ rule matches.
 #### Scenario: Self-send with an unknown field
 - **WHEN** a `self_send` call's input has a key outside `to`, `cc`, `bcc`, `from_email`,
   `from_name`, `user_google_email`, `subject`, `body`, `body_format`, `thread_id`,
-  `in_reply_to`, `references` and `attachments` (for example `reply_to`), or a `to`, sender,
+  `in_reply_to`, `references`, `attachments` and `include_signature` (for example `reply_to`), or a `to`, sender,
   `cc` or `bcc` value that is not a plain string
 - **THEN** the call is checked
 

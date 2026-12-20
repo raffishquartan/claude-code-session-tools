@@ -2504,3 +2504,11 @@ def test_self_improvement_loop_hint_names_the_mute(monkeypatch, tmp_path) -> Non
     _register("self-improvement-signals", ["ccst", "self-improvement", "collect-signals"])
     reason = check_self_improvement_loop(tmp_path / "backlog.md").reason
     assert "ccst doctor --mute self-improvement:loop" in reason
+
+
+def test_confirm_gate_exceptions_fails_on_a_non_string_gated_list() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_GATED_TOOLS": ["mcp__example__send"]}}, None
+    )
+    assert result.status == Status.FAIL
+    assert "CCST_CONFIRM_8DIGIT_GATED_TOOLS" in result.reason

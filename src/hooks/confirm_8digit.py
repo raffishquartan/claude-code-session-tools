@@ -106,7 +106,7 @@ def _marker_fresh(name: str) -> bool:
 _SELF_SEND_KEYS = frozenset(
     {
         "to", "cc", "bcc", "from_email", "from_name", "user_google_email",
-        "subject", "body", "body_format", "thread_id", "in_reply_to", "references", "attachments",
+        "subject", "body", "body_format", "thread_id", "in_reply_to", "references", "attachments", "include_signature",
     }
 )
 
