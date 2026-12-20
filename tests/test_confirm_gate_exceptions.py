@@ -111,6 +111,18 @@ def test_empty_array_is_valid_and_has_no_rules() -> None:
             '[{"tool": "mcp__example__a", "marker": "m", "field_equals_env": {}}]',
             "\"field_equals_env\" must be a non-empty object",
         ),
+        ('[{"tool": "mcp__example__a", "marker": null}]', "plain file name"),
+        ('[{"tool": "mcp__example__a", "marker": "m", "self_send": null}]', "\"self_send\" must be true"),
+        (
+            '[{"tool": "mcp__example__a", "marker": "m", "field_prefix": null}]',
+            "\"field_prefix\" must be a non-empty object",
+        ),
+        (
+            '[{"tool": "mcp__example__a", "marker": "m", "field_equals_env": null}]',
+            "\"field_equals_env\" must be a non-empty object",
+        ),
+        ("[" * 100_000, "not valid JSON"),
+        ("[" * 100_000 + "]" * 100_000, "not valid JSON"),
     ],
 )
 def test_invalid_values_yield_no_rules_and_an_error(raw: str, fragment: str) -> None:

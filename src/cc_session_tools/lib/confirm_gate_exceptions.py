@@ -10,7 +10,9 @@ exempts, and on what condition, is that deployment's own policy. It supplies the
 Each rule has a ``tool`` and at least one of ``marker`` (a plain file name in the markers
 directory) and ``self_send`` (``true``), optionally narrowed by ``field_equals_env`` and
 ``field_prefix``. Validation is all-or-nothing: any invalid entry means no rule applies, so a
-typo can never change which calls are exempt.
+typo can never change which calls are exempt. A key that is present must hold a value of the
+right type: ``null`` is invalid, never a synonym for an absent key, so it cannot silently widen a
+rule.
 
 This module is pure (string in, rules or error out) so ``ccst doctor`` and the hook share one
 validator. Matching lives in the hook, which owns the markers directory and the clock.
@@ -48,9 +50,9 @@ class _InvalidRule(ValueError):
 
 
 def _string_map(entry: dict[str, object], key: str) -> tuple[tuple[str, str], ...]:
-    value = entry.get(key)
-    if value is None:
+    if key not in entry:
         return ()
+    value = entry[key]
     if not isinstance(value, dict) or not value:
         raise _InvalidRule(f'"{key}" must be a non-empty object')
     pairs: list[tuple[str, str]] = []
@@ -71,20 +73,20 @@ def _parse_rule(entry: object) -> ExceptionRule:
     if not isinstance(tool, str) or not tool:
         raise _InvalidRule('"tool" must be a non-empty string')
     marker = entry.get("marker")
-    if marker is not None and (
+    if "marker" in entry and (
         not isinstance(marker, str) or marker in (".", "..") or not _MARKER_NAME_RE.match(marker)
     ):
         raise _InvalidRule(
             '"marker" must be a plain file name (letters, digits, ".", "_", "-")'
         )
     self_send = entry.get("self_send")
-    if self_send is not None and self_send is not True:
+    if "self_send" in entry and self_send is not True:
         raise _InvalidRule('"self_send" must be true when present')
-    if marker is None and self_send is None:
+    if "marker" not in entry and "self_send" not in entry:
         raise _InvalidRule('needs "marker" or "self_send"; a rule with neither exempts nothing')
     return ExceptionRule(
         tool=tool,
-        marker=marker,
+        marker=marker if isinstance(marker, str) else None,
         self_send=self_send is True,
         field_equals_env=_string_map(entry, "field_equals_env"),
         field_prefix=_string_map(entry, "field_prefix"),
@@ -99,6 +101,10 @@ def parse_exceptions(raw: str | None) -> ParsedExceptions:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
         return ParsedExceptions(rules=(), error=f"not valid JSON: {e}")
+    except RecursionError:
+        # Deep nesting overflows the decoder; caught here so the hook and doctor fail closed
+        # instead of crashing (a crashed hook does not block the call).
+        return ParsedExceptions(rules=(), error="not valid JSON: nested too deeply")
     if not isinstance(data, list):
         return ParsedExceptions(rules=(), error="must be a JSON array of rule objects")
     rules: list[ExceptionRule] = []
