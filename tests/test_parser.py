@@ -149,8 +149,8 @@ def test_parse_file_adds_session_type_subagent(tmp_path: Path) -> None:
 
 
 def test_parse_directory_walks_all_jsonl_files(tmp_path: Path) -> None:
-    proj_a = tmp_path / "-home-a"
-    proj_b = tmp_path / "-home-b"
+    proj_a = tmp_path / "-home-alice"
+    proj_b = tmp_path / "-home-bob"
     proj_a.mkdir()
     proj_b.mkdir()
     (proj_a / "session1.jsonl").write_text(json.dumps(_good_record()) + "\n")
