@@ -10,7 +10,7 @@ final verification, out of scope for that PR at the time. This change closes the
   `src/cc_session_tools/lib/pdata/resolve.py` from the maintainer's first name to generic
   "the user" phrasing. Comments only - no behavior, no interface, no test changes.
 - Also fixes a third instance found while making this edit: this repo's own
-  `.claude/CLAUDE.md` ("Any new Chris-added data store...").
+  `.claude/CLAUDE.md` ("Any new user-added data store...").
 
 ## Capabilities
 

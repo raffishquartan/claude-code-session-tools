@@ -1,6 +1,6 @@
 ## Why
 
-Following up on `rename-pdata-skills-batch1` (PR #141, stacked on #140): Chris wants
+Following up on `rename-pdata-skills-batch1` (PR #141, stacked on #140): The user wants
 `pm-project-init` renamed to `pm-pdata-do-init` for two reasons - it should start with the
 `pm-pdata-` prefix like every other skill that drives `ccst pdata` directly, and the family should
 read imperatively (matching `pm-pdata-do-audit-and-prepare-to-migrate` and the just-renamed
@@ -18,7 +18,7 @@ because it is the most cross-referenced of the four skills and the riskiest to g
   `src/cc_session_tools/lib/pdata/` that cite it for context, the bundled-skills discovery test,
   and the two live main specs that name it (`cli/bundled-pm-skills`,
   `pdata/migration-guidance`).
-- `pm-project-layout-reference` is explicitly untouched (out of scope, per Chris's instruction in
+- `pm-project-layout-reference` is explicitly untouched (out of scope, per the user's instruction in
   the prior change).
 - Historical records are left untouched, matching `rename-pdata-skills-batch1`'s own precedent:
   past `CHANGELOG.md` entries, `openspec/changes/archive/**`, and `docs/superpowers/**` planning

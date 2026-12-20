@@ -1,6 +1,6 @@
 ## Context
 
-A review of the backfill change found `encode_cwd` (`lib/rules.py`) and delete-sessions' `_encode_path` replace only `/` and `.`, while `src/hooks/session_tag.py` documents Claude Code's rule as every non-alphanumeric. Verified: `encode_cwd('/r/evernote_migration')` was `-r-evernote_migration`.
+A review of the backfill change found `encode_cwd` (`lib/rules.py`) and delete-sessions' `_encode_path` replace only `/` and `.`, while `src/hooks/session_tag.py` documents Claude Code's rule as every non-alphanumeric. Verified: `encode_cwd('/r/photo_archive')` was `-r-photo_archive`.
 
 ## Decisions
 

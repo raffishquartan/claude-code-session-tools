@@ -25,7 +25,7 @@
       this run and call `manifest.save(m, proposal_path)` once after `cutover.archive_entries`
       succeeds; verify with a test that re-reads the manifest file from disk after a successful
       `write()` and confirms the cut-over entries carry a `migrated_at` timestamp.
-- [x] 2.4 Reproduce ccmsg `20260907T112447Z-fe6b` §2's exact scenario as a regression test: one
+- [x] 2.4 Reproduce the inter-session report's §2 scenario as a regression test: one
       successful `--write`, then a second `--write` with one newly-added `db-owned` entry and no
       manifest edits to the already-migrated entries - assert the second run succeeds, imports only
       the new entry, and the first run's record ids are untouched (still retrievable via
@@ -59,7 +59,7 @@
 
 - [x] 4.1 Add a heuristic function (e.g. in `init_service.py`, alongside `_render_report`) that
       flags a `db-owned` entry as suspicious when multiple of its field names exceed a length/
-      word-count threshold (~40 characters or several words, per ccmsg `20260907T112447Z-fe6b` §5);
+      word-count threshold (~40 characters or several words, per the inter-session report's §5);
       verify with a unit test covering a garbled-header-shaped field list (flagged) and an ordinary
       short-field-name list (not flagged).
 - [x] 4.2 Wire the heuristic into `_render_report` so a flagged entry's report line carries a

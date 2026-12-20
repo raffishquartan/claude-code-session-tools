@@ -1,13 +1,12 @@
 ## Why
 
-Chris repeatedly asks Claude, by hand, for "a paragraph to pass to /compact" before
+The user repeatedly asks Claude, by hand, for "a paragraph to pass to /compact" before
 compacting a session, to make sure decisions, file/PR pointers, standing constraints, and
-his own outstanding to-dos survive the summarization. A week of real session transcripts
+their own outstanding to-dos survive the summarization. A week of real session transcripts
 (all projects) shows this happening at roughly 3:1 instructed-vs-bare `/compact` calls, with
-a consistent shape each time (see the research at
-`cc-sessions/20260905-fork-disambiguation-impl-3-0-0/working/compact-smart-research.md` in
-the `claude` project). A `/compact-smart` skill automates drafting that paragraph instead of
-Chris re-asking and re-explaining "relevant" every time.
+a consistent shape each time (see the research note
+`compact-smart-research.md`, written in another project's session). A `/compact-smart` skill automates drafting that paragraph instead of
+The user re-asking and re-explaining "relevant" every time.
 
 ## What Changes
 
@@ -16,7 +15,7 @@ Chris re-asking and re-explaining "relevant" every time.
   auto-generated pre-compact summary (decisions+rationale, file/PR/branch pointers,
   standing constraints, pending tasks split into "mine" vs. "yours", an explicit next step),
   refreshes the session's `working/WORKLOG.md` if one already exists (satisfying this repo's
-  existing `worklog-guard` PreCompact hook), shows the draft to Chris for
+  existing `worklog-guard` PreCompact hook), shows the draft to the user for
   confirmation/edits/exclusions, then hands back the exact `/compact <text>` command to run.
 - **Does not itself invoke `/compact`** - confirmed via Claude Code's own docs that
   `/compact` is explicitly excluded from the set of built-in commands a skill can invoke.

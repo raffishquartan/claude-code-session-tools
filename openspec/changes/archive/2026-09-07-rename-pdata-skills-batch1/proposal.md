@@ -1,6 +1,6 @@
 ## Why
 
-Chris wants every `pm-pdata-*` skill named imperatively (matching `pm-pdata-do-audit-and-prepare-to-migrate`
+The user wants every `pm-pdata-*` skill named imperatively (matching `pm-pdata-do-audit-and-prepare-to-migrate`
 and `pm-pdata-do-migrate`'s style) so the family reads consistently, and wants three names changed to be
 clearer about what each skill actually does: `pm-pdata-do-migrate` no longer reads as "the" migration path
 now that it's a deprecated fallback (see `openspec/changes/archive/2026-09-07-improve-pdata-migration-workflow/`),
@@ -27,7 +27,7 @@ and `pm-pdata-conflict-resolution`/`pm-pdata-schema-design` read more naturally 
 - Historical records are deliberately left untouched: past `CHANGELOG.md` entries, archived
   `openspec/changes/archive/**`, and `docs/superpowers/plans/**`/`docs/superpowers/specs/**` planning
   docs describe what was true when written and are not rewritten to reflect a later rename.
-- `pm-project-layout-reference` is explicitly out of scope for this change (left as-is, per Chris's
+- `pm-project-layout-reference` is explicitly out of scope for this change (left as-is, per the user's
   instruction) - a separate rename of `pm-project-init` follows as its own change, stacked on this one.
 
 ## Capabilities
@@ -50,6 +50,6 @@ and `pm-pdata-conflict-resolution`/`pm-pdata-schema-design` read more naturally 
   lib/pdata/service.py` (docstring mentions only - no behavior change).
 - Tests: `tests/test_ccst_bundle_discovery.py` (literal name assertions).
 - Specs: `openspec/specs/cli/bundled-pm-skills/spec.md`, `openspec/specs/pdata/migration-guidance/spec.md`.
-- Per this repo's version policy this is a patch bump (3.3.0 → 3.3.1) per Chris's explicit instruction -
+- Per this repo's version policy this is a patch bump (3.3.0 → 3.3.1) per the user's explicit instruction -
   a rename with no on-disk data format change and no CLI/config contract change, even though the skill
   identity itself is a breaking rename for anyone invoking the old slash command by name.

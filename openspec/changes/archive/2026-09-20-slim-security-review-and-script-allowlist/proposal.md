@@ -11,7 +11,7 @@ review, because the `claude -p` child loads everything a normal session does: gl
 `CLAUDE.md` plus imports (~230k chars), the skill listing, deferred-tool listings and SessionStart
 hook context.
 
-Two independent levers, requested via `ccmsg` `20260919T231009Z-4ce1`:
+Two independent levers, requested via an inter-session report:
 
 - **A.** make each unavoidable review cheap.
 - **B.** stop reviewing repeat invocations of scripts that have already been reviewed and are unchanged.

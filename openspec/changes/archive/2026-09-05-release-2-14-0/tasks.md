@@ -77,7 +77,7 @@
   both into a real target directory. Verify:
   `test_pm_pdata_audit_and_migrate_are_bundled_skills` in `test_ccst_bundle_discovery.py`; manual
   `ccst skills install --target <tmp> --apply` confirmed both linked correctly.
-- [x] 4.3 Sent `ccmsg` message `20260904T235515Z-7778` to `project=claude-code-config-sync`
+- [x] 4.3 Sent a `ccmsg` message to `project=claude-code-config-sync`
   noting that CCST now bundles `pm-pdata-audit`/`pm-pdata-migrate`, so that repo's own
   sync/drift handling accounts for them.
 

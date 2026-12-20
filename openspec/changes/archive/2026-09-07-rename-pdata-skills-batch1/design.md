@@ -25,7 +25,7 @@ else in this change is making prose/test references match the new names.
   `openspec/changes/archive/**`, or `docs/superpowers/plans/**`/`docs/superpowers/specs/**`
   planning docs. These describe what was true when written.
 - `pm-project-init` is not renamed here - that's a separate, stacked change
-  (`rename-pm-project-init`), by Chris's explicit instruction to keep it isolated.
+  (`rename-pm-project-init`), by the user's explicit instruction to keep it isolated.
 
 ## Decisions
 
@@ -51,5 +51,5 @@ one, since the requirement descriptions themselves need no other change beyond t
 
 - [Risk] Anyone with `/pm-pdata-do-migrate`, `/pm-pdata-conflict-resolution`, or
   `/pm-pdata-schema-design` muscle memory hits "unknown command" after this ships and a reinstall
-  runs. → Mitigation: this is Chris's own explicit, deliberate choice (no alias wanted); the
+  runs. → Mitigation: this is the user's own explicit, deliberate choice (no alias wanted); the
   CHANGELOG entry names all three old→new mappings clearly for reference.

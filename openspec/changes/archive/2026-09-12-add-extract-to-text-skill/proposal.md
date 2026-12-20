@@ -1,10 +1,10 @@
 ## Why
 
-The deauppet project's original document-to-text pipeline used `python-docx`'s
+One project's original document-to-text pipeline used `python-docx`'s
 `"\n".join(p.text for p in doc.paragraphs)`, which returns only top-level body paragraphs and
 never descends into tables - a single 63-row table with no body paragraphs produced an empty
 mirror recorded as `extraction_status: ok`, silently losing ~7,156 characters. The fix (now
-proven in production for a month: `~/cc/claude/extract-to-text.py`, refreshed 2026-09-06) routes
+proven in production for a month as a standalone `extract-to-text.py` script, refreshed 2026-09-06) routes
 `.docx`/`.doc`/`.rtf`/`.odt` through `pandoc -t markdown` instead (preserves tables), extracts
 `.pptx`/`.pptm` directly via `python-pptx` (pandoc has no pptx reader), and treats empty output as
 a failure status, never a silent success. This is a generic capability any `cc-session-tools`
@@ -22,7 +22,7 @@ the personal dotfiles repo - the user agreed to move it into CCST.
   match how CCST actually installs skills (bundled + symlinked via `ccst skills install`). No
   functional change to the script itself.
 - New skill `extract-to-text`: a generic multi-format document-to-markdown extractor generalizing
-  the deauppet reference implementation - `.docx`/`.doc`/`.rtf`/`.odt` via pandoc (never
+  that project's reference implementation - `.docx`/`.doc`/`.rtf`/`.odt` via pandoc (never
   `python-docx` `.paragraphs`), `.pptx`/`.pptm` by delegating to the ported `extract-pptx` script
   (one pptx extractor, not two), `.eml` via the stdlib `email` module, `.msg` via `extract-msg`,
   `.pdf` via `pdftotext -layout`, `.xlsx` via `openpyxl`, and a small set of plain-text passthrough

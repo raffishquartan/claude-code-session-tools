@@ -1,6 +1,6 @@
 ## Why
 
-`ccst pdata query --where "corr_key = 'gmail:abc'"` returns "No rows" for records that exist (reported by the deauppet-sync-comms session, message 20261116T153044Z-d676). Extension fields are queryable already; the cause is that the value is passed to SQL with its surrounding shell-style quotes still attached, so it is compared as the literal text `'gmail:abc'`. The documented example (`--where 'status = "open"'`) fails the same way.
+`ccst pdata query --where "corr_key = 'gmail:abc'"` returns "No rows" for records that exist (reported by a project session). Extension fields are queryable already; the cause is that the value is passed to SQL with its surrounding shell-style quotes still attached, so it is compared as the literal text `'gmail:abc'`. The documented example (`--where 'status = "open"'`) fails the same way.
 
 ## What Changes
 

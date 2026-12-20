@@ -57,6 +57,6 @@ sessions store.
 sender session uuid as stored with the message.
 
 #### Scenario: Reading a message
-- **WHEN** a message sent by session `a80f8695-1111-2222-3333-444444444444` is read
-- **THEN** the output contains `from_uuid: a80f8695-1111-2222-3333-444444444444` after the `from:`
+- **WHEN** a message sent by session `fedc4321-1111-2222-3333-444444444444` is read
+- **THEN** the output contains `from_uuid: fedc4321-1111-2222-3333-444444444444` after the `from:`
   line, and the other lines are unchanged

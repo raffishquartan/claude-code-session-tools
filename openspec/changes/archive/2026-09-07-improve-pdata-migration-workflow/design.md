@@ -96,7 +96,7 @@ appended to the pointer file under its own heading. `archive_entries` gains a `w
 bool = True` parameter; `init_service.write()` threads a new `leave_no_pointer_files: bool = False`
 parameter through to it, driven by the CLI's `--leave-no-pointer-files` flag. Default-on (opt-out,
 not opt-in) per explicit user direction in this change's originating conversation, overriding
-ccmsg `20260907T112447Z-fe6b`'s own suggestion of an opt-in `--leave-pointer-files` flag - the
+the inter-session report's own suggestion of an opt-in `--leave-pointer-files` flag - the
 value applies to every cutover, not just the garbled-header case that motivated it, so opt-out
 maximizes the cases that benefit without anyone needing to remember the flag.
 

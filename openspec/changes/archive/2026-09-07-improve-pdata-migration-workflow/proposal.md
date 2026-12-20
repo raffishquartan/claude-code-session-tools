@@ -1,7 +1,6 @@
 ## Why
 
-Two inter-session reports from a real-world `maxella` project migration (ccmsg
-`20260907T065412Z-7a37`, `20260907T112447Z-fe6b`) show that `pm-pdata-do-migrate` and
+Two inter-session reports from a real-world project migration show that `pm-pdata-do-migrate` and
 `pm-pdata-do-audit-and-prepare-to-migrate` never mention that `ccst pdata init` - a more complete,
 safer, tool-native migration mechanism - already exists, which caused a full hand-rolled migration
 (1,324 rows) to be built, executed, and then discarded and redone once the user caught the gap.
@@ -82,7 +81,7 @@ so no future migration re-derives them from scratch.
   heuristic surfaced via `init_service._render_report`), `src/cc_session_tools/cli/ccst.py`
   (`--leave-no-pointer-files` flag and `--help` text for `pdata init`).
 - Tests: `tests/pdata/` - new/updated coverage for write-idempotency (the reproduction steps ccmsg
-  `20260907T112447Z-fe6b` §2 describes), pointer-file default/opt-out, and the classification-report
+  the second report's §2 describes), pointer-file default/opt-out, and the classification-report
   heuristic.
 - Per this repo's version policy, this is a **minor** bump (additive CLI flag, additive manifest
   fields with safe defaults, no on-disk data made unreadable by old code - an old manifest with no

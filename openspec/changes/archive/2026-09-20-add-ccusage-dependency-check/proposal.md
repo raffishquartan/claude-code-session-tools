@@ -8,7 +8,7 @@ then `bun add -g ccusage`, but it is easy to skip and nothing ever notices: on o
 surfaced mid-investigation. Nothing on an existing machine that upgrades CCST re-checks for it
 either, because `ccst doctor` has no check for these tools.
 
-Reported via `ccmsg` `20260919T231009Z-21a9`.
+Reported via an inter-session report.
 
 ## What Changes
 

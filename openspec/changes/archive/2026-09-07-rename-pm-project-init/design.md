@@ -8,7 +8,7 @@ is prose/test references catching up.
 
 `pm-project-init` is the most cross-referenced of the four `pm-pdata-*`-family skills - it's the
 skill every other pdata-migration skill points a reader toward as the recommended path, per PR
-#140's own deprecation work - which is why Chris asked for this rename kept separate and later in
+#140's own deprecation work - which is why the user asked for this rename kept separate and later in
 the stack rather than bundled into batch 1.
 
 ## Goals / Non-Goals
@@ -22,7 +22,7 @@ the stack rather than bundled into batch 1.
 - No edits to historical record (past `CHANGELOG.md` entries, `openspec/changes/archive/**`,
   `docs/superpowers/**`) - same rule as the prior change.
 - `pm-project-layout-reference` stays as-is (cites `pm-project-init` in passing, but the file
-  itself is out of scope, per Chris's instruction).
+  itself is out of scope, per the user's instruction).
 
 ## Decisions
 
@@ -45,5 +45,5 @@ is tied to the skill they document, same reasoning as `rename-pdata-skills-batch
 ## Risks / Trade-offs
 
 - [Risk] `/pm-project-init` muscle memory breaks after this ships and a reinstall runs. →
-  Mitigation: Chris's own deliberate choice, consistent with the prior rename; CHANGELOG entry
+  Mitigation: The user's own deliberate choice, consistent with the prior rename; CHANGELOG entry
   names the mapping.

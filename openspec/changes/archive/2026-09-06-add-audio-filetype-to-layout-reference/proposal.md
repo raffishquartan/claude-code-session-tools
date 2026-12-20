@@ -1,10 +1,10 @@
 ## Why
 
 `pm-project-layout-reference`'s `SKILL.md` documents `meetings-and-calls/` as a folder but not
-the `<file type>` segment vocabulary within its filenames. Two projects (maxella, pbt)
+the `<file type>` segment vocabulary within its filenames. Two projects
 independently converged on a `--`-delimited naming convention and a `<file type>` segment for
 this folder, but only documented it in their own project-local `CLAUDE.md` rather than in this
-shared cross-project reference. Chris asked (2026-09-06) for `audio` specifically to be promoted
+shared cross-project reference. The user asked (2026-09-06) for `audio` specifically to be promoted
 to the shared reference so future projects don't have to reinvent it.
 
 ## What Changes
@@ -12,7 +12,7 @@ to the shared reference so future projects don't have to reinvent it.
 - Add a new "File-type-segment vocabulary for `meetings-and-calls/`" section to `SKILL.md`,
   documenting the `--`-delimited filename convention and a core `<file type>` vocabulary:
   `summary`, `transcript`, `audio` - values confirmed in live use across multiple projects.
-  - `analysis`, `transcript-whisper` (maxella) and `reasoning-summary`, `notes-email` (pbt) are
+  - `analysis`, `transcript-whisper`, `reasoning-summary` and `notes-email` are
     each currently observed in only one project - noted as precedented examples of
     project-specific extension, not promoted to the shared list, mirroring the existing "five
     folders aren't exhaustive" pattern in §1 of the same file.

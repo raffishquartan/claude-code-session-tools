@@ -27,7 +27,7 @@ convention found the code writers compliant or exempt, plus two real gaps:
 
 Out of scope, and why:
 
-- The convention document under the `claude` project's sessions (its section 4 row for that project says
+- The convention document in another project's sessions (its section 4 row for that project says
   "leave stored values", contradicting its sections 1 and 5). It is not in this repo; the owner of
   that file should update it.
 - Skills that live outside this repo (for example `archive-correspondence`, `gmail-compose`).

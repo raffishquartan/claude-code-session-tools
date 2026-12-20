@@ -5,8 +5,8 @@ else, so each new project's first `CLAUDE.md` is written by hand and the same tw
 (date format and LF line endings) have to be re-added every time. A project that started without
 them has already needed a correction pass (CRLF written by Python's `csv.writer` default;
 dates written in mixed forms). The request comes from a project that wrote both sections by hand
-on 2026-10-09 and asked that every new project start with them (ccmsg
-`20261009T121450Z-7151`).
+on 2026-10-09 and asked that every new project start with them (via an
+inter-session report).
 
 ## What Changes
 

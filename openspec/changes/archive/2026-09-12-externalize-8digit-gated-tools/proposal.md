@@ -1,10 +1,10 @@
 ## Why
 
 A CCST-vs-CCCS inventory (this session, 2026-09-12) found that `src/hooks/confirm_8digit.py`'s
-`GATED_TOOLS_DEFAULT` hardcodes one user's personal MCP tool names (Tesco, WhatsApp, GWR,
+`GATED_TOOLS_DEFAULT` hardcodes one user's personal MCP tool names (shopping, messaging, travel,
 Google Workspace) directly inside CCST - a confirmed-public GitHub repo and PyPI package
 (`gh repo view`: `isPrivate: false`). Two bundled skills (`pm-pdata-do-init`,
-`pm-pdata-resolve-conflicts`) also name the maintainer by first name and describe his specific
+`pm-pdata-resolve-conflicts`) also name the maintainer by first name and describe their specific
 two-machine setup. Both violate CCCS's own stated design intent (`config/CLAUDE.md` frames CCCS,
 not CCST, as the repo allowed to hold personal configuration/PII) and the project's own
 no-personal-identifiers coding standard.
@@ -19,7 +19,7 @@ no-personal-identifiers coding standard.
   used by this file's `NOTIFY_EMAIL` self-send exception.
 - `verify()`'s signature and behavior are otherwise unchanged - it already took `gated_tools` as
   a parameter, so this only changes what `main()` passes in.
-- The two skills' wording is reworded from the maintainer's first name and a description of his
+- The two skills' wording is reworded from the maintainer's first name and a description of their
   specific machines to generic second-person phrasing ("you", "the user") - no functional change,
   no capability/behavior change, so no delta spec accompanies this part.
 

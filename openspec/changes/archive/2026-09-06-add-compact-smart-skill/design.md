@@ -1,8 +1,8 @@
 ## Context
 
 See `proposal.md` - Why, and
-`cc-sessions/20260905-fork-disambiguation-impl-3-0-0/working/compact-smart-research.md` (in
-the `claude` project) for the full research this design is grounded in. Key facts already
+a research note (`compact-smart-research.md`, written in
+another project's session) for the full research this design is grounded in. Key facts already
 established there, not re-derived here:
 
 - `/compact` is explicitly excluded from the set of built-in commands invokable through the
@@ -23,7 +23,7 @@ established there, not re-derived here:
   (Primary Request/Intent, Key Technical Concepts, Files/Code Sections, Errors/Fixes, Problem
   Solving, All User Messages, Pending Tasks, Current Work, Optional Next Step) - strong prior
   art for what a good preservation draft should cover, adapted below.
-- Real transcript examples (past 7 days, all projects) show Chris consistently wants: exact
+- Real transcript examples (past 7 days, all projects) show the user consistently wants: exact
   artifact pointers, decisions-with-rationale (especially corrections), user-only outstanding
   actions called out distinctly from Claude's own next steps, standing constraints/policies
   restated, and an explicit "what happens next" - plus, at least once, an explicit exclusion
@@ -33,8 +33,8 @@ established there, not re-derived here:
 ## Goals / Non-Goals
 
 **Goals:**
-- Automate the DRAFTING Chris currently does by asking for it manually; leave the actual
-  `/compact` invocation to him, since that's the one part that's technically not automatable.
+- Automate the DRAFTING the user currently does by asking for it manually; leave the actual
+  `/compact` invocation to them, since that's the one part that's technically not automatable.
 - Reuse the existing `WORKLOG.md`/worklog-guard convention rather than inventing new session
   state tracking.
 
@@ -76,9 +76,9 @@ environment variable `worklog_guard.py` itself reads - not a fresh discovery mec
 **4. Confirmation step is a single review-and-edit pass, not a multi-question interview.**
 The research explicitly weighed against option (b) (interactive Q&A) because every real
 example already showed Claude producing a usable first draft unprompted - re-litigating
-"what's relevant" via a series of questions reintroduces the friction Chris wants removed.
+"what's relevant" via a series of questions reintroduces the friction the user wants removed.
 The skill instead: drafts, shows the draft, and accepts free-form edits/exclusions in one
-round (matching the PBT transcript's real exclusion request - "discard all the X, keep Y" -
+round (matching a real transcript's exclusion request - "discard all the X, keep Y" -
 answered in a single turn, not a guided interview).
 
 **5. Final deliverable is the literal ready-to-paste command**, not just prose describing
@@ -88,7 +88,7 @@ can act on with zero further composition effort.
 
 ## Risks / Trade-offs
 
-- **[Risk]** A skill-drafted paragraph could still miss something the auto-summary or Chris's
+- **[Risk]** A skill-drafted paragraph could still miss something the auto-summary or the user's
   own hand-written version would have caught, since it runs on the model's own judgment, not
   a fixed algorithm. → **Mitigation**: the confirmation step (spec requirement 3) exists
   precisely so a miss can be caught and fixed before compaction happens, not discovered

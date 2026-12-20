@@ -1,8 +1,8 @@
 ## Purpose
 
-Automates drafting the compaction-preservation instructions Chris otherwise asks Claude for
-by hand before most `/compact` calls, so decisions, pointers, and his own outstanding
-to-dos reliably survive summarization without him re-explaining "relevant" each time.
+Automates drafting the compaction-preservation instructions the user otherwise asks Claude for
+by hand before most `/compact` calls, so decisions, pointers, and their own outstanding
+to-dos reliably survive summarization without them re-explaining "relevant" each time.
 
 ## ADDED Requirements
 

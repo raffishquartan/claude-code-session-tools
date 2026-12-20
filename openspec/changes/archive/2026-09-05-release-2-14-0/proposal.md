@@ -31,7 +31,7 @@ machine.
   project with migration evidence (archived files and/or populated tables) but no manifest is now
   flagged with a distinct issue and recovery pointers (`ccst pdata schema show`/`schema list`),
   rather than silently reporting OK - the exact "migrated, manifest now missing" gap a real
-  project (`home`) hit.
+  project hit.
 - `pm-pdata-audit` and `pm-pdata-migrate` (built directly under `~/.claude/skills/` in an earlier
   session; already portable, no project-specific content) are moved into this repo's bundled
   `src/cc_session_tools/skills/` directory alongside the rest of the `pm-*` family, so

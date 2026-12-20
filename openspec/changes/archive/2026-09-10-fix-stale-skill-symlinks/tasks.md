@@ -40,8 +40,8 @@
       the next `ccst` invocation's `ensure_synced` auto-sync will then prune the 4 symlinks
       automatically. A direct `rm` of the 4 dangling symlinks as a one-off, independent of
       this code fix, was attempted and denied by the session's permission settings; left for
-      Chris to run by hand (`rm ~/.claude/skills/{pm-pdata-conflict-resolution,pm-pdata-do-migrate,pm-pdata-schema-design,pm-project-init}`)
-      if he wants it before the release lands.
+      The user to run by hand (`rm ~/.claude/skills/{pm-pdata-conflict-resolution,pm-pdata-do-migrate,pm-pdata-schema-design,pm-project-init}`)
+      if they want it before the release lands.
 
 ## 3. Release
 

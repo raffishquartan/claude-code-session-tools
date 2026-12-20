@@ -25,7 +25,7 @@ repeating them.
   using the latter (the skill itself calls it "not yet observed anywhere"), and `analysis/`
   appears with an inconsistent name (`analyses` in one project) precisely because it's
   work-product-shaped and project-specific in a way the other three aren't.
-- Not touching `home`/`pod`'s existing `data/`-folder convention or any other project's existing
+- Not touching any existing project's `data/`-folder convention or other existing
   layout - scaffolding only ever fires for a project whose root did not exist before the call.
 - Not renaming the on-disk `pm-pdata-audit` skill directory to match the task list's informal
   "pm-audit-central-files" reference - the actual, already-built, already-portable skill is named

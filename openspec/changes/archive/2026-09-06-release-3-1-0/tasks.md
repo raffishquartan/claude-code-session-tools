@@ -81,8 +81,8 @@
       source (installs the two new names correctly, does not touch the old symlinks), then
       `ccst doctor` (flags both old symlinks as `[WARN] skills:stale:pm-pdata-audit` /
       `skills:stale:pm-pdata-migrate` with the exact `rm` remediation).
-- [x] 6.5 Sent `ccmsg` `20260906T004844Z-96f1` to `claude-code-config-sync`, referencing the
-      original `20260904T235515Z-7778` message and naming both new skill names.
+- [x] 6.5 Sent a `ccmsg` message to `claude-code-config-sync`, referencing the
+      original message and naming both new skill names.
 
 ## 7. Version bump and release artifacts
 

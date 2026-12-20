@@ -15,7 +15,7 @@ double-checking, distinct from an ordinary `db-owned` entry line.
 
 #### Scenario: A garbled-header entry is flagged
 - **WHEN** a dry-run classification report includes a `db-owned` entry whose proposed fields
-  include names such as `pending_chris_s_manual_review` (multiple long, many-word field names)
+  include names such as `pending_owner_s_manual_review` (multiple long, many-word field names)
 - **THEN** that entry's line in the printed report is annotated as worth double-checking, calling
   out that the file's header may not be what it looks like
 

@@ -1,14 +1,14 @@
 ## 1. Port `extract-pptx` from CCCS
 
 - [x] 1.1 Copy `scripts/extract_pptx.py` and `tests/test_extract_pptx.py` from
-      `/Users/cfog/repos/claude-code-config-sync/skills/extract-pptx/` into
+      `/Users/alice/repos/claude-code-config-sync/skills/extract-pptx/` into
       `src/cc_session_tools/skills/extract-pptx/{scripts,tests}/`, stripping the
-      "Copyright (c) 2026 Chris Fogelberg..." header from both files (no other CCST skill carries
-      one). Verify: `grep -rn Chris src/cc_session_tools/skills/extract-pptx/` returns nothing.
+      "Copyright (c) 2026 <author>..." header from both files (no other CCST skill carries
+      one). Verify: a grep of `src/cc_session_tools/skills/extract-pptx/` for the maintainer's name returns nothing.
 - [x] 1.2 Copy and reword `SKILL.md`: strip the copyright header block; reword the "Reusing this
       in a project-local extractor" section's "personal skills under `~/.claude/skills/` are
       machine-local" framing to match CCST's actual bundled-and-symlinked install model. Verify:
-      `grep -n Chris src/cc_session_tools/skills/extract-pptx/SKILL.md` returns nothing.
+      a grep of `src/cc_session_tools/skills/extract-pptx/SKILL.md` for the maintainer's name returns nothing.
 - [x] 1.3 Add `src/cc_session_tools/skills/extract-pptx/tests` to `pyproject.toml`'s `testpaths`,
       and add `python-pptx` and `extract-msg` to the `dev` dependency group (both needed for test
       fixtures across this change - `extract-msg` is for the sibling `extract-to-text` skill's

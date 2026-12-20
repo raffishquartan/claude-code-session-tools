@@ -1,8 +1,8 @@
 ## Why
 
 Running the `update-command-cache` skill on 2026-09-12 surfaced three real defects in
-`src/cc_session_tools/skills/update-command-cache/` (script + `SKILL.md`), reported via `ccmsg`
-`20260912T122716Z-c24b`:
+`src/cc_session_tools/skills/update-command-cache/` (script + `SKILL.md`), reported via an
+inter-session report:
 
 - The script's `sys.path` bootstrap computes the wrong directory (`Path(__file__).parents[3] /
   "src"`, which resolves to a nonexistent `.../cc_session_tools/src`) trying to make `hooks` and

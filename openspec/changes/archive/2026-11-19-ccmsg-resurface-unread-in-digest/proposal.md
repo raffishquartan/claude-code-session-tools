@@ -1,6 +1,6 @@
 ## Why
 
-Hand-off messages go unnoticed (request: message 20261119T175849Z-bacf, refined by the user). Two behaviours cause it. First, retention archives `read` messages 14 days after they were read, even though a message that was auto-read by a session digest has never been claimed or acted on. Second, a description-addressed proposal is shown to a session once and then never again, so an unclaimed proposal silently drops out of view. Messages still in status `sent` are already never archived.
+Hand-off messages go unnoticed (request: an inter-session report, refined by the user). Two behaviours cause it. First, retention archives `read` messages 14 days after they were read, even though a message that was auto-read by a session digest has never been claimed or acted on. Second, a description-addressed proposal is shown to a session once and then never again, so an unclaimed proposal silently drops out of view. Messages still in status `sent` are already never archived.
 
 ## What Changes
 

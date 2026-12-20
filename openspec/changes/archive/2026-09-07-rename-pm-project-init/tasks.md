@@ -37,5 +37,5 @@
 - [x] 3.1 Run `uv run pytest -q` and confirm it exits 0.
 - [x] 3.2 Update `CHANGELOG.md` with a new entry naming the rename, and bump `pyproject.toml`'s
       `version` to the next patch release (3.3.1 → 3.3.2, continuing the prior change's precedent
-      and Chris's explicit instruction); run `uv lock` and commit the regenerated `uv.lock` in the
+      and the user's explicit instruction); run `uv lock` and commit the regenerated `uv.lock` in the
       same commit.

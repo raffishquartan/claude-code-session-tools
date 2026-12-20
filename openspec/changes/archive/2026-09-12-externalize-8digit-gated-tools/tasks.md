@@ -22,12 +22,12 @@
 
 ## 2. Reword the two personally-identifying skills
 
-- [x] 2.1 Reword `src/cc_session_tools/skills/pm-pdata-do-init/SKILL.md` to remove all "Chris"
-      references and the "WSL2 laptop and a MacBook" description, replacing with generic
-      second-person phrasing ("you", "the user") with no change in instructional meaning. Verify:
-      `grep -n Chris src/cc_session_tools/skills/pm-pdata-do-init/SKILL.md` returns nothing.
+- [x] 2.1 Reword `src/cc_session_tools/skills/pm-pdata-do-init/SKILL.md` to remove all references
+      to the maintainer by name and the description of their two specific machines, replacing them
+      with generic second-person phrasing ("you", "the user") with no change in instructional
+      meaning. Verify: a grep of the skill for the maintainer's name returns nothing.
 - [x] 2.2 Reword `src/cc_session_tools/skills/pm-pdata-resolve-conflicts/SKILL.md` the same way.
-      Verify: `grep -n Chris src/cc_session_tools/skills/pm-pdata-resolve-conflicts/SKILL.md`
+      Verify: a grep of `src/cc_session_tools/skills/pm-pdata-resolve-conflicts/SKILL.md` for the maintainer's name
       returns nothing.
 
 ## 3. Full verification and release
