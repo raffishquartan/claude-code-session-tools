@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.rules import encode_cwd
+from cc_session_tools.lib.confirm_gate_exceptions import ExceptionRule, parse_exceptions
 from hooks.confirm_8digit import _gated_tools_from_env, main, verify
 from hooks.confirm_8digit import markers_dir as confirm_8digit_markers_dir
 from hooks.marker_allow import markers_dir as marker_allow_markers_dir
@@ -18,13 +19,36 @@ from hooks.marker_allow import markers_dir as marker_allow_markers_dir
 # (see _gated_tools_from_env below), so tests supply their own fixture list instead of
 # importing a production default.
 _TEST_GATED_TOOLS: list[str] = [
-    "mcp__whatsapp__send_message",
-    "mcp__google-workspace__send_gmail_message",
-    "mcp__opentabs__plugin_mark_reviewed",
-    "mcp__opentabs__example-plugin_confirm_booking",
-    "mcp__opentabs__shop_create_order",
-    "mcp__opentabs__shop_place_order",
+    "mcp__example__send_message",
+    "mcp__example__send_mail",
+    "mcp__example__review_plugin",
+    "mcp__example__confirm_booking",
+    "mcp__example__create_order",
+    "mcp__example__place_order",
 ]
+
+# The exceptions a deployment might configure via CCST_CONFIRM_8DIGIT_EXCEPTIONS. Parsed
+# through the real parser so the tests exercise the same path as the hook's main().
+_TEST_EXCEPTIONS_JSON = json.dumps(
+    [
+        {"tool": "mcp__example__create_order", "marker": "example_order_active"},
+        {"tool": "mcp__example__place_order", "marker": "example_order_active"},
+        {
+            "tool": "mcp__example__send_message",
+            "marker": "example_notify",
+            "field_equals_env": {"recipient": "EXAMPLE_CHAT_ID"},
+        },
+        {
+            "tool": "mcp__example__send_mail",
+            "marker": "example_report_email",
+            "field_prefix": {"subject": "[Report] "},
+        },
+        {"tool": "mcp__example__send_mail", "self_send": True},
+    ]
+)
+_parsed = parse_exceptions(_TEST_EXCEPTIONS_JSON)
+assert _parsed.error is None, _parsed.error
+_TEST_EXCEPTIONS: tuple[ExceptionRule, ...] = _parsed.rules
 
 
 @pytest.fixture(autouse=True)
@@ -94,7 +118,7 @@ def _assistant_tool_use(
 
 
 def _hook_input(
-    tool_name: str = "mcp__whatsapp__send_message",
+    tool_name: str = "mcp__example__send_message",
     tool_input: dict[str, object] | None = None,
     session_id: str = "sid",
     cwd: str = "/tmp/x",
@@ -153,7 +177,7 @@ def test_main_gates_a_tool_named_in_the_env_var(
     """With the tool named in CCST_CONFIRM_8DIGIT_GATED_TOOLS, main() falls through to the
     normal verification flow (here: missing transcript, which always blocks)."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__whatsapp__send_message")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__send_message")
     monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message: True)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input(session_id="missing"))))
     assert main() == 2
@@ -299,7 +323,7 @@ def test_block_when_gated_tool_already_fired_in_window(
             ),
             _user("12345678", ts="2026-05-10T12:00:30.000Z"),
             _assistant_tool_use(
-                "mcp__whatsapp__send_message", ts="2026-05-10T12:00:31.000Z"
+                "mcp__example__send_message", ts="2026-05-10T12:00:31.000Z"
             ),
         ],
     )
@@ -366,7 +390,7 @@ def test_block_mode_exits_two_for_failed_check(
 # ---------- skill-marker exceptions ----------
 
 
-def test_marker_exception_report_happy_path(
+def test_marker_exception_happy_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -374,18 +398,19 @@ def test_marker_exception_report_happy_path(
     markers = tmp_path / ".cache" / "claude" / "markers"
     monkeypatch.setenv("CCST_MARKERS_DIR", str(markers))
     markers.mkdir(parents=True)
-    (markers / "report_active").write_text("")
+    (markers / "example_order_active").write_text("")
     # No transcript exists - if marker did not short-circuit we'd block.
     result = verify(
         _hook_input(
-            tool_name="mcp__opentabs__shop_create_order",
+            tool_name="mcp__example__create_order",
             tool_input={},
             session_id="any",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 0
-    assert "report_active" in result.message
+    assert "example_order_active" in result.message
 
 
 def test_marker_default_dir_when_env_unset(
@@ -400,18 +425,19 @@ def test_marker_default_dir_when_env_unset(
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
     markers = tmp_path / ".cache" / "claude" / "markers"
     markers.mkdir(parents=True)
-    (markers / "report_active").write_text("")
+    (markers / "example_order_active").write_text("")
     # No transcript exists - if the default-path marker is not found we'd block.
     result = verify(
         _hook_input(
-            tool_name="mcp__opentabs__shop_create_order",
+            tool_name="mcp__example__create_order",
             tool_input={},
             session_id="any",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 0
-    assert "report_active" in result.message
+    assert "example_order_active" in result.message
 
 
 def test_marker_exception_expired_treated_as_absent(
@@ -422,7 +448,7 @@ def test_marker_exception_expired_treated_as_absent(
     markers = tmp_path / ".cache" / "claude" / "markers"
     monkeypatch.setenv("CCST_MARKERS_DIR", str(markers))
     markers.mkdir(parents=True)
-    f = markers / "report_active"
+    f = markers / "example_order_active"
     f.write_text("")
     # Backdate the marker to 2 hours ago.
     two_hours_ago = time.time() - 2 * 3600
@@ -431,11 +457,12 @@ def test_marker_exception_expired_treated_as_absent(
     # is missing - that should fail closed (exit 2).
     result = verify(
         _hook_input(
-            tool_name="mcp__opentabs__shop_create_order",
+            tool_name="mcp__example__create_order",
             tool_input={},
             session_id="missing",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 2
 
@@ -444,25 +471,26 @@ def test_marker_telegram_requires_recipient_match(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("TELEGRAM_CHAT_ID", "987654")
+    monkeypatch.setenv("EXAMPLE_CHAT_ID", "987654")
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
     markers = tmp_path / ".cache" / "claude" / "markers"
     monkeypatch.setenv("CCST_MARKERS_DIR", str(markers))
     markers.mkdir(parents=True)
-    (markers / "telegram_notify").write_text("")
+    (markers / "example_notify").write_text("")
     # Wrong recipient - should NOT match the marker.
     result = verify(
         _hook_input(
-            tool_name="mcp__whatsapp__send_message",
+            tool_name="mcp__example__send_message",
             tool_input={"recipient": "OTHER", "message": "x"},
             session_id="missing",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 2
 
 
-def test_marker_calendar_sync_email_requires_subject_prefix(
+def test_marker_report_email_requires_subject_prefix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -470,24 +498,26 @@ def test_marker_calendar_sync_email_requires_subject_prefix(
     markers = tmp_path / ".cache" / "claude" / "markers"
     monkeypatch.setenv("CCST_MARKERS_DIR", str(markers))
     markers.mkdir(parents=True)
-    (markers / "calendar_sync_email").write_text("")
+    (markers / "example_report_email").write_text("")
     result_ok = verify(
         _hook_input(
-            tool_name="mcp__google-workspace__send_gmail_message",
-            tool_input={"subject": "[Cld] Calendar sync 2026-05-10"},
+            tool_name="mcp__example__send_mail",
+            tool_input={"subject": "[Report] Weekly 2026-05-10"},
             session_id="missing",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result_ok.exit_code == 0
 
     result_bad = verify(
         _hook_input(
-            tool_name="mcp__google-workspace__send_gmail_message",
+            tool_name="mcp__example__send_mail",
             tool_input={"subject": "Something else"},
             session_id="missing",
         ),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result_bad.exit_code == 2
 
@@ -512,7 +542,7 @@ def test_confirm_8digit_and_marker_allow_share_markers_dir(
     assert marker_allow_markers_dir() == expected
 
 
-def test_shared_markers_dir_honours_cccs_markers_dir_override(
+def test_shared_markers_dir_honours_markers_dir_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     custom = tmp_path / "custom-markers"
@@ -528,17 +558,17 @@ def test_shared_markers_dir_honours_cccs_markers_dir_override(
 def _self_send_input(
     **overrides: object,
 ) -> dict[str, object]:
-    """A Gmail send to/from the same self address, with no transcript -
+    """A mail send to/from the same self address, with no transcript -
     so it blocks (exit 2) unless the self-send exemption short-circuits."""
     tool_input: dict[str, object] = {
-        "to": "me@example.com",
-        "user_google_email": "me@example.com",
+        "to": "self@example.com",
+        "user_google_email": "self@example.com",
         "subject": "anything",
         "body": "x",
     }
     tool_input.update(overrides)
     return _hook_input(
-        tool_name="mcp__google-workspace__send_gmail_message",
+        tool_name="mcp__example__send_mail",
         tool_input=tool_input,
         session_id="missing",
     )
@@ -551,8 +581,8 @@ def test_self_send_exempt(
     transcript and in block mode."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "me@example.com")
-    result = verify(_self_send_input(), _TEST_GATED_TOOLS)
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(_self_send_input(), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
     assert result.exit_code == 0
     assert "self-send" in result.message
 
@@ -564,10 +594,11 @@ def test_self_send_alias_sender_exempt(
     counts as a self-send."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "me@example.com")
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
     result = verify(
-        _self_send_input(user_google_email="svc@example.com", from_email="me@example.com"),
+        _self_send_input(user_google_email="svc@example.com", from_email="self@example.com"),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 0
 
@@ -577,10 +608,11 @@ def test_self_send_case_insensitive(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "Me@Example.com")
+    monkeypatch.setenv("NOTIFY_EMAIL", "Self@Example.com")
     result = verify(
-        _self_send_input(to="me@example.com", user_google_email="ME@EXAMPLE.COM"),
+        _self_send_input(to="self@example.com", user_google_email="SELF@EXAMPLE.COM"),
         _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
     )
     assert result.exit_code == 0
 
@@ -590,8 +622,8 @@ def test_self_send_with_cc_not_exempt(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "me@example.com")
-    result = verify(_self_send_input(cc="other@example.com"), _TEST_GATED_TOOLS)
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(_self_send_input(cc="other@example.com"), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
     assert result.exit_code == 2
 
 
@@ -600,8 +632,8 @@ def test_self_send_with_bcc_not_exempt(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "me@example.com")
-    result = verify(_self_send_input(bcc="other@example.com"), _TEST_GATED_TOOLS)
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(_self_send_input(bcc="other@example.com"), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
     assert result.exit_code == 2
 
 
@@ -610,8 +642,8 @@ def test_send_to_other_recipient_not_exempt(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    monkeypatch.setenv("NOTIFY_EMAIL", "me@example.com")
-    result = verify(_self_send_input(to="other@example.com"), _TEST_GATED_TOOLS)
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    result = verify(_self_send_input(to="other@example.com"), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
     assert result.exit_code == 2
 
 
@@ -622,8 +654,166 @@ def test_self_send_no_notify_email_not_exempt(
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
     monkeypatch.delenv("NOTIFY_EMAIL", raising=False)
+    result = verify(_self_send_input(), _TEST_GATED_TOOLS, _TEST_EXCEPTIONS)
+    assert result.exit_code == 2
+
+
+# ---------- exceptions come only from configuration ----------
+
+
+def _fresh_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    markers = tmp_path / "markers"
+    monkeypatch.setenv("CCST_MARKERS_DIR", str(markers))
+    markers.mkdir(parents=True, exist_ok=True)
+    (markers / name).write_text("")
+
+
+def test_fresh_marker_without_configured_rule_is_not_exempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CCST ships no built-in exceptions: a fresh marker exempts nothing unless a configured
+    rule names it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    _fresh_marker(tmp_path, monkeypatch, "example_order_active")
+    result = verify(
+        _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing"),
+        _TEST_GATED_TOOLS,
+    )
+    assert result.exit_code == 2
+
+
+def test_self_send_without_configured_rule_is_not_exempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
     result = verify(_self_send_input(), _TEST_GATED_TOOLS)
     assert result.exit_code == 2
+
+
+def test_marker_rule_does_not_exempt_another_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    _fresh_marker(tmp_path, monkeypatch, "example_order_active")
+    result = verify(
+        _hook_input(tool_name="mcp__example__confirm_booking", tool_input={}, session_id="missing"),
+        _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
+    )
+    assert result.exit_code == 2
+
+
+def test_marker_field_equals_env_happy_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("EXAMPLE_CHAT_ID", "987654")
+    _fresh_marker(tmp_path, monkeypatch, "example_notify")
+    result = verify(
+        _hook_input(
+            tool_name="mcp__example__send_message",
+            tool_input={"recipient": "987654", "message": "x"},
+            session_id="missing",
+        ),
+        _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
+    )
+    assert result.exit_code == 0
+    assert "example_notify" in result.message
+
+
+def test_marker_field_equals_env_unset_is_not_exempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unset variable never matches, even an empty recipient."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.delenv("EXAMPLE_CHAT_ID", raising=False)
+    _fresh_marker(tmp_path, monkeypatch, "example_notify")
+    result = verify(
+        _hook_input(
+            tool_name="mcp__example__send_message",
+            tool_input={"recipient": "", "message": "x"},
+            session_id="missing",
+        ),
+        _TEST_GATED_TOOLS,
+        _TEST_EXCEPTIONS,
+    )
+    assert result.exit_code == 2
+
+
+def test_rule_with_marker_and_self_send_needs_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("NOTIFY_EMAIL", "self@example.com")
+    rules = parse_exceptions(
+        json.dumps([{"tool": "mcp__example__send_mail", "marker": "both", "self_send": True}])
+    ).rules
+    monkeypatch.setenv("CCST_MARKERS_DIR", str(tmp_path / "markers"))
+    assert verify(_self_send_input(), _TEST_GATED_TOOLS, rules).exit_code == 2
+    _fresh_marker(tmp_path, monkeypatch, "both")
+    assert verify(_self_send_input(), _TEST_GATED_TOOLS, rules).exit_code == 0
+    assert verify(
+        _self_send_input(cc="other@example.com"), _TEST_GATED_TOOLS, rules
+    ).exit_code == 2
+
+
+def test_main_applies_rules_from_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_EXCEPTIONS", _TEST_EXCEPTIONS_JSON)
+    _fresh_marker(tmp_path, monkeypatch, "example_order_active")
+    payload = _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main() == 0
+
+
+def test_main_invalid_exceptions_apply_none_and_say_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One bad entry disables every rule, including the valid one that would have matched."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setenv(
+        "CCST_CONFIRM_8DIGIT_EXCEPTIONS",
+        json.dumps(
+            [
+                {"tool": "mcp__example__create_order", "marker": "example_order_active"},
+                {"tool": "mcp__example__create_order", "marker": "x", "typo": 1},
+            ]
+        ),
+    )
+    _fresh_marker(tmp_path, monkeypatch, "example_order_active")
+    payload = _hook_input(tool_name="mcp__example__create_order", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main() == 2
+    err = capsys.readouterr().err
+    assert "CCST_CONFIRM_8DIGIT_EXCEPTIONS" in err
+    assert "no exceptions applied" in err
+    assert "unknown key" in err
+
+
+def test_main_invalid_exceptions_silent_for_non_gated_tool(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__create_order")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_EXCEPTIONS", "not json")
+    payload = _hook_input(tool_name="Read", tool_input={}, session_id="missing")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    assert main() == 0
+    assert capsys.readouterr().err == ""
 
 
 # ---------- Telegram notification on block/warn ----------

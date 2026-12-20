@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 from cc_session_tools.lib import bun_tools
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
+from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
+from cc_session_tools.lib.confirm_gate_exceptions import describe_rule, parse_exceptions
 from cc_session_tools.lib.db import connect as _db_connect
 from cc_session_tools.lib.db import migration_applied as _migration_applied
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
@@ -230,6 +232,52 @@ def check_settings_json(settings_path: Path) -> CheckResult:
         return CheckResult(name=name, status=Status.FAIL, reason=f"invalid JSON: {e}")
     except OSError as e:
         return CheckResult(name=name, status=Status.FAIL, reason=f"cannot read: {e}")
+
+
+def check_confirm_gate_exceptions(
+    settings: dict[str, Any], process_value: str | None
+) -> CheckResult:
+    """Report the 8-digit gate's configured exceptions; FAIL when the value is invalid.
+
+    Hooks receive ``settings.json`` ``env``, while the shell running ``ccst doctor`` usually
+    does not, so the value there wins over the process environment.
+    """
+    name = "confirm-8digit:exceptions"
+    env_block = settings.get("env")
+    settings_value = (
+        env_block.get(GATE_EXCEPTIONS_ENV_VAR) if isinstance(env_block, dict) else None
+    )
+    if settings_value is not None and not isinstance(settings_value, str):
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"settings.json env {GATE_EXCEPTIONS_ENV_VAR} must be a string holding a "
+            "JSON array; the gate applies no exceptions",
+        )
+    if settings_value is not None:
+        raw: str | None = settings_value
+        source = "settings.json env"
+    else:
+        raw = process_value
+        source = "environment"
+    parsed = parse_exceptions(raw)
+    if parsed.error is not None:
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"{source} {GATE_EXCEPTIONS_ENV_VAR} is invalid ({parsed.error}); "
+            "the gate applies no exceptions",
+        )
+    if not parsed.rules:
+        return CheckResult(
+            name=name, status=Status.OK, reason="none configured (every gated call needs a code)"
+        )
+    summary = "; ".join(describe_rule(rule) for rule in parsed.rules)
+    return CheckResult(
+        name=name,
+        status=Status.OK,
+        reason=f"{len(parsed.rules)} rule(s) from {source}: {summary}",
+    )
 
 
 def _hook_command_present(settings: dict[str, Any], command: str) -> bool:
@@ -1366,6 +1414,10 @@ def run_all_checks(
 
     # ...and the reverse direction: entries for hooks that no longer exist.
     results.extend(check_no_stale_hooks(settings_data))
+
+    results.append(
+        check_confirm_gate_exceptions(settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR))
+    )
 
     # Skill symlinks
     if skills_source_dir is not None and skills_source_dir.is_dir():

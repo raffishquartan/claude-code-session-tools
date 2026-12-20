@@ -32,6 +32,7 @@ from cc_session_tools.lib.doctor import (
     check_pending_pdata_migration,
     check_pypi_version,
     check_session_root_access,
+    check_confirm_gate_exceptions,
     check_settings_json,
     check_skill_symlink,
     format_drift_report,
@@ -258,6 +259,73 @@ def test_check_no_stale_skill_symlinks_reports_every_stale_entry(tmp_path: Path)
 
     results = check_no_stale_skill_symlinks(skills_dir)
     assert {r.name for r in results} == {"skills:stale:old-one", "skills:stale:old-two"}
+
+
+# ---------- confirm-8digit exceptions ----------
+
+_VALID_EXCEPTIONS = json.dumps([{"tool": "mcp__example__place_order", "marker": "example_active"}])
+
+
+def test_gate_exceptions_unset_is_ok() -> None:
+    result = check_confirm_gate_exceptions({}, None)
+    assert result.status == Status.OK
+    assert "none configured" in result.reason
+
+
+def test_gate_exceptions_valid_from_settings_lists_rules() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": _VALID_EXCEPTIONS}}, None
+    )
+    assert result.status == Status.OK
+    assert "1 rule(s) from settings.json env" in result.reason
+    assert "mcp__example__place_order: marker example_active" in result.reason
+
+
+def test_gate_exceptions_settings_wins_over_process_env() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": "not json"}}, _VALID_EXCEPTIONS
+    )
+    assert result.status == Status.FAIL
+
+
+def test_gate_exceptions_falls_back_to_process_env() -> None:
+    result = check_confirm_gate_exceptions({"env": {}}, _VALID_EXCEPTIONS)
+    assert result.status == Status.OK
+    assert "from environment" in result.reason
+
+
+def test_gate_exceptions_invalid_json_fails() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": "[{"}}, None
+    )
+    assert result.status == Status.FAIL
+    assert "not valid JSON" in result.reason
+    assert "applies no exceptions" in result.reason
+
+
+def test_gate_exceptions_non_string_settings_value_fails() -> None:
+    result = check_confirm_gate_exceptions(
+        {"env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": [{"tool": "mcp__example__a"}]}}, None
+    )
+    assert result.status == Status.FAIL
+    assert "must be a string" in result.reason
+
+
+def test_run_all_checks_includes_gate_exceptions(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"hooks": {}, "env": {"CCST_CONFIRM_8DIGIT_EXCEPTIONS": "x"}}))
+    bundle = Path(__file__).parent.parent / "src" / "cc_session_tools" / "config" / "hooks-bundle.json"
+    results = run_all_checks(
+        installed_version="1.4.1",
+        settings_path=settings,
+        bundle_path=bundle,
+        skills_source_dir=None,
+        skills_target_dir=tmp_path / "skills",
+        env={"CLAUDE_SESSION_TOOLS_REPO_ROOT": None, "CLAUDE_SESSION_TOOLS_PROJ_ROOT": None},
+        skip_pypi=True,
+    )
+    gate = [r for r in results if r.name == "confirm-8digit:exceptions"]
+    assert [r.status for r in gate] == [Status.FAIL]
 
 
 def test_run_all_checks_fails_on_a_stale_hook_entry(tmp_path: Path) -> None:

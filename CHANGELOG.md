@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-20
+
+### Removed
+
+- **Breaking**: the `confirm-8digit` hook no longer ships built-in exceptions. The marker-based
+  exemptions for specific tools and the self-send exemption for one mail tool are gone from the
+  code. A deployment that relied on them must set `CCST_CONFIRM_8DIGIT_EXCEPTIONS` before
+  upgrading; until it does, those calls need a code like any other gated call (warn or block,
+  per `CCST_ENFORCE_8DIGIT`).
+
+### Added
+
+- `CCST_CONFIRM_8DIGIT_EXCEPTIONS`: a JSON array of rules, each naming a `tool` and a `marker`
+  and/or `self_send` condition, optionally narrowed by `field_equals_env` and `field_prefix`.
+  An invalid value applies no exceptions and says why on stderr. See the README's
+  "Confirmation gate exceptions".
+- `ccst doctor` reports the configured exceptions (`confirm-8digit:exceptions`) and FAILs when
+  the value is invalid.
+
+### Changed
+
+- Tests use invented tool, service and project names throughout.
+
 ## [4.18.7] - 2026-12-20
 
 ### Added
@@ -240,7 +263,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `ccst pdata query --where` no longer compares a quoted value with its quotes attached, so `--where "corr_key = 'gmail:abc'"` and `LIKE 'x%'` on extension fields match the records they should instead of returning no rows.
+- `ccst pdata query --where` no longer compares a quoted value with its quotes attached, so `--where "corr_key = 'mail:abc'"` and `LIKE 'x%'` on extension fields match the records they should instead of returning no rows.
 
 ## [4.2.0] - 2026-11-21
 
@@ -1972,7 +1995,7 @@ within ~24h via the bundled daily `pdata-verify-all` scheduled job.
   `shutil.rmtree` call anywhere in an invoked script, including a `finally:`-block cleanup of a
   file the same script had just created via `tempfile.mkstemp`/`mkdtemp`/`NamedTemporaryFile` — the
   standard create-then-clean-up idiom. This made every skill using that idiom (e.g.
-  `email-to-pdf`'s PDF renderer) permanently unusable. The three delete-detection call sites
+  an email-to-PDF renderer) permanently unusable. The three delete-detection call sites
   now carve out a narrow exemption: a delete call is not flagged if its sole argument is a bare
   variable assigned, earlier in the same content, directly from one of those three
   tempfile-creation calls. A literal path, an attribute access, an untracked variable, pathlib's
@@ -2553,13 +2576,13 @@ above only detects and surfaces the gap; run `ccst migrate all` yourself from a 
 - Default directory for 8-digit-gate skill markers changed from
   `~/.claude/hooks/markers/` to `~/.cache/claude/markers/`. Override with
   `CCCS_MARKERS_DIR` (falls back to `$XDG_CACHE_HOME/claude/markers`). Marker
-  writers (e.g. the `do-shop` skill) must `touch` the new path.
+  writers (marker-gated skills) must `touch` the new path.
 
 ### Added
 
 - **`marker-allow` PreToolUse hook** (`cccs_hooks.marker_allow`). Returns a
   PreToolUse `allow` decision for *exactly* a bare `touch <markers-dir>/<name>`
-  command, so marker-gated skills (e.g. do-shop) can refresh their
+  command, so marker-gated skills can refresh their
   short-lived TTL marker under `~/.claude/hooks/markers/` without a permission
   prompt. The match is deliberately tight: any shell metacharacter, extra
   argument, flag, or out-of-directory path disqualifies the command, which then
