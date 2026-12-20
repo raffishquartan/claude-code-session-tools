@@ -30,6 +30,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflow run it. Approved placeholders pass; private terms live in a file outside the repository.
   A `CCST_PII_TERMS_FILE` that is set but is not a readable file, or a path argument that is not a
   file, exits 2. Symbolic links are checked by their target path, not followed.
+- Git hooks that keep personal details out of what is committed and pushed:
+  `python3 scripts/pii_hooks.py install` (also `uninstall` and `status`). pre-commit and
+  pre-merge-commit check staged added lines and file names, commit-msg the message, pre-push every
+  new commit (content, message, author and committer), ref name, annotated tag and any blob or
+  tree a tag points at, so commits made with hooks skipped are caught before publication. Content
+  is checked whatever the gitattributes say. The shims live in `~/.config/ccst/git-hooks`, so the
+  clone can be moved. Every hook first runs the machine's own hook of the same name (global or
+  system `core.hooksPath`, include files followed, else `.git/hooks`) with the same arguments and
+  input; every hook git looks up by name is chained this way except `push-to-checkout` and
+  `proc-receive`. Setting `ccst.piiRequireTerms` makes the private term list mandatory; the
+  installer sets it when a list exists. See `docs/personal-details-guard.md`.
+- `scripts/check_pii.py --hook pre-commit|pre-merge-commit|commit-msg|pre-push`, the checks those
+  hooks run.
 
 ### Changed
 
@@ -38,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `self_send` rule exempts only Gmail-shaped input: any key outside a fixed list, or a
   recipient that is not a single plain string, means no exemption.
 - Personal details throughout the repository are replaced with placeholders.
+- `.claude/CLAUDE.md` sets out complete rules for personal information: what counts, the
+  placeholders to use, where the rules apply, the hooks, and what to do after a leak.
 - Tests use invented tool, service and project names throughout.
 - `reduce-persistent-context` no longer ships a hardcoded list of duplicate skill-name pairs, which
   were specific to one setup. It now finds duplicate skills by description similarity only, so two
