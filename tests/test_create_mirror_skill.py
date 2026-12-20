@@ -31,6 +31,12 @@ COVERAGE = [
     ("references/keeping-up-to-date.md", "`undecodable`"),
     ("references/keeping-up-to-date.md", "edited and deleted messages"),
     ("references/keeping-up-to-date.md", "Run `ccsched --help` before writing the command"),
+    ("references/design.md", "`archive`, `reject` (looked relevant, is not) or `unsure`"),
+    ("references/design.md", "they never write records"),
+    ("references/template.md", "Report from the renderer."),
+    ("references/template.md", "Subagents classify and capture; they never write records."),
+    ("references/keeping-up-to-date.md", "Set `--timeout` well above"),
+    ("SKILL.md", "if none can be found, say so and continue to phase 3"),
 ]
 
 PHASES = [

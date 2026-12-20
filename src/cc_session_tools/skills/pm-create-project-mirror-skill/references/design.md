@@ -17,7 +17,7 @@ Prove one real read of one real unit before going further, with the user's go-ah
 
 - **Unit.** The smallest thing archived and referred to later: a message, a day of messages, a recording, a ticket. One unit gives one transcription or extract, one visual or source record, its attachments and one pdata row.
 - **Natural key.** An identifier from the source that stays the same on a re-run, so a second run never duplicates. Prefer the source's own id; else a stable combination (sender, timestamp to the second, first characters of the text). State what happens on a key clash.
-- **Verdicts.** Every unit gets exactly one before anything is written: `archive`, `skip` (not relevant, with a one-line basis), `reject` (looked relevant, is not, with a basis), or `ask` (the user decides, in one table). The basis is quoted from the opened content, never inferred from a title or a subject line.
+- **Verdicts.** Every unit gets exactly one before anything is written: `archive`, `reject` (looked relevant, is not) or `unsure` (the user decides, in one table). Each carries a basis quoted from the opened content, never inferred from a title or a subject line. Use these words, because the report renderer accepts only them for correspondence-style units (archived, rejected, unsure); recordings use mirrored, ready, not-ready and skipped (see the renderer's docstring).
 - **Selectors.** How the source's people map to the project's key people (an address, a phone number, a handle). Use the `pm-project-mirror-reference` key-parties procedure; an unknown participant is listed as unresolved, never guessed.
 - **Groups and third parties.** If a unit includes people other than the key people (a group chat, a shared thread), the user confirms before it is archived, with those people's inclusion stated.
 
@@ -26,6 +26,7 @@ Prove one real read of one real unit before going further, with the user's go-ah
 - Read the project's CLAUDE.md headings for the file-name pattern, the folder layout and the relevance source; do not load the whole file. Ask once for anything missing and propose it as a CLAUDE.md addition.
 - Prefer the existing `correspondence` or `meetings-and-calls` pdata groups when the data fits. Otherwise design a new group with `pm-pdata-design-schema` before writing anything.
 - Order of writing and the close-out follow `pm-project-mirror-reference/references/closeout.md`. The orchestrating session writes pdata, coordination logs and people records, one at a time; subagents only classify and capture.
+- Subagents classify and capture; they never write records.
 - The report goes through `pm-project-mirror-reference/scripts/render_report.py`. If the new source needs a column the renderer lacks, change the renderer in its own reviewed change; do not hand-write tables.
 
 ## 4. Test (phase 7)

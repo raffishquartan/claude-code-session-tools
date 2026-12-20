@@ -11,6 +11,8 @@ A mirror skill depends on something the user does not control. It is correct on 
 | Local app data (chat apps, mail clients) | Database or export format changes with an app update, new message types appear | Check the app or schema version at the start; list unsupported message types in the report as `undecodable` instead of dropping them |
 | Exports and APIs | Fields added, renamed or paginated differently | Validate the shape of the first unit and fail loudly on an unexpected one |
 
+Existing mirror skills may lack items 1 and 2; add them when one of them is next changed.
+
 Messaging apps change most often (new message kinds such as polls, edits, view-once media, reactions, status updates, and changes in how the local database or the bridge stores them). A mirror skill for one must:
 
 - keep a list of the message kinds it handles and report each unhandled kind per run;
@@ -21,12 +23,12 @@ Messaging apps change most often (new message kinds such as polls, edits, view-o
 
 1. A **Last verified** line in `references/sources.md`: the date, the source or app version, and the tool names or schema checked.
 2. A **start-of-run check** in phase 3 that compares what is there now with that line and reports differences before any unit is opened.
-3. An **unresolved and undecodable** section in the report: units that could not be read or understood are listed, never silently skipped.
+3. A line after the report tables that names the units that could not be read or understood (`undecodable`, unresolved participants, missing visual records): they are listed, never silently skipped. The renderer has no such section, so this is prose after its output.
 4. **Marker-phrase tests** for the stated limits and the hard stops.
 
 ## Offer a reminder
 
-At the end of phase 8, offer the user a recurring check. Use `manage-recurring-cc-jobs-using-ccsched` to schedule a dry-run of phases 3 and 4 on the stated period (monthly is typical; weekly for a messaging app), whose output is a one-line result: "still reads" or the first difference found. Run `ccsched --help` before writing the command, and create the job only after the user agrees.
+At the end of phase 8, offer the user a recurring check. Use `manage-recurring-cc-jobs-using-ccsched` to schedule a dry-run of phases 3 and 4 on the stated period (monthly is typical; weekly for a messaging app), whose output is a one-line result: "still reads" or the first difference found. Run `ccsched --help` before writing the command, and create the job only after the user agrees. Set `--timeout` well above the 120 seconds default, since opening units takes time, and keep the job to reading: it must not write files or records.
 
 ## When a drift is found
 
