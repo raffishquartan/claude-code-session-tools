@@ -277,11 +277,11 @@ def test_query_records_service_layer(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     "clause",
     [
-        "corr_key = 'gmail:abc'",
-        'corr_key = "gmail:abc"',
-        "corr_key = gmail:abc",
-        "corr_key LIKE 'gmail:%'",
-        'corr_key LIKE "gmail:a%"',
+        "corr_key = 'mail:abc'",
+        'corr_key = "mail:abc"',
+        "corr_key = mail:abc",
+        "corr_key LIKE 'mail:%'",
+        'corr_key LIKE "mail:a%"',
     ],
 )
 def test_query_where_ignores_surrounding_value_quotes_on_extension_field(
@@ -293,7 +293,7 @@ def test_query_where_ignores_surrounding_value_quotes_on_extension_field(
         sql_type="TEXT", description=None, default=None,
     )
     service.add_record(project="testproj", record_group="correspondence", content="a",
-                        file_path=None, fields={"corr_key": "gmail:abc"}, created_at=1)
+                        file_path=None, fields={"corr_key": "mail:abc"}, created_at=1)
     service.add_record(project="testproj", record_group="correspondence", content="b",
                         file_path=None, fields={"corr_key": "other"}, created_at=2)
     rows = service.query_records(

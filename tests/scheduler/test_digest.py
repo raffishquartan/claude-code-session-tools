@@ -14,8 +14,8 @@ def test_empty_reports_is_empty_string() -> None:
 
 
 def test_ran_surfaced_job_appears() -> None:
-    out = format_digest([_ran("shop-check")])
-    assert "ran shop-check" in out
+    out = format_digest([_ran("report-check")])
+    assert "ran report-check" in out
     assert "1d overdue" in out
 
 
@@ -27,10 +27,10 @@ def test_ran_completion_ignores_surface_flag() -> None:
 
 
 def test_failure_always_surfaces_even_when_silent() -> None:
-    r = JobReport(job_id="calendar-sync", outcome=Outcome.FAILED, surface=False,
+    r = JobReport(job_id="example-sync", outcome=Outcome.FAILED, surface=False,
                   overdue="2d", ran=0, deferred=0, expired=0, consecutive_failures=2)
     out = format_digest([r])
-    assert "calendar-sync failed" in out
+    assert "example-sync failed" in out
     assert "2nd consecutive" in out
     assert "ccsched status" in out
 
@@ -43,10 +43,10 @@ def test_deferred_backfills_reported() -> None:
 
 
 def test_launched_job_reported() -> None:
-    r = JobReport(job_id="calendar-sync", outcome=Outcome.LAUNCHED, surface=True,
+    r = JobReport(job_id="example-sync", outcome=Outcome.LAUNCHED, surface=True,
                   overdue="", ran=0, deferred=0, expired=0, consecutive_failures=0)
     out = format_digest([r])
-    assert "launched calendar-sync" in out
+    assert "launched example-sync" in out
     assert "running in background" in out
 
 
@@ -84,7 +84,7 @@ def test_findings_surface_even_when_job_configured_silent() -> None:
 
 
 def test_ran_without_findings_unaffected() -> None:
-    out = format_digest([_ran("shop-check")])
+    out = format_digest([_ran("report-check")])
     assert "ran with findings" not in out
 
 
@@ -132,7 +132,7 @@ def test_ran_line_carries_age_suffix_when_set() -> None:
 def test_ran_line_without_age_is_unaffected() -> None:
     """No age set (the pre-existing default) must render byte-identical to
     before this field existed - no stray suffix text."""
-    out = format_digest([_ran("shop-check")])
+    out = format_digest([_ran("report-check")])
     assert "ago" not in out
 
 
@@ -154,7 +154,7 @@ def test_findings_line_carries_age_suffix() -> None:
 
 
 def test_launched_line_carries_age_suffix_when_set() -> None:
-    r = JobReport(job_id="calendar-sync", outcome=Outcome.LAUNCHED, surface=True,
+    r = JobReport(job_id="example-sync", outcome=Outcome.LAUNCHED, surface=True,
                   overdue="", ran=0, deferred=0, expired=0, consecutive_failures=0,
                   age="just now")
     out = format_digest([r])
@@ -163,10 +163,10 @@ def test_launched_line_carries_age_suffix_when_set() -> None:
 
 def test_launched_line_without_age_is_unaffected() -> None:
     out = format_digest([JobReport(
-        job_id="calendar-sync", outcome=Outcome.LAUNCHED, surface=True,
+        job_id="example-sync", outcome=Outcome.LAUNCHED, surface=True,
         overdue="", ran=0, deferred=0, expired=0, consecutive_failures=0,
     )])
-    assert out == "[cc-scheduler] scheduled-task catch-up:\n▶ launched calendar-sync (running in background)"
+    assert out == "[cc-scheduler] scheduled-task catch-up:\n▶ launched example-sync (running in background)"
 
 
 def test_coalesced_bare_run_shows_count_and_age_not_n_lines() -> None:
@@ -195,7 +195,7 @@ def test_coalesced_launch_shows_count_and_age_not_n_lines() -> None:
 def test_uncoalesced_run_has_no_count_suffix() -> None:
     """count defaults to 0 (the pre-existing shape) - a single ordinary run
     must not grow a '×1' suffix."""
-    out = format_digest([_ran("shop-check")])
+    out = format_digest([_ran("report-check")])
     assert "×" not in out
 
 

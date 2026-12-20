@@ -4,15 +4,15 @@ from unittest.mock import patch
 import usage
 
 SAMPLE = json.dumps([
-    {"identifier": "opentabs", "tool_call_count": 4706},
-    {"identifier": "google-workspace", "tool_call_count": 85},
+    {"identifier": "example-web", "tool_call_count": 4706},
+    {"identifier": "example-mail", "tool_call_count": 85},
 ])
 
 
 def test_parses_call_counts():
     with patch("usage._run", return_value=SAMPLE):
         result = usage.query_usage(group_by="mcp", since="2026-03-22")
-    assert result == {"opentabs": 4706, "google-workspace": 85}
+    assert result == {"example-web": 4706, "example-mail": 85}
 
 
 def test_tool_dimension_uses_tool_key():

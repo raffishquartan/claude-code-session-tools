@@ -1,7 +1,7 @@
 """Tests for ../scripts/extract_pptx.py.
 
-Exercised end-to-end via subprocess, matching the pm-do-project-correspondence-mirror skill's test
-convention, so the real CLI behaviour (argv parsing, exit codes, stderr messages) is what
+Exercised end-to-end via subprocess, matching the other bundled skills'
+test convention, so the real CLI behaviour (argv parsing, exit codes, stderr messages) is what
 we assert on. Fixtures are real .pptx files built at test time with python-pptx (the same
 library the script itself depends on) rather than checked-in binary files.
 """
