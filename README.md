@@ -417,16 +417,28 @@ exempts the call.
 | ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `tool`             | yes                          | exact tool name                                                                                               |
 | `marker`           | this or `self_send`          | a file of that name in the markers directory (`~/.cache/claude/markers/`, or `CCST_MARKERS_DIR`), under 1 hour old |
-| `self_send`        | this or `marker`             | `true`: the input's `to` and sender (`from_email`, else `user_google_email`) both equal `NOTIFY_EMAIL`, no `cc`/`bcc` |
+| `self_send`        | this or `marker`             | `true`: the input's `to` and sender (`from_email`, else `user_google_email`) both equal `NOTIFY_EMAIL`, no `cc`/`bcc`. Gmail-shaped tools only: any input key other than `to`, `cc`, `bcc`, `from_email`, `from_name`, `user_google_email`, `subject`, `body`, `body_format`, `thread_id`, `in_reply_to`, `references` and `attachments`, or a recipient that is not a single plain string, means no exemption |
 | `field_equals_env` | no                           | `{"field": "ENV_NAME"}`: the input field equals that variable, which must be set                             |
 | `field_prefix`     | no                           | `{"field": "prefix"}`: the input field starts with the prefix                                                 |
 
 A skill refreshes its marker with `touch ~/.cache/claude/markers/<name>`, which the
 `marker-allow` hook approves without a prompt.
 
+**What a marker does not prove.** A marker shows only that something touched the file in the
+last hour. Because `marker-allow` approves that `touch` without a prompt, Claude can create the
+marker itself, so a marker is not your consent. A marker-only rule exempts the tool for an hour
+whenever any skill, or Claude on its own, decides to touch the file. Narrow every marker rule
+with `field_prefix` or `field_equals_env` wherever the tool's input allows it, and do not use a
+marker rule for a tool whose every call you want to approve yourself.
+
 **Check it**: `ccst doctor --all` shows a `confirm-8digit:exceptions` line listing every rule,
-or FAILs with the reason when the value is invalid. An invalid value applies no exceptions at
-all (fail closed), and each gated call prints the reason.
+FAILs with the reason when the value is invalid, and WARNs when a rule names a tool that is not
+in `CCST_CONFIRM_8DIGIT_GATED_TOOLS` (such a rule never applies). An invalid value applies no
+exceptions at all (fail closed), and each gated call prints the reason. In block mode
+(`CCST_ENFORCE_8DIGIT=block`) any unexpected error inside the hook also blocks the call. Doctor
+reads both variables from `~/.claude/settings.json` `env`, else its own shell; a value set only
+in `settings.local.json`, project or managed settings is applied by Claude Code but not seen by
+doctor.
 
 | Message                                                            | Fix                                                                                     |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -435,6 +447,8 @@ all (fail closed), and each gated call prints the reason.
 | `... entry N has unknown key(s) ...`                               | remove or correct the key; only the five keys above are accepted                        |
 | `... entry N needs "marker" or "self_send" ...`                    | add a condition; to exempt a tool always, remove it from `CCST_CONFIRM_8DIGIT_GATED_TOOLS` |
 | `... entry N "marker" must be a plain file name ...`               | use a bare name (letters, digits, `.`, `_`, `-`), not a path                            |
+| `... is invalid (... must be ...)` for a key set to `null`         | remove the key; `null` is never read as "absent"                                        |
+| WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
 | a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
 ### Other hooks
