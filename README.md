@@ -387,12 +387,50 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
 - **`context-window-warning`** - a non-blocking nudge toward `/compact` at 150k and 200k
   tokens. Silence it for a session with `/context-override`.
 - **`worklog-guard`** - blocks a manual `/compact` when the session's `WORKLOG.md` is stale.
+- **`hooks-path-warning`** - warns when git will silently run no hooks (see
+  [Missing git hooks folder](#missing-git-hooks-folder)).
 
 ```sh
 ccst hooks install               # dry run
 ccst hooks install --apply       # merge CCST's hooks into ~/.claude/settings.json
 ccst hooks uninstall --apply     # remove only CCST's entries; yours are never touched
 ```
+
+### Missing git hooks folder
+
+When git's effective `core.hooksPath` names a folder that does not exist (or a file, or is
+empty), git runs **no hooks at all**, including a machine-wide secret scanner, and says nothing.
+CCST warns about this in any repository:
+
+- at the start of a Claude Code session in the repository;
+- when Claude runs `git commit` or `git push` through Bash. It warns and never blocks: you see
+  the message at once, and Claude reads it with the command's result, so that command has
+  already run;
+- in `ccst doctor` (`git:hooks-path`), for the directory you run it in. Outside a repository it
+  checks an absolute global or system value only.
+
+An unset `core.hooksPath` is not a warning. git itself resolves the value, so include files, every
+config scope and `~` apply, and a relative path resolves against the top of the working tree.
+
+Set it up and check each step:
+
+| Step                          | Check                                                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ccst hooks install --apply`  | `ccst doctor --all` shows `hook:hooks-path-warning: registered`                                            |
+| check the current repository  | `ccst doctor --all` shows `git:hooks-path`; `git config --show-origin --get core.hooksPath` prints the value |
+| see the warning (optional)    | in a throwaway repository run `git config core.hooksPath /nonexistent`, then `ccst doctor`; it WARNs        |
+
+| Message                                              | Fix                                                                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `... names <path>, which does not exist`             | restore the folder (rerun whatever set it up), or run the `git config --file ... --unset` it prints   |
+| `... names <path>, which is not a folder`            | point `core.hooksPath` at a folder, or unset it. `/dev/null` disables hooks and is reported too; `ccst doctor --mute git:hooks-path` silences only the weekly doctor run |
+| `... is set to an empty value`                       | run the `--unset` it prints                                                                           |
+| `ccst hooks-path-warning: could not check ...`       | run `git config --get core.hooksPath` in that repository and fix the error git reports                 |
+
+Not covered when Claude runs a command: git aliases, scripts, `bash -c`, `eval`, `xargs`,
+`pushd`, `GIT_*` environment variables, a directory the shell computes (`cd "$DIR"`), a
+repository created earlier in the same command, and other subcommands that run hooks (`merge`,
+`rebase`, `checkout`). Commits you make yourself outside Claude Code are not warned about.
 
 ### Confirmation gate exceptions
 
