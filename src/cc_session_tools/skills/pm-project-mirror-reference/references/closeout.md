@@ -16,7 +16,7 @@ Read these from the project CLAUDE.md by grepping its section headings; do not l
 ## 2. Order of record writing (orchestrating session only, one at a time)
 
 1. Primary record (`correspondence` or `meetings-and-calls`): match on the key field, else `file_path`, else sender plus sent time plus subject; update if found, add if not.
-2. Coordination and index records named in profile item 6. Skip a row whose source reference (key or file path) already exists. Take the next row id by listing the group and using max plus one, immediately before each add. Report "skipped (none in this project)" or the reason for any group not written.
+2. Coordination and index records named in profile item 6. Skip a row whose source reference (key or file path) already exists. `ccst pdata add` assigns the record id (a UUID), so never compute one. If the group also carries its own running number in an extension field, list the group and take the next number immediately before each add. Report "skipped (none in this project)" or the reason for any group not written.
 3. Workstream pointers or copies (a pointer row or a copied record, per the project's convention).
 4. Filing copies of attachments to the destinations in profile item 2.
 5. WORKLOG entry: ids fetched, verdicts, files and records written, anything skipped, new-person proposals.

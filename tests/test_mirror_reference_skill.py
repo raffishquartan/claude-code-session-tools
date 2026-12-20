@@ -81,6 +81,12 @@ def test_marker_phrase_is_present(name: str, phrase: str) -> None:
     assert phrase in (REF / name).read_text(encoding="utf-8")
 
 
+def test_closeout_does_not_compute_record_ids() -> None:
+    text = (REF / "references/closeout.md").read_text(encoding="utf-8")
+    assert "max plus one" not in text
+    assert "assigns the record id (a UUID)" in text
+
+
 def test_skill_points_at_the_renamed_mirror_skills() -> None:
     text = (REF / "SKILL.md").read_text(encoding="utf-8")
     for name in (
