@@ -691,7 +691,7 @@ def test_self_send_accepts_every_known_field(
     result = verify(
         _self_send_input(
             from_email="self@example.com", from_name="Self", body_format="html", cc="", bcc=None,
-            thread_id="t", in_reply_to="m", references="m", attachments=[],
+            thread_id="t", in_reply_to="m", references="m", attachments=[], include_signature=True,
         ),
         _TEST_GATED_TOOLS,
         _TEST_EXCEPTIONS,

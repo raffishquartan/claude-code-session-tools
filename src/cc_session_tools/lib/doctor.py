@@ -273,6 +273,13 @@ def check_confirm_gate_exceptions(
             reason=f"settings.json env {GATE_EXCEPTIONS_ENV_VAR} must be a string holding a "
             "JSON array; the gate applies no exceptions",
         )
+    gated_value = _settings_env_string(settings, GATED_TOOLS_ENV_VAR)
+    if gated_value is not None and not isinstance(gated_value, str):
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"settings.json env {GATED_TOOLS_ENV_VAR} must be a comma-separated string",
+        )
     if settings_value is not None:
         raw: str | None = settings_value
         source = "settings.json env"
@@ -293,10 +300,7 @@ def check_confirm_gate_exceptions(
             status=Status.OK,
             reason=f"none configured (every gated call needs a code; {_GATE_SOURCES_NOTE})",
         )
-    gated_settings = _settings_env_string(settings, GATED_TOOLS_ENV_VAR)
-    gated = parse_gated_tools(
-        gated_settings if isinstance(gated_settings, str) else gated_process_value
-    )
+    gated = parse_gated_tools(gated_value if gated_value is not None else gated_process_value)
     ungated = [describe_rule(rule) for rule in parsed.rules if rule.tool not in gated]
     if ungated:
         return CheckResult(
