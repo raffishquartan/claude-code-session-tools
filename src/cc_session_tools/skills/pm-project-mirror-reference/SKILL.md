@@ -14,6 +14,8 @@ Shared parts of the mirror and triage skills, kept once so they cannot drift.
 | Recording fields, the relevance scale, group names and existing groups for calls and meetings | `references/meetings-and-calls.md` |
 | The report tables (correspondence and recordings) with set reconciliation | `scripts/render_report.py` |
 
+To create a mirror skill for a new source, use `pm-create-project-mirror-skill`.
+
 ## Rules that apply to every mirror skill
 
 1. A verdict is reached before anything is written (files, records, labels, tags).
