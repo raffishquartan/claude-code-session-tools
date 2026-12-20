@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   upgrading; until it does, those calls need a code like any other gated call (warn or block,
   per `CCST_ENFORCE_8DIGIT`).
 
+### Changed
+
+- `pm-update-central-files` now points to the correspondence skill by its new name,
+  `mirror-project-correspondence-records` (the skill itself ships outside this package).
+
 ### Added
 
 - A warning when git's effective `core.hooksPath` names a folder that does not exist, is not a
