@@ -19,8 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per-project profile supplies the reading list, sources, rules and budgets.
 - `tests/test_readme_skill_count.py`: the README's skill count and skill list must match the skills
   directory.
-- The runbook gains a "Swapping to the 3.x tool" section and a recovery row for a failed tag install.
-
 - `pm-project-mirror-reference/references/file-names.md`: the one shipped place that defines
   file-name patterns for correspondence, messaging apps, calls and meetings, the unknown-time token
   (`xxxx`), the attachment suffix (`-att-<n>`) and the precedence (project CLAUDE.md first).
@@ -74,7 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer exists on PyPI (an unpinned `cc-session-tools` installs an empty stub). The runbook, the
   `ccst pdata migrate-uuid` messages and the format 3 message now install it from its git tag after
   uninstalling the current tool, export `CCST_NO_AUTO_SYNC=1` while the old tool is installed so it
-  cannot rewrite `~/.claude`, and finish with `ccst doctor`.
+  cannot rewrite `~/.claude`, and finish with `ccst doctor`. The runbook gains one "Swapping to the
+  3.x tool" section (sessions closed, every scheduled `ccst` job disabled and re-enabled afterwards,
+  the tag's commit id checked) and recovery rows for a failed tag install and for `ccst doctor`
+  failing `install:synced` afterwards.
 
 ## [5.1.1] - 2026-12-21
 
@@ -3059,7 +3060,11 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.0.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...HEAD
+[5.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.1...v5.2.0
+[5.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.0...v5.1.1
+[5.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.0.0...v5.1.0
+[5.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.6...v5.0.0
 [4.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.2...v4.0.0
 [3.16.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.1...v3.16.2
 [3.16.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.0...v3.16.1
