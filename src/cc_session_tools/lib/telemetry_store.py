@@ -99,39 +99,21 @@ def db_path(explicit: Path | None = None) -> Path:
     return hooks_dir(explicit) / DB_FILENAME
 
 
-# telemetry_events.detail arrived after the table did. CREATE TABLE IF NOT EXISTS does not
-# add a column to an existing table, so connect() adds it to stores made by earlier
-# versions. The column is additive: older code inserts named columns and gets the default.
-_ADD_DETAIL_SQL = "ALTER TABLE telemetry_events ADD COLUMN detail TEXT NOT NULL DEFAULT ''"
-
-
-def _has_detail_column(conn: sqlite3.Connection) -> bool:
-    return any(row[1] == "detail" for row in conn.execute("PRAGMA table_info(telemetry_events)"))
-
-
-def _ensure_detail_column(conn: sqlite3.Connection) -> None:
-    """Add telemetry_events.detail when missing. Two hooks opening an old store at once can
-    both see it missing; the second ALTER then fails with "duplicate column name", which
-    means the column now exists, so that error is success."""
-    if _has_detail_column(conn):
-        return
-    try:
-        conn.execute(_ADD_DETAIL_SQL)
-        conn.commit()
-    except sqlite3.OperationalError as exc:
-        if "duplicate column name" not in str(exc):
-            raise
+# Columns added to telemetry_events after it shipped. CREATE TABLE IF NOT EXISTS does not
+# add a column to an existing table, so connect() adds these to stores made by earlier
+# versions. They are additive: older code inserts named columns and gets the default.
+_ADDED_EVENT_COLUMNS = {"detail": "TEXT NOT NULL DEFAULT ''"}
 
 
 def connect(explicit_dir: Path | None = None) -> sqlite3.Connection:
     """Open telemetry.db with the shared WAL/busy-timeout pragma set and the
     telemetry_events/catchup_events schema applied (idempotent — safe to call
     on every access, matching design-spec Section 8.3's "each script creates
-    its schema on first connection" convention), including the detail column on
-    stores created before it existed."""
+    its schema on first connection" convention), including columns added since
+    the table shipped (safe when two processes open an old store at once)."""
     conn = db.connect(db_path(explicit_dir), ddl=_DDL)
     try:
-        _ensure_detail_column(conn)
+        db.add_missing_columns(conn, "telemetry_events", _ADDED_EVENT_COLUMNS)
     except sqlite3.Error:
         conn.close()
         raise
