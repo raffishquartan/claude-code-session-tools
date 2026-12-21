@@ -22,4 +22,4 @@ their names.
 
 #### Scenario: Upgrade hints
 - **WHEN** a hook, doctor line or installer script tells the user how to install or upgrade
-- **THEN** the command names `claude-code-session-tools`, and no hint names `cc-session-tools` except the pdata migration commands pinned to a release that exists only under the old name
+- **THEN** the command names `claude-code-session-tools`, and no hint names `cc-session-tools` except the pdata migration guidance that uninstalls the tag-installed old package and installs the last format 3 release from its git tag, never from PyPI, and the `install-everything.sh` refusal that tells a user holding the old package to uninstall it
