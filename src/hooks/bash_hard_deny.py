@@ -90,6 +90,15 @@ there is no equivalent exemption for those.
      ``cd <absolute path> &&``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
 
+Every refusal names its rule (one of ``RULES``) and, where useful, trigger identifiers
+(what made a command opaque, why a delete is outside the allowed folders, what a script
+or heredoc contained), in a final message line ``bash-hard-deny rule: <rule> (<triggers>)``.
+Each refusal also writes one telemetry row: verdict = rule, ``input_hash`` = sha256 of the
+command, ``detail`` = ``trigger=<identifiers>``. Rules and triggers come only from this
+module's fixed lists, so telemetry never holds command text; ``ccst telemetry recover``
+finds the command from its hash. Read refusals back with
+``ccst telemetry query --hook bash-hard-deny --decision deny --detail``.
+
 NOTE: deny rules in settings.json take precedence over this hook's "allow". So
 even if this hook approves a command, a matching deny rule will still block it.
 Other PreToolUse hooks (e.g. bash-security-review) run after this one.
@@ -107,9 +116,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cc_session_tools.lib import telemetry_store
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
+from hooks.cache import sha256_command
 from hooks.merged_branch import parse_branch_delete, refusal_reason
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
+from hooks.telemetry import TelemetryEntry, _shorten_cwd, log_event
 
 # ---- Common guidance suffix for deletion-style blocks ----
 # Repeated in every deletion / delete-by-move BLOCKED message so Claude sees the
@@ -1982,6 +1994,32 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     return None
 
 
+def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
+    """Write one telemetry row for *denial*: the rule, the command's hash and the trigger
+    identifiers, never the command text. Runs after the refusal is printed, and no error
+    here may escape: an exception would end the hook with a non-blocking exit code and
+    let the refused command run."""
+    try:
+        hooks_dir_env = os.environ.get(telemetry_store.HOOKS_DIR_ENV)
+        log_event(
+            TelemetryEntry(
+                hook="bash-hard-deny",
+                event="PreToolUse",
+                tool="Bash",
+                session_id=str(data.get("session_id", "")),
+                cwd_short=_shorten_cwd(str(data.get("cwd", ""))),
+                decision="deny",
+                cache="none",
+                verdict=denial.rule,
+                input_hash=f"sha256:{sha256_command(command)}",
+                detail=denial.detail,
+            ),
+            hooks_dir=Path(hooks_dir_env) if hooks_dir_env else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - see docstring: the refusal must stand
+        print(f"[telemetry-warn] bash-hard-deny could not log: {type(exc).__name__}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = sys.stdin.read()
     try:
@@ -2001,14 +2039,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        blocked = check_command(command, context_from_payload(data))
+        denial = check_command_detailed(command, context_from_payload(data))
     except Exception as exc:  # noqa: BLE001 - a crashing hook would let the command run
-        blocked = (
+        denial = Denial(
+            "analysis-error",
+            # The class name only: the exception text may quote the command.
+            (f"exception:{type(exc).__name__}",),
             f"BLOCKED: bash-hard-deny could not analyse this command "
-            f"({type(exc).__name__}: {exc}), so it is blocked rather than allowed unchecked."
+            f"({type(exc).__name__}: {exc}), so it is blocked rather than allowed unchecked.",
         )
-    if blocked is not None:
-        print(blocked, file=sys.stderr)
+    if denial is not None:
+        print(denial.message, file=sys.stderr)
+        _log_refusal(data, command, denial)
         return 2
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the

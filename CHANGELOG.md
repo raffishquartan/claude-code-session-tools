@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out. Stdout and the exit code are unchanged.
 - `ccst doctor` WARNs about instruction files and skills that hard-code a `ccst pdata` `--limit`
   that would drop the newest records as a group grows.
+- `bash-hard-deny` logs every refusal to telemetry: the rule as the verdict, the command's
+  sha256 hash, and trigger identifiers in a new `detail` field. No command text is stored. List
+  refusals with `ccst telemetry query --hook bash-hard-deny --decision deny --detail`.
+- `ccst telemetry query --detail` prints each row's detail; `ccst telemetry recover` also finds
+  the commands behind `bash-hard-deny` hashes.
 
 ### Changed
 
@@ -26,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ccst pdata list` and `query` exit 2 on a `--limit` below 1, as `search` does. This fixes
   invalid input that was accepted: `0` returned nothing and a negative number meant no limit. Drop
   the flag to read everything.
+- Every `bash-hard-deny` refusal ends with a line naming its rule and trigger, for example
+  `bash-hard-deny rule: delete-opaque (opaque-runner:ssh, mention:rm)`. What the hook blocks is
+  unchanged.
+- `telemetry.db` gains a `detail` column, added automatically the first time an existing store is
+  opened. Adding a missing column now tolerates two processes doing it at once.
 
 ## [5.1.1] - 2026-12-21
 
