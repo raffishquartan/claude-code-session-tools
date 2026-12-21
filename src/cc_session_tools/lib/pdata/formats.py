@@ -120,10 +120,11 @@ def projects_needing_migration(projects: Iterable[str]) -> list[str]:
 def swap_to_format3_instructions() -> str:
     """The one wording of how to get the last format 3 release installed, for every message that needs it."""
     return (
-        f"close every `claude` session and disable the pdata jobs, run `{UNINSTALL_CURRENT_COMMAND}`, "
+        f"close every `claude` session and disable every scheduled `ccst` job, run `{UNINSTALL_CURRENT_COMMAND}`, "
         f"`{LAST_FORMAT3_INSTALL_COMMAND}` and `export {NO_AUTO_SYNC_ENV}` (see \"Swapping to the 3.x "
         f"tool\" in {RUNBOOK_PATH}); afterwards `{UNINSTALL_FORMAT3_COMMAND}` and `uv tool install "
-        f"claude-code-session-tools --upgrade`"
+        f"claude-code-session-tools --upgrade`, then unset the opt-out, run `ccst doctor` and re-enable the "
+        f"jobs you disabled"
     )
 
 
