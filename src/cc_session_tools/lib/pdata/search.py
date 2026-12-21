@@ -154,13 +154,6 @@ def _column_ref(name: str) -> str:
     return f'r."{name}"' if name in naming.BASE_RECORD_COLUMNS else f'e."{name}"'
 
 
-def _unknown(flag: str, name: str, valid: list[str], group: str | None = None) -> ValueError:
-    where = f" for group {group!r}" if group is not None else ""
-    return ValueError(
-        f"unknown {flag} field {name!r}{where}; valid fields: {', '.join(valid)}"
-    )
-
-
 def _ext_types(conn: sqlite3.Connection, group: str) -> dict[str, str]:
     return {
         str(c["name"]): str(c["type"]).upper()
@@ -184,7 +177,7 @@ def _plan_groups(
         for group in request.groups:
             valid = [*allowed_base, *types[group]]
             if name not in valid:
-                raise _unknown(flag, name, valid, group)
+                raise repository.unknown_field_error(flag, name, valid, group)
 
     def some_group(flag: str, names: tuple[str, ...], allowed_base: tuple[str, ...]) -> None:
         valid = list(dict.fromkeys(
@@ -192,7 +185,7 @@ def _plan_groups(
         ))
         for name in names:
             if name not in valid:
-                raise _unknown(flag, name, valid)
+                raise repository.unknown_field_error(flag, name, valid)
 
     for field_name, _op, _value in request.conditions:
         every_group("--where", field_name, tuple(sorted(repository.BASE_QUERYABLE_COLUMNS)))
@@ -245,7 +238,7 @@ def _where_sql(
     clauses = ["r.record_group=?", "r.deleted_at IS NULL"]
     params: list[object] = [plan.group]
     where_clauses, where_params = repository.where_sql(
-        list(request.conditions), ext_columns=set(plan.ext_columns), record_group=plan.group,
+        list(request.conditions), ext_columns=plan.ext_columns, record_group=plan.group,
     )
     clauses += where_clauses
     params += where_params

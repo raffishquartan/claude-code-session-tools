@@ -1,4 +1,4 @@
-"""Output rendering for ccst pdata list/query/get: table, json, csv — plus a human-readable
+"""Output rendering for ccst pdata read verbs: table, json, csv — plus a human-readable
 current-vs-attempted conflict diff for update (spec §6.2)."""
 from __future__ import annotations
 
@@ -28,6 +28,15 @@ def render(
     return _render_table(rows)
 
 
+def _csv_cell(value: object) -> object:
+    """Null is an empty cell and a boolean is spelled as in JSON."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value
+
+
 def _render_csv(rows: list[dict[str, object]], fieldnames: list[str]) -> str:
     buf = io.StringIO()
     writer = csv.DictWriter(
@@ -35,7 +44,7 @@ def _render_csv(rows: list[dict[str, object]], fieldnames: list[str]) -> str:
     )
     writer.writeheader()
     for row in rows:
-        writer.writerow({k: ("" if v is None else v) for k, v in row.items()})
+        writer.writerow({k: _csv_cell(v) for k, v in row.items()})
     return buf.getvalue()
 
 

@@ -7,7 +7,7 @@ trusts its inputs are already validated (record_group/field-name charset, projec
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -434,8 +434,18 @@ WHERE_OPS = frozenset({"=", "!=", "<", ">", "<=", ">=", "LIKE"})
 BASE_QUERYABLE_COLUMNS = frozenset({"content", "file_path", "created_at", "updated_at"})
 
 
+def unknown_field_error(
+    flag: str, name: str, valid: list[str], group: str | None = None,
+) -> ValueError:
+    """The error for a field name a flag cannot use, listing the names it can."""
+    where = f" for group {group!r}" if group is not None else ""
+    return ValueError(
+        f"unknown {flag} field {name!r}{where}; valid fields: {', '.join(valid)}"
+    )
+
+
 def where_sql(
-    conditions: list[tuple[str, str, str]], *, ext_columns: set[str], record_group: str,
+    conditions: list[tuple[str, str, str]], *, ext_columns: Sequence[str], record_group: str,
 ) -> tuple[list[str], list[object]]:
     """SQL clauses and bound parameters for parsed `--where` conditions, against a query that
     aliases records as `r` and the group's extension table as `e`. A field resolves to a base
@@ -451,9 +461,9 @@ def where_sql(
         elif field_name in ext_columns:
             clauses.append(f'e."{field_name}" {op} ?')
         else:
-            raise ValueError(
-                f"unknown field {field_name!r} for group {record_group!r} "
-                f"(not a base column or a registered extension field)"
+            raise unknown_field_error(
+                "--where", field_name,
+                [*sorted(BASE_QUERYABLE_COLUMNS), *ext_columns], record_group,
             )
         params.append(value)
     return clauses, params
@@ -473,7 +483,7 @@ def _query_source(
     include_deleted mirrors list_base_records' flag (spec §4.5: "list/query/get exclude
     soft-deleted rows by default; --include-deleted shows them")."""
     has_ext = extension_table_exists(conn, record_group)
-    ext_columns = set(list_extension_columns(conn, record_group)) if has_ext else set()
+    ext_columns = list_extension_columns(conn, record_group) if has_ext else []
     table = naming.extension_table_name(record_group) if has_ext else None
 
     clauses = ["r.record_group=?"]

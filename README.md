@@ -543,6 +543,20 @@ ccst pdata schema list --project myproject
   `CLAUDE.md`, installed skills, or a project's `CLAUDE.md` or skills (for `search`, only
   without `--sort`); it does not read scripts or scheduled prompts. Delete the limit, or mute a
   deliberate one with `ccst doctor --mute <check>`.
+- **Output shapes** - read commands take `--format`, and each command's `--help` ends with an
+  `Output:` section. A record's keys are `id`, `record_group`, `content`, `file_path`,
+  `created_at`, `updated_at`, `version`, `deleted_at` and then the group's extension fields.
+
+  | Command | `--format` (default first) | `json` shape |
+  | --- | --- | --- |
+  | `get` | table, json, csv | a one-element array of records |
+  | `list`, `query` | table, json, csv | array of records |
+  | `search` | json, csv | array of records (`--count-only`: a number) |
+  | `schema list` | table, json, csv | `record_group`, `row_count`, `max_updated_at`, `has_extension_table` |
+  | `schema show` | table, json, csv | `source`, `name`, `type`, `description`, `added_at` |
+
+  CSV always starts with a header row, also when nothing matches. `add` prints the new id.
+  An `add` or `update` naming a `--field` that is not registered fails and lists the ones that are.
 - **Typed fields on demand** - records carry a flexible content field, and
   `ccst pdata schema add-field` adds typed columns when a record shape settles.
 - **Safe edits** - soft deletes, optimistic-concurrency versioning (a stale `update` or
