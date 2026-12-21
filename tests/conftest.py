@@ -40,6 +40,10 @@ def _clean_session_root_env(monkeypatch, tmp_path_factory):
     # point the data home at a throwaway directory so no test reaches the real store. Tests that care
     # about the location override this themselves.
     monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path_factory.mktemp("data-home")))
+    # telemetry_store computes its default directory at import time, before CCST_DATA_HOME
+    # above takes effect, and bash-hard-deny logs every refusal. Point telemetry at a
+    # throwaway directory so no hook test writes to the real telemetry.db.
+    monkeypatch.setenv("CCST_HOOKS_DIR", str(tmp_path_factory.mktemp("hooks-dir")))
     # Never let a test reach the real Telegram API. `notify.send_telegram`'s
     # `post` parameter defaults to a live HTTPS POST, and both it and every
     # `notify_push`/`notify_suspended` caller default to the real
