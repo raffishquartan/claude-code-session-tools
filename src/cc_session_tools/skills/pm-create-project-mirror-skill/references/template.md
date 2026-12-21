@@ -30,7 +30,7 @@ Shared parts live in `pm-project-mirror-reference` (key people, record order, cl
 
 | # | Phase | Load |
 |---|---|---|
-| 1 | **Profile.** Read the project's naming pattern, folders, pdata groups, relevance source and close-out list from its CLAUDE.md. Ask once for anything missing. | `pm-project-mirror-reference/references/closeout.md` section 1 |
+| 1 | **Profile.** Read the project's naming pattern (else the defaults in `pm-project-mirror-reference/references/file-names.md`), folders, pdata groups, relevance source and close-out list from its CLAUDE.md. Ask once for anything missing. | `pm-project-mirror-reference/references/closeout.md` section 1 |
 | 2 | **Sources.** Key people's selectors for <source>. | `pm-project-mirror-reference/references/key-parties.md`, `references/sources.md` |
 | 3 | **Discover.** Find every unit since the last archived one. Skip when the user names one unit. | `references/sources.md` |
 | 4 | **Classify.** Open every unit; one verdict with a quoted basis; unsure units to the user in one table. | `references/capture.md` |
