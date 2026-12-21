@@ -43,8 +43,8 @@ Output: "deleted record <id>". On a version conflict, exit 3 and a diff.""",
 Output: "added field '<name>' (<TYPE>) to '<group>'".""",
     "schema list": """\
 Output: one line per group (default), or --format json or csv with
-record_group, row_count, max_updated_at (epoch, empty when never) and
-has_extension_table.""",
+record_group, row_count, max_updated_at (epoch; when never, null in json and
+empty in csv) and has_extension_table.""",
     "schema show": """\
 Output: one line per column (default), or --format json or csv with source,
 name, type, description and added_at. A group that does not exist shows the

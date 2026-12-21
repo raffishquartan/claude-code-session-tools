@@ -1390,7 +1390,7 @@ def _cmd_pdata_schema_add_field(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_rows(rows: list[dict[str, object]], *, fmt: str, columns: list[str]) -> None:
+def _print_rows(rows: list[dict[str, object]], *, fmt: str, columns: list[str] | None) -> None:
     """Print rows as `--format` asks. CSV always has the header and its own line endings."""
     from cc_session_tools.lib.pdata import formatting
 
@@ -1480,7 +1480,10 @@ def _cmd_pdata_list(args: argparse.Namespace) -> int:
         return 2
     _print_rows(
         [service.record_to_dict(r) for r in records], fmt=args.format,
-        columns=service.record_columns(project=args.project, record_group=args.group),
+        columns=(
+            service.record_columns(project=args.project, record_group=args.group)
+            if args.format == "csv" else None
+        ),
     )
     if args.limit is not None and len(records) == args.limit:
         matching = service.count_list_records(
@@ -1505,7 +1508,10 @@ def _cmd_pdata_query(args: argparse.Namespace) -> int:
         return 2
     _print_rows(
         [service.record_to_dict(r) for r in records], fmt=args.format,
-        columns=service.record_columns(project=args.project, record_group=args.group),
+        columns=(
+            service.record_columns(project=args.project, record_group=args.group)
+            if args.format == "csv" else None
+        ),
     )
     if args.limit is not None and len(records) == args.limit:
         matching = service.count_query_records(
