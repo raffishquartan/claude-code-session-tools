@@ -1,7 +1,7 @@
-"""Recover the Bash command behind a bash-security-review ``input_hash``.
+"""Recover the Bash command behind a bash-security-review or bash-hard-deny ``input_hash``.
 
-telemetry.db stores only ``sha256:<hex>`` of each reviewed command, never its
-text. The same string is the ``input.command`` of a ``Bash`` tool_use record in
+telemetry.db stores only ``sha256:<hex>`` of each reviewed or refused command, never
+its text. The same string is the ``input.command`` of a ``Bash`` tool_use record in
 a transcript, so the command can be recovered by hashing each Bash command in
 the transcripts of the sessions that fired the hash and keeping exact SHA-256
 matches. Nothing is guessed: a hash with no exact match is reported as the
@@ -40,7 +40,8 @@ _HEX_RE = re.compile(r"[0-9a-f]+")
 # Claude Code writes transcripts as compact JSON, so every Bash tool_use line
 # contains this substring; lines without it are skipped before json.loads.
 _BASH_MARKER = b'"name":"Bash"'
-_HOOK = "bash-security-review"
+# Hooks whose input_hash is sha256:<hex> of the Bash command.
+_HOOKS = ("bash-security-review", "bash-hard-deny")
 _SIMPLE_ESCAPES = {"\t": "\\t", "\r": "\\r", "\n": "\\n"}
 # Control characters (C0, DEL, C1) and the line and paragraph separators.
 _ESCAPED_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
@@ -213,7 +214,7 @@ def all_transcripts(projects_dir: Path) -> list[Path]:
 
 
 def _fired_sessions(hooks_dir: Path | None) -> dict[str, dict[str, str]]:
-    """{full hash: {session_id: latest ts}} for every bash-security-review fire."""
+    """{full hash: {session_id: latest ts}} for every fire of a hook in _HOOKS."""
     db_file = telemetry_store.db_path(hooks_dir)
     if not db_file.is_file():
         return {}
@@ -221,8 +222,8 @@ def _fired_sessions(hooks_dir: Path | None) -> dict[str, dict[str, str]]:
     try:
         rows = conn.execute(
             "SELECT input_hash, session_id, MAX(ts) FROM telemetry_events "
-            "WHERE hook = ? GROUP BY input_hash, session_id",
-            (_HOOK,),
+            f"WHERE hook IN ({', '.join('?' for _ in _HOOKS)}) GROUP BY input_hash, session_id",
+            _HOOKS,
         ).fetchall()
     finally:
         conn.close()

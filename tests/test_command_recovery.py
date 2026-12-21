@@ -309,9 +309,20 @@ def test_unknown_when_no_telemetry_row(dirs: tuple[Path, Path]) -> None:
 
 def test_other_hooks_rows_are_ignored(dirs: tuple[Path, Path]) -> None:
     projects, hooks = dirs
-    _fire(hooks, _sha("x"), SESSION_A, hook="bash-hard-deny")
+    _fire(hooks, _sha("x"), SESSION_A, hook="pdata-sync")
     [rec] = cr.recover([_sha("x")], projects_dir=projects, hooks_dir=hooks)
     assert rec.status is cr.RecoveryStatus.UNKNOWN
+
+
+def test_bash_hard_deny_refusal_is_recovered(dirs: tuple[Path, Path]) -> None:
+    projects, hooks = dirs
+    command = "sudo ls"
+    path = _main(projects, SESSION_A, [_bash_line(command)])
+    _fire(hooks, _sha(command), SESSION_A, hook="bash-hard-deny")
+    [rec] = cr.recover([_sha(command)], projects_dir=projects, hooks_dir=hooks)
+    assert rec.status is cr.RecoveryStatus.COMMAND
+    assert rec.location == f"{path}:1"
+    assert rec.command == command
 
 
 def test_scan_all_finds_command_without_telemetry(dirs: tuple[Path, Path]) -> None:
