@@ -7,7 +7,7 @@ description: Create a skill that mirrors data or records from an external system
 
 A mirror skill copies records from an outside system into a project, read only, with a verdict for every unit before anything is written. This skill produces one for a new source, on the same pattern as the existing ones, so they behave alike and share one reference.
 
-Known mirror skills, as examples of the pattern: email and case-portal messages go through `mirror-project-correspondence-records`; calls and meetings through `mirror-project-dictum-records` (with `triage-untagged-project-dictum-records` for untagged ones); WhatsApp, iMessage and SMS through `mirror-project-messaging-app-records`. Shared parts (key people, record order, close-out, report renderer) live in `pm-project-mirror-reference`.
+Typical sources are email accounts, case or customer portals, messaging apps (WhatsApp, iMessage, SMS), online forums and discussion boards, call and meeting recordings, shared drives and ticket trackers. Each gets its own mirror skill; sources of the same kind that share one retrieval method can share one. Shared parts (key people, record order, close-out, report renderer) live in `pm-project-mirror-reference`.
 
 ## Phases
 

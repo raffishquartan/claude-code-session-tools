@@ -52,11 +52,11 @@ Shared parts live in `pm-project-mirror-reference` (key people, record order, cl
 - (Add the source-specific stops found in phases 3 to 5.)
 ```
 
-Keep the phase numbers 1 to 9 and their order, as the correspondence and messaging skills do, so those mirror skills read the same. The dictum skill orders its phases around a recording pipeline (sync, classify, process, download); follow it instead when the source has a multi-stage pipeline.
+Keep the phase numbers 1 to 9 and their order, so every mirror skill reads the same. When the source has a multi-stage pipeline of its own (for example recordings that are synced, classified, processed and downloaded), order the phases around that pipeline instead and say so in the skill.
 
 ## 3. Register (phase 9)
 
 - **In this tools package**: the folder goes under `src/cc_session_tools/skills/`; add it to the README skill list, put marker-phrase tests in a file under the repository's `tests/` (as `tests/test_mirror_reference_skill.py` does) and the skill's own script tests in its `tests/` folder (added to `testpaths` in `pyproject.toml`), add an entry to CHANGELOG, and bump the minor version. It installs with `ccst install-everything --apply`.
 - **In the user's config repository**: the folder goes under its skills folder and its skill-coverage tests; tell the user which file lists provided skills.
-- Update the neighbours: add the new skill's name to the description of the skill it must not be confused with, and to the `description` and file lists of `pm-project-mirror-reference/SKILL.md` where it lists the mirror skills.
+- Update the neighbours: add the new skill's name to the description of any installed skill it must not be confused with.
 - Final report: the skill's path, what it covers, what it cannot see, the test results, and the drift check from `keeping-up-to-date.md`.

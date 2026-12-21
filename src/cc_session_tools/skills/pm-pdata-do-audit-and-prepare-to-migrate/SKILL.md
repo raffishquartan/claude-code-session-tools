@@ -31,17 +31,20 @@ findings list), the Phase 5 manifest (`analysis/pdata-readiness.md` or equivalen
 5. **Readiness manifest** for `ccst pdata init`.
 
 Nothing destructive happens without the user's go-ahead. Deletions are always handed over as a
-reviewable `rm` script, per `resolve-onedrive-conflicts`; never run `rm` yourself, even after
+reviewable `rm` script (see Phase 1); never run `rm` yourself, even after
 approval.
 
 ## Phase 1: OneDrive sync-conflict cleanup
 
-Invoke `resolve-onedrive-conflicts` and run its scanner across the project tree with
-`--script-out`; run it before anything else so stale device-suffixed copies do not pollute later
-phases. The scanner marks pairs whose suffix does not look like a device label (no space or `(n)`)
-as `low_confidence` and keeps them out of its counts and delete script, because the hyphen
-heuristic can match a project's own multi-hyphen naming; confirm those by hand (or re-run with
-`--device-label <label>` for a known short label) before trusting them.
+Run this before anything else so stale device-suffixed copies do not pollute later phases. Find
+the sync-conflict copies across the project tree: files whose name is a sibling's name plus a
+device label (`report-LAPTOP-1.md`, `report (1).md`, `report-DESKTOP-AB12CD.md`) where the sibling
+without the suffix also exists. Any scanner for these copies will do, and a `find` over the tree
+that pairs each candidate with its sibling is enough. Write the confirmed copies into a reviewable
+delete script; never run it yourself. Treat a pair as low confidence when the suffix does not look
+like a device label (no space, no `(n)`, no machine-style name): a hyphen suffix can be the
+project's own multi-hyphen naming. Keep low-confidence pairs out of the script until the user has
+confirmed them by hand.
 Split the confirmed conflicts into **central/index files** (a handful, reviewable
 directly) and **bulk content files** (dozens or hundreds; give them their own agent with the
 file list).

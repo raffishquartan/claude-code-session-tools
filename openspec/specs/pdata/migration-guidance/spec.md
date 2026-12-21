@@ -54,8 +54,8 @@ to run before `ccst pdata init`.
   does not present `pm-pdata-do-manual-migration` as the only or default next step
 
 ### Requirement: `pm-pdata-do-init` documents the garbled-CSV-header failure mode and fix recipe
-`pm-pdata-do-init`'s `SKILL.md` SHALL document, as a named caveat (mirroring
-`resolve-onedrive-conflicts`' scanner-false-positive caveat pattern), that a CSV whose first row is
+`pm-pdata-do-init`'s `SKILL.md` SHALL document, as a named caveat (the same
+shape as the false-positive caveat in the audit skill's sync-conflict cleanup), that a CSV whose first row is
 prose/provenance text rather than real column headers produces garbled, sentence-fragment-shaped
 field names in the classification report, and SHALL document the fix recipe: confirm a real header
 exists further down, strip the bad line(s) from the source while preserving the removed text,

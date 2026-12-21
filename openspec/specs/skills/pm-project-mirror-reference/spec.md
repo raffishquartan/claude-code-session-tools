@@ -9,12 +9,13 @@ The shared reference that the project mirror skills point to, kept once so they 
 
 The package SHALL ship a skill `pm-project-mirror-reference` containing the key-parties and
 selectors procedure, the project-profile and close-out procedure, the meetings-and-calls
-reference and the report renderer, and its text SHALL contain no project, person or product name
-specific to one installation.
+reference and the report renderer. Its text SHALL contain no project, person or product name
+specific to one installation, SHALL NOT name any particular mirror skill, and SHALL point to
+`pm-create-project-mirror-skill` for creating one.
 
 #### Scenario: Skill is installed
 - **WHEN** `ccst install-everything --apply` runs
-- **THEN** `~/.claude/skills/pm-project-mirror-reference/SKILL.md` exists and names the mirror skills `mirror-project-correspondence-records`, `mirror-project-dictum-records` and `triage-untagged-project-dictum-records`
+- **THEN** `~/.claude/skills/pm-project-mirror-reference/SKILL.md` exists and points to `pm-create-project-mirror-skill` for creating a mirror skill, naming no particular mirror skill
 
 #### Scenario: Report renderer validates
 - **WHEN** `render_report.py` is given a report whose candidate ids and item ids differ as sets

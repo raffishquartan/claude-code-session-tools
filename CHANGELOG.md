@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-21
+
+### Changed
+
+- Every shipped skill now names only skills shipped in this package. `pm-project-mirror-reference` and
+  `pm-create-project-mirror-skill` no longer list particular mirror skills: the reference points to
+  `pm-create-project-mirror-skill` for creating one, and the creating skill talks about the kinds of
+  source it can mirror (email, case portals, messaging apps, online forums, call and meeting
+  recordings, shared drives, ticket trackers). `pm-update-central-files` refers to the project's own
+  correspondence mirror skill, and falls back to archiving by hand. `pm-pdata-do-audit-and-prepare-to-migrate`
+  describes sync-conflict cleanup in its own words instead of invoking an outside skill, and
+  `analyse-cc-usage` and `do-executor-critic-assessor-loop` no longer name outside skills.
+
+### Added
+
+- `tests/test_shipped_skill_references.py` fails when a shipped skill names a skill that this package
+  does not ship.
+
 ## [5.1.0] - 2026-12-20
 
 ### Added

@@ -3,7 +3,7 @@ equivalent case from `dump.write_latest`) into the two notification channels tha
 in this codebase — building neither channel, only feeding both from one call.
 
 Channel 1, Telegram: `cc_session_tools.lib.scheduler.notify.send_telegram` — the same mechanism
-the interactive `notify-user` skill uses (per that module's own docstring), reachable here because
+the interactive notification skill uses (per that module's own docstring), reachable here because
 a conflict can be discovered from contexts with no LLM in the loop (a CLI command, a detached
 `ccsched _run-job` worker). It degrades to a logged warning and `False` on any failure and never
 raises, so a broken Telegram path can never break the caller reporting the conflict.

@@ -87,3 +87,11 @@ def test_phase_numbering_referenced_by_dependents_is_kept(text: str) -> None:
 
 def test_names_the_four_readiness_artefacts(text: str) -> None:
     assert ".pdata-migration-manifest.json" in text and "pdata-readiness-notes.md" in text
+
+
+def test_phase_1_keeps_its_sync_conflict_rules(text: str) -> None:
+    phase_1 = text.split("## Phase 1:")[1].split("## Phase 2:")[0]
+    assert "before anything else" in phase_1
+    assert "device label" in phase_1
+    assert "low confidence" in phase_1
+    assert "reviewable" in phase_1 and "never run it yourself" in phase_1

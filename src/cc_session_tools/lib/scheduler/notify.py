@@ -1,7 +1,7 @@
 """Best-effort Telegram push for events a headless scheduler worker needs to
 surface even when no Claude Code session is open to read the digest. Talks to
 the Telegram Bot API directly over HTTPS — the same mechanism the interactive
-`notify-user` skill uses, reproduced here because a detached `ccsched _run-job`
+notification skill uses, reproduced here because a detached `ccsched _run-job`
 subprocess has no LLM in the loop to invoke a skill through.
 
 Credentials come from the environment (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`)
