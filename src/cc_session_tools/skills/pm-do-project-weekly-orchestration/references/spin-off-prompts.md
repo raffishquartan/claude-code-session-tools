@@ -36,4 +36,4 @@ the report instead of inventing one. Deadlines are closed, never deleted.
 ## Processing report-backs
 
 As each report arrives: check it against the action's intent, update the thread's state, mark the
-`ccmsg` message dealt with, and carry anything outstanding into the handover note.
+`ccmsg` message dealt with (`ccmsg claim <id>`; an unclaimed message is listed again at every session start), and carry anything outstanding into the handover note.

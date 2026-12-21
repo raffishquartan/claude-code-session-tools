@@ -165,3 +165,26 @@ def test_guidance_messages_use_the_constants(message: str) -> None:
     assert formats.LAST_FORMAT3_INSTALL_COMMAND in message
     assert formats.UNINSTALL_CURRENT_COMMAND in message
     assert formats.NO_AUTO_SYNC_ENV in message
+
+
+def test_swap_disables_every_ccst_job_and_swap_back_reenables_them(runbook: str) -> None:
+    swap = runbook[runbook.index("### Swapping to the 3.x tool"):runbook.index("### Unpublished changes")]
+    assert "ccsched list" in swap
+    assert "whose command starts with `ccst`" in swap
+    for job in ("session-gc-report-weekly", "telemetry-trim-weekly", "self-improvement-signals",
+                "self-improvement-auto-review", "ccst-doctor-drift-weekly"):
+        assert job in swap
+    assert "re-enable exactly the other jobs you disabled in step 2" in swap
+
+
+def test_runbook_has_the_doctor_install_synced_recovery_row(runbook: str) -> None:
+    troubleshooting = runbook[runbook.index("## 6. Troubleshooting"):runbook.index("## 7.")]
+    assert "`ccst doctor` FAILs `install:synced` after swapping back" in troubleshooting
+    assert "Run any ordinary `ccst` command" in troubleshooting
+
+
+def test_swap_message_covers_the_way_back() -> None:
+    message = formats.swap_to_format3_instructions()
+    for part in ("disable every scheduled `ccst` job", "unset the opt-out", "ccst doctor",
+                 "re-enable the jobs you disabled"):
+        assert part in message
