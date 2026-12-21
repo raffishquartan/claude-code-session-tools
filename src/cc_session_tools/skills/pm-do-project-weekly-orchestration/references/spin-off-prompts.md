@@ -1,0 +1,39 @@
+# Spin-off prompts, agents and report-backs
+
+## Agent folders
+
+Every dispatched agent gets a working folder `<session dir>/agents/<session-tag>--<task-slug>/`
+(short kebab-case slug). Write the exact prompt to `prompt.md` there before dispatching. The agent
+keeps an append-only `WORKLOG.md` and writes deliverables into the same folder, and replies with a
+summary that points at files. Prompts start `<session-tag>: ` so a transcript identifies its origin.
+Choose the model with `select-agent-model`.
+
+## One prompt file per action
+
+Write each action's prompt as its own file under the session's `out/spin-offs/`, named
+`<nn>-<slug>.md`, beginning with the shared common block (`_common.md` in the same folder, written
+once) and then the action text. The common block holds:
+
+- the project and the orchestration session's tag (the report-back address);
+- the profile's standing rules, repeated in full;
+- the date and the "since" date of this period;
+- the report-back and deadline-registration duties below.
+
+## Required report-back
+
+Each spin-off ends by sending, with `ccmsg send --to-session <orchestration session tag> --subject
+"<action slug>: report" --body-file <report file>`, a report that says what was done, what is
+waiting on whom, and the ids of every deadline it registered. The tag is written into the file
+because `ccmsg` resolves a recipient by name or prefix, and a spun-off session has no other way to
+know it. Check the options with `ccmsg send --help`.
+
+## Deadline registration
+
+Every awaited reply and every future action a spin-off creates is registered as a deadline in the
+project's pdata deadlines group before the spin-off reports. If the project has no such group, say so in
+the report instead of inventing one. Deadlines are closed, never deleted.
+
+## Processing report-backs
+
+As each report arrives: check it against the action's intent, update the thread's state, mark the
+`ccmsg` message dealt with, and carry anything outstanding into the handover note.

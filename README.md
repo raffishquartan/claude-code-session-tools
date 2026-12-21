@@ -68,7 +68,7 @@ that sustainable.
 | See what Claude Code costs you                    | `claude-code-usage`: tokens and dollars by project, session, model, tool, MCP server, plugin                                   |
 | Avoid context bloat                               | A warning hook when the context window gets large, plus `/compact-smart` and `/context-override`                               |
 | Get Claude to follow these conventions unprompted | Managed, human-editable sections installed into your global `CLAUDE.md`                                                        |
-| Start from sensible workflows                     | 27 bundled skills (session hygiene, `pdata` workflows, document extraction, agent patterns)                                    |
+| Start from sensible workflows                     | 30 bundled skills (session hygiene, `pdata` workflows, document extraction, agent patterns)                                    |
 | Know it all still works                           | `ccst doctor`, a single health check across every subsystem, also run weekly by a bundled job                                  |
 
 ## Install
@@ -722,7 +722,7 @@ WARN out of the weekly drift report.
 
 ## Bundled skills
 
-27 skills are installed into `~/.claude/skills/` by `ccst skills install --apply` (part of
+30 skills are installed into `~/.claude/skills/` by `ccst skills install --apply` (part of
 `install-everything`). Claude loads each one when its description matches what you ask for.
 Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
 
@@ -737,9 +737,11 @@ Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
   `pm-pdata-do-audit-and-prepare-to-migrate`, `pm-pdata-design-schema`,
   `pm-pdata-resolve-conflicts`, `pm-pdata-do-update-consuming-skills`,
   `pm-pdata-do-update-project-docs`, `pm-project-layout-reference`,
-  `pm-project-mirror-reference` (the shared reference for the project mirror skills, which live
-  outside this package; includes a report renderer), `pm-create-project-mirror-skill`
-  (creates a mirror skill for a new source of records), `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
+  `pm-project-mirror-reference` (the shared reference for the project mirror skills you create with
+  `pm-create-project-mirror-skill`; includes a report renderer), `pm-create-project-mirror-skill`
+  (creates a mirror skill for a new source of records), `pm-do-project-weekly-orchestration`
+  (a periodic project orchestration session: catch-up since the previous one, decisions, actions, a
+  handover note), `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
   `pm-pdata-do-manual-migration`
 - **Multi-agent patterns**: `select-agent-model` (which model tier for a subagent),
   `do-executor-critic-assessor-loop` (an iterate-and-critique quality loop)
