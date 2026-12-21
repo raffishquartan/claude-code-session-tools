@@ -12,7 +12,9 @@ SKILL = (
 )
 
 PHRASES = [
-    "ccst pdata schema list --project",
+    "ccst pdata schema list --project <project> --format json",
+    "--where \"updated_at >= <session start epoch>\"",
+    "pdata groups worked on, project files the project CLAUDE.md names, the correspondence audit",
     "excluding `session-output`",
     "Project files the project CLAUDE.md names",
     "none applicable",
