@@ -11,6 +11,7 @@ Shared parts of the mirror skills (and any triage skill that goes with one), kep
 |---|---|
 | Who counts as a key person, which channel selectors they have, how to look them up, how to create and seed the groups | `references/key-parties.md` |
 | What to read from a project's CLAUDE.md, the order records are written in, coordination logs, WORKLOG entry, the cross-check output | `references/closeout.md` |
+| File-name patterns for correspondence, messaging apps, calls and meetings, the unknown-time token, the attachment suffix | `references/file-names.md` |
 | Recording fields, the relevance scale, group names and existing groups for calls and meetings | `references/meetings-and-calls.md` |
 | The report tables (correspondence and recordings) with set reconciliation | `scripts/render_report.py` |
 

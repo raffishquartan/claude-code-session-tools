@@ -82,9 +82,7 @@ needs human judgement the tool can't safely substitute for. Anything simpler tha
 
 ## 6. File-type-segment vocabulary for meetings-and-calls/
 
-Files within `meetings-and-calls/` follow a `--`-delimited naming convention:
-
-`<yyyy.MM.dd>-<HHmm>--<participants>--<purpose>--<file type>.<ext>`
+Files within `meetings-and-calls/` follow the `--`-delimited calls pattern defined in `pm-project-mirror-reference/references/file-names.md`.
 
 The `<file type>` segment recognises three core values, common enough to expect in any project
 with recorded meetings or calls:

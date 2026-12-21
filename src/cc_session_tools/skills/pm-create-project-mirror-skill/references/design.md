@@ -23,7 +23,7 @@ Prove one real read of one real unit before going further, with the user's go-ah
 
 ## 3. Storage (phase 5)
 
-- Read the project's CLAUDE.md headings for the file-name pattern, the folder layout and the relevance source; do not load the whole file. Ask once for anything missing and propose it as a CLAUDE.md addition.
+- Read the project's CLAUDE.md headings for the file-name pattern (else the defaults in `pm-project-mirror-reference/references/file-names.md`; state the skill's pattern as "default for <kind>" plus deviations, never a copy), the folder layout and the relevance source; do not load the whole file. Ask once for anything missing and propose it as a CLAUDE.md addition.
 - Prefer the existing `correspondence` or `meetings-and-calls` pdata groups when the data fits. Otherwise design a new group with `pm-pdata-design-schema` before writing anything.
 - Order of writing and the close-out follow `pm-project-mirror-reference/references/closeout.md`. The orchestrating session writes pdata, coordination logs and people records, one at a time; subagents only classify and capture.
 - Subagents classify and capture; they never write records.
