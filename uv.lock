@@ -274,6 +274,7 @@ source = { editable = "." }
 dependencies = [
     { name = "httpx" },
     { name = "jsonschema" },
+    { name = "packaging" },
     { name = "pandas" },
     { name = "platformdirs" },
     { name = "pyarrow" },
@@ -310,6 +311,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
+    { name = "packaging", specifier = ">=23.0" },
     { name = "pandas", specifier = ">=2.2" },
     { name = "pandas-stubs", marker = "extra == 'dev'" },
     { name = "platformdirs", specifier = ">=4.0" },

@@ -36,6 +36,10 @@ def _clean_session_root_env(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", raising=False)
     monkeypatch.delenv("CCX_DEBUG", raising=False)
     monkeypatch.setenv("CCST_NO_AUTO_SYNC", "1")
+    # The update notice spawns a lookup child when stderr is a terminal (e.g. `pytest -s`),
+    # which would reach real PyPI and the real store. Off for the whole suite, in-process
+    # and in subprocesses alike; tests of the notice pass env= explicitly.
+    monkeypatch.setenv("CCST_NO_UPDATE_CHECK", "1")
     # install-everything / claude-md install write block hashes and backups to sessions.db;
     # point the data home at a throwaway directory so no test reaches the real store. Tests that care
     # about the location override this themselves.

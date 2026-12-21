@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cc_session_tools import DISTRIBUTION_NAME
-from cc_session_tools.lib import bun_tools, hooks_path
+from cc_session_tools.lib import bun_tools, hooks_path, update_check
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
@@ -638,38 +638,31 @@ def check_self_improvement_loop(backlog_path: Path) -> CheckResult:
 def check_pypi_version(installed_version: str, timeout: float = 3.0) -> CheckResult:
     """Compare installed version against the latest on PyPI.
 
-    Skips silently (OK, no network) if the request fails.
+    Skips silently (OK, no network) if the request fails. The lookup is shared
+    with the update notice (lib/update_check).
     """
     name = "version:pypi"
-    try:
-        import httpx  # optional dep — present in the installed wheel
-
-        r = httpx.get(
-            f"https://pypi.org/pypi/{DISTRIBUTION_NAME}/json",
-            timeout=timeout,
-            follow_redirects=True,
-        )
-        if r.status_code != 200:
-            return CheckResult(name=name, status=Status.OK, reason="PyPI query failed (skipped)")
-        latest = r.json()["info"]["version"]
-        if _version_tuple(latest) > _version_tuple(installed_version):
-            return CheckResult(
-                name=name,
-                status=Status.WARN,
-                reason=f"installed {installed_version}, latest {latest} available on PyPI",
-            )
-        return CheckResult(
-            name=name,
-            status=Status.OK,
-            reason=f"installed {installed_version} is up to date",
-        )
-    except Exception:
-        # Network failure, import error, etc. — don't fail doctor for this
+    result = update_check.fetch_latest_version(timeout)
+    if result.failure == "status":
+        return CheckResult(name=name, status=Status.OK, reason="PyPI query failed (skipped)")
+    if result.version is None:
+        # Network failure, import error, etc. - don't fail doctor for this
         return CheckResult(
             name=name,
             status=Status.OK,
             reason="PyPI check skipped (network unavailable or httpx not installed)",
         )
+    if update_check.is_newer(result.version, installed_version):
+        return CheckResult(
+            name=name,
+            status=Status.WARN,
+            reason=f"installed {installed_version}, latest {result.version} available on PyPI",
+        )
+    return CheckResult(
+        name=name,
+        status=Status.OK,
+        reason=f"installed {installed_version} is up to date",
+    )
 
 
 def check_install_everything_synced(
@@ -747,17 +740,6 @@ def check_claude_md_drift(claude_md_path: Path, sessions_db_path: Path | None) -
             "and overwrites it with the template"
         ),
     )
-
-
-def _version_tuple(v: str) -> tuple[int, ...]:
-    """Parse a simple a.b.c version string into a comparable tuple."""
-    parts: list[int] = []
-    for segment in v.split("."):
-        try:
-            parts.append(int(segment))
-        except ValueError:
-            parts.append(0)
-    return tuple(parts)
 
 
 # ---------- data-store health check ----------
