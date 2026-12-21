@@ -1,0 +1,98 @@
+"""The shared mirror reference skill keeps the wording its procedures rely on.
+
+Each row is a marker phrase that a requirement of the project-mirror procedures depends on; a
+reworded sentence that loses the phrase fails here instead of silently changing behaviour.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+REF = Path(__file__).resolve().parent.parent / "src" / "cc_session_tools" / "skills" / "pm-project-mirror-reference"
+
+COVERAGE = [
+    ('references/key-parties.md', 'Lookup order'),
+    ('references/closeout.md', 'Coordination record'),
+    ('references/closeout.md', 'source reference'),
+    ('references/closeout.md', 'WORKLOG entry'),
+    ('references/closeout.md', 'master_copy'),
+    ('references/closeout.md', 'write nothing'),
+    ('references/key-parties.md', 'restricted'),
+    ('references/key-parties.md', 'do not use `ccst pdata schema list`'),
+    ('references/meetings-and-calls.md', 'recording_id'),
+    ('references/key-parties.md', 'party_category = owner'),
+    ('references/key-parties.md', 'speaker_labels'),
+    ('references/key-parties.md', 'never an identity by itself'),
+    ('references/key-parties.md', 'Two separate axes'),
+    ('references/key-parties.md', 'Existing-group rule'),
+    ('references/key-parties.md', 'Never rename without a confirmed instruction'),
+    ('references/key-parties.md', 'Create directly under the new name'),
+    ('references/key-parties.md', 'lists at least one `extension` field'),
+    ('references/key-parties.md', 'Rename warning'),
+    ('references/key-parties.md', 'The group in use'),
+    ('references/key-parties.md', 'Never substitute the default name'),
+    ('references/key-parties.md', 'backs up the database and manifest'),
+    ('references/key-parties.md', 'at most once per run and not again after the user declines'),
+    ('references/key-parties.md', 'or `ccst pdata list --project <project> --group <name>` returns at least one row'),
+    ('references/key-parties.md', '<group in use>'),
+    ('references/meetings-and-calls.md', 'means the group in use'),
+    ('references/meetings-and-calls.md', '<group in use>'),
+    ('references/meetings-and-calls.md', '`source` is `recorder` there'),
+    ('references/key-parties.md', '| `selector` |'),
+    ('references/key-parties.md', '| `selector_kind` |'),
+    ('references/key-parties.md', 'Selector field migration'),
+    ('references/key-parties.md', 'DEPRECATED, use selector'),
+    ('references/key-parties.md', "ccst pdata update --project <project> --id <id> --version <version> --field 'selector="),
+    ('references/key-parties.md', 'Per row, read `selector` if it is non-empty, else `handle`'),
+    ('references/key-parties.md', 'except `selector` and `selector_kind`, which only the migration adds'),
+    ('references/key-parties.md', '`handle` for `selector` and `handle_kind` for `selector_kind` until it is migrated'),
+    ('references/key-parties.md', 'write to the pair `schema show` lists'),
+    ('references/key-parties.md', "`'\\''`"),
+    ('references/key-parties.md', 'literally `null`'),
+    ('references/key-parties.md', 'skip rows where `selector` equals `handle`'),
+    ('references/key-parties.md', 'skip rows whose `handle` is empty'),
+    ('references/key-parties.md', 'every row with a non-empty `handle` has `selector` equal to it'),
+    ('references/key-parties.md', 'ccst pdata get --project <project> --id <id>'),
+    ('references/key-parties.md', 'run it only after the user confirms'),
+    ('references/key-parties.md', 'applies to the selectors group in use, whatever its name'),
+    ('references/key-parties.md', 'normally takes seconds'),
+    ('references/key-parties.md', 'dry run unless `--write`'),
+    ('references/key-parties.md', 'Mixed state'),
+    ('references/key-parties.md', 'excluding any group recognised under the existing-group rule'),
+    ('references/key-parties.md', 'same real party'),
+    ('references/meetings-and-calls.md', 'Existing-group rule'),
+    ('references/meetings-and-calls.md', 'Group names and existing groups'),
+    ('references/meetings-and-calls.md', 'project-alpha note: its group'),
+    ('references/meetings-and-calls.md', '`relevance_grade`'),
+    ('references/meetings-and-calls.md', '## Relevance scale'),
+    ('references/meetings-and-calls.md', 'never changes the letters'),
+    ('references/meetings-and-calls.md', 'existing files are left unchanged'),
+    ('references/meetings-and-calls.md', 'title-only rows are provisional'),
+    ('references/meetings-and-calls.md', 'only after the user confirms'),
+    ('references/meetings-and-calls.md', 'recorded as C'),
+    ('references/meetings-and-calls.md', 'ask which to use and write nothing'),
+]
+
+
+@pytest.mark.parametrize(("name", "phrase"), COVERAGE)
+def test_marker_phrase_is_present(name: str, phrase: str) -> None:
+    assert phrase in (REF / name).read_text(encoding="utf-8")
+
+
+def test_closeout_does_not_compute_record_ids() -> None:
+    text = (REF / "references/closeout.md").read_text(encoding="utf-8")
+    assert "max plus one" not in text
+    assert "assigns the record id (a UUID)" in text
+
+
+def test_skill_points_at_the_renamed_mirror_skills() -> None:
+    text = (REF / "SKILL.md").read_text(encoding="utf-8")
+    for name in (
+        "mirror-project-correspondence-records",
+        "mirror-project-dictum-records",
+        "triage-untagged-project-dictum-records",
+    ):
+        assert name in text
+    assert "pm-do-project" not in text

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The skill `pm-project-mirror-reference`: the shared reference for the project mirror skills (the
+  key-parties and selectors groups, the project profile, the close-out procedure and a report
+  renderer). It moves here from the personal config repository, which removes its copy.
+
 ## [5.0.0] - 2026-12-20
 
 ### Removed
