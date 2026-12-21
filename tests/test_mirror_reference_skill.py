@@ -87,12 +87,9 @@ def test_closeout_does_not_compute_record_ids() -> None:
     assert "assigns the record id (a UUID)" in text
 
 
-def test_skill_points_at_the_renamed_mirror_skills() -> None:
+def test_skill_names_no_particular_mirror_skill_and_points_at_the_creating_skill() -> None:
     text = (REF / "SKILL.md").read_text(encoding="utf-8")
-    for name in (
-        "mirror-project-correspondence-records",
-        "mirror-project-dictum-records",
-        "triage-untagged-project-dictum-records",
-    ):
-        assert name in text
+    assert "mirror-project-" not in text
+    assert "triage-untagged" not in text
+    assert "pm-create-project-mirror-skill" in text
     assert "pm-do-project" not in text

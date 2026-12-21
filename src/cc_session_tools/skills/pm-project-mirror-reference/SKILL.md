@@ -1,11 +1,11 @@
 ---
 name: pm-project-mirror-reference
-description: Shared reference for the project mirror skills (mirror-project-correspondence-records, mirror-project-dictum-records, triage-untagged-project-dictum-records, mirror-project-messaging-app-records). Defines the per-project key-parties and key-party-selectors pdata groups, the project-profile questions, the record-writing and close-out procedure, and the report renderer. Read it when a mirror skill points here, or before creating or changing key-parties records. Reference only - it does not mirror anything itself.
+description: Shared reference for the project mirror skills, the skills created with pm-create-project-mirror-skill that copy records from an outside system (email, messaging apps, forums, call recordings and so on) into a project. Defines the per-project key-parties and key-party-selectors pdata groups, the project-profile questions, the record-writing and close-out procedure, and the report renderer. Read it when a mirror skill points here, or before creating or changing key-parties records. Reference only - it does not mirror anything itself.
 ---
 
 # Project mirror reference
 
-Shared parts of the mirror and triage skills, kept once so they cannot drift.
+Shared parts of the mirror skills (and any triage skill that goes with one), kept once so they cannot drift.
 
 | Need | File |
 |---|---|

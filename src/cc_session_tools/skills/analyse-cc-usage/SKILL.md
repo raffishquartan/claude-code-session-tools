@@ -162,8 +162,8 @@ Some accounts show a per-skill invocation-count/cost breakdown at
 reconstruct (`claude-code-usage` tracks the generic `Skill` tool call,
 not which skill was invoked). Not available on every account.
 
-Check it on every invocation: open the page via the `open-browser-tab`
-skill (needs an existing authenticated browser session) and read it. If
+Check it on every invocation: open the page in a browser tab (needs an existing
+authenticated browser session) and read it. If
 a skills table is present, use it directly for skill-level questions. If
 absent, fall back to `claude-code-usage query --tool Skill --group-by
 ...` and flag it as aggregate-only, not per-skill. Never merge either
