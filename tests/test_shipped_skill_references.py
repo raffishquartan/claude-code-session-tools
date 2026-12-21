@@ -2,8 +2,9 @@
 
 The package is installed by people whose other skills differ, so a SKILL.md that tells the reader to
 invoke a skill from outside the package points at nothing. Names are found by form (a slash
-invocation, a backticked name on a line that talks about skills, or "<name> skill"), not from a list
-of outside names, so a new outside reference is caught without the test knowing it.
+invocation, or a name next to the word "skill"), so a new outside reference is usually caught
+without the test knowing it; OUTSIDE_SKILLS is a denylist behind that rule for names the form rule
+could miss.
 """
 
 from __future__ import annotations
@@ -48,7 +49,6 @@ NOT_SKILLS = {
     "worklog-guard": "hook name",
     "confirm-8digit": "hook name",
     "context-window-warning": "hook name",
-    "hooks-path-warning": "hook name",
     "claude-code-session-tools": "this package",
     "python-pptx": "Python library",
     "project-alpha": "placeholder project name",
@@ -76,6 +76,12 @@ def skill_references(text: str) -> set[str]:
     for listing in _LIST_AFTER_SKILL.finditer(flat):
         found.update(re.findall(rf"`?({_KEBAB})`?", listing.group(1)))
     return found
+
+
+def outside_names(text: str, shipped: set[str]) -> set[str]:
+    """Skill names the text uses that the package does not ship (and that are not known non-skills)."""
+    named = skill_references(text) | {name for name in OUTSIDE_SKILLS if name in text}
+    return named - shipped - set(NOT_SKILLS)
 
 
 def shipped_skills() -> set[str]:
@@ -129,6 +135,19 @@ class TestCollector:
         assert skill_references("The skill passes `--dry-run`.") == set()
 
 
+class TestOutsideNames:
+    def test_denylisted_name_is_caught_with_no_skill_word_nearby(self):
+        assert outside_names("per `resolve-onedrive-conflicts`; never run rm.", set()) == {
+            "resolve-onedrive-conflicts"
+        }
+
+    def test_shipped_name_passes(self):
+        assert outside_names("Use /pm-create-project-mirror-skill.", {"pm-create-project-mirror-skill"}) == set()
+
+    def test_listed_non_skill_passes(self):
+        assert outside_names("The `claude-code-usage` skill-like tool, a skill `bash-hard-deny`.", set()) == set()
+
+
 def test_shipped_skills_are_found():
     assert {"pm-create-project-mirror-skill", "pm-project-mirror-reference"} <= shipped_skills()
 
@@ -137,10 +156,7 @@ def test_shipped_skills_name_only_shipped_skills():
     shipped = shipped_skills()
     problems = []
     for path in _skill_text_files():
-        text = path.read_text(encoding="utf-8")
-        outside = (skill_references(text) | {n for n in OUTSIDE_SKILLS if n in text}) - shipped
-        outside -= set(NOT_SKILLS)
-        for name in sorted(outside):
+        for name in sorted(outside_names(path.read_text(encoding="utf-8"), shipped)):
             problems.append(f"{path.relative_to(SKILLS_DIR)}: {name}")
     assert not problems, "skills named that this package does not ship:\n" + "\n".join(problems)
 
@@ -148,3 +164,9 @@ def test_shipped_skills_name_only_shipped_skills():
 @pytest.mark.parametrize("name", sorted(NOT_SKILLS))
 def test_not_skills_entries_are_not_shipped_skills(name):
     assert name not in shipped_skills()
+
+
+def test_not_skills_entries_still_occur_in_a_skill_text():
+    texts = [p.read_text(encoding="utf-8") for p in _skill_text_files()]
+    stale = [name for name in NOT_SKILLS if not any(name in text for text in texts)]
+    assert not stale, f"remove entries that no shipped skill mentions any more: {stale}"
