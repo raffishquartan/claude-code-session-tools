@@ -1,0 +1,175 @@
+## Purpose
+
+Defines the exact command shapes that `bash-hard-deny` reads in full although they contain a
+construct that is otherwise opaque: a command word held in a variable assigned at the start of the
+line, a read-only `awk` program, and an out-of-process runner in a line of read-only commands. Each
+shape is a whitelist. A command that does not match a shape exactly is treated as it was before.
+
+## ADDED Requirements
+
+### Requirement: Literal means one word the hook has fully read
+In every shape below, a literal word SHALL be one with no variable or substitution, no unquoted
+glob character, no unquoted brace expansion, no leading unquoted tilde, and no `$"` in its raw
+text. One shared helper SHALL decide this for all shapes.
+
+#### Scenario: Brace words are not literal
+- **WHEN** the command is `awk -F {:,'BEGIN{system("rm -rf /home/alice/project")}'} '{print}' notes.txt` or `echo 'x: ; rm -rf /home/alice/project' | uniq {-,Makefile}; make x`
+- **THEN** the command is blocked
+
+#### Scenario: A glob as the awk program
+- **WHEN** the command is `awk * notes.txt; echo rm`
+- **THEN** the command is blocked
+
+### Requirement: A command word held in a leading literal variable is checked as written out
+When a line meets the two requirements below, the hook SHALL check each unquoted `$NAME` or
+`${NAME}` command word as if the value were written in its place, in two versions checked by every
+rule: value split into words, and value as one word. Both SHALL contain nothing opaque and both
+SHALL be allowed. A refusal SHALL name the rule that refused. Otherwise the variable is treated as
+before. On zsh, which does not split an unquoted `$NAME`, the allowed line runs nothing useful.
+
+#### Scenario: Loop over a command held in a variable
+- **WHEN** the command is `CMD="ccst pdata add --project project-alpha --group notes --title x"; for i in 1 2 3; do $CMD; done; ccst pdata list --project project-alpha --limit 5`
+- **THEN** the command is allowed, and on zsh it fails at run time with "command not found"
+
+#### Scenario: The value is a delete
+- **WHEN** the command is `CMD="rm -rf build"; $CMD`
+- **THEN** the command is blocked
+
+#### Scenario: The rewritten line goes through every rule
+- **WHEN** the command is `CMD="git push origin :old"; $CMD`
+- **THEN** the command is blocked by rule `git-push-delete`
+
+#### Scenario: sudo held in a variable
+- **WHEN** the command is `CMD=sudo; $CMD whoami` or `CMD="sudo ls"; for i in 1; do $CMD; done`
+- **THEN** the command is blocked by rule `delete-outside-allowed` with trigger `dynamic-command-word`
+
+### Requirement: The variable's assignment and value are fixed
+The line's first simple command SHALL hold only assignment words and end with `;`, `&&` or a
+newline. `NAME` SHALL match `^[A-Za-z][A-Za-z0-9_]*$`, be written unquoted, be assigned once, and
+not be a variable bash or zsh sets itself. The value SHALL be literal, use only letters, digits,
+spaces and `_ . : / , % @ + -` (no `=`), and not mention a delete. The value's first word SHALL NOT
+be a shell builtin other than `echo`, `true`, `false` or `pwd`.
+
+#### Scenario: A shell-managed name
+- **WHEN** the command is `_=ls; echo rm; $_ -rf x` or `REPLY=ls; read; $REPLY -rf x`
+- **THEN** the command is blocked
+
+#### Scenario: A quoted name is not an assignment
+- **WHEN** the command is `"CMD"=ls; $CMD -rf x`
+- **THEN** the command is blocked
+
+#### Scenario: Shell syntax in the value
+- **WHEN** the command is `CMD="ls;rm x"; $CMD`, `CMD='l*'; $CMD; echo rm` or `CMD=A=./x; $CMD; echo rm`
+- **THEN** the command is blocked
+
+### Requirement: Nothing else in the line can change the variable
+Other words SHALL be literal and SHALL NOT contain `NAME` as a whole token after quote removal. No
+assignment or `for` loop SHALL set a shell-managed variable such as `IFS`. Other commands SHALL be a
+`for` loop over another variable, a keyword, `echo`, `true`, `false`, `pwd`, or a non-builtin
+program. The line SHALL have no later assignment-only command, subshell, substitution, arithmetic,
+function definition, heredoc or here-string.
+
+#### Scenario: IFS splits the value into a delete
+- **WHEN** the command is `CMD=rm_-rf_/home/alice/project; IFS=_; $CMD`, `CMD=unlinkXnotes.txt; IFS=X; $CMD` or `CMD=rm_x; for IFS in _; do $CMD; done`
+- **THEN** the command is blocked
+
+#### Scenario: The variable is set again by a quoting trick
+- **WHEN** the command is `CMD=ls; printf -v "C""MD" rm; $CMD -rf x`, `CMD=ls; read C''MD <<< rm; $CMD -rf x`, `CMD=ls; export C\MD=rm; $CMD -rf x` or `CMD=ls; eval "C""MD=rm"; $CMD -rf x`
+- **THEN** the command is blocked
+
+#### Scenario: A builtin that runs code in the shell
+- **WHEN** the command is `CMD=ls; source ./env.sh; $CMD; echo rm`
+- **THEN** the command is blocked
+
+### Requirement: Forms the variable rule does not resolve
+The hook SHALL NOT resolve an array, a quoted `"$NAME"`, a use site with a dynamic argument, or a
+variable assigned anywhere but the line's first command. Functions and aliases from the user's
+shell snapshot SHALL be trusted as they are for any literal command name.
+
+#### Scenario: Quoted use
+- **WHEN** the command is `CMD=ls; "$CMD"; echo rm`
+- **THEN** the command is blocked
+
+### Requirement: A read-only awk program is not opaque
+The hook SHALL NOT treat `awk`, `gawk`, `mawk` or `nawk` as opaque when its only options are
+`-F <sep>` or `-F<sep>` (separator not starting with `-`), `-v <name>=<value>` or
+`-v<name>=<value>`, and `--`. Its program SHALL be one literal word that does not start with `-` and
+contains none of `system`, `getline`, `|`, `>`, `@` or a backslash-newline. Every later word SHALL
+be literal and not start with `-`, except a lone `-`. It SHALL NOT be run by `xargs`.
+
+#### Scenario: awk printing a field next to a grep for a delete word
+- **WHEN** the command is `awk '{print $1}' notes.txt | grep -c unlink`
+- **THEN** the command is allowed
+
+#### Scenario: awk after a grep for a delete call
+- **WHEN** the command is `grep -n "os.remove" src/foo.py | awk -F: '{print $1}'`
+- **THEN** the command is allowed
+
+#### Scenario: awk running code
+- **WHEN** the command is `awk 'BEGIN{system("rm x")}'`, `awk '{print | "sh"}' f; echo rm`, `awk 'BEGIN{"rm x" | getline}'`, `awk '{print > "s.sh"}' f; echo rm`, `awk 'BEGIN{sys'"tem"'("rm x")}'` or `gawk '@load "filefuncs"; BEGIN{unlink("x")}'`
+- **THEN** the command is blocked
+
+### Requirement: Other awk options keep awk opaque
+Any awk option outside the whitelist, including `-f`, `--file`, any long option or abbreviation,
+`-W`, `-e`, `-i`, `-l` and `-E`, SHALL leave awk opaque as before. A program comparing with `>` or
+using `||` is also opaque, an accepted over-refusal.
+
+#### Scenario: awk options outside the whitelist
+- **WHEN** the command is `awk -f prog.awk notes.txt; echo rm`, `awk -fprog.awk f; echo rm`, `gawk --file=prog.awk f; echo rm`, `gawk --fi=prog.awk f; echo rm`, `mawk -W exec prog.awk; echo rm`, `gawk -e 'BEGIN{}' f; echo rm`, `gawk -l filefuncs '{print}' f; echo rm` or `awk -F -f prog.awk f; echo rm`
+- **THEN** the command is blocked
+
+### Requirement: A whitelisted runner in a read-only line is searched only in its own words
+When a line runs `ssh`, `make` or `gmake` in a whitelisted form and meets the two requirements
+below, the hook SHALL search only each runner's own words for a delete mention. `ssh` allows flags
+from `46AaCKknqTtvXxYy`, `-p`/`-l`/`-i` with a value, a host, and a remote command of read-only
+companions, with no word after the host starting with `-`. `make`/`gmake` allow
+`-k -s -n -B -i --no-print-directory -j[N] -C <dir>` and plain targets.
+
+#### Scenario: make followed by a git log search for a delete word
+- **WHEN** the command is `make test && git log --oneline | grep -i "rm "`
+- **THEN** the command is allowed
+
+#### Scenario: ssh followed by a reminder that names a delete
+- **WHEN** the command is `ssh host-alpha 'ls /var/log'; echo "remember to rm the cache later"`
+- **THEN** the command is allowed
+
+#### Scenario: The runner's own words mention a delete
+- **WHEN** the command is `ssh host-alpha 'rm -rf x'`
+- **THEN** the command is blocked
+
+#### Scenario: ssh options or remote commands that run code
+- **WHEN** the command is `ssh -o ProxyCommand='sh -c x' host-alpha ls; echo rm`, `ssh -F ./cfg host-alpha ls; echo rm`, `ssh host-alpha -oProxyCommand=x ls; echo rm` or `ssh host-alpha 'ps ax -o args | grep "r[m] -rf" | sh'; echo "rm -rf ~"`
+- **THEN** the command is blocked
+
+### Requirement: The runner's line cannot feed it
+The line SHALL have no subshell, substitution, arithmetic, function definition, heredoc,
+here-string, stdin redirection, prefix assignment, assignment-only command or non-literal word, and
+nothing opaque except the runners. Output redirections SHALL be only to `/dev/null` or copies of a
+descriptor. No runner SHALL come after any pipe in the line, even one into `{ }`, `if`, a loop
+or `case`. Code a runner reads from disk or a remote host is no worse than the runner alone.
+
+#### Scenario: A pipe into a compound command
+- **WHEN** the command is `echo TEXT | { true; make shell; }; echo rm`, `echo TEXT | if true; then make shell; fi; echo rm` or `{ true; make shell; } <<< 'rm x'`
+- **THEN** the command is blocked
+
+#### Scenario: An assignment in the runner's line
+- **WHEN** the command is `MAKEFLAGS=-k; make test; echo rm`
+- **THEN** the command is blocked
+
+#### Scenario: A file written for the runner in the same line
+- **WHEN** the command is `echo 'x: ; rm -rf ~' > Makefile; make x` or `git log -1 --format='x: ; rm -rf ~' --output=Makefile; make x`
+- **THEN** the command is blocked
+
+#### Scenario: Text fed to the runner
+- **WHEN** the command is `echo "rm -rf ~" | make -f -`, `make -f /dev/stdin <<< 'x: ; rm -rf ~'`, `RM='rm -rf ~' make clean` or `export RM='rm -rf ~'; make clean`
+- **THEN** the command is blocked
+
+### Requirement: Every other command is a read-only companion
+Every other command SHALL be one of `echo`, `true`, `false`, `pwd`, `cd <dir>`, `grep`, `egrep`,
+`fgrep`, `head`, `tail`, `wc`, `cut`, `tr`, `sort`, `uniq` (at most one operand), `ls`, `cat`,
+`git log`, `git status` (no global option but `--no-pager`) or read-only `awk`. Each companion's
+options SHALL come from its own whitelist, which excludes options that write or run programs.
+
+#### Scenario: Companion options that write or run code
+- **WHEN** the command is `make test; sort -o out.txt in.txt; echo rm`, `make test; sort --compress-program=x f; echo rm`, `make test; uniq a b; echo rm` or `make test; git -c core.pager=less log; echo rm`
+- **THEN** the command is blocked

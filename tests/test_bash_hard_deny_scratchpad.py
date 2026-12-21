@@ -98,6 +98,13 @@ def test_allows_file_in_scratchpad(monkeypatch: pytest.MonkeyPatch, env: Env) ->
     _allowed(monkeypatch, env, f"rm -f {env.scratchpad}/out.txt")
 
 
+def test_read_only_awk_keeps_the_scratchpad_allowance(
+    monkeypatch: pytest.MonkeyPatch, env: Env
+) -> None:
+    _allowed(monkeypatch, env, f"awk '{{print}}' notes.txt; rm -f {env.scratchpad}/out.txt")
+    _blocked(monkeypatch, env, f"awk -f p.awk notes.txt; rm -f {env.scratchpad}/out.txt")
+
+
 def test_allows_nested_dir_in_scratchpad(monkeypatch: pytest.MonkeyPatch, env: Env) -> None:
     _allowed(monkeypatch, env, f"rm -rf {env.scratchpad}/build/tmp")
 

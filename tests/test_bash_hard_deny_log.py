@@ -67,6 +67,32 @@ def test_refusal_writes_one_row(monkeypatch: pytest.MonkeyPatch, hooks_dir: Path
     assert row["detail"] == "trigger=opaque-runner:ssh,mention:rm"
 
 
+def test_variable_holding_a_delete_keeps_the_original_refusal(
+    monkeypatch: pytest.MonkeyPatch, hooks_dir: Path
+) -> None:
+    command = 'CMD="rm -f /home/alice/project-alpha/notes"; $CMD'
+    rc, err = _run(monkeypatch, command)
+    assert rc == 2
+    assert err.rstrip().endswith(
+        "bash-hard-deny rule: delete-opaque (dynamic-command-word, mention:rm)"
+    )
+    [row] = _rows(hooks_dir)
+    assert row["input_hash"] == "sha256:" + hashlib.sha256(command.encode()).hexdigest()
+
+
+def test_refusal_of_a_written_out_variable_names_its_rule(
+    monkeypatch: pytest.MonkeyPatch, hooks_dir: Path
+) -> None:
+    monkeypatch.setattr(bash_hard_deny, "refusal_reason", lambda _d, _c: "stubbed")
+    command = 'CMD="git push origin :old"; $CMD'
+    rc, err = _run(monkeypatch, command)
+    assert rc == 2
+    assert err.rstrip().endswith("bash-hard-deny rule: git-push-delete")
+    [row] = _rows(hooks_dir)
+    assert row["verdict"] == "git-push-delete"
+    assert row["input_hash"] == "sha256:" + hashlib.sha256(command.encode()).hexdigest()
+
+
 def test_logged_detail_holds_no_path(monkeypatch: pytest.MonkeyPatch, hooks_dir: Path) -> None:
     rc, _err = _run(monkeypatch, "rm -rf /home/alice/project-alpha/notes")
     assert rc == 2
