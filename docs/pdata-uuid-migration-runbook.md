@@ -340,6 +340,7 @@ error.
 | `<project>: FAILED` ... `migration failed: ...; the original database was restored from the backup ...` (exit 2) | Something failed after the backup. Nothing is lost. | Read the error, fix it and re-run. Keep the named backup. |
 | `<project>: FAILED` ... `migration failed: ...; the original database is unchanged; the backup is ...` (exit 2) | Something failed before the rewrite was committed. Nothing is lost. | Read the error, fix it and re-run. Keep the named backup. |
 | `<project>: FAILED` ... `restoring the backup also failed ...` (exit 2) | The rewrite failed after it was committed, and putting the backup back failed too. | With no `ccst` or `claude` process running, copy the named backup over the database and remove any `-wal`/`-shm` files beside it (as in rollback, section 7), then re-run. |
+| `ccst doctor` FAILs `install:synced` after swapping back | A `ccst` command (often a scheduled job left enabled) ran under 3.16.2 without the opt-out and synced `~/.claude` from its older bundle. | Run any ordinary `ccst` command (or `ccst install-everything --apply`) so the current version syncs back, then run `ccst doctor` again. |
 | `uv tool install "git+...@v3.16.2"` fails, or `ccst` is not found afterwards | The tag install needs `git` on your `PATH` and network access; until it works the machine has no `ccst`. | Run `uv tool install claude-code-session-tools` to restore the current tool, fix the cause and swap again. |
 | `<project>: FAILED` ... `the steps finished before the failure are kept ...` (exit 2) | Finishing an earlier run failed part way. | Read the error, fix it and re-run the command it names. |
 | `<project>: this machine has no database for it and the project's only published dump is format 3 ...`, or sync reports `there is no database on this machine` | This machine has never had the project's database, and no machine has migrated the project yet. Nothing is created here, so the format 3 data can still be migrated. | Migrate the project on a machine that holds its format 3 database; this machine then loads the format 4 dump on its next sync. |
@@ -358,12 +359,20 @@ The tag installs a distribution named `cc-session-tools` that ships the same com
 `claude-code-session-tools`, so the two cannot be installed together: the current tool is removed first.
 
 1. Close every `claude` session. Their hooks call `ccst`, which does not exist during the swap.
-2. Disable the pdata jobs while `ccsched` still exists:
+2. Disable every scheduled job that runs `ccst`, while `ccsched` still exists. The scheduler never
+   sees the `export` in step 4, so a job that fires while 3.16.2 is installed would run it with its
+   auto-sync on. Run `ccsched list`, write down every enabled job whose command starts with `ccst`
+   (the bundled ones are `pdata-sync-hourly`, `pm-session-output-reconcile`, `pdata-verify-all`,
+   `ccst-doctor-drift-weekly`, `session-gc-report-weekly`, `telemetry-trim-weekly`,
+   `self-improvement-signals` and `self-improvement-auto-review`, plus any job of your own), and
+   disable each with `ccsched disable <job id>`:
 
 ```sh
+ccsched list
 ccsched disable pdata-sync-hourly
 ccsched disable pm-session-output-reconcile
 ccsched disable pdata-verify-all
+# and the same for every other enabled job on your list
 ```
 
 3. Check the tag has not moved. The line must begin `70b7c55e81c86885cf06079ca1a6fbacfec48b54`:
@@ -394,11 +403,14 @@ ccst doctor
 ccsched enable pdata-sync-hourly
 ccsched enable pm-session-output-reconcile
 ccsched enable pdata-verify-all
+# and re-enable exactly the other jobs you disabled in step 2, no more
 ```
 
-With the opt-out the machine-wide install stamp still names the current version, so the first current
-`ccst` command does not re-sync, and the skill links under `~/.claude` point at a tool folder uv
-recreates at the same path, so they resolve again. `ccst doctor` is the check that nothing is stale.
+With the opt-out and every `ccst` job disabled, nothing ran 3.16.2 without it, so the machine-wide
+install stamp still names the current version and the first current `ccst` command does not re-sync;
+the skill links under `~/.claude` point at a tool folder uv recreates at the same path, so they
+resolve again. `ccst doctor` is the check that nothing is stale; if it FAILs `install:synced`, a
+3.16.2 command ran without the opt-out (see the troubleshooting table above).
 
 If the tag install fails (no `git`, no network, a build error) the machine has no `ccst`: run
 `uv tool install claude-code-session-tools` to restore the current tool, fix the cause and start again.

@@ -206,4 +206,8 @@ built from one constant in `lib/pdata/formats.py`, and SHALL NOT tell the user t
 
 #### Scenario: One swap sequence
 - **WHEN** the unpublished-changes recipe and the rollback recipe need the 3.x tool
-- **THEN** both refer to one subsection that closes sessions, disables the pdata jobs, checks the tag's commit id, uninstalls the current tool, installs from the tag and exports the opt-out, and that states never to install `cc-session-tools` from PyPI (an unpinned install gets a stub) and how to restore the current tool if the tag install fails
+- **THEN** both refer to one subsection that closes sessions, disables every enabled scheduled job whose command starts with `ccst` (named, with the bundled ones, from `ccsched list`) and re-enables exactly that set on the way back, checks the tag's commit id, uninstalls the current tool, installs from the tag and exports the opt-out, and that states never to install `cc-session-tools` from PyPI (an unpinned install gets a stub) and how to restore the current tool if the tag install fails
+
+#### Scenario: Doctor fails after swapping back
+- **WHEN** `ccst doctor` FAILs `install:synced` after the swap back
+- **THEN** the runbook's troubleshooting table says a `ccst` command ran under 3.16.2 without the opt-out and tells the user to run any ordinary `ccst` command so the current version syncs back

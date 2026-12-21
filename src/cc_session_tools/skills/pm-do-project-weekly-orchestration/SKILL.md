@@ -1,6 +1,6 @@
 ---
 name: pm-do-project-weekly-orchestration
-description: Run a periodic (weekly or on-demand) orchestration session for a project - the session where the user decides and reviews while agents read, research and draft. Catches up since the previous orchestration (not a fixed week), runs the project's mirror skills, checks pdata deadlines, calendar and ccmsg, presents a numbered decision list and this period's actions within a time budget, dispatches agents with spin-off prompts that report back by ccmsg, and writes a handover note for the next one. Triggers on "/pm-do-project-weekly-orchestration", "weekly orchestration", "run the project orchestration", "start the mini orchestrator", "catch up the project".
+description: Run a periodic (weekly or on-demand) orchestration session for a project - the session where the user decides and reviews while agents read, research and draft. Catches up since the previous orchestration (not a fixed week), runs the project's mirror skills, checks pdata deadlines, calendar and ccmsg, presents a numbered decision list and this period's actions within a time budget, dispatches agents with spin-off prompts that report back by ccmsg, and writes a handover note for the next one. Triggers on "/pm-do-project-weekly-orchestration", "weekly orchestration", "run the project orchestration", "start the project orchestration", "catch up the project".
 ---
 
 # Weekly project orchestration (pm-)
@@ -32,7 +32,7 @@ ask-once procedure are in `references/profile.md`. The skill carries no project-
 ### 1. Startup (no questions unless stated)
 
 1. Read the project CLAUDE.md and the profile (`references/profile.md`); ask once for a missing field.
-2. Find the previous orchestration: the newest folder under `cc-sessions/` whose name contains the word `orchestrat`, or matches the tag pattern the profile names. Its date is the folder's `yyyyMMdd` tag prefix, or the date inside its handover note `out/handover.md`. State one line: "previous orchestration: <tag>, <yyyy-MM-dd>, gap N days". With exactly one candidate continue unless the user corrects it. With none or more than one equally new, ask the user to confirm the gap start date, once, and do not guess.
+2. Find the previous orchestration: the newest folder under `cc-sessions/` whose name contains the word `orchestrat`, or matches the tag pattern the profile names. Its date is the folder's `yyyyMMdd` tag prefix, or the date inside its handover note (`out/handover.md`, or the profile's handover location). State one line: "previous orchestration: <tag>, <yyyy-MM-dd>, gap N days". With exactly one candidate continue unless the user corrects it. With none or more than one equally new, ask the user to confirm the gap start date, once, and do not guess.
 3. Read that handover note and carry every outstanding item into the first report.
 4. Read the profile's reading list, then `ccmsg` messages for the project where `ccmsg` exists.
 5. Sweep everything since the gap start date (one report-only agent per group of sources, dispatched as in `references/spin-off-prompts.md`, model chosen with `select-agent-model`):

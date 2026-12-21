@@ -1,8 +1,9 @@
-"""pm-do-project-weekly-orchestration keeps the wording its procedure depends on, and names no
-skill outside the package (an automated guard on top of test_shipped_skill_references.py)."""
+"""pm-do-project-weekly-orchestration keeps the wording its procedure depends on, and every skill
+name in backticks is a shipped skill."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -37,8 +38,14 @@ COVERAGE = [
     ("references/spin-off-prompts.md", "registered as a deadline"),
     ("references/handover.md", "cc-sessions/<tag>/out/handover.md"),
     ("references/handover.md", "Awaiting replies"),
+    ("references/spin-off-prompts.md", "`ccmsg claim <id>`"),
+    ("SKILL.md", "or the profile's handover location"),
     ("references/handover.md", "carries each into its first report"),
 ]
+
+SKILLS_DIR = SKILL_DIR.parent
+_KEBAB_NAME = re.compile(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`")
+
 
 def _texts() -> dict[str, str]:
     return {str(p.relative_to(SKILL_DIR)): p.read_text() for p in SKILL_DIR.rglob("*.md")}
@@ -47,6 +54,16 @@ def _texts() -> dict[str, str]:
 @pytest.mark.parametrize(("name", "phrase"), COVERAGE)
 def test_phrase_is_present(name: str, phrase: str) -> None:
     assert phrase in (SKILL_DIR / name).read_text()
+
+
+def test_every_backticked_kebab_name_is_a_shipped_skill() -> None:
+    """No outside skill is named; other tests cover the wording, test_shipped_skill_references.py
+    the wider heuristic. Backticked hyphenated words that are not skills are listed with a reason."""
+    shipped = {p.name for p in SKILLS_DIR.iterdir() if p.is_dir()}
+    not_skills: dict[str, str] = {}
+    for path, text in _texts().items():
+        for name in _KEBAB_NAME.findall(text):
+            assert name in shipped or name in not_skills, f"{path} names `{name}`"
 
 
 def test_skill_files_exist() -> None:
