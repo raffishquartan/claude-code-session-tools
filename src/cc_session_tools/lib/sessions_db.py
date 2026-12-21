@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS install_sync (
     created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS update_check (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS context_overrides (
     session_id TEXT PRIMARY KEY,
     state      TEXT NOT NULL,

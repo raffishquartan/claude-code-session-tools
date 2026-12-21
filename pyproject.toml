@@ -17,6 +17,7 @@ dependencies = [
     "jsonschema>=4.21",
     "platformdirs>=4.0",
     "httpx>=0.27",
+    "packaging>=23.0",
     "pyyaml>=6.0",
     "tiktoken-tools>=0.1.0",
 ]

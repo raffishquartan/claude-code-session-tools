@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Ordinary `ccst` commands print one stderr line, at most once a day, when a newer release is on
+  PyPI, naming `uv tool upgrade claude-code-session-tools`. On by default, read from a cache so no
+  command waits for the network, silent off a terminal, for hooks and for path installs.
+  `CCST_NO_UPDATE_CHECK=1` turns it off. New `ccst update-check status [--refresh]`.
+  New dependency: `packaging`.
 - `ccst pdata get`, `schema list` and `schema show` take `--format table|json|csv`.
 - Every `ccst pdata` command's `--help` ends with an `Output:` section.
 - `ccst pdata list` and `query` take `--newest N`: the N most recently created matching records.
