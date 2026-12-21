@@ -30,6 +30,18 @@ MIGRATE_COMMAND: Final = "ccst pdata migrate-uuid"
 # The last ccst release that reads and writes format 3: the one to reinstall when a format 3
 # database must still publish, fast-forward or resolve a fork before it can be migrated (D6c).
 LAST_FORMAT3_RELEASE: Final = "3.16.2"
+# 3.16.2 exists only as a git tag (its PyPI name is a stub), and the distribution it installs is
+# named `cc-session-tools`, whose commands clash with the current package's, so the current tool is
+# uninstalled first.
+FORMAT3_REPOSITORY_URL: Final = "https://github.com/raffishquartan/claude-code-session-tools"
+FORMAT3_TAG_SHA: Final = "70b7c55e81c86885cf06079ca1a6fbacfec48b54"
+UNINSTALL_CURRENT_COMMAND: Final = "uv tool uninstall claude-code-session-tools"
+LAST_FORMAT3_INSTALL_COMMAND: Final = (
+    f'uv tool install "git+{FORMAT3_REPOSITORY_URL}@v{LAST_FORMAT3_RELEASE}"'
+)
+UNINSTALL_FORMAT3_COMMAND: Final = "uv tool uninstall cc-session-tools"
+# Without it the old release's install sync would rewrite the real ~/.claude from its older bundle.
+NO_AUTO_SYNC_ENV: Final = "CCST_NO_AUTO_SYNC=1"
 # The ccst release that introduced format 4: it names the pre-migration backups and the
 # `ccst doctor` migration check.
 FORMAT4_RELEASE: Final = "4.0.0"
@@ -105,6 +117,16 @@ def projects_needing_migration(projects: Iterable[str]) -> list[str]:
     ]
 
 
+def swap_to_format3_instructions() -> str:
+    """The one wording of how to get the last format 3 release installed, for every message that needs it."""
+    return (
+        f"close every `claude` session and disable the pdata jobs, run `{UNINSTALL_CURRENT_COMMAND}`, "
+        f"`{LAST_FORMAT3_INSTALL_COMMAND}` and `export {NO_AUTO_SYNC_ENV}` (see \"Swapping to the 3.x "
+        f"tool\" in {RUNBOOK_PATH}); afterwards `{UNINSTALL_FORMAT3_COMMAND}` and `uv tool install "
+        f"claude-code-session-tools --upgrade`"
+    )
+
+
 def _migrate_instructions(project: str) -> str:
     return (
         f"From a plain terminal with no `claude` session running, run "
@@ -128,8 +150,8 @@ def _format3_only_explanation(project: str) -> str:
         f"machine that holds {project}'s format {PDATA_FORMAT_INTEGER_IDS} database, from a "
         f"plain terminal, run `{MIGRATE_COMMAND} --project {project}` (dry run), then the same "
         f"with --write; this machine then loads the format {CURRENT_PDATA_FORMAT} dump on its "
-        f"next sync. If no machine holds that database any more, install "
-        f"{LAST_FORMAT3_RELEASE}, run `ccst pdata rehydrate --project {project}` to load the "
+        f"next sync. If no machine holds that database any more, swap to "
+        f"{LAST_FORMAT3_RELEASE} ({swap_to_format3_instructions()}), run `ccst pdata rehydrate --project {project}` to load the "
         f"format {PDATA_FORMAT_INTEGER_IDS} dump, then upgrade and migrate here. See "
         f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
