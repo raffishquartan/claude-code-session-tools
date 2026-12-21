@@ -37,7 +37,7 @@ from unittest import mock
 import pytest
 
 from hooks import bash_hard_deny
-from hooks.bash_hard_deny import HookContext, check_command
+from hooks.bash_hard_deny import HookContext, check_command, check_command_detailed
 
 DATA = Path(__file__).parent / "data" / "bash_hard_deny_outcomes.json"
 _CTX = HookContext(cwd="/home/alice/project-alpha")
@@ -84,6 +84,54 @@ def test_every_pinned_outcome_is_unchanged(tmp_path: Path) -> None:
             if _outcome(command) != case["blocked"]:
                 changed.append(f"{'now allowed' if case['blocked'] else 'now blocked'}: {command!r}")
     assert not changed, "outcomes changed:\n" + "\n".join(changed)
+
+
+_FIXED_TRIGGERS = frozenset({
+    "dynamic-command-word", "dynamic-shell-string", "dynamic-here-string", "shell-reads-stdin",
+    "dynamic-eval", "dynamic-inline-script", "arithmetic", "function-definition",
+    "data-heredoc-next-to-code", "nesting-too-deep", "unparseable", "xargs-targets",
+    "rmdir-parents", "find-files0-from", "find-follows-symlinks", "no-literal-targets",
+    "target-outside-allowed", "no-session-scratchpad", "opaque-command",
+    "link-or-move-in-command", "delete", "delete-by-move", "move-call", "gh-delete",
+    "curl-delete",
+})
+_OPACITY = _FIXED_TRIGGERS - {
+    "xargs-targets", "rmdir-parents", "find-files0-from", "find-follows-symlinks",
+    "no-literal-targets", "target-outside-allowed", "no-session-scratchpad",
+    "opaque-command", "link-or-move-in-command", "delete", "delete-by-move", "move-call",
+    "gh-delete", "curl-delete",
+}
+
+
+def _is_fixed_trigger(trigger: str) -> bool:
+    if trigger in _FIXED_TRIGGERS:
+        return True
+    kind, _, name = trigger.partition(":")
+    if kind == "opaque-runner":
+        return name in bash_hard_deny._OPAQUE_RUNNERS
+    if kind == "mention":
+        return name in bash_hard_deny._MENTION_IDS or name == "other"
+    return False
+
+
+def test_every_pinned_refusal_names_a_listed_rule_and_fixed_triggers(tmp_path: Path) -> None:
+    """Over the whole corpus: a rule from the list, triggers only from fixed vocabularies,
+    and an opaque-command refusal always says what made the command opaque."""
+    with _pinned_context(tmp_path):
+        for case in _cases():
+            command = case["command"]
+            assert isinstance(command, str)
+            denial = check_command_detailed(command, _CTX)
+            if denial is None:
+                continue
+            assert denial.rule in bash_hard_deny.RULES, command
+            assert all(_is_fixed_trigger(t) for t in denial.trigger), (command, denial.trigger)
+            assert len(denial.detail) <= 200
+            if denial.rule == "delete-opaque":
+                assert any(
+                    t in _OPACITY or t.startswith("opaque-runner:") for t in denial.trigger
+                ), command
+                assert denial.trigger[-1].startswith("mention:"), command
 
 
 @pytest.mark.parametrize("command", ["ls -la", "rm -rf /home/alice/project-alpha"])
