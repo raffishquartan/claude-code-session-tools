@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cc_session_tools.lib import telemetry_store
+from cc_session_tools.lib import db, telemetry_store
 
 
 def test_db_path_uses_hooks_dir_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -85,6 +85,24 @@ VALUES ('2026-01-01T00:00:00Z', 'bash-security-review', 'PreToolUse', 'Bash', 's
 """
 
 
+class _StalePragma:
+    """A connection whose PRAGMA table_info still lacks *hidden*, as it would for a process
+    that read the schema just before another process added the column."""
+
+    def __init__(self, conn: object, hidden: str) -> None:
+        self._conn = conn
+        self._hidden = hidden
+
+    def execute(self, sql: str, *args: object) -> object:
+        rows = self._conn.execute(sql, *args)  # type: ignore[attr-defined]
+        if sql.startswith("PRAGMA table_info"):
+            return [r for r in rows if r["name"] != self._hidden]
+        return rows
+
+    def commit(self) -> None:
+        self._conn.commit()  # type: ignore[attr-defined]
+
+
 def _old_store(tmp_path: Path) -> Path:
     import sqlite3
 
@@ -120,16 +138,20 @@ def test_connect_tolerates_a_concurrent_add(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Another process adds the column between this process's check and its own ALTER."""
+    import sqlite3
+
     _old_store(tmp_path)
-    real = telemetry_store._has_detail_column
+    real = db.add_missing_columns
 
-    def stale_check(conn):  # type: ignore[no-untyped-def]
-        present = real(conn)
-        if not present:
-            conn.execute(telemetry_store._ADD_DETAIL_SQL)  # the other process wins the race
-        return False
+    def other_process_first(conn, table, columns):  # type: ignore[no-untyped-def]
+        other = sqlite3.connect(tmp_path / telemetry_store.DB_FILENAME)
+        other.execute("ALTER TABLE telemetry_events ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
+        other.commit()
+        other.close()
+        stale = _StalePragma(conn, "detail")
+        real(stale, table, columns)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(telemetry_store, "_has_detail_column", stale_check)
+    monkeypatch.setattr(db, "add_missing_columns", other_process_first)
     conn = telemetry_store.connect(tmp_path)
     try:
         assert conn.execute("SELECT detail FROM telemetry_events").fetchone()[0] == ""

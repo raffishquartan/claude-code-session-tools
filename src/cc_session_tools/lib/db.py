@@ -126,12 +126,21 @@ def add_missing_columns(conn: sqlite3.Connection, table: str, columns: dict[str,
     _migrate_jobs_table). ``columns`` maps column name -> its full column-definition SQL (e.g.
     {"updated_at": "TEXT"} or {"version": "INTEGER NOT NULL DEFAULT 1"}). Commits only if a
     column was actually added; a no-op call leaves any open transaction alone.
+
+    Two processes opening an old store at once can both see a column missing; the second
+    ALTER then fails with "duplicate column name", which means the column now exists, so
+    that error counts as done.
     """
     existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
     changed = False
     for name, coldef in columns.items():
         if name not in existing:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {coldef}")
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {coldef}")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc):
+                    raise
+                continue
             changed = True
     if changed:
         conn.commit()
