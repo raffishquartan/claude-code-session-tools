@@ -70,6 +70,8 @@ Rewrite each confirmed-stale reference to describe the pdata-backed store:
   --project <name> --group <record_group> --where '<field> <op> <value>'` to filter, and
   `ccst pdata search --project <name> --group <record_group> --text '<substring>'` to find
   records by text.
+- Write no fixed `--limit` into a read that must be complete: past that many records the newest
+  drop off. For the latest records only, write `--newest N`.
 - Name the record_group explicitly rather than saying "the pdata store" generically - a reader
   needs to know which group to query.
 - Keep the surrounding sentence's purpose intact. You are changing what it points at, not

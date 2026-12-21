@@ -121,3 +121,8 @@ def test_pm_pdata_do_init_runs_both_skills_after_write_docs_first():
     assert DOCS_SKILL in text
     assert CONSUMING_SKILL in text
     assert text.index(DOCS_SKILL) < text.index(CONSUMING_SKILL)
+
+
+@pytest.mark.parametrize("name", [DOCS_SKILL, CONSUMING_SKILL])
+def test_skill_warns_against_fixed_limits_on_complete_reads(name):
+    assert "no fixed `--limit`" in _text(name)

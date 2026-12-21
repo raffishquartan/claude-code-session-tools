@@ -31,6 +31,7 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
 )
 from cc_session_tools.lib.db import connect as _db_connect
 from cc_session_tools.lib.db import migration_applied as _migration_applied
+from cc_session_tools.lib.pdata import fixed_limits
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
 from cc_session_tools.lib.roots import covering_entry
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
@@ -72,6 +73,58 @@ _ROOT_ENV_EXAMPLES = {
 
 
 # ---------- individual checks ----------
+
+def _markdown_under(directory: Path) -> list[Path]:
+    """Every *.md below directory, following linked folders (installed skills are links) once."""
+    found: list[Path] = []
+    seen: set[str] = set()
+    for folder, subfolders, names in os.walk(directory, followlinks=True):
+        real = os.path.realpath(folder)
+        if real in seen:
+            subfolders.clear()
+            continue
+        seen.add(real)
+        subfolders.sort()
+        found.extend(Path(folder) / name for name in sorted(names) if name.endswith(".md"))
+    return found
+
+
+def check_pdata_fixed_limits(
+    *, claude_dir: Path, skills_dir: Path, projects_root: Path | None,
+) -> list[CheckResult]:
+    """WARN for each instruction file or skill that hard-codes a `ccst pdata` --limit which will
+    drop the newest records once the group outgrows it (lib/pdata/fixed_limits.py)."""
+    files = [claude_dir / "CLAUDE.md"]
+    files += _markdown_under(claude_dir / "claude-md-specifics")
+    files += _markdown_under(skills_dir)
+    if projects_root is not None and projects_root.is_dir():
+        for project in sorted(p for p in projects_root.iterdir() if p.is_dir()):
+            files += [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
+            files += _markdown_under(project / ".claude" / "skills")
+
+    results: list[CheckResult] = []
+    for path in (f for f in files if f.is_file()):
+        name = f"pdata-fixed-limit:{path}"
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            results.append(CheckResult(name=name, status=Status.WARN, reason=f"cannot read: {exc}"))
+            continue
+        lines = fixed_limits.find_lines(text)
+        if lines:
+            numbers = ", ".join(str(n) for n in lines)
+            results.append(CheckResult(
+                name=name, status=Status.WARN,
+                reason=(
+                    f"fixed `ccst pdata` --limit on line {numbers}: the newest records drop off "
+                    "once the group outgrows it. Delete --limit, or use --newest N "
+                    "(search: --sort created_at --desc)"
+                ),
+            ))
+    return results or [CheckResult(
+        name="pdata-fixed-limit", status=Status.OK, reason="no fixed pdata --limit found",
+    )]
+
 
 
 def check_cli_on_path(cli_name: str) -> CheckResult:
@@ -1510,6 +1563,12 @@ def run_all_checks(
     # Data stores
     if store_paths is not None:
         results.extend(check_data_stores(store_paths))
+
+    if claude_md_path is not None:
+        results.extend(check_pdata_fixed_limits(
+            claude_dir=claude_md_path.parent, skills_dir=skills_target_dir,
+            projects_root=projects_root,
+        ))
 
     # Pending legacy-data migration
     if legacy_migration_paths is not None:

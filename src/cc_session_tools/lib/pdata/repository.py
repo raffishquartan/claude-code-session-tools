@@ -281,6 +281,40 @@ def _render_default_literal(value: object, normalized_type: str) -> str:
     raise ValueError(f"column defaults are not supported for type {normalized_type}")
 
 
+def _base_filter(
+    record_group: str, since: int | None, until: int | None, include_deleted: bool,
+) -> tuple[list[str], list[object]]:
+    """The clauses `list` filters by, against a query that aliases records as `r`."""
+    clauses = ["r.record_group=?"]
+    params: list[object] = [record_group]
+    if not include_deleted:
+        clauses.append("r.deleted_at IS NULL")
+    if since is not None:
+        clauses.append("r.updated_at >= ?")
+        params.append(since)
+    if until is not None:
+        clauses.append("r.updated_at <= ?")
+        params.append(until)
+    return clauses, params
+
+
+def _select_records(
+    conn: sqlite3.Connection, *, source: str, params: list[object], limit: int | None,
+    newest: bool,
+) -> list[sqlite3.Row]:
+    """Records from `source` (FROM ... WHERE ...), oldest first by (created_at, id). With
+    newest, `limit` keeps the latest rows instead of the earliest; they are still returned
+    oldest first. created_at is whole seconds and ids are random, so the order among records
+    of one second is arbitrary but stable."""
+    direction = " DESC" if newest else ""
+    sql = f"SELECT r.* {source} ORDER BY r.created_at{direction}, r.id{direction}"
+    if limit is not None:
+        sql += " LIMIT ?"
+        params = [*params, limit]
+    rows = conn.execute(sql, params).fetchall()
+    return rows[::-1] if newest else rows
+
+
 def list_base_records(
     conn: sqlite3.Connection,
     *,
@@ -289,23 +323,26 @@ def list_base_records(
     until: int | None,
     limit: int | None,
     include_deleted: bool,
+    newest: bool = False,
 ) -> list[sqlite3.Row]:
-    clauses = ["record_group=?"]
-    params: list[object] = [record_group]
-    if not include_deleted:
-        clauses.append("deleted_at IS NULL")
-    if since is not None:
-        clauses.append("updated_at >= ?")
-        params.append(since)
-    if until is not None:
-        clauses.append("updated_at <= ?")
-        params.append(until)
-    where = " AND ".join(clauses)
-    sql = f"SELECT * FROM records WHERE {where} ORDER BY created_at, id"
-    if limit is not None:
-        sql += " LIMIT ?"
-        params.append(limit)
-    return conn.execute(sql, params).fetchall()
+    clauses, params = _base_filter(record_group, since, until, include_deleted)
+    return _select_records(
+        conn, source=f"FROM records r WHERE {' AND '.join(clauses)}", params=params,
+        limit=limit, newest=newest,
+    )
+
+
+def count_base_records(
+    conn: sqlite3.Connection,
+    *,
+    record_group: str,
+    since: int | None,
+    until: int | None,
+    include_deleted: bool,
+) -> int:
+    clauses, params = _base_filter(record_group, since, until, include_deleted)
+    sql = f"SELECT COUNT(*) FROM records r WHERE {' AND '.join(clauses)}"
+    return int(conn.execute(sql, params).fetchone()[0])
 
 
 def update_base_record(
@@ -422,22 +459,19 @@ def where_sql(
     return clauses, params
 
 
-def query_records(
+def _query_source(
     conn: sqlite3.Connection,
-    *,
     record_group: str,
     conditions: list[tuple[str, str, str]],
-    limit: int | None,
-    include_deleted: bool = False,
-) -> list[sqlite3.Row]:
-    """conditions is a list of (field, op, value) already syntax-checked by
-    service.parse_where_clause; op is guaranteed in WHERE_OPS. field is resolved against
-    base columns first, then live extension columns — auto-LEFT-JOINing ext_<group> so a
-    caller never writes a JOIN or names the table (spec §5).
+    include_deleted: bool,
+) -> tuple[str, list[object]]:
+    """`FROM ... WHERE ...` and its parameters for a `--where` query. conditions is a list of
+    (field, op, value) already syntax-checked by service.parse_where_clause; op is guaranteed
+    in WHERE_OPS. field is resolved against base columns first, then live extension columns —
+    auto-LEFT-JOINing ext_<group> so a caller never writes a JOIN or names the table (spec §5).
 
     include_deleted mirrors list_base_records' flag (spec §4.5: "list/query/get exclude
-    soft-deleted rows by default; --include-deleted shows them") — query is not exempt from
-    that default just because it filters on --where instead of --since/--until."""
+    soft-deleted rows by default; --include-deleted shows them")."""
     has_ext = extension_table_exists(conn, record_group)
     ext_columns = set(list_extension_columns(conn, record_group)) if has_ext else set()
     table = naming.extension_table_name(record_group) if has_ext else None
@@ -453,14 +487,31 @@ def query_records(
     params += where_params
 
     join = f'LEFT JOIN "{table}" e ON e.record_id = r.id' if table else ""
-    sql = (
-        f"SELECT r.* FROM records r {join} WHERE {' AND '.join(clauses)} "
-        f"ORDER BY r.created_at, r.id"
-    )
-    if limit is not None:
-        sql += " LIMIT ?"
-        params.append(limit)
-    return conn.execute(sql, params).fetchall()
+    return f"FROM records r {join} WHERE {' AND '.join(clauses)}", params
+
+
+def query_records(
+    conn: sqlite3.Connection,
+    *,
+    record_group: str,
+    conditions: list[tuple[str, str, str]],
+    limit: int | None,
+    include_deleted: bool = False,
+    newest: bool = False,
+) -> list[sqlite3.Row]:
+    source, params = _query_source(conn, record_group, conditions, include_deleted)
+    return _select_records(conn, source=source, params=params, limit=limit, newest=newest)
+
+
+def count_query_records(
+    conn: sqlite3.Connection,
+    *,
+    record_group: str,
+    conditions: list[tuple[str, str, str]],
+    include_deleted: bool,
+) -> int:
+    source, params = _query_source(conn, record_group, conditions, include_deleted)
+    return int(conn.execute(f"SELECT COUNT(*) {source}", params).fetchone()[0])
 
 
 def insert_extension_row(
