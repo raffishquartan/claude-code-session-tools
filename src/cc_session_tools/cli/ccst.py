@@ -128,6 +128,7 @@ import math
 import os
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -2462,11 +2463,16 @@ def _cmd_update_check_status(args: argparse.Namespace) -> int:
     if args.refresh:
         if os.environ.get(update_check.OPT_OUT_ENV, "") not in ("", "0"):
             print(
-                f"{update_check.OPT_OUT_ENV} is set; --refresh looks up this once anyway.",
+                f"{update_check.OPT_OUT_ENV} is set; --refresh looks it up once anyway.",
                 file=sys.stderr,
             )
-        if not refresh():
-            print("Lookup failed or the result could not be stored.", file=sys.stderr)
+        # httpx's timeout does not bound name resolution, so a hung resolver gets a hard stop.
+        outcome: list[bool] = []
+        worker = threading.Thread(target=lambda: outcome.append(refresh()), daemon=True)
+        worker.start()
+        worker.join(update_check.CHILD_WATCHDOG_S)
+        if not outcome or not outcome[0]:
+            print("Lookup failed, timed out or the result could not be stored.", file=sys.stderr)
             return 1
     for line in update_check.status_lines(__version__):
         print(line)
