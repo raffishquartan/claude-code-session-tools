@@ -194,11 +194,9 @@ def _plan(
 def _reinstall_recipe(project: str) -> str:
     """The way back to a converged format 3 state once ccst 4.x is installed (design D6c)."""
     return (
-        f"install {formats.LAST_FORMAT3_RELEASE} (`uv tool install "
-        f"cc-session-tools=={formats.LAST_FORMAT3_RELEASE}`), run `ccst pdata sync-check "
-        f"--project {project}` until it reports \"unchanged\", then upgrade again (`uv tool "
-        f"install claude-code-session-tools --upgrade`) and re-run `{formats.MIGRATE_COMMAND} --project "
-        f"{project}`"
+        f"swap to {formats.LAST_FORMAT3_RELEASE} ({formats.swap_to_format3_instructions()}), run "
+        f"`ccst pdata sync-check --project {project}` until it reports \"unchanged\", then swap back "
+        f"and re-run `{formats.MIGRATE_COMMAND} --project {project}`"
     )
 
 
@@ -223,15 +221,15 @@ def _converged_precondition(project: str, *, project_root: Path) -> Precondition
         ),
         sync_check.Format3Status.FORK: (
             "this database and the published format 3 dump have diverged (fork); the fork must "
-            f"be resolved with the 3.x tooling first: install {formats.LAST_FORMAT3_RELEASE} "
-            f"(`uv tool install cc-session-tools=={formats.LAST_FORMAT3_RELEASE}`), run `ccst "
+            f"be resolved with the 3.x tooling first: swap to {formats.LAST_FORMAT3_RELEASE} "
+            f"({formats.swap_to_format3_instructions()}), run `ccst "
             f"pdata resolve --project {project}` and resolve every record, then `ccst pdata "
-            "sync-check` until it reports \"unchanged\", then upgrade again and re-run"
+            "sync-check` until it reports \"unchanged\", then swap back and re-run"
         ),
         sync_check.Format3Status.CHECKSUM_INVALID: (
             "the published format 3 dump fails its checksum; republish it from the machine with "
-            f"good data using {formats.LAST_FORMAT3_RELEASE} (`ccst pdata dump --project "
-            f"{project} --force`), then re-run"
+            f"good data using {formats.LAST_FORMAT3_RELEASE} ({formats.swap_to_format3_instructions()}; "
+            f"`ccst pdata dump --project {project} --force`), then re-run"
         ),
     }
     return Precondition(name, False, remedies[status])
