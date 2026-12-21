@@ -172,13 +172,14 @@ def list_records(
     until: int | None = None,
     limit: int | None = None,
     include_deleted: bool = False,
+    newest: bool = False,
 ) -> list[Record]:
     naming.validate_record_group(record_group)
     conn = repository.connect(project)
     try:
         rows = repository.list_base_records(
             conn, record_group=record_group, since=since, until=until,
-            limit=limit, include_deleted=include_deleted,
+            limit=limit, include_deleted=include_deleted, newest=newest,
         )
         has_ext = repository.extension_table_exists(conn, record_group)
         records = []
@@ -199,6 +200,7 @@ def list_records(
 def query_records(
     *, project: str, record_group: str, where: list[str], limit: int | None = None,
     include_deleted: bool = False,
+    newest: bool = False,
 ) -> list[Record]:
     naming.validate_record_group(record_group)
     conditions = [parse_where_clause(clause) for clause in where]
@@ -206,7 +208,7 @@ def query_records(
     try:
         rows = repository.query_records(
             conn, record_group=record_group, conditions=conditions, limit=limit,
-            include_deleted=include_deleted,
+            include_deleted=include_deleted, newest=newest,
         )
         has_ext = repository.extension_table_exists(conn, record_group)
         records = []
@@ -220,6 +222,38 @@ def query_records(
                     }
             records.append(record)
         return records
+    finally:
+        conn.close()
+
+
+def count_list_records(
+    *, project: str, record_group: str, since: int | None = None, until: int | None = None,
+    include_deleted: bool = False,
+) -> int:
+    """How many records list_records would return with no limit."""
+    naming.validate_record_group(record_group)
+    conn = repository.connect(project)
+    try:
+        return repository.count_base_records(
+            conn, record_group=record_group, since=since, until=until,
+            include_deleted=include_deleted,
+        )
+    finally:
+        conn.close()
+
+
+def count_query_records(
+    *, project: str, record_group: str, where: list[str], include_deleted: bool = False,
+) -> int:
+    """How many records query_records would return with no limit."""
+    naming.validate_record_group(record_group)
+    conditions = [parse_where_clause(clause) for clause in where]
+    conn = repository.connect(project)
+    try:
+        return repository.count_query_records(
+            conn, record_group=record_group, conditions=conditions,
+            include_deleted=include_deleted,
+        )
     finally:
         conn.close()
 

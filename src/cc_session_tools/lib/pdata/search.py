@@ -134,8 +134,8 @@ class SearchRequest:
 @dataclass(frozen=True, slots=True)
 class SearchResult:
     """`rows` in output order and shape; `columns` is the output header (known even when no row
-    matched); `count` is the number of matching records (equal to len(rows) unless
-    --count-only, which fetches no rows)."""
+    matched); `count` is the number of matching records, which exceeds len(rows) when --limit
+    left some out or --count-only fetched none."""
 
     rows: list[dict[str, object]]
     columns: list[str]
@@ -317,6 +317,23 @@ def _match_function(pattern: re.Pattern[str]) -> Callable[..., int]:
     return match
 
 
+def _count_matches(
+    conn: sqlite3.Connection,
+    request: SearchRequest,
+    plans: list[_GroupPlan],
+    types: dict[str, dict[str, str]],
+) -> int:
+    total = 0
+    for plan in plans:
+        if plan.skip:
+            continue
+        where, params = _where_sql(request, plan, types[plan.group])
+        total += conn.execute(
+            f"SELECT COUNT(*) {_from_sql(plan)} WHERE {where}", params,
+        ).fetchone()[0]
+    return total
+
+
 def run(request: SearchRequest) -> SearchResult:
     if not store.db_path(request.project).exists():
         raise ValueError(f"project {request.project!r} has no pdata store")
@@ -330,15 +347,9 @@ def run(request: SearchRequest) -> SearchResult:
         plans, types = _plan_groups(conn, request)
         columns = _output_columns(request, plans)
         if request.count_only:
-            total = 0
-            for plan in plans:
-                if plan.skip:
-                    continue
-                where, params = _where_sql(request, plan, types[plan.group])
-                total += conn.execute(
-                    f"SELECT COUNT(*) {_from_sql(plan)} WHERE {where}", params,
-                ).fetchone()[0]
-            return SearchResult(rows=[], columns=columns, count=total)
+            return SearchResult(
+                rows=[], columns=columns, count=_count_matches(conn, request, plans, types),
+            )
 
         direction = " DESC" if request.desc else ""
         rows: list[dict[str, object]] = []
@@ -363,6 +374,10 @@ def run(request: SearchRequest) -> SearchResult:
                     for name in plan.searched:
                         row[name] = _snippet(row[name], request.pattern, request.snippet)
                 rows.append(row)
+        # Fewer rows than the limit means nothing was left out; only a full page needs a count.
+        total = len(rows)
+        if request.limit is not None and total >= request.limit:
+            total = _count_matches(conn, request, plans, types)
     finally:
         conn.close()
 
@@ -374,4 +389,4 @@ def run(request: SearchRequest) -> SearchResult:
     if request.limit is not None:
         rows = rows[: request.limit]
     shaped = [{name: row.get(name) for name in columns} for row in rows]
-    return SearchResult(rows=shaped, columns=columns, count=len(shaped))
+    return SearchResult(rows=shaped, columns=columns, count=total)

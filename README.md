@@ -533,6 +533,16 @@ ccst pdata schema list --project myproject
   regex (case-insensitive by default), `--where` clauses and ISO date ranges, with `--select`,
   `--snippet`, `--sort`, `--limit` and `--count-only`; output is JSON or CSV. Use it rather
   than dumping a whole group to filter it elsewhere.
+- **Limits** - `list`, `query` and `search` return everything unless you pass `--limit N`.
+  `list` and `query` order oldest first, so a limit drops the newest records; any of the three
+  that leaves matches out says so on stderr (for example `2 of 3 matching records shown`).
+  `ccst pdata list --newest N` (and `query --newest N`) gives the latest N, printed oldest
+  first. "Latest" means creation time: records imported from one file share that file's time,
+  and the order within one second is arbitrary. `ccst doctor` WARNs
+  (`pdata-fixed-limit:<file>`) about a `--limit` from 2 to 9999 written into your global
+  `CLAUDE.md`, installed skills, or a project's `CLAUDE.md` or skills (for `search`, only
+  without `--sort`); it does not read scripts or scheduled prompts. Delete the limit, or mute a
+  deliberate one with `ccst doctor --mute <check>`.
 - **Typed fields on demand** - records carry a flexible content field, and
   `ccst pdata schema add-field` adds typed columns when a record shape settles.
 - **Safe edits** - soft deletes, optimistic-concurrency versioning (a stale `update` or

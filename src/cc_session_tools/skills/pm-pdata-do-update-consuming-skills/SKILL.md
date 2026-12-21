@@ -89,6 +89,10 @@ For each direct read/write, rewrite the file I/O to use the equivalent `ccst pda
   target record_group expects).
 - Editing a record: `ccst pdata update` (version-checked; check `ccst pdata update --help`).
 
+A read that must be complete (finding the highest value of a numbered field, checking whether
+something already exists, totalling) takes no fixed `--limit`: past that many records the newest
+drop off. For the latest records only, use `--newest N`.
+
 Keep the rewrite mechanical and narrow: change the I/O call to go through `ccst pdata`, and do not
 otherwise restructure the skill's logic or prose beyond what reflects the new access path. If the
 skill's script parsed CSV columns or JSON keys directly, map them to the pdata record fields using

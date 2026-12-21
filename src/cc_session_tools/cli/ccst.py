@@ -1131,6 +1131,45 @@ def _record_id_arg(raw: str) -> str:
     return raw
 
 
+def _positive_int(raw: str) -> int:
+    """argparse type for a row count: an integer of at least 1."""
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a positive integer")
+    return value
+
+
+def _add_row_limit_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--limit", type=_positive_int, default=None, metavar="N",
+        help="Keep the N oldest matching records (by creation time); says so on stderr when "
+             "that leaves any out",
+    )
+    group.add_argument(
+        "--newest", type=_positive_int, default=None, metavar="N",
+        help="Keep the N most recently created matching records, printed oldest first. Ranks "
+             "by creation time (imported records carry their source file's time)",
+    )
+
+
+def _report_cut(limit: int, shown: int, matching: int, detail: str) -> None:
+    if matching > shown:
+        print(
+            f"ccst pdata: --limit {limit} cut the result: {shown} of {matching} matching "
+            f"records shown{detail}",
+            file=sys.stderr,
+        )
+
+
+_OLDEST_FIRST_CUT = (
+    ", oldest first, so the newest are missing. Use --newest N, or drop --limit for all."
+)
+
+
 def _pdata_gate_targets(args: argparse.Namespace) -> list[str]:
     """The projects a gated verb would open: the named one, or every project its --all-projects
     run would visit. `reconcile-session-output --all-projects` visits projects that have a
@@ -1409,13 +1448,19 @@ def _cmd_pdata_list(args: argparse.Namespace) -> int:
     try:
         records = service.list_records(
             project=args.project, record_group=args.group,
-            since=args.since, until=args.until, limit=args.limit,
-            include_deleted=args.include_deleted,
+            since=args.since, until=args.until, limit=args.newest or args.limit,
+            include_deleted=args.include_deleted, newest=args.newest is not None,
         )
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
     print(formatting.render([service.record_to_dict(r) for r in records], fmt=args.format))
+    if args.limit is not None and len(records) == args.limit:
+        matching = service.count_list_records(
+            project=args.project, record_group=args.group,
+            since=args.since, until=args.until, include_deleted=args.include_deleted,
+        )
+        _report_cut(args.limit, len(records), matching, _OLDEST_FIRST_CUT)
     return 0
 
 
@@ -1425,13 +1470,19 @@ def _cmd_pdata_query(args: argparse.Namespace) -> int:
     try:
         records = service.query_records(
             project=args.project, record_group=args.group,
-            where=args.where or [], limit=args.limit,
-            include_deleted=args.include_deleted,
+            where=args.where or [], limit=args.newest or args.limit,
+            include_deleted=args.include_deleted, newest=args.newest is not None,
         )
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
     print(formatting.render([service.record_to_dict(r) for r in records], fmt=args.format))
+    if args.limit is not None and len(records) == args.limit:
+        matching = service.count_query_records(
+            project=args.project, record_group=args.group,
+            where=args.where or [], include_deleted=args.include_deleted,
+        )
+        _report_cut(args.limit, len(records), matching, _OLDEST_FIRST_CUT)
     return 0
 
 
@@ -1467,6 +1518,12 @@ def _cmd_pdata_search(args: argparse.Namespace) -> int:
         sys.stdout.write(formatting.render(result.rows, fmt="csv", columns=result.columns))
     else:
         print(formatting.render(result.rows, fmt="json"))
+    if args.limit is not None and not args.count_only:
+        detail = "." if args.sort is not None else (
+            "; later rows and groups are missing. Drop --limit, or use --sort created_at "
+            "--desc for the newest."
+        )
+        _report_cut(args.limit, len(result.rows), result.count, detail)
     return 0
 
 
@@ -3732,7 +3789,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_list_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_list_parser.add_argument("--since", type=int, default=None, metavar="EPOCH")
     pdata_list_parser.add_argument("--until", type=int, default=None, metavar="EPOCH")
-    pdata_list_parser.add_argument("--limit", type=int, default=None, metavar="N")
+    _add_row_limit_arguments(pdata_list_parser)
     pdata_list_parser.add_argument("--include-deleted", action="store_true")
     pdata_list_parser.add_argument(
         "--format", choices=("table", "json", "csv"), default="table",
@@ -3747,7 +3804,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--where", action="append", default=[], metavar="'<field> <op> <value>'",
         help="May repeat; clauses are ANDed. op is one of = != < > <= >= LIKE. Field may be a base or extension field. The value may be wrapped in single or double quotes (optional); to match a value that itself starts and ends with a quote, wrap it once more, e.g. "'x'".",
     )
-    pdata_query_parser.add_argument("--limit", type=int, default=None, metavar="N")
+    _add_row_limit_arguments(pdata_query_parser)
     pdata_query_parser.add_argument("--include-deleted", action="store_true")
     pdata_query_parser.add_argument(
         "--format", choices=("table", "json", "csv"), default="table",
