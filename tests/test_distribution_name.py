@@ -53,3 +53,33 @@ def test_pyproject_names_new_distribution() -> None:
     text = (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
     assert f'name = "{NEW_NAME}"' in text
     assert f'name = "{OLD_NAME}"' not in text
+
+
+def test_old_name_appears_only_in_uninstall_and_tag_guidance() -> None:
+    """The old name is named only to uninstall the tag-installed 3.x tool (or in the comment that
+    explains why); no hint installs it by name."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    files = [
+        *(root / "src").rglob("*.py"),
+        root / "docs" / "pdata-uuid-migration-runbook.md",
+        root / "install-everything.sh",
+    ]
+    for path in files:
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            stripped = line.replace(NEW_NAME, "")
+            if OLD_NAME not in stripped or line.lstrip().startswith("#"):
+                continue
+            allowed = (
+                "uninstall cc-session-tools" in line
+                or "^cc-session-tools " in line
+                or "old package cc-session-tools" in line
+                or "named `cc-session-tools`" in line
+                or "never install `cc-session-tools`" in line
+                or "install cc-session-tools` with no pin" in line
+                or "cc-session-tools` with no pin" in line
+                or "package is named" in line
+                or "cache/cc-session-tools" in line
+            )
+            assert allowed, f"{path}:{number}: {line.strip()}"
