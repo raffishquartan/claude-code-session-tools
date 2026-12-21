@@ -1,10 +1,26 @@
 """A shipped skill may name only skills shipped in this package.
 
 The package is installed by people whose other skills differ, so a SKILL.md that tells the reader to
-invoke a skill from outside the package points at nothing. Names are found by form (a slash
-invocation, or a name next to the word "skill"), so a new outside reference is usually caught
-without the test knowing it; OUTSIDE_SKILLS is a denylist behind that rule for names the form rule
-could miss.
+invoke a skill from outside the package points at nothing.
+
+How it works: names are found by form (a slash invocation such as `/some-skill`, or a hyphenated
+name next to the word "skill"), plus every name in the OUTSIDE_SKILLS denylist wherever it appears.
+Shipped skill names and the NOT_SKILLS allowlist are then removed; anything left fails.
+
+LIMITATIONS: a pass does NOT prove that no outside skill is named. This is a text heuristic, and
+review of skill text still has to look for outside references. Known misses:
+
+- A name with no slash, not next to the word "skill" and not in the denylist:
+  "use some-skill to do it", "invoke `some-skill`".
+- A list only counts when it follows "skill"/"skills" directly: "the skill named some-skill" is missed.
+- Markup between the name and the word "skill": "**some-skill** skill", '"some-skill" skill'.
+- Names without a hyphen (`/single`), with underscores or with capital letters.
+- A plugin-qualified slash name: "/plugin:some-skill".
+- Only the text files under src/cc_session_tools/skills/ are read (not their tests): the README,
+  docs/, and Python library or hook code are not checked.
+
+It can also flag an ordinary hyphenated word that sits next to "skill"; add such a word to
+NOT_SKILLS with a reason.
 """
 
 from __future__ import annotations
@@ -19,7 +35,7 @@ SKILLS_DIR = Path(__file__).resolve().parents[1] / "src" / "cc_session_tools" / 
 _KEBAB = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
 
 # `/some-skill`: a slash that does not continue a path and a name that does not continue one.
-_SLASH = re.compile(rf"(?<![\w/.~<>:-])/({_KEBAB})(?![\w/.:<>-])")
+_SLASH = re.compile(rf"(?<![\w/.~<>:-])/({_KEBAB})(?![\w/<>-]|[.:]\w)")
 _NAME_BEFORE_SKILL = re.compile(rf"(?<![\w/.<>-])`?({_KEBAB})`? skills?\b")
 _NAME = rf"`?{_KEBAB}`?"
 # "skills (a, b and c)", "skill: `a`", "skills `a`, `b`"
@@ -103,6 +119,14 @@ def _skill_text_files() -> list[Path]:
 class TestCollector:
     def test_slash_form(self):
         assert skill_references("Run /resolve-onedrive-conflicts first.") == {"resolve-onedrive-conflicts"}
+
+    @pytest.mark.parametrize("after", [".", ":", ". Then stop."])
+    def test_slash_form_before_punctuation(self, after):
+        assert skill_references(f"Run /some-skill{after}") == {"some-skill"}
+
+    @pytest.mark.parametrize("path", ["/some-dir/file", "/some-file.md", "~/some-dir", "a/some-dir"])
+    def test_paths_are_not_slash_names(self, path):
+        assert skill_references(f"Read {path} first") == set()
 
     def test_backticked_name_on_a_line_about_skills(self):
         assert skill_references("The `mirror-project-dictum-records` skill reads calls.") == {
