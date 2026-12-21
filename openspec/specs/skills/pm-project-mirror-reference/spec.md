@@ -47,7 +47,7 @@ deviation, then the default.
 
 #### Scenario: Attachment of a call
 - **WHEN** a call has an attachment
-- **THEN** it is named after the call's summary file (else its transcript) with `-att-1` before the extension
+- **THEN** it is named after the call's summary file (else its transcript, else its audio file) with `-att-1` before the extension
 
 #### Scenario: No copies
 - **WHEN** any other shipped skill file mentions a file-name pattern
