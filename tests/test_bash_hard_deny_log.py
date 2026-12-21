@@ -8,6 +8,8 @@ import hashlib
 import io
 import json
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -126,3 +128,45 @@ def test_import_time_default_store_is_never_opened(
     assert rc == 2
     assert not sentinel.exists()
     assert len(_rows(hooks_dir)) == 1
+
+
+def test_blocked_logging_does_not_delay_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, hooks_dir: Path
+) -> None:
+    """A telemetry write that never finishes must not hold the refusal past the wait limit."""
+    never = threading.Event()
+
+    def hangs(*_args: object, **_kwargs: object) -> None:
+        never.wait()
+
+    monkeypatch.setattr(bash_hard_deny, "log_event", hangs)
+    monkeypatch.setattr(bash_hard_deny, "_LOG_WAIT_SECONDS", 0.2)
+    start = time.monotonic()
+    rc, err = _run(monkeypatch, "sudo ls")
+    elapsed = time.monotonic() - start
+    never.set()  # let the abandoned writer thread finish
+    assert rc == 2
+    assert "bash-hard-deny rule: sudo" in err
+    assert elapsed < 1.5
+
+
+def test_locked_store_does_not_delay_or_change_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, hooks_dir: Path
+) -> None:
+    """Another connection holds telemetry.db's write lock, as a VACUUM or migration would.
+    SQLite would make the writer wait up to its 5 s busy timeout; the hook still refuses
+    within the wait limit."""
+    telemetry_store.connect(hooks_dir).close()
+    holder = sqlite3.connect(hooks_dir / telemetry_store.DB_FILENAME, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    monkeypatch.setattr(bash_hard_deny, "_LOG_WAIT_SECONDS", 0.2)
+    try:
+        start = time.monotonic()
+        rc, err = _run(monkeypatch, "sudo ls")
+        elapsed = time.monotonic() - start
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert rc == 2
+    assert err.rstrip().endswith("bash-hard-deny rule: sudo")
+    assert elapsed < 1.5
