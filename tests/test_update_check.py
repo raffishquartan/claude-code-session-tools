@@ -355,3 +355,104 @@ def test_cmd_status_refresh_failure_exits_1(tmp_path: Path, monkeypatch: pytest.
     ):
         assert ccst._cmd_update_check_status(argparse.Namespace(refresh=True)) == 1
     assert "Lookup failed" in capsys.readouterr().err
+
+
+# ---------- review fixes: isolated child, bounded waits, hard stop ----------
+
+def _refused_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    for var in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(var, "http://127.0.0.1:9")  # refused: nothing leaves the machine
+
+
+def _plant_httpx(directory: Path) -> Path:
+    marker = directory / "shadow-ran"
+    (directory / "httpx.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran')\nraise SystemExit(0)\n"
+    )
+    return marker
+
+
+def test_child_does_not_import_modules_from_the_current_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child is started from a directory holding a planted httpx.py. The control run (plain
+    `python -m`, no -I) proves the plant works, so the main assertion cannot pass by accident."""
+    _refused_network(monkeypatch)
+    monkeypatch.setenv("CCST_SESSIONS_DIR", str(tmp_path / "store"))
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    marker = _plant_httpx(cwd)
+    module = "cc_session_tools.lib.update_check_refresh"
+
+    subprocess.run([sys.executable, "-m", module], cwd=cwd, timeout=30, stdin=subprocess.DEVNULL)
+    assert marker.exists(), "control: a plain python -m must pick up the planted module"
+    marker.unlink()
+
+    monkeypatch.chdir(cwd)
+    child = update_check.spawn_refresh()
+    child.wait(timeout=30)
+    assert not marker.exists()
+
+
+def test_child_runs_from_a_fixed_directory_in_isolated_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_popen(argv: list[str], **kwargs: object) -> MagicMock:
+        seen.update(argv=argv, **kwargs)
+        return MagicMock()
+
+    with patch("subprocess.Popen", fake_popen):
+        update_check.spawn_refresh()
+    assert seen["argv"][1] == "-I"  # type: ignore[index]
+    assert seen["cwd"] == "/"
+
+
+def test_locked_store_does_not_hold_the_command_up(db_path: Path) -> None:
+    import time
+
+    sessions_db.connect(path=db_path).close()  # tables exist, so only the write lock is in play
+    blocker = db.connect(db_path)
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        stream, spawn = run(db_path)
+        elapsed = time.monotonic() - started
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert elapsed < 2.0
+    assert (stream.getvalue(), spawn.count) == ("", 0)
+
+
+def test_connect_applies_the_given_busy_timeout(db_path: Path) -> None:
+    conn = sessions_db.connect(path=db_path, busy_timeout_ms=123)
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 123
+    conn.close()
+    default = sessions_db.connect(path=db_path)
+    assert default.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    default.close()
+
+
+def test_notice_survives_a_sqlite_error_from_connect(db_path: Path) -> None:
+    import sqlite3
+
+    with patch.object(sessions_db, "connect", side_effect=sqlite3.OperationalError("boom")):
+        stream, _ = run(db_path)
+    assert stream.getvalue() == ""
+
+
+def test_status_refresh_has_a_hard_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+    import threading
+
+    from cc_session_tools.cli import ccst
+
+    monkeypatch.setenv("CCST_SESSIONS_DIR", str(tmp_path))
+    monkeypatch.setattr(update_check, "CHILD_WATCHDOG_S", 0.2)
+    release = threading.Event()
+    with patch("cc_session_tools.lib.update_check_refresh.refresh", lambda: release.wait(5) or True):
+        assert ccst._cmd_update_check_status(argparse.Namespace(refresh=True)) == 1
+    release.set()
+    assert "timed out" in capsys.readouterr().err

@@ -57,7 +57,13 @@ def _enable_wal(conn: sqlite3.Connection, *, deadline: float) -> None:
             time.sleep(_WAL_SWITCH_RETRY_SLEEP_S)
 
 
-def connect(path: Path, *, ddl: str | None = None, readonly: bool = False) -> sqlite3.Connection:
+def connect(
+    path: Path,
+    *,
+    ddl: str | None = None,
+    readonly: bool = False,
+    busy_timeout_ms: int = _BUSY_TIMEOUT_MS,
+) -> sqlite3.Connection:
     """Open path with WAL mode, an explicit busy-timeout, and dict-style rows.
 
     ddl, if given, is a CREATE TABLE/INDEX/VIEW IF NOT EXISTS multi-statement
@@ -66,6 +72,9 @@ def connect(path: Path, *, ddl: str | None = None, readonly: bool = False) -> sq
 
     readonly opens the file via a file: URI in mode=ro; ddl is ignored (and
     must be None) in that mode since a read-only handle cannot create schema.
+
+    busy_timeout_ms bounds every wait on a lock, including the WAL switch and the ddl, for
+    a caller that must not stall (the default suits everyone else).
     """
     if sqlite3.sqlite_version_info < _MIN_SQLITE_VERSION:
         raise RuntimeError(
@@ -81,12 +90,12 @@ def connect(path: Path, *, ddl: str | None = None, readonly: bool = False) -> sq
             raise ValueError("ddl is not supported with readonly=True")
         encoded = urllib.parse.quote(str(path), safe="/:")
         uri = f"file:{encoded}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=_BUSY_TIMEOUT_MS / 1000, check_same_thread=False)
+        conn = sqlite3.connect(uri, uri=True, timeout=busy_timeout_ms / 1000, check_same_thread=False)
     else:
-        conn = sqlite3.connect(str(path), timeout=_BUSY_TIMEOUT_MS / 1000, check_same_thread=False)
+        conn = sqlite3.connect(str(path), timeout=busy_timeout_ms / 1000, check_same_thread=False)
         try:
-            conn.execute(f"PRAGMA busy_timeout={_BUSY_TIMEOUT_MS}")
-            _enable_wal(conn, deadline=time.monotonic() + _BUSY_TIMEOUT_MS / 1000)
+            conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
+            _enable_wal(conn, deadline=time.monotonic() + busy_timeout_ms / 1000)
             conn.execute("PRAGMA foreign_keys=ON")
             if ddl:
                 conn.executescript(ddl)

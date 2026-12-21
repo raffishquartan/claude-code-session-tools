@@ -157,9 +157,7 @@ def read_cache(*, path: Path | None = None) -> dict[str, str]:
 
 
 def _open_for_write(path: Path | None) -> sqlite3.Connection:
-    conn = sessions_db.connect(path=path)
-    conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    return conn
+    return sessions_db.connect(path=path, busy_timeout_ms=BUSY_TIMEOUT_MS)
 
 
 _UPSERT = (
@@ -219,19 +217,26 @@ def _record_notified(version: str, now: datetime, *, path: Path | None) -> None:
         return
 
 
-def spawn_refresh() -> None:
-    """Start the detached lookup child; returns without waiting for it."""
+def spawn_refresh() -> subprocess.Popen[bytes]:
+    """Start the detached lookup child; returns without waiting for it.
+
+    Isolated mode (-I) keeps the user's current directory, PYTHONPATH and user site off
+    sys.path, so a file such as httpx.py in a directory the user happens to be in is never
+    imported; cwd is "/" so the child does not hold that directory open either.
+    """
     env = {**os.environ, "CCST_NO_AUTO_SYNC": "1", OPT_OUT_ENV: "1"}
     child = subprocess.Popen(
-        [sys.executable, "-m", "cc_session_tools.lib.update_check_refresh"],
+        [sys.executable, "-I", "-m", "cc_session_tools.lib.update_check_refresh"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
+        cwd="/",
         env=env,
     )
     # A daemon thread reaps the child while a long command runs; it dies with the process.
     threading.Thread(target=child.wait, daemon=True).start()
+    return child
 
 
 def notice_line(latest: str, installed: str) -> str:
@@ -250,11 +255,11 @@ def maybe_notify(
     stderr: TextIO | None = None,
     env: dict[str, str] | os._Environ[str] | None = None,
     path: Path | None = None,
-    spawn: Callable[[], None] = spawn_refresh,
+    spawn: Callable[[], object] = spawn_refresh,
     path_install: Callable[[], bool] = is_path_install,
 ) -> None:
-    """Print the notice if due and start a lookup if the cache is stale. Never raises
-    for a store or filesystem problem and never writes to stdout."""
+    """Print the notice if due and start a lookup if the cache is stale. Never writes to
+    stdout; swallows filesystem, sqlite and too-old-sqlite (RuntimeError) failures."""
     env = os.environ if env is None else env
     stream = sys.stderr if stderr is None else stderr
     if not is_enabled(env) or is_exempt(noun, verb) or not stream.isatty():
@@ -281,7 +286,7 @@ def maybe_notify(
             return
         print(notice_line(latest, installed_version), file=stream)
         _record_notified(latest, moment, path=path)
-    except OSError:
+    except (OSError, sqlite3.Error, RuntimeError):
         return
 
 
