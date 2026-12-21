@@ -72,11 +72,12 @@ def query_events(
         conn.close()
 
 
-def _format_row(row: sqlite3.Row) -> str:
-    return (
+def _format_row(row: sqlite3.Row, *, detail: bool = False) -> str:
+    line = (
         f"{row['ts']}  {row['hook']:<26} {row['event']:<16} {row['decision']:<9} "
         f"cache={row['cache']:<4} tool={row['tool']:<10} verdict={row['verdict']}"
     )
+    return f"{line} detail={row['detail']}" if detail else line
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -100,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--limit", type=int, default=_DEFAULT_LIMIT, metavar="N",
         help=f"Max rows to print (default: {_DEFAULT_LIMIT})",
+    )
+    p.add_argument(
+        "--detail", action="store_true",
+        help="Also print each row's detail (for bash-hard-deny: trigger=<identifiers>)",
     )
     p.add_argument(
         "--hooks-dir", default=None, metavar="DIR",
@@ -127,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     for row in rows:
-        print(_format_row(row))
+        print(_format_row(row, detail=args.detail))
     return 0
 
 
