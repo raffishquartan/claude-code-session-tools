@@ -17,11 +17,11 @@ A mirror skill states its pattern as "default for <kind>" plus only its deviatio
 | `<yyyy.MM.dd>` | Date the record was sent, held or started (dotted in file names; prose elsewhere uses ISO). |
 | `<HHmm>` | 24-hour local time. When a source gives no time at all (a date-only letter) write `xxxx`. A day-level unit of timestamped messages (one file per day) uses the first message's time. Calls always have a start time, so `xxxx` never applies to them. |
 | `<sender>`, `<recipient>` | Display names (for example `Alex`, `Sam`). A group chat's recipient is the project's chosen label for the group, sanitised. |
-| `<participants>` | Display names of everyone on a call or meeting, in the order the project uses, joined by `+` (the project may change this). |
+| `<participants>` | Display names of everyone on a call or meeting, in the order the project uses (by default the user last, see `key-parties.md`), joined by `+` (the project may change this). |
 | `<channel>` | The kind of source in lowercase: `email`, `sms`, or the chat app's name. |
 | `<purpose>` | A short lowercase phrase for what the call or meeting was about. |
 | `<file type>` | The role of a file in a call or meeting: values are listed in `pm-project-layout-reference` section 6. `att` is never a file type. |
-| `-att-<n>` | Attachment suffix: appended to the parent file's basename, before the extension, for every kind. `<n>` starts at 1 in source order. The parent is the record file the attachment arrived with: the message file for correspondence, the summary file for a call (else its transcript). |
+| `-att-<n>` | Attachment suffix: appended to the parent file's basename, before the extension, for every kind. `<n>` starts at 1 in source order. The parent is the record file the attachment arrived with: the message file for correspondence, the summary file for a call, else its transcript, else its audio file. |
 
 No token may contain `--` (the calls delimiter) or characters that are illegal in file names. An attachment file is never the message's record or visual record.
 
