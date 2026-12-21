@@ -79,6 +79,8 @@ For each direct read/write, rewrite the file I/O to use the equivalent `ccst pda
   [--format json]`.
 - Reading one record: `ccst pdata get --project <name> --id <uuid>` (record ids are UUIDs, so a
   skill that needs one record finds its id with `list`/`query` first; never hard-code an id).
+  Where the skill parses what `get` or `schema show` prints, pass `--format json` (`get` gives a
+  one-element array).
 - Filtering on field values: `ccst pdata query --project <name> --group <record_group> --where
   '<field> <op> <value>'`.
 - Searching text (a name or phrase inside long-text records, across one or more groups):

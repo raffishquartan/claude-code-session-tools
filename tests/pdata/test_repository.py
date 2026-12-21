@@ -530,7 +530,7 @@ def test_query_records_rejects_unknown_field(monkeypatch, tmp_path):
         with repository._immediate(conn):
             repository.insert_base_record(conn, record_group="key-events", content="a",
                                            file_path=None, created_at=1, updated_at=1)
-        with pytest.raises(ValueError, match="unknown field"):
+        with pytest.raises(ValueError, match="unknown --where field"):
             repository.query_records(
                 conn, record_group="key-events",
                 conditions=[("nope", "=", "x")], limit=None,

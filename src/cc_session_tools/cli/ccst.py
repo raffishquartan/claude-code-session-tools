@@ -1390,6 +1390,16 @@ def _cmd_pdata_schema_add_field(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_rows(rows: list[dict[str, object]], *, fmt: str, columns: list[str]) -> None:
+    """Print rows as `--format` asks. CSV always has the header and its own line endings."""
+    from cc_session_tools.lib.pdata import formatting
+
+    if fmt == "csv":
+        sys.stdout.write(formatting.render(rows, fmt=fmt, columns=columns))
+    else:
+        print(formatting.render(rows, fmt=fmt))
+
+
 def _cmd_pdata_schema_list(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.pdata import service
 
@@ -1398,6 +1408,12 @@ def _cmd_pdata_schema_list(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
+    if args.format != "table":
+        _print_rows(
+            groups, fmt=args.format,
+            columns=["record_group", "row_count", "max_updated_at", "has_extension_table"],
+        )
+        return 0
     if not groups:
         print(f"No record_groups found in project {args.project!r}.")
         return 0
@@ -1419,6 +1435,12 @@ def _cmd_pdata_schema_show(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
+    if args.format != "table":
+        _print_rows(
+            columns, fmt=args.format,
+            columns=["source", "name", "type", "description", "added_at"],
+        )
+        return 0
     for c in columns:
         type_label = c["type"] or ""
         desc = c["description"] or ""
@@ -1427,7 +1449,7 @@ def _cmd_pdata_schema_show(args: argparse.Namespace) -> int:
 
 
 def _cmd_pdata_get(args: argparse.Namespace) -> int:
-    from cc_session_tools.lib.pdata import formatting, service
+    from cc_session_tools.lib.pdata import service
 
     try:
         record = service.get_record(
@@ -1439,12 +1461,13 @@ def _cmd_pdata_get(args: argparse.Namespace) -> int:
     if record is None:
         print(f"ccst pdata: record not found: {args.id}", file=sys.stderr)
         return 1
-    print(formatting.render([service.record_to_dict(record)], fmt="table"))
+    row = service.record_to_dict(record)
+    _print_rows([row], fmt=args.format, columns=list(row))
     return 0
 
 
 def _cmd_pdata_list(args: argparse.Namespace) -> int:
-    from cc_session_tools.lib.pdata import formatting, service
+    from cc_session_tools.lib.pdata import service
 
     try:
         records = service.list_records(
@@ -1455,7 +1478,10 @@ def _cmd_pdata_list(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
-    print(formatting.render([service.record_to_dict(r) for r in records], fmt=args.format))
+    _print_rows(
+        [service.record_to_dict(r) for r in records], fmt=args.format,
+        columns=service.record_columns(project=args.project, record_group=args.group),
+    )
     if args.limit is not None and len(records) == args.limit:
         matching = service.count_list_records(
             project=args.project, record_group=args.group,
@@ -1466,7 +1492,7 @@ def _cmd_pdata_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_pdata_query(args: argparse.Namespace) -> int:
-    from cc_session_tools.lib.pdata import formatting, service
+    from cc_session_tools.lib.pdata import service
 
     try:
         records = service.query_records(
@@ -1477,7 +1503,10 @@ def _cmd_pdata_query(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata: {exc}", file=sys.stderr)
         return 2
-    print(formatting.render([service.record_to_dict(r) for r in records], fmt=args.format))
+    _print_rows(
+        [service.record_to_dict(r) for r in records], fmt=args.format,
+        columns=service.record_columns(project=args.project, record_group=args.group),
+    )
     if args.limit is not None and len(records) == args.limit:
         matching = service.count_query_records(
             project=args.project, record_group=args.group,
@@ -1497,7 +1526,7 @@ def _comma_list(raw: str | None) -> tuple[str, ...] | None:
 def _cmd_pdata_search(args: argparse.Namespace) -> int:
     import json
 
-    from cc_session_tools.lib.pdata import formatting, search
+    from cc_session_tools.lib.pdata import search
 
     try:
         result = search.run(search.SearchRequest(
@@ -1515,10 +1544,8 @@ def _cmd_pdata_search(args: argparse.Namespace) -> int:
         sys.stdout.write(
             f"count\n{result.count}\n" if args.format == "csv" else f"{json.dumps(result.count)}\n"
         )
-    elif args.format == "csv":
-        sys.stdout.write(formatting.render(result.rows, fmt="csv", columns=result.columns))
     else:
-        print(formatting.render(result.rows, fmt="json"))
+        _print_rows(result.rows, fmt=args.format, columns=result.columns)
     if args.limit is not None and not args.count_only:
         detail = "." if args.sort is not None else (
             "; later rows and groups are missing. Drop --limit, or use --sort created_at "
@@ -3773,17 +3800,26 @@ def _build_parser() -> argparse.ArgumentParser:
         "list", help="List every record_group and whether it has an extension table",
     )
     pdata_schema_list_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_schema_list_parser.add_argument(
+        "--format", choices=("table", "json", "csv"), default="table", help="Default: table",
+    )
 
     pdata_schema_show_parser = pdata_schema_sub.add_parser(
         "show", help="Show base + extension columns for one record_group",
     )
     pdata_schema_show_parser.add_argument("--project", required=True, metavar="NAME")
     pdata_schema_show_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
+    pdata_schema_show_parser.add_argument(
+        "--format", choices=("table", "json", "csv"), default="table", help="Default: table",
+    )
 
     pdata_get_parser = pdata_sub.add_parser("get", help="Fetch a single record by id")
     pdata_get_parser.add_argument("--project", required=True, metavar="NAME")
     pdata_get_parser.add_argument("--id", required=True, type=_record_id_arg, metavar="UUID")
     pdata_get_parser.add_argument("--include-deleted", action="store_true")
+    pdata_get_parser.add_argument(
+        "--format", choices=("table", "json", "csv"), default="table", help="Default: table",
+    )
 
     pdata_list_parser = pdata_sub.add_parser("list", help="List records in one record_group")
     pdata_list_parser.add_argument("--project", required=True, metavar="NAME")
@@ -4123,6 +4159,9 @@ def _build_parser() -> argparse.ArgumentParser:
     # Deliberately no --force. This is the automatic, repeating trigger: overriding a fork or a
     # checksum failure is a decision a human makes with `ccst pdata dump/rehydrate --force`,
     # never one an hourly cron job makes on their behalf.
+
+    from cc_session_tools.lib.pdata.output_help import add_output_help
+    add_output_help(pdata_sub)
 
     # ---- machine-identity ----
     machine_identity_parser = sub.add_parser(

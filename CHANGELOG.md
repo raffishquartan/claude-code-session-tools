@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ccst pdata get`, `schema list` and `schema show` take `--format table|json|csv`.
+- Every `ccst pdata` command's `--help` ends with an `Output:` section.
 - `ccst pdata list` and `query` take `--newest N`: the N most recently created matching records.
 - `ccst pdata list`, `query` and `search` say on stderr when `--limit` leaves matching records
   out. Stdout and the exit code are unchanged.
@@ -17,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An unregistered `--field` on `ccst pdata add` or `update` now names the registered fields and
+  the `schema show` command; `query --where` on an unknown field lists the valid ones.
+- `ccst pdata list` and `query --format csv` print the header row when nothing matches (instead
+  of a blank line) and no longer end with an extra blank line.
 - `ccst pdata list` and `query` exit 2 on a `--limit` below 1, as `search` does. This fixes
   invalid input that was accepted: `0` returned nothing and a negative number meant no limit. Drop
   the flag to read everything.
