@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-21
+
 ### Added
+
+- The skill `pm-do-project-weekly-orchestration`: a periodic project orchestration session. It
+  catches up since the previous orchestration (found from its session folder and its handover note,
+  never a fixed week), runs the project's mirror skills, checks pdata deadlines, calendar and `ccmsg`,
+  presents a numbered decision list and this period's actions within a time budget, dispatches agents
+  with one spin-off prompt per action that reports back by `ccmsg`, and writes a handover note. A
+  per-project profile supplies the reading list, sources, rules and budgets.
+- `tests/test_readme_skill_count.py`: the README's skill count and skill list must match the skills
+  directory.
+- The runbook gains a "Swapping to the 3.x tool" section and a recovery row for a failed tag install.
 
 - `pm-project-mirror-reference/references/file-names.md`: the one shipped place that defines
   file-name patterns for correspondence, messaging apps, calls and meetings, the unknown-time token
@@ -43,12 +55,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a blank line) and no longer end with an extra blank line.
 - `ccst pdata list` and `query` exit 2 on a `--limit` below 1, as `search` does. This fixes
   invalid input that was accepted: `0` returned nothing and a negative number meant no limit. Drop
-  the flag to read everything.
+  the flag to read everything. `--newest` below 1 exits 2 the same way. Rejecting input that never
+  had a useful meaning is a fix, not a breaking change, so this is a minor release.
 - Every `bash-hard-deny` refusal ends with a line naming its rule and trigger, for example
   `bash-hard-deny rule: delete-opaque (opaque-runner:ssh, mention:rm)`. What the hook blocks is
   unchanged.
 - `telemetry.db` gains a `detail` column, added automatically the first time an existing store is
   opened. Adding a missing column now tolerates two processes doing it at once.
+
+### Fixed
+
+- A `bash-hard-deny` refusal no longer waits on the telemetry write. Its exit code used to come only
+  after the insert, and a locked `telemetry.db` can make SQLite wait as long as the hook's own
+  timeout; Claude Code treats a timed-out hook as non-blocking, so the refused command could have
+  run. The refusal is now printed first and the write runs in a thread given at most one second;
+  a slow or failed write loses only its row.
+- The pdata migration guidance told users to install `cc-session-tools==3.16.2`, a release that no
+  longer exists on PyPI (an unpinned `cc-session-tools` installs an empty stub). The runbook, the
+  `ccst pdata migrate-uuid` messages and the format 3 message now install it from its git tag after
+  uninstalling the current tool, export `CCST_NO_AUTO_SYNC=1` while the old tool is installed so it
+  cannot rewrite `~/.claude`, and finish with `ccst doctor`.
 
 ## [5.1.1] - 2026-12-21
 
