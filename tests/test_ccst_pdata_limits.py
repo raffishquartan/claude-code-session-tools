@@ -79,7 +79,7 @@ def test_newest_breaks_same_second_ties_by_reverse_list_order(env):
 
 @pytest.mark.parametrize("command", [_LIST, _QUERY])
 @pytest.mark.parametrize("flags", [
-    ("--limit", "0"), ("--limit", "-1"), ("--newest", "0"), ("--limit", "5", "--newest", "5"),
+    ("--limit", "0"), ("--limit", "-1"), ("--limit", "abc"), ("--newest", "0"), ("--limit", "5", "--newest", "5"),
 ])
 def test_invalid_limits_exit_2_without_rows(three_notes, command, flags):
     result = _run(three_notes, *command, *flags)
@@ -110,8 +110,8 @@ def test_query_notice_counts_only_matching_records(three_notes):
 
 
 def test_list_notice_counts_only_the_since_window(three_notes):
-    result = _run(three_notes, *_LIST, "--since", "0", "--until", "0", "--limit", "1")
-    assert result.stderr == ""
+    result = _run(three_notes, *_LIST, "--since", "150", "--limit", "1")
+    assert "1 of 2 matching records" in result.stderr
 
 
 @pytest.fixture

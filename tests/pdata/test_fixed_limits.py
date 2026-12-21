@@ -24,6 +24,7 @@ _SEARCH = "ccst pdata search --project project-alpha --group notes --text x"
     f"run `{_LIST}\n  --limit 50` to see them",
     f"```sh\n{_LIST} \\\n  --limit 50\n```",
     f"{_LIST} --limit 50 | head",
+    f"{_LIST} --limit 50 it's",
 ])
 def test_flagged(text):
     assert len(fixed_limits.find_lines(text)) == 1

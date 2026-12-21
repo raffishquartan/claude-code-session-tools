@@ -1133,12 +1133,13 @@ def _record_id_arg(raw: str) -> str:
 
 def _positive_int(raw: str) -> int:
     """argparse type for a row count: an integer of at least 1."""
+    error = f"{raw!r} is not a positive integer"
     try:
         value = int(raw)
-    except ValueError:
-        value = 0
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(error) from exc
     if value < 1:
-        raise argparse.ArgumentTypeError(f"{raw!r} is not a positive integer")
+        raise argparse.ArgumentTypeError(error)
     return value
 
 
