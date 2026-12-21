@@ -62,7 +62,7 @@ def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
         print(f"[telemetry-warn] log write failed: {e}", file=sys.stderr)
 
 
-def _shorten_cwd(cwd: str) -> str:
+def shorten_cwd(cwd: str) -> str:
     """Keep last 2 path components to limit PII exposure in the log."""
     parts = Path(cwd).parts
     return "/".join(parts[-2:]) if len(parts) >= 2 else cwd
@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         event=args.event,
         tool=str(data.get("tool_name", "")),
         session_id=str(data.get("session_id", "")),
-        cwd_short=_shorten_cwd(str(data.get("cwd", ""))),
+        cwd_short=shorten_cwd(str(data.get("cwd", ""))),
         decision=args.decision,
         cache=args.cache,
         verdict=args.verdict,

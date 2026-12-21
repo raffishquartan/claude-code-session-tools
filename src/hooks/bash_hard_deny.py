@@ -112,6 +112,7 @@ import json
 import os
 import re
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,7 +122,7 @@ from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
 from hooks.cache import sha256_command
 from hooks.merged_branch import parse_branch_delete, refusal_reason
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
-from hooks.telemetry import TelemetryEntry, _shorten_cwd, log_event
+from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
 # ---- Common guidance suffix for deletion-style blocks ----
 # Repeated in every deletion / delete-by-move BLOCKED message so Claude sees the
@@ -1994,6 +1995,10 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     return None
 
 
+# Longest a refusal waits for its telemetry row before the hook exits anyway.
+_LOG_WAIT_SECONDS = 1.0
+
+
 def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
     """Write one telemetry row for *denial*: the rule, the command's hash and the trigger
     identifiers, never the command text. Runs after the refusal is printed, and no error
@@ -2007,7 +2012,7 @@ def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
                 event="PreToolUse",
                 tool="Bash",
                 session_id=str(data.get("session_id", "")),
-                cwd_short=_shorten_cwd(str(data.get("cwd", ""))),
+                cwd_short=shorten_cwd(str(data.get("cwd", ""))),
                 decision="deny",
                 cache="none",
                 verdict=denial.rule,
@@ -2050,7 +2055,18 @@ def main(argv: list[str] | None = None) -> int:
         )
     if denial is not None:
         print(denial.message, file=sys.stderr)
-        _log_refusal(data, command, denial)
+        sys.stderr.flush()
+        # The refusal is decided and printed; logging must not delay it. A locked
+        # telemetry.db can make SQLite wait up to its busy timeout, longer than the hook's
+        # own timeout, and Claude Code treats a timed-out hook as non-blocking, so the
+        # refused command would run. The write therefore runs in a daemon thread that gets
+        # at most _LOG_WAIT_SECONDS; if it is still waiting then, the process exits with
+        # the refusal anyway and that row is lost.
+        writer = threading.Thread(
+            target=_log_refusal, args=(data, command, denial), daemon=True
+        )
+        writer.start()
+        writer.join(_LOG_WAIT_SECONDS)
         return 2
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
