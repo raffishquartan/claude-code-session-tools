@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
     decision   TEXT    NOT NULL,
     cache      TEXT    NOT NULL,
     verdict    TEXT    NOT NULL,
-    input_hash TEXT    NOT NULL
+    input_hash TEXT    NOT NULL,
+    detail     TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events(ts);
 CREATE INDEX IF NOT EXISTS idx_telemetry_events_hook_decision
@@ -98,12 +99,43 @@ def db_path(explicit: Path | None = None) -> Path:
     return hooks_dir(explicit) / DB_FILENAME
 
 
+# telemetry_events.detail arrived after the table did. CREATE TABLE IF NOT EXISTS does not
+# add a column to an existing table, so connect() adds it to stores made by earlier
+# versions. The column is additive: older code inserts named columns and gets the default.
+_ADD_DETAIL_SQL = "ALTER TABLE telemetry_events ADD COLUMN detail TEXT NOT NULL DEFAULT ''"
+
+
+def _has_detail_column(conn: sqlite3.Connection) -> bool:
+    return any(row[1] == "detail" for row in conn.execute("PRAGMA table_info(telemetry_events)"))
+
+
+def _ensure_detail_column(conn: sqlite3.Connection) -> None:
+    """Add telemetry_events.detail when missing. Two hooks opening an old store at once can
+    both see it missing; the second ALTER then fails with "duplicate column name", which
+    means the column now exists, so that error is success."""
+    if _has_detail_column(conn):
+        return
+    try:
+        conn.execute(_ADD_DETAIL_SQL)
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc):
+            raise
+
+
 def connect(explicit_dir: Path | None = None) -> sqlite3.Connection:
     """Open telemetry.db with the shared WAL/busy-timeout pragma set and the
     telemetry_events/catchup_events schema applied (idempotent — safe to call
     on every access, matching design-spec Section 8.3's "each script creates
-    its schema on first connection" convention)."""
-    return db.connect(db_path(explicit_dir), ddl=_DDL)
+    its schema on first connection" convention), including the detail column on
+    stores created before it existed."""
+    conn = db.connect(db_path(explicit_dir), ddl=_DDL)
+    try:
+        _ensure_detail_column(conn)
+    except sqlite3.Error:
+        conn.close()
+        raise
+    return conn
 
 
 def checkpoint_and_vacuum(conn: sqlite3.Connection) -> None:

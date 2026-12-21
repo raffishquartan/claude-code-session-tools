@@ -60,3 +60,87 @@ def test_checkpoint_and_vacuum_does_not_raise_on_fresh_db(tmp_path: Path) -> Non
         telemetry_store.checkpoint_and_vacuum(conn)  # must not raise
     finally:
         conn.close()
+
+
+# ---------- detail column on stores created by earlier versions ----------
+
+_OLD_DDL = """
+CREATE TABLE telemetry_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         TEXT    NOT NULL,
+    hook       TEXT    NOT NULL,
+    event      TEXT    NOT NULL,
+    tool       TEXT    NOT NULL,
+    session_id TEXT    NOT NULL,
+    cwd_short  TEXT    NOT NULL,
+    decision   TEXT    NOT NULL,
+    cache      TEXT    NOT NULL,
+    verdict    TEXT    NOT NULL,
+    input_hash TEXT    NOT NULL
+);
+INSERT INTO telemetry_events
+    (ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash)
+VALUES ('2026-01-01T00:00:00Z', 'bash-security-review', 'PreToolUse', 'Bash', 's', 'a/b',
+        'allow', 'hit', 'safe', 'sha256:00');
+"""
+
+
+def _old_store(tmp_path: Path) -> Path:
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / telemetry_store.DB_FILENAME)
+    conn.executescript(_OLD_DDL)
+    conn.close()
+    return tmp_path
+
+
+def test_connect_adds_detail_to_an_old_store_and_keeps_rows(tmp_path: Path) -> None:
+    conn = telemetry_store.connect(_old_store(tmp_path))
+    try:
+        rows = conn.execute("SELECT * FROM telemetry_events").fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1
+    assert rows[0]["detail"] == ""
+    assert rows[0]["hook"] == "bash-security-review"
+
+
+def test_connect_twice_on_an_old_store(tmp_path: Path) -> None:
+    _old_store(tmp_path)
+    telemetry_store.connect(tmp_path).close()
+    conn = telemetry_store.connect(tmp_path)
+    try:
+        names = [r[1] for r in conn.execute("PRAGMA table_info(telemetry_events)")]
+    finally:
+        conn.close()
+    assert names.count("detail") == 1
+
+
+def test_connect_tolerates_a_concurrent_add(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Another process adds the column between this process's check and its own ALTER."""
+    _old_store(tmp_path)
+    real = telemetry_store._has_detail_column
+
+    def stale_check(conn):  # type: ignore[no-untyped-def]
+        present = real(conn)
+        if not present:
+            conn.execute(telemetry_store._ADD_DETAIL_SQL)  # the other process wins the race
+        return False
+
+    monkeypatch.setattr(telemetry_store, "_has_detail_column", stale_check)
+    conn = telemetry_store.connect(tmp_path)
+    try:
+        assert conn.execute("SELECT detail FROM telemetry_events").fetchone()[0] == ""
+    finally:
+        conn.close()
+
+
+def test_new_store_has_detail(tmp_path: Path) -> None:
+    conn = telemetry_store.connect(tmp_path)
+    try:
+        names = [r[1] for r in conn.execute("PRAGMA table_info(telemetry_events)")]
+    finally:
+        conn.close()
+    assert "detail" in names

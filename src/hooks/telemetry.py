@@ -36,6 +36,8 @@ class TelemetryEntry:
     cache: Literal["hit", "miss", "none"]
     verdict: str
     input_hash: str
+    # Fixed identifiers only (for example bash-hard-deny's trigger list); never command text.
+    detail: str = ""
 
 
 def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
@@ -45,12 +47,12 @@ def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
         try:
             conn.execute(
                 "INSERT INTO telemetry_events "
-                "(ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash,"
+                " detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     telemetry_store.now_iso(), entry.hook, entry.event, entry.tool,
                     entry.session_id, entry.cwd_short, entry.decision, entry.cache,
-                    entry.verdict, entry.input_hash,
+                    entry.verdict, entry.input_hash, entry.detail,
                 ),
             )
             conn.commit()
