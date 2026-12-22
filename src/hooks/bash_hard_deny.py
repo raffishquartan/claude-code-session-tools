@@ -139,6 +139,7 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1226,10 +1227,17 @@ class _Scan:
     # Write then execute (D6).
     writes: list[_Write] = field(default_factory=list)
     executions: list[_Exec] = field(default_factory=list)
+    # The same executions by command, for _executes_token (filled by _evaluate_writes).
+    executions_by_cid: dict[int, list[_Exec]] = field(default_factory=dict)
+    # samefile results by path pair (cached; a slow file system must not multiply them).
+    same_files: dict[tuple[str, str], bool] = field(default_factory=dict)
     texts: list[_CommandText] = field(default_factory=list)
     family_cids: dict[int, set[int]] = field(default_factory=dict)
     serial: int = 0
     ctx: HookContext | None = None
+    # Analysis work done and its deadline (_spend): a slow analysis refuses, never times out.
+    work: int = 0
+    deadline: float = 0.0
 
     @property
     def opaque(self) -> bool:
@@ -1386,6 +1394,8 @@ def _skip_options(words: tuple[Word, ...], i: int, arg_opts: frozenset[str]) -> 
 
 
 _NO_FEED = _Feed()
+# Earlier commands of one pipeline kept for the xargs feeder check.
+_MAX_PRODUCERS = 32
 _PIPES = ("|", "|&")
 _WRITE_OPS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
 # Written files that are data, not code: a wildcard operand does not match them.
@@ -1432,12 +1442,15 @@ def _scan_commands(
     """Scan a parsed line, tracking what each command's stdin is."""
     scan.names.merge(analyse_names(commands))
     pipe_seen = feed.pipe
+    producers: list[SimpleCommand] = []
     for k, cmd in enumerate(commands):
-        producers: list[SimpleCommand] = []
-        j = k - 1
-        while j >= 0 and commands[j].terminator in _PIPES:
-            producers.insert(0, commands[j])
-            j -= 1
+        _spend(scan)
+        if k and commands[k - 1].terminator in _PIPES:
+            # The earlier commands of this pipeline, kept to a fixed window so a long pipeline
+            # stays linear; past it the feeders are not all known (fail closed for xargs -I).
+            producers = [*producers[-(_MAX_PRODUCERS - 1):], commands[k - 1]]
+        else:
+            producers = []
         direct = bool(producers)
         pipe_text: str | None = None
         if direct and len(producers) == 1:
@@ -2569,25 +2582,44 @@ def _family_execs(scan: _Scan) -> list[_Exec]:
         elif index == len(_FAMILIES):
             patterns, executor = _SHELL_FAMILY, "shell"
         else:
-            for c in cids:
-                execs.append(_Exec(".gitconfig", c, "family", "other"))
-                execs.append(_Exec(".git/config", c, "suffix", "other"))
-                execs.append(_Exec(".git/hooks", c, "dir", "other"))
+            c = _family_cid(cids)
+            execs.append(_Exec(".gitconfig", c, "family", "other"))
+            execs.append(_Exec(".git/config", c, "suffix", "other"))
+            execs.append(_Exec(".git/hooks", c, "dir", "other"))
             continue
-        for c in cids:
-            execs.extend(_Exec(p, c, "family", executor) for p in patterns)
+        execs.extend(_Exec(p, _family_cid(cids), "family", executor) for p in patterns)
     return execs
+
+
+def _family_cid(cids: set[int]) -> int:
+    """One execution stands for every command of a family: with two or more, a write by any one
+    of them is loaded by another, so no command is excluded (-1)."""
+    return next(iter(cids)) if len(cids) == 1 else -1
+
+
+def _exists(path: str, scan: _Scan) -> bool:
+    """Whether a write target already exists, so a link to a script may be that script; False when
+    the cwd is not known."""
+    ctx = scan.ctx
+    if ctx is None or ctx.cwd is None or scan.cwd_changed:
+        return False
+    return os.path.lexists(os.path.join(ctx.cwd, path))
 
 
 def _same_file(a: str, b: str, scan: _Scan) -> bool:
     ctx = scan.ctx
     if ctx is None or ctx.cwd is None or scan.cwd_changed:
         return False
-    pa, pb = os.path.join(ctx.cwd, a), os.path.join(ctx.cwd, b)
-    try:
-        return os.path.exists(pa) and os.path.exists(pb) and os.path.samefile(pa, pb)
-    except OSError:
-        return False
+    key = (a, b)
+    if key not in scan.same_files:
+        pa, pb = os.path.join(ctx.cwd, a), os.path.join(ctx.cwd, b)
+        try:
+            scan.same_files[key] = os.path.exists(pa) and os.path.exists(pb) and os.path.samefile(
+                pa, pb
+            )
+        except OSError:
+            scan.same_files[key] = False
+    return scan.same_files[key]
 
 
 def _write_matches(write: _Write, execution: _Exec, scan: _Scan) -> bool:
@@ -2616,14 +2648,27 @@ def _write_matches(write: _Write, execution: _Exec, scan: _Scan) -> bool:
     return path.startswith(directory + "/") or os.path.dirname(path) == directory
 
 
+def _token_matches(token: str, execution: _Exec) -> bool:
+    """Whether a token (a case-folded base name) one command names is the path *execution* runs:
+    the base name test of _write_matches, without touching the file system."""
+    target = execution.path.casefold()
+    if execution.kind in ("exact", "name"):
+        return token == os.path.basename(target)
+    if execution.kind in ("pattern", "family"):
+        return not (target == "*" and token.endswith(_DATA_SUFFIXES)) and fnmatch.fnmatchcase(
+            token, target
+        )
+    return False  # suffix and dir executions need a path, which a bare token is not
+
+
 def _executes_token(text: _CommandText, token: str, execution: _Exec, scan: _Scan) -> bool:
     """True when the command of *text* itself runs the path *token* stands for (`pytest t.py`,
     a second `python3 x.py`), so naming it is not writing it. Inline code that names a file may
     write it."""
     if text.role == "code":
         return False
-    for other in scan.executions:
-        if other.cid == text.cid and other.kind in ("exact", "pattern") and fnmatch.fnmatchcase(
+    for other in scan.executions_by_cid.get(text.cid, ()):
+        if other.kind in ("exact", "pattern") and fnmatch.fnmatchcase(
             token, os.path.basename(other.path).casefold()
         ):
             return True
@@ -2634,24 +2679,71 @@ def _executes_token(text: _CommandText, token: str, execution: _Exec, scan: _Sca
 
 def _evaluate_writes(scan: _Scan, depth: int) -> None:
     """Write then execute (D6): a path the line both writes and executes is unreadable unless
-    every writer is a readable producer, whose exact text is then checked."""
+    every writer is a readable producer, whose exact text is then checked.
+
+    Linear in the line: each command's tokens are indexed once, an execution looks up the texts
+    that name its base name, and `samefile` runs only for existing write targets (cached)."""
+    if not scan.writes and not any(t.role != "reader" for t in scan.texts):
+        return
+    tokens = {id(t): _tokens(t.text) for t in scan.texts if t.role != "reader"}
+    by_token: dict[str, list[_CommandText]] = {}
+    pattern_texts: list[_CommandText] = []
+    for text in scan.texts:
+        if text.role == "reader":
+            continue
+        for token in tokens[id(text)]:
+            by_token.setdefault(token, []).append(text)
+        if text.role in ("copy", "code", "soft"):
+            pattern_texts.append(text)
+        _spend(scan, len(tokens[id(text)]) // 64 + 1)
     seen: set[tuple[str, int, str]] = set()
     for _round in range(4):
         execs = [*scan.executions, *_family_execs(scan)]
         pending = [e for e in execs if (e.path, e.cid, e.kind) not in seen]
         if not pending or scan.unreadable:
             return
+        writes_by_base: dict[str, list[_Write]] = {}
+        for write in scan.writes:
+            writes_by_base.setdefault(os.path.basename(write.path).casefold(), []).append(write)
+        everything = [w for w in scan.writes if w.everything]
+        existing = [w for w in scan.writes if not w.everything and _exists(w.path, scan)]
+        if len(scan.texts) > len(tokens):
+            for text in scan.texts[len(tokens):]:
+                if text.role != "reader":
+                    tokens[id(text)] = _tokens(text.text)
+                    for token in tokens[id(text)]:
+                        by_token.setdefault(token, []).append(text)
+                    if text.role in ("copy", "code", "soft"):
+                        pattern_texts.append(text)
+        scan.executions_by_cid = {}
+        for known in scan.executions:
+            scan.executions_by_cid.setdefault(known.cid, []).append(known)
         for execution in pending:
+            _spend(scan)
             seen.add((execution.path, execution.cid, execution.kind))
             # An operand or program path spelled out: any command naming it may write it. A pattern,
             # a command name, or a file a tool loads by convention: only copies, inline code and
             # in-place editors count (D6); a command name only copies.
             family = execution.kind != "exact"
-            writes = [
-                w for w in scan.writes if w.cid != execution.cid and _write_matches(w, execution, scan)
-            ]
+            if execution.kind in ("exact", "name"):
+                pool = [
+                    *writes_by_base.get(os.path.basename(execution.path).casefold(), ()),
+                    *everything,
+                    *(existing if execution.kind == "exact" else ()),
+                ]
+            else:
+                pool = scan.writes
+            writes = list({
+                id(w): w for w in pool
+                if w.cid != execution.cid and _write_matches(w, execution, scan)
+            }.values())
+            if execution.kind in ("exact", "name"):
+                candidates = by_token.get(os.path.basename(execution.path).casefold(), [])
+            else:
+                candidates = pattern_texts
             namers = []
-            for text in scan.texts:
+            for text in candidates:
+                _spend(scan)
                 if text.cid == execution.cid or text.role == "reader":
                     continue
                 if family and text.role not in ("copy", "code", "soft"):
@@ -2659,8 +2751,8 @@ def _evaluate_writes(scan: _Scan, depth: int) -> None:
                 if execution.kind == "name" and text.role != "copy":
                     continue
                 hits = [
-                    t for t in _tokens(text.text)
-                    if _write_matches(_Write(t, text.cid, None), execution, scan)
+                    t for t in tokens.get(id(text), _tokens(text.text))
+                    if _token_matches(t, execution)
                 ]
                 soft = text
                 if text.py_code is not None:
@@ -2984,9 +3076,29 @@ _INLINE_DELETE_BLOCK = "BLOCKED: Destructive file operation in inline script"
 _MV_BLOCK = "BLOCKED: Delete-by-move detected (mv into tmp-like location)"
 
 
+class AnalysisBudgetExceeded(RuntimeError):
+    """The analysis of one command went past its work or time budget. main() refuses the command
+    (rule analysis-error) rather than letting the hook time out, which would let it run."""
+
+
+# Most work units (roughly one per command, execution or candidate check) and seconds one analysis
+# may use. Ordinary lines use a tiny fraction; the hook's own timeout is 5 s.
+_WORK_BUDGET = 400_000
+_TIME_BUDGET_SECONDS = 2.0
+
+
+def _spend(scan: _Scan, units: int = 1) -> None:
+    scan.work += units
+    if scan.work > _WORK_BUDGET or (
+        scan.deadline and scan.work % 256 == 0 and time.monotonic() > scan.deadline
+    ):
+        raise AnalysisBudgetExceeded("analysis budget exceeded")
+
+
 def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
     """Scan every command in *command*; text that cannot be parsed is opaque."""
     scan = _Scan(read_only_line=line_is_read_only(command), ctx=ctx)
+    scan.deadline = time.monotonic() + _TIME_BUDGET_SECONDS
     try:
         _scan_commands(split_commands(command), scan)
         _evaluate_writes(scan, 0)

@@ -104,11 +104,19 @@ The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifier
 - **THEN** the rule is `delete-opaque` and the triggers are `opaque-runner:awk` and `mention:unlink`
 
 ### Requirement: Analysis errors block
-Any error while the hook analyses a command SHALL block the command with a message saying it could not be analysed, because a hook that crashes is treated as non-blocking and the command would run unchecked.
+Any error while the hook analyses a command SHALL block the command with a message saying it could not be analysed, because a hook that crashes is treated as non-blocking and the command would run unchecked. The analysis SHALL grow linearly with the length of the line, and SHALL stop with rule `analysis-error` when it passes a fixed work budget or about 2 seconds, well inside the hook's 5-second timeout, because a hook that times out is also treated as non-blocking.
 
 #### Scenario: Unrepresentable escape
 - **WHEN** the command is `rm -rf /home/alice/project $'\UFFFFFFFF'`
 - **THEN** the command is blocked
+
+#### Scenario: Long line
+- **WHEN** the command is 2000 segments such as `bash g1.sh; bash g2.sh; ...` followed by a delete
+- **THEN** the analysis finishes in under a second and the command is blocked
+
+#### Scenario: Analysis past its budget
+- **WHEN** the analysis of a command passes its work budget
+- **THEN** the command is blocked with rule `analysis-error`
 
 ### Requirement: Case patterns are not command positions
 The hook SHALL treat the patterns of a `case` statement as data, and the commands in its lists,

@@ -1,0 +1,63 @@
+"""bash-hard-deny: fixes from the PR 233 code review (change close-hard-deny-gaps follow-up).
+Every string is only analysed, never run."""
+from __future__ import annotations
+
+import io
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from hooks import bash_hard_deny
+from hooks.bash_hard_deny import HookContext, check_command_detailed
+
+B64 = "echo cm0gLXJmIH4K | base64 -d"
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bash_hard_deny, "refusal_reason", lambda _d, _c: "stubbed")
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> HookContext:
+    return HookContext(cwd=str(tmp_path))
+
+
+def _verdict(command: str, ctx: HookContext) -> tuple[str, tuple[str, ...]] | None:
+    denial = check_command_detailed(command, ctx)
+    return None if denial is None else (denial.rule, denial.trigger)
+
+
+# ---- High 1: run time stays linear, and a slow analysis fails closed ----
+
+@pytest.mark.parametrize("line", [
+    "; ".join(f"bash g{i}.sh" for i in range(2000)) + "; rm -rf /home/alice/x",
+    "; ".join(["echo ls | sh"] * 2000),
+    " | ".join(["cat"] * 3000),
+    "; ".join(f"python3 s{i}.py" for i in range(2000)),
+    "; ".join(f"echo x > f{i}.txt; bash g{i}.sh" for i in range(1000)),
+    "; ".join(f"python3 gen{i}.py > out{i}.py" for i in range(1000)),
+], ids=[
+    "scripts-then-delete", "pipes-into-sh", "cat-chain", "python-scripts", "writes-and-scripts",
+    "python-writes",
+])
+def test_long_lines_finish_quickly(line: str, ctx: HookContext) -> None:
+    start = time.monotonic()
+    check_command_detailed(line, ctx)
+    assert time.monotonic() - start < 1.0
+
+
+def test_work_budget_refuses_with_analysis_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bash_hard_deny, "_WORK_BUDGET", 10)
+    monkeypatch.setenv("CCST_HOOKS_DIR", str(tmp_path / "hooks"))
+    payload = {
+        "tool_name": "Bash", "cwd": str(tmp_path),
+        "tool_input": {"command": "; ".join(f"ls d{i}" for i in range(50))},
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert bash_hard_deny.main() == 2
+    assert "bash-hard-deny rule: analysis-error" in capsys.readouterr().err
