@@ -450,7 +450,9 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   Code from merging PR's without consent. Nothing is exempt from the code unless you
   configure an exception (see [Confirmation gate exceptions](#confirmation-gate-exceptions)).
 - **`context-window-warning`** - a non-blocking nudge toward `/compact` at 150k and 200k
-  tokens. Silence it for a session with `/context-override`.
+  tokens. Its percentage uses the context window Claude Code reports to the hook (Claude Code
+  v2.1.345 or later), falling back to ccst's model table when that figure is missing or implausible.
+  Silence it for a session with `/context-override`.
 - **`worklog-guard`** - blocks a manual `/compact` when the session's `WORKLOG.md` is stale.
 - **`hooks-path-warning`** - warns when git will silently run no hooks (see
   [Missing git hooks folder](#missing-git-hooks-folder)).
