@@ -25,7 +25,7 @@ The hook SHALL treat `rm`, `rmdir`, `unlink`, `shred` (and their `g`-prefixed na
 - **THEN** the command is allowed
 
 ### Requirement: Nested and wrapped command positions are recognised
-The hook SHALL recognise a delete command at every position the shell executes: after `;`, `&&`, `||`, `|`, `&` and newlines; inside `( ... )` subshells, `$( ... )` and backtick substitutions and process substitutions; inside the string passed to `bash -c`, `sh -c`, `zsh -c` and similar shells, and to `eval`; after `env`, `command`, `builtin`, `exec`, `nohup`, `time`, `nice`, `timeout`, `stdbuf`, `setsid` and `busybox`; as the command run by `xargs` or by `find -exec`; in a `<<<` here-string fed to a shell or to `python`/`node`; and when written as `\rm`, a quoted `"rm"`, an ANSI-C quoted `$'rm'`, an absolute path such as `/bin/rm`, in any letter case (`RM`), or glued to an expansion (`rm${IFS}x`). A shell that reads its commands from a pipe (`... | bash`, `sh -s`) SHALL be treated as running a delete whenever the command text mentions a delete verb. When the command cannot be parsed (for example an unterminated quote, an unterminated heredoc, or nesting too deep to analyse), it SHALL be treated as opaque (see below). `<<` inside arithmetic SHALL NOT start a heredoc, and a heredoc delimiter SHALL be matched literally, without expansion.
+The hook SHALL recognise a delete command at every position the shell executes: after `;`, `&&`, `||`, `|`, `&` and newlines; inside `( ... )` subshells, `$( ... )` and backtick substitutions and process substitutions; inside the string passed to `bash -c`, `sh -c`, `zsh -c` and similar shells, and to `eval`; after `env`, `command`, `builtin`, `exec`, `nohup`, `time`, `nice`, `timeout`, `stdbuf`, `setsid` and `busybox`; after `uv run`, `uvx`, `uv tool run`, `poetry run`, `pipenv run`, `pdm run`, `hatch run`, `rye run`, `pipx run`, `conda run`, `mamba run`, `pixi run`, `mise exec`, `asdf exec`, `pyenv exec`, `rbenv exec`, `devbox run`, `launchctl asuser <uid>`, zsh's `-` precommand modifier and `repeat <count>`, `bundle exec`, `direnv exec <dir>`, `arch`, `strace`, `ltrace`, `npx`, `bunx`, `pnpm exec`, `pnpm dlx`, `yarn exec`, `yarn dlx`, `nix develop -c`, `xvfb-run`, `valgrind`, `fakeroot`, `faketime <time>`, `torsocks`, `proxychains`, `proxychains4`, `dumb-init`, `tini`, `unshare`, `chroot <dir>`, `taskset <mask>`, `numactl`, `firejail`, `sandbox-exec`, `xcrun`, `op run`, `aws-vault exec <profile>`, `doppler run`, `dotenv`, `watchexec` and `entr`, where an option the hook does not know is read both as a flag and as taking the next word; after the `}` that ends a zsh `{ ... }` group without a separator, and after its `always` keyword; in the command string of `npx -c`, `nix-shell --run` and `hyperfine`; as the command run by `xargs` or by `find -exec`; in a `<<<` here-string or a heredoc fed to a shell, which is read as a command line; in a `<<<` here-string fed to `python`/`node`; and when written as `\rm`, a quoted `"rm"`, an ANSI-C quoted `$'rm'`, an absolute path such as `/bin/rm`, in any letter case (`RM`), or glued to an expansion (`rm${IFS}x`). A shell that reads its commands from a pipe (`... | bash`, `sh -s`) SHALL be refused as `hooks/bash-hard-deny-unreadable-code` describes. When the command cannot be parsed (for example an unterminated quote, an unterminated heredoc, or nesting too deep to analyse), it SHALL be treated as opaque (see below). `<<` inside arithmetic SHALL NOT start a heredoc, and a heredoc delimiter SHALL be matched literally, without expansion, after line continuations are removed.
 
 #### Scenario: Shell -c string
 - **WHEN** the command is `bash -c "rm -rf /home/alice/project"`
@@ -51,6 +51,18 @@ The hook SHALL recognise a delete command at every position the shell executes: 
 - **WHEN** the command is `rm x "unterminated`
 - **THEN** the command is blocked
 
+#### Scenario: Package-runner and tracing wrappers
+- **WHEN** the command is `uv run rm -rf /home/alice/x`, `uv run --with requests rm -rf /home/alice/x`, `uv run --unknown-flag rm -rf /home/alice/x`, `uvx rm x`, `bundle exec rm x`, `poetry run rm x`, `direnv exec . rm x`, `arch -arm64 rm x` or `strace -f rm x`
+- **THEN** the command is blocked
+
+#### Scenario: Wrappers that run ordinary programs
+- **WHEN** the command is `uv run pytest -q`, `uv run --frozen --no-sync pytest -q`, `uv run python -m foo`, `uv run pytest -k test_unlink > log.txt` or `npx prettier --check .`
+- **THEN** the command is allowed
+
+#### Scenario: zsh grammar
+- **WHEN** the command is `repeat 1 rm -rf /home/alice/x`, `- rm -rf /home/alice/x`, `{ true } always { rm -rf /home/alice/x }` or `mise exec -- rm -rf /home/alice/x`
+- **THEN** the command is blocked
+
 ### Requirement: Delete-by-move into the scratchpad stays blocked
 The hook SHALL treat `/private/tmp` and `/private/var/tmp` as tmp-like destinations for the delete-by-move check and SHALL apply that check to `mv` commands in every recognised command position, so a file outside a tmp-like location cannot be moved into the scratchpad. Moving a file within the scratchpad or out of it SHALL be allowed.
 
@@ -67,9 +79,9 @@ The hook SHALL treat `/private/tmp` and `/private/var/tmp` as tmp-like destinati
 - **THEN** the command is allowed
 
 ### Requirement: Opaque commands block on any delete mention
-When a command runs code the hook cannot read - a command word that is dynamic, a glob or a brace expansion; a dynamic `-c`, `eval` or inline-script argument; a shell reading its commands from stdin, a redirect, `-` or `/dev/stdin`; `source`/`.`, `trap`, `ssh`, `su`, `watch`, `script`, `flock`, `parallel`, `awk`, `perl`, `make`, `let`, `[[`; arithmetic; a function definition; a heredoc written as data in the same command as something that runs code; or text the parser cannot read - the hook SHALL NOT apply the scratchpad allowance and SHALL block the command whenever its text, raw or quote-decoded, mentions a delete verb, a `find` delete action, `xargs` or an inline-script delete call. The exact shapes in `hooks/bash-hard-deny-readable-shapes` are the only exceptions: a fixed command variable, which is checked as if written out; a read-only `awk`, which is not opaque; and an out-of-process runner in a read-only line, whose delete-mention search covers only its own words.
+When a command runs code the hook cannot read - a command word that is dynamic, a glob or a brace expansion; a dynamic `-c`, `eval` or inline-script argument; a shell reading its commands from a redirect or with no input source; `source`/`.`, `trap`, `ssh`, `su`, `watch`, `script`, `flock`, `parallel`, `awk`, `perl`, `make`, `let`, `[[`; arithmetic; a function definition; a heredoc written as data in the same command as something that runs code; any construct listed under "Further constructs are opaque" in `hooks/bash-hard-deny-unreadable-code`; or text the parser cannot read - the hook SHALL NOT apply the scratchpad allowance and SHALL block the command whenever its text, raw or quote-decoded, mentions a delete verb, a `find` delete action, `xargs` or an inline-script delete call. The exact shapes in `hooks/bash-hard-deny-readable-shapes` are the only exceptions: a fixed command variable, which is checked as if written out; a read-only `awk`, which is not opaque; and an out-of-process runner in a read-only line, whose delete-mention search covers only its own words. Refusals for code the line builds or feeds, and for a decoder in an opaque line, are made first, by rule `unreadable-code`.
 
-The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifiers, each kind of construct that made the command opaque, in the order found: `dynamic-command-word`, `dynamic-shell-string`, `dynamic-here-string`, `shell-reads-stdin`, `dynamic-eval`, `dynamic-inline-script`, `opaque-runner:<runner>` (the runner's name as the hook lists it), `arithmetic`, `function-definition`, `data-heredoc-next-to-code`, `nesting-too-deep` or `unparseable`. It SHALL then name the matched delete word as `mention:<word>`, using one fixed identifier per kind of match.
+The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifiers, each kind of construct that made the command opaque, in the order found: `dynamic-command-word`, `dynamic-shell-string`, `dynamic-here-string`, `shell-reads-stdin`, `interpreter-reads-stdin`, `dynamic-eval`, `dynamic-inline-script`, `dynamic-python-code`, `script-written-in-line`, `script-changed-in-line`, `xargs-supplies-code`, `git-config-include`, `opaque-runner:<runner>` (the runner's name as the hook lists it), `arithmetic`, `function-definition`, `data-heredoc-next-to-code`, `nesting-too-deep` or `unparseable`. It SHALL then name the matched delete word as `mention:<word>`, using one fixed identifier per kind of match.
 
 #### Scenario: Heredoc fed to a shell through a substitution
 - **WHEN** the command is `bash -c "$(cat <<'EOF'` followed by a line `rm -rf /home/alice/project`, `EOF` and `)"`
@@ -113,3 +125,134 @@ and substitutions in its word or patterns, as command positions.
 #### Scenario: Not a case statement
 - **WHEN** `case` is quoted, or follows a redirection or an assignment
 - **THEN** the following lines are checked as commands
+
+### Requirement: Programs and options that delete are deletes
+The hook SHALL treat `srm`, `rimraf`, `trash`, `trash-put`, `wipe`, and `gio trash` or `gio remove`,
+as delete commands whose operands are the targets, with the scratchpad rules; `srm` and `wipe`
+overwrite like `shred`. It SHALL treat as a delete whose targets cannot be known, refused with rule
+`delete-outside-allowed` and trigger `delete-option:tar`, `delete-option:rsync` or
+`delete-option:git-clean`: `tar` with `--remove-files` or `--recursive-unlink` (or an unambiguous
+abbreviation), `rsync` with any option starting `--del`, and `git clean` without `-n` or
+`--dry-run`; likewise `rclone delete`, `deletefile`, `purge`, `rmdir` or `rmdirs`
+(`delete-option:rclone`) and `diskutil` with an `erase` verb (`delete-option:diskutil`).
+`rsync --remove-source-files` and `--remove-sent-files` SHALL be checked as a move of
+the sources to the destination by the delete-by-move rule. These names do not join the delete
+words searched in opaque lines.
+
+#### Scenario: Delete programs
+- **WHEN** the command is `srm -rf dir`, `npx rimraf dir`, `trash file.txt` or `gio trash file.txt`
+- **THEN** the command is blocked with rule `delete-outside-allowed`
+
+#### Scenario: Delete options
+- **WHEN** the command is `tar --remove-files -cf a.tar dir`, `tar -cf a.tar --rem dir`, `rsync -a --delete src/ dst/`, `rsync -a --del src/ dst/` or `git clean -fdx`
+- **THEN** the command is blocked with a `delete-option:` trigger
+
+#### Scenario: Ordinary archive, sync and clean preview
+- **WHEN** the command is `tar -czf a.tar.gz dir`, `rsync -a src/ dst/` or `git clean -n`
+- **THEN** the command is allowed
+
+#### Scenario: Delete program inside the scratchpad
+- **WHEN** the command is `rimraf <scratchpad>/build`
+- **THEN** the command is allowed
+
+### Requirement: Code held in options and environment values is read as a command line
+The hook SHALL check as a command line, with every rule: the value of each `git -c key=value`
+(without a leading `!`); the value of `git --config-env=key=VAR` when the line assigns `VAR`
+literally; each value set with `git config`; each git option value that git runs as a command
+(`grep -O` and `--open-files-in-pager`, `--upload-pack`, `--receive-pack`, `--exec`, `--to-cmd`,
+`--cc-cmd`, `clone -u`, `ls-remote -u`, `rebase -x`/`--exec`, `bisect run`, `submodule foreach`,
+`difftool -x`/`--extcmd`, `filter-branch` filters); and the value of an assignment (prefix, `env`
+or `export`) to `GIT_PAGER`, `PAGER`, `MANPAGER`, `GIT_EDITOR`, `EDITOR`, `VISUAL`,
+`GIT_SEQUENCE_EDITOR`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`,
+`SSH_ASKPASS`, `SUDO_ASKPASS`, `GIT_PROXY_COMMAND`, `LESSOPEN`, `LESSCLOSE`, `BROWSER`, `FCEDIT`,
+`RSYNC_RSH`, `PROMPT_COMMAND`, `PS0`, `PS1`, `PS2`, `PS4`, `PROMPT`, `RPROMPT` and
+`GIT_CONFIG_VALUE_<n>`, and each value inside `GIT_CONFIG_PARAMETERS`. The literal value of any
+assignment that contains `$(`, a backtick or `<(` SHALL also be checked as a command line. The
+literal text of `watch`, the `ssh` remote command, `trap`, `su -c`, `script -c`, `flock -c` and
+`emulate -c` SHALL be checked as a command line, and these runners stay opaque.
+
+#### Scenario: Pager and alias values
+- **WHEN** the command is `git -c core.pager='rm -rf ~' log`, `git -c alias.st='!rm -rf ~' st` or `GIT_PAGER='rm -rf ~' git log`
+- **THEN** the command is blocked
+
+#### Scenario: Command-valued git options
+- **WHEN** the command is `git grep -O'rm -rf ~' x` or `git grep --open-files-in-pager='rm -rf ~' x`
+- **THEN** the command is blocked
+
+#### Scenario: Environment-carried configuration
+- **WHEN** the command is `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!rm -rf ~' git x`
+- **THEN** the command is blocked
+
+#### Scenario: Values evaluated by the shell, and runner text
+- **WHEN** the command is `PS4='$(cat f | sh)' bash -xc :`, `X='a[$(cat f|sh)]'; echo $((X))`, `watch 'r\m -rf /home/alice/x'` or `emulate sh -c 'rm -rf /home/alice/x'`
+- **THEN** the command is blocked
+
+#### Scenario: Ordinary settings
+- **WHEN** the command is `git -c color.ui=always log` or `git -c user.name=Alex commit -m x`
+- **THEN** the command is allowed
+
+### Requirement: A computed command word is matched against what it can become
+A brace command word SHALL be treated as able to name any program. For a command word with an
+unquoted expansion, the hook SHALL also consider the value written out when the variable is
+assigned literally exactly once in the line, both whole and up to its first blank; and any program
+when the variable is line-built (`hooks/bash-hard-deny-unreadable-code`), assigned more than once
+or non-literally, or when `IFS` is assigned anywhere in the line. These candidates SHALL only add
+to the name pattern used before this change, never replace it.
+
+#### Scenario: Value split after glued text
+- **WHEN** the command is `CMD=$(cat payload.txt); $CMD<CR>` (a carriage return glued after the expansion, no delete word in the line)
+- **THEN** the command is blocked
+
+#### Scenario: Brace command word
+- **WHEN** the command is `{r,}m -rf /home/alice/x`
+- **THEN** the command is blocked
+
+#### Scenario: Helper held in a variable
+- **WHEN** the command is `S=/opt/tools; $S/report.sh --today`
+- **THEN** the command is allowed
+
+### Requirement: The parser reads continuations and glued parentheses as the shell does
+The parser SHALL skip a backslash-newline wherever bash removes it before reading the line: after
+`$` (so `$\<newline>X` is an expansion and `$\<newline>'...'` ANSI-C text), inside a parameter
+name, inside an operator (`<\<newline><<` is `<<<`, `&\<newline>&` is `&&`), before the `(` of a
+process substitution, and in a heredoc delimiter. It SHALL keep a backslash-newline inside single
+quotes, `$'...'` and comments. A `(` that directly follows word text SHALL be read with its
+balanced contents as part of that word, except in an array assignment (`name=(...)`) and a
+function definition (`name ()`). zsh's unbraced flag forms `$~NAME`, `$=NAME`, `$^NAME` and `$+NAME`
+SHALL be read as expansions of `NAME`, and `=(...)` at the start of a word as a process
+substitution.
+
+#### Scenario: Continuation after a dollar sign
+- **WHEN** the command is `X=rm; $\<newline>X -rf /home/alice/x` or `$\<newline>'\x72m' -rf /home/alice/x`
+- **THEN** the command is blocked
+
+#### Scenario: Continuation inside a redirection operator
+- **WHEN** the command is `cat <\<newline><< EOF`, then a line `rm -rf /home/alice/x`, then `EOF`
+- **THEN** the command is blocked
+
+#### Scenario: zsh unbraced flags
+- **WHEN** the command is `X=rm; $~X -rf /home/alice/x` or `X='rm -rf /home/alice/x'; $=X`
+- **THEN** the command is blocked
+
+#### Scenario: Glued group is part of the word
+- **WHEN** the command is `ls *(.)`
+- **THEN** the parse has one command, `ls`, and the command is allowed
+
+### Requirement: Inline interpreter code that shells out to a delete is a delete
+Inline `python -c` code SHALL be checked by the same call check as Python script files and
+heredocs, so a call to a delete function or a shell-out whose literal command starts with a delete
+verb is refused with rule `inline-delete`. Inline `node -e` or `-p` code that calls a
+`child_process` function (`exec`, `execSync`, `execFile`, `execFileSync`, `spawn`, `spawnSync`)
+with a literal command starting with a delete verb SHALL be refused with rule `inline-delete`.
+
+#### Scenario: Python shell-outs
+- **WHEN** the command is `python3 -c "import os; os.system('rm -rf /home/alice/x')"` or `python3 -c "import subprocess; subprocess.run(['rm','-rf','/home/alice/x'])"`
+- **THEN** the command is blocked with rule `inline-delete`
+
+#### Scenario: Node shell-out
+- **WHEN** the command is `node -e "require('child_process').execSync('rm -rf /home/alice/x')"`
+- **THEN** the command is blocked with rule `inline-delete`
+
+#### Scenario: Shell-out to a harmless program
+- **WHEN** the command is `python3 -c "import subprocess; subprocess.run(['git','status'])"`
+- **THEN** the command is allowed
