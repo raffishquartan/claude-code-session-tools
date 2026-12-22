@@ -14,6 +14,7 @@ if a name is missing here.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 # Keywords that may stand in front of a command in a simple command, as the parser splits it.
 PREFIX_KEYWORDS: frozenset[str] = frozenset(
@@ -98,3 +99,204 @@ SHELL_MANAGED_NAMES: frozenset[str] = frozenset({
     "region_highlight", "UNDO_CHANGE_NO", "UNDO_LIMIT_NO", "WIDGET", "WIDGETFUNC", "WIDGETSTYLE",
     "YANK_ACTIVE", "YANK_END", "YANK_START", "ZLE_RECURSIVE", "SECONDS", "RANDOM",
 })
+
+
+# ---- Wrappers: programs that run the command given in their arguments ----
+
+
+@dataclass(frozen=True, slots=True)
+class WrapperSpec:
+    """How a wrapper's arguments lead to the command it runs.
+
+    ``value_opts`` take a separate value. ``positional`` arguments come after the options and
+    before the command (``timeout 5``, ``chroot DIR``). ``strict``: an option not in ``flags`` or
+    ``value_opts`` (and without ``=``) is read both as a flag and as taking the next word, and both
+    readings are scanned; a wrapper that is not strict reads it as a flag only. ``text_opts`` take a
+    shell command string (``npx -c``); with ``all_text`` every non-option argument is one
+    (``hyperfine``). ``cwd_opts`` change the directory the command runs in. ``command_opts``: the
+    command starts after one of these options and nowhere else (``nix develop -c``).
+    ``positional_is_cwd``: the positional argument is the directory the command runs in."""
+
+    value_opts: frozenset[str] = frozenset()
+    positional: int = 0
+    strict: bool = True
+    flags: frozenset[str] = frozenset()
+    text_opts: frozenset[str] = frozenset()
+    all_text: bool = False
+    cwd_opts: frozenset[str] = frozenset()
+    command_opts: frozenset[str] = frozenset()
+    positional_is_cwd: bool = False
+
+
+def _f(*names: str) -> frozenset[str]:
+    return frozenset(names)
+
+
+_UV_RUN = WrapperSpec(
+    value_opts=_f(
+        "--with", "--with-editable", "--with-requirements", "--python", "-p", "--project",
+        "--directory", "--package", "--extra", "--group", "--only-group", "--no-group", "--env-file",
+        "--index", "--default-index", "--index-url", "--extra-index-url", "--find-links", "-f",
+        "--config-file", "--cache-dir", "--color", "--exclude-newer", "--index-strategy",
+        "--keyring-provider", "--resolution", "--prerelease", "--link-mode", "--refresh-package",
+        "--reinstall-package", "--upgrade-package", "-P", "--python-platform", "--from",
+        "--constraints", "--overrides", "--build-constraints",
+    ),
+    flags=_f(
+        "--frozen", "--no-sync", "--offline", "--quiet", "-q", "-qq", "-v", "-vv", "--verbose",
+        "--locked", "--isolated", "--all-extras", "--all-packages", "--all-groups", "--no-dev",
+        "--dev", "--active", "--no-project", "--no-config", "--no-cache", "--native-tls",
+        "--no-progress", "--refresh", "--reinstall", "--upgrade", "-U", "--compile-bytecode",
+        "--no-build-isolation", "--exact", "--inexact", "--no-editable", "--no-env-file",
+        "--script", "-s", "--gui-script", "--module", "-m", "--no-python-downloads", "--preview",
+        "--no-default-groups", "--no-extra", "--no-binary", "--no-build", "-n",
+    ),
+    cwd_opts=_f("--directory", "--project"),
+)
+_PACKAGE_RUN = WrapperSpec(flags=_f("-q", "--quiet", "-v", "--verbose", "-vv", "-vvv", "-n",
+                                    "--no-interaction", "--no-ansi", "--ansi"))
+_CONDA_RUN = WrapperSpec(
+    value_opts=_f("-n", "--name", "-p", "--prefix", "--cwd"),
+    flags=_f("--no-capture-output", "--live-stream", "-v", "--verbose", "--debug-wrapper-scripts"),
+    cwd_opts=_f("--cwd"),
+)
+_NPX = WrapperSpec(
+    value_opts=_f("-p", "--package"),
+    flags=_f("-y", "--yes", "--no", "-q", "--quiet", "--no-install", "--ignore-existing"),
+    text_opts=_f("-c", "--call"),
+)
+
+# Wrappers known before this table existed keep reading unknown options as flags.
+WRAPPERS: dict[str, WrapperSpec] = {
+    "command": WrapperSpec(strict=False),
+    "builtin": WrapperSpec(strict=False),
+    "exec": WrapperSpec(value_opts=_f("-a"), strict=False),
+    "nohup": WrapperSpec(strict=False),
+    "time": WrapperSpec(strict=False),
+    "nice": WrapperSpec(value_opts=_f("-n", "--adjustment"), strict=False),
+    "gnice": WrapperSpec(value_opts=_f("-n", "--adjustment"), strict=False),
+    "stdbuf": WrapperSpec(
+        value_opts=_f("-i", "-o", "-e", "--input", "--output", "--error"), strict=False
+    ),
+    "setsid": WrapperSpec(strict=False),
+    "busybox": WrapperSpec(strict=False),
+    "chronic": WrapperSpec(strict=False),
+    "coproc": WrapperSpec(strict=False),
+    "noglob": WrapperSpec(strict=False),
+    "nocorrect": WrapperSpec(strict=False),
+    "caffeinate": WrapperSpec(value_opts=_f("-t", "-w"), strict=False),
+    "ionice": WrapperSpec(
+        value_opts=_f("-c", "-n", "-p", "-P", "-u", "--class", "--classdata"), strict=False
+    ),
+    "unbuffer": WrapperSpec(strict=False),
+    "timeout": WrapperSpec(
+        value_opts=_f("-s", "--signal", "-k", "--kill-after"), positional=1, strict=False
+    ),
+    "gtimeout": WrapperSpec(
+        value_opts=_f("-s", "--signal", "-k", "--kill-after"), positional=1, strict=False
+    ),
+    "chrt": WrapperSpec(positional=1, strict=False),
+    # zsh's precommand modifier `-` (run with a login-shell argv[0]).
+    "-": WrapperSpec(),
+    "uvx": WrapperSpec(value_opts=_UV_RUN.value_opts, flags=_UV_RUN.flags),
+    "npx": _NPX,
+    "bunx": WrapperSpec(flags=_f("--bun")),
+    "arch": WrapperSpec(
+        value_opts=_f("-arch", "-e", "-d"),
+        flags=_f("-x86_64", "-arm64", "-arm64e", "-i386", "-32", "-64", "-c", "-h"),
+    ),
+    "strace": WrapperSpec(
+        value_opts=_f("-o", "-e", "-p", "-s", "-u", "-E", "-a", "-b", "-I", "-O", "-P", "-S", "-X"),
+        flags=_f("-f", "-ff", "-c", "-C", "-t", "-tt", "-ttt", "-T", "-v", "-V", "-x", "-xx", "-y",
+                 "-yy", "-q", "-qq", "-w", "-z", "-Z", "-k", "-r", "-d", "-D", "-i", "-n", "-F"),
+    ),
+    "ltrace": WrapperSpec(
+        value_opts=_f("-o", "-e", "-p", "-s", "-u", "-n", "-a", "-A", "-D", "-L", "-l", "-x"),
+        flags=_f("-f", "-c", "-C", "-S", "-t", "-tt", "-ttt", "-T", "-i", "-r", "-b", "-w"),
+    ),
+    "xvfb-run": WrapperSpec(value_opts=_f("-n", "-s", "-e", "-f", "-p", "-w", "-l"),
+                            flags=_f("-a")),
+    "valgrind": WrapperSpec(flags=_f("-q", "-v")),
+    "fakeroot": WrapperSpec(value_opts=_f("-l", "-s", "-i", "-b"), flags=_f("-u")),
+    "faketime": WrapperSpec(positional=1, flags=_f("-f", "-m")),
+    "torsocks": WrapperSpec(value_opts=_f("-u", "-p", "-a", "-P", "-i"), flags=_f("-d", "-q")),
+    "proxychains": WrapperSpec(value_opts=_f("-f"), flags=_f("-q")),
+    "proxychains4": WrapperSpec(value_opts=_f("-f"), flags=_f("-q")),
+    "dumb-init": WrapperSpec(value_opts=_f("-r", "--rewrite"),
+                             flags=_f("-c", "--single-child", "-v", "--verbose")),
+    "tini": WrapperSpec(value_opts=_f("-p", "-e"), flags=_f("-s", "-v", "-g", "-w", "-vv")),
+    "unshare": WrapperSpec(
+        value_opts=_f("-S", "-G", "--setuid", "--setgid", "-R", "-w"),
+        flags=_f("-m", "-u", "-i", "-n", "-p", "-U", "-C", "-T", "-r", "-f", "--fork",
+                 "--mount-proc", "--map-root-user", "--map-current-user", "-c"),
+    ),
+    "chroot": WrapperSpec(positional=1, value_opts=_f("--userspec", "--groups"),
+                          positional_is_cwd=True),
+    "taskset": WrapperSpec(positional=1, flags=_f("-a", "-c", "--all-tasks", "--cpu-list")),
+    "numactl": WrapperSpec(value_opts=_f("-C", "-N", "-m", "-p", "-i", "--physcpubind",
+                                         "--cpunodebind", "--membind", "--preferred",
+                                         "--interleave")),
+    "firejail": WrapperSpec(flags=_f("--quiet", "--noprofile")),
+    "sandbox-exec": WrapperSpec(value_opts=_f("-f", "-n", "-p", "-D")),
+    "xcrun": WrapperSpec(value_opts=_f("--sdk", "--toolchain"),
+                         flags=_f("-v", "-l", "-n", "-k", "-r", "--verbose", "--log")),
+    "dotenv": WrapperSpec(value_opts=_f("-e", "-c", "-v", "-f"), flags=_f("-o", "--override")),
+    "watchexec": WrapperSpec(
+        value_opts=_f("-e", "-w", "-i", "-f", "-d", "--exts", "--watch", "--ignore", "--filter",
+                      "--debounce", "--shell", "--signal"),
+        flags=_f("-r", "-c", "-n", "-p", "-N", "--restart", "--clear", "--postpone"),
+    ),
+    "entr": WrapperSpec(flags=_f("-a", "-c", "-d", "-n", "-p", "-r", "-z", "-cc"),
+                        text_opts=_f("-s")),
+    "nix-shell": WrapperSpec(value_opts=_f("-p", "--packages", "-I", "-A", "--attr"),
+                             flags=_f("--pure", "-v", "--quiet"),
+                             text_opts=_f("--run", "--command")),
+    "hyperfine": WrapperSpec(
+        value_opts=_f("-w", "--warmup", "-r", "--runs", "-m", "--min-runs", "-M", "--max-runs",
+                      "-p", "--prepare", "-c", "--cleanup", "-L", "--parameter-list", "-P",
+                      "--parameter-scan", "-s", "--style", "-S", "--shell", "-n", "--command-name",
+                      "--export-json", "--export-csv", "--export-markdown", "-u", "--time-unit"),
+        flags=_f("-i", "--ignore-failure", "-N", "--show-output"),
+        text_opts=_f("-p", "--prepare", "-c", "--cleanup"),
+        all_text=True,
+    ),
+}
+
+# Wrappers named by two words: the program and its subcommand.
+WRAPPER_PAIRS: dict[tuple[str, str], WrapperSpec] = {
+    ("uv", "run"): _UV_RUN,
+    ("poetry", "run"): _PACKAGE_RUN,
+    ("pipenv", "run"): _PACKAGE_RUN,
+    ("pdm", "run"): _PACKAGE_RUN,
+    ("hatch", "run"): _PACKAGE_RUN,
+    ("rye", "run"): _PACKAGE_RUN,
+    ("pipx", "run"): WrapperSpec(value_opts=_f("--spec", "--python", "--pip-args"),
+                                 flags=_f("--no-cache", "--verbose", "-v", "-q", "--quiet")),
+    ("conda", "run"): _CONDA_RUN,
+    ("mamba", "run"): _CONDA_RUN,
+    ("micromamba", "run"): _CONDA_RUN,
+    ("pixi", "run"): WrapperSpec(value_opts=_f("-e", "--environment", "--manifest-path"),
+                                 flags=_f("--frozen", "--locked", "-v", "-q")),
+    ("mise", "exec"): WrapperSpec(value_opts=_f("-C", "--cd", "-j", "--jobs"),
+                                  flags=_f("--raw", "-y", "--yes"), cwd_opts=_f("-C", "--cd")),
+    ("mise", "x"): WrapperSpec(value_opts=_f("-C", "--cd", "-j", "--jobs"),
+                               flags=_f("--raw", "-y", "--yes"), cwd_opts=_f("-C", "--cd")),
+    ("asdf", "exec"): WrapperSpec(),
+    ("pyenv", "exec"): WrapperSpec(),
+    ("rbenv", "exec"): WrapperSpec(),
+    ("nodenv", "exec"): WrapperSpec(),
+    ("devbox", "run"): WrapperSpec(value_opts=_f("-c", "--config"), flags=_f("-q", "--quiet")),
+    ("bundle", "exec"): WrapperSpec(value_opts=_f("--gemfile"),
+                                    flags=_f("--keep-file-descriptors")),
+    # The positional argument is the directory the command runs in.
+    ("direnv", "exec"): WrapperSpec(positional=1, positional_is_cwd=True),
+    ("pnpm", "exec"): WrapperSpec(flags=_f("-r", "--recursive", "--parallel", "-c", "--shell-mode")),
+    ("pnpm", "dlx"): WrapperSpec(value_opts=_f("--package"), flags=_f("-s", "--silent")),
+    ("yarn", "exec"): WrapperSpec(),
+    ("yarn", "dlx"): WrapperSpec(value_opts=_f("-p", "--package"), flags=_f("-q", "--quiet")),
+    ("nix", "develop"): WrapperSpec(command_opts=_f("-c", "--command")),
+    ("op", "run"): WrapperSpec(value_opts=_f("--env-file"), flags=_f("--no-masking")),
+    ("aws-vault", "exec"): WrapperSpec(positional=1),
+    ("doppler", "run"): WrapperSpec(value_opts=_f("-p", "-c", "--project", "--config")),
+    ("launchctl", "asuser"): WrapperSpec(positional=1),
+}

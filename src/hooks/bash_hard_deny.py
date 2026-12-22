@@ -10,13 +10,26 @@ Exit code 2 = block the tool call; the stderr message is shown to Claude.
 
 Categorically blocked, in file order (checks run in this exact order):
 
+  0. Code the command builds or feeds itself that the hook cannot read (rule
+     ``unreadable-code``, whatever the line mentions; spec
+     ``hooks/bash-hard-deny-unreadable-code``, helpers in ``hooks.hard_deny_code``): a shell or
+     interpreter reading its program from a pipe, process substitution, ``coproc`` or descriptor;
+     a file one command writes and another runs, sources, includes or loads, unless every writer is
+     literal ``echo``/``printf``/``cat`` heredoc (whose text is then checked); a code position
+     (``-c``, ``eval``, ``source``, heredoc to a shell, ``awk`` program, ``ssh`` command, ...)
+     holding a substitution or a variable the line filled from one; ``xargs`` supplying a program;
+     zsh glob qualifiers and expansion flags that run code; command-table changes; a decoder whose
+     output may run. Delete programs (``srm``, ``rimraf``, ``trash``) and delete options
+     (``tar --remove-files``, ``rsync --delete``, ``git clean``) count under rule 1, and git
+     option values and command-valued variables are scanned as command lines.
+
   1. Destructive file operations (rm/rmdir/unlink/shred and their ``g``-prefixed
      names, ``find -delete``, ``find -exec rm``, ``xargs rm``) in any real command
      position. The command is parsed (hooks.shell_parse), so a delete verb inside a
      quoted argument, an echo/printf body, a commit message, a comment or a data
      heredoc does not count, while one inside ``bash -c``/``sh -c``, ``eval``,
      ``$(...)``, backticks, subshells, pipelines, a ``<<<`` here-string fed to a shell,
-     or behind the wrappers listed in ``_WRAPPERS`` (``env``, ``command``, ``nohup``,
+     or behind the wrappers listed in ``hooks.shell_names.WRAPPERS`` (``env``, ``command``, ``nohup``,
      ``timeout``, ...), ``\\rm``, ``/bin/rm`` or ``RM`` (case-insensitive filesystems)
      does. Opaque commands - ones that run code the hook cannot read: a dynamic, glob
      or brace command word, a dynamic ``-c``/``eval`` argument, a shell reading stdin
@@ -90,7 +103,8 @@ there is no equivalent exemption for those.
   8. ``gh release delete`` / ``gh release rm``.
   9. curl/wget with a destructive HTTP method (-X DELETE/POST/PUT/PATCH,
      --request ...) or curl with an implicit-POST ``--data`` flag.
- 10. ``sudo`` (any form, incl. after a pipe or ``&&``).
+ 10. ``sudo`` and other privilege commands (``doas``, ``su``, ``pkexec``, ``run0``, ...) in any
+     parsed command position, behind keywords and wrappers, plus a raw-text pattern.
  11. ``opentabs tool call plugin_mark_reviewed`` (self-approval prevention).
  12. Direct reads of the telemetry log (fires.jsonl* or sqlite3 telemetry.db).
  13. ``git branch`` force-delete: ``-D``, or ``-d``/``--delete`` combined with
@@ -126,12 +140,28 @@ import re
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cc_session_tools.lib import telemetry_store
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
 from hooks.cache import sha256_command
+from hooks.hard_deny_code import (
+    DATA_SINKS,
+    NameInfo,
+    analyse_names,
+    assigns_command_table,
+    changes_command_table,
+    decoder_command,
+    decoder_in_text,
+    expansion_runs_code,
+    glob_group_runs_code,
+    is_line_fed,
+    readable_output,
+    reader_options,
+    reader_program,
+    word_is_line_fed,
+)
 from hooks.hard_deny_shapes import (
     AWK_NAMES,
     RUNNER_NAMES,
@@ -141,8 +171,22 @@ from hooks.hard_deny_shapes import (
     runner_own_words,
 )
 from hooks.merged_branch import parse_branch_delete, refusal_reason
-from hooks.shell_names import ASSIGNMENT_RE, PREFIX_KEYWORDS
-from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
+from hooks.shell_names import (
+    ASSIGNMENT_RE,
+    PREFIX_KEYWORDS,
+    SHELL_BUILTINS,
+    WRAPPER_PAIRS,
+    WRAPPERS,
+    WrapperSpec,
+)
+from hooks.shell_parse import (
+    DYNAMIC,
+    Heredoc,
+    ShellParseError,
+    SimpleCommand,
+    Word,
+    split_commands,
+)
 from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
 # ---- Common guidance suffix for deletion-style blocks ----
@@ -551,6 +595,182 @@ def _python_delete_calls(src: str) -> tuple[bool, bool] | None:
     return deletes, shells
 
 
+# Python calls that run code built at run time, and shell-outs (for dynamic-python-code).
+_PY_CODE_BUILDERS = frozenset({"exec", "eval", "compile", "__import__", "importlib.import_module"})
+
+
+def _python_builds_code(src: str) -> bool:
+    """True when parseable Python calls exec/eval/compile/__import__ with a computed argument, or
+    shells out with a computed command (D9). Such code is opaque to the call check."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func)
+        if name in _PY_CODE_BUILDERS and node.args and not isinstance(node.args[0], ast.Constant):
+            return True
+        if name in _PY_SHELL_CALLS and _shell_out_text(node) is None:
+            return True
+    return False
+
+
+# Calls that write a file named by a literal argument (index of the path argument).
+_PY_WRITE_CALLS = {
+    "shutil.copy": 1, "shutil.copy2": 1, "shutil.copyfile": 1, "shutil.move": 1,
+    "shutil.copytree": 1, "os.rename": 1, "os.replace": 1, "os.symlink": 1, "os.link": 1,
+}
+_PY_WRITE_METHODS = frozenset({"write_text", "write_bytes", "symlink_to", "hardlink_to", "touch"})
+
+
+def _literal_str(node: ast.expr, names: dict[str, str] | None = None) -> str | None:
+    """The literal path *node* evaluates to: a string, ``Path(...)``, ``a / b``,
+    ``os.path.join(...)`` of literals, or a name assigned one of those once (*names*)."""
+    names = names or {}
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if isinstance(node, ast.Call) and _dotted(node.func) in ("Path", "pathlib.Path") and (
+        len(node.args) == 1
+    ):
+        return _literal_str(node.args[0], names)
+    if isinstance(node, ast.Call) and _dotted(node.func) == "os.path.join" and node.args:
+        parts = [_literal_str(a, names) for a in node.args]
+        return None if any(x is None for x in parts) else os.path.join(*parts)  # type: ignore[arg-type]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = _literal_str(node.left, names), _literal_str(node.right, names)
+        return None if left is None or right is None else os.path.join(left, right)
+    return None
+
+
+def _literal_path_names(tree: ast.Module) -> dict[str, str]:
+    """Names assigned exactly once, to a literal path."""
+    values: dict[str, str | None] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(
+            node.targets[0], ast.Name
+        ):
+            name = node.targets[0].id
+            values[name] = None if name in values else _literal_str(node.value)
+        elif isinstance(node, (ast.For, ast.With, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
+            for target in ast.walk(node):
+                if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store) and (
+                    not isinstance(node, ast.Assign)
+                ):
+                    values[target.id] = None
+    return {k: v for k, v in values.items() if v is not None}
+
+
+def _python_write_targets(src: str) -> set[str] | None:
+    """Base names (case-folded) of the files parseable Python *src* writes, or None when that
+    cannot be read: a write to a computed path, dynamic code, or a shell-out (D6)."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    if _python_builds_code(src):
+        return None
+    names = _literal_path_names(tree)
+    targets: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = _dotted(node.func)
+        path: str | None = None
+        writes = False
+        if name in _PY_SHELL_CALLS:
+            return None
+        if name in ("open", "io.open", "os.open") or (
+            isinstance(node.func, ast.Attribute) and node.func.attr == "open"
+        ):
+            mode_node = node.args[1] if len(node.args) > 1 else next(
+                (k.value for k in node.keywords if k.arg == "mode"), None
+            )
+            if name == "os.open":
+                writes = True  # flags decide; assume it writes
+            elif mode_node is None:
+                writes = False
+            elif isinstance(mode_node, ast.Constant) and isinstance(mode_node.value, str):
+                writes = any(ch in mode_node.value for ch in "wax+")
+            else:
+                return None
+            receiver = node.func.value if isinstance(node.func, ast.Attribute) and (
+                node.func.attr == "open" and name not in ("io.open", "os.open")
+            ) else None
+            target = receiver if receiver is not None else (node.args[0] if node.args else None)
+            path = _literal_str(target, names) if target is not None else None
+        elif name in _PY_WRITE_CALLS:
+            writes = True
+            index = _PY_WRITE_CALLS[name]
+            path = _literal_str(node.args[index], names) if len(node.args) > index else None
+        elif isinstance(node.func, ast.Attribute) and node.func.attr in _PY_WRITE_METHODS:
+            writes = True
+            path = _literal_str(node.func.value, names)
+        if writes:
+            if path is None:
+                return None
+            targets.add(os.path.basename(path).casefold())
+    return targets
+
+
+_PY_INPUTS = frozenset({"sys.stdin", "sys.argv", "os.environ", "input", "fileinput.input"})
+_PY_READ_METHODS = frozenset({"read_text", "read_bytes"})
+
+
+def _python_in_place_edits(src: str) -> set[str]:
+    """Base names (case-folded) that parseable Python both reads and writes by literal path,
+    when it reads no other file and takes no other input (stdin, argv, environment): an
+    in-place edit like `sed -i`."""
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    names = _literal_path_names(tree)
+    reads: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Attribute, ast.Name)) and _dotted(node) in _PY_INPUTS:
+            return set()
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in _PY_READ_METHODS:
+            path = _literal_str(func.value, names)
+        elif _dotted(func) in ("open", "io.open") and node.args:
+            mode = node.args[1] if len(node.args) > 1 else next(
+                (k.value for k in node.keywords if k.arg == "mode"), None
+            )
+            is_read = mode is None or (
+                isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "r" in mode.value
+            )
+            path = _literal_str(node.args[0], names) if is_read else None
+        else:
+            continue
+        if path is None:
+            return set()  # reads a file the hook cannot name
+        reads.add(os.path.basename(path).casefold())
+    written = _python_write_targets(src) or set()
+    # Content from any other file is not an in-place edit.
+    return reads & written if reads <= written else set()
+
+
+def _python_shells_out_to_delete(src: str) -> bool:
+    """True when parseable Python shells out with a literal command that starts with a delete
+    verb (D9). Delete calls in inline code are left to the inline check, which has the
+    scratchpad allowance."""
+    py = _python_delete_calls(src)
+    return py is not None and py[1]
+
+
+# Node child_process calls whose literal command starts with a delete verb.
+_NODE_SHELL_DELETE_RE = re.compile(
+    r"\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(\s*[\'\"`]\s*"
+    r"(?:/\S*/)?(?:rm|rmdir|unlink|shred)\b"
+)
+
+
 def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bool:
     """Whether parsed-Python *py* deletes anything other than the tempfile self-cleanup
     idiom. A delete the parse sees but the text pattern does not (an unusual spelling)
@@ -562,7 +782,7 @@ def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bo
     return _has_unsafe_py_delete(text, regex) if regex.search(text) else True
 
 
-def _check_script_file(command: str, guidance: str) -> Denial | None:
+def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> Denial | None:
     """Return a refusal if *command* invokes an interpreter on a readable
     script file whose (comment-stripped) contents contain a destructive op or a
     delete-by-move. Otherwise None.
@@ -588,8 +808,9 @@ def _check_script_file(command: str, guidance: str) -> Denial | None:
                 continue
             # First non-flag arg — candidate script file. Strip simple quotes.
             file = _strip_one_quote_layer(nxt)
-            p = Path(file)
-            if p.is_file() and os.access(file, os.R_OK):
+            # A relative script resolves against the shell's directory, not the hook's own.
+            p = Path(file) if os.path.isabs(file) or cwd is None else Path(cwd) / file
+            if p.is_file() and os.access(p, os.R_OK):
                 try:
                     text = p.read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -796,32 +1017,8 @@ _INTERP_WORD_RE = re.compile(
 )
 _ASSIGNMENT_RE = ASSIGNMENT_RE
 
-# Wrapper -> options that take a separate argument. Every other option is a flag.
-_WRAPPERS: dict[str, frozenset[str]] = {
-    "command": frozenset(),
-    "builtin": frozenset(),
-    "exec": frozenset({"-a"}),
-    "nohup": frozenset(),
-    "time": frozenset(),
-    "nice": frozenset({"-n", "--adjustment"}),
-    "gnice": frozenset({"-n", "--adjustment"}),
-    "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
-    "setsid": frozenset(),
-    "busybox": frozenset(),
-    "chronic": frozenset(),
-    "coproc": frozenset(),
-    "noglob": frozenset(),
-    "nocorrect": frozenset(),
-    "caffeinate": frozenset({"-t", "-w"}),
-    "ionice": frozenset({"-c", "-n", "-p", "-P", "-u", "--class", "--classdata"}),
-    "unbuffer": frozenset(),
-}
-# Wrappers whose options are followed by one positional argument before the command.
-_WRAPPERS_WITH_POSITIONAL: dict[str, frozenset[str]] = {
-    "timeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "gtimeout": frozenset({"-s", "--signal", "-k", "--kill-after"}),
-    "chrt": frozenset(),
-}
+# Wrappers (and how their arguments lead to the command) live in hooks.shell_names.WRAPPERS and
+# WRAPPER_PAIRS.
 _ENV_ARG_OPTS = frozenset({"-u", "--unset", "-P"})
 _XARGS_ARG_OPTS = frozenset({
     "-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter",
@@ -830,6 +1027,87 @@ _XARGS_ARG_OPTS = frozenset({
 _FIND_ACTIONS_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 # xargs and find -exec run a further command; bound how deeply that may nest.
 _MAX_NESTING = 20
+
+# ---- Code the line builds or feeds (spec hooks/bash-hard-deny-unreadable-code) ----
+
+# Commands that run a privileged command (rule 10).
+_PRIVILEGE_COMMANDS = frozenset({
+    "sudo", "sudoedit", "doas", "su", "pkexec", "run0", "please", "gosu", "su-exec", "ksu",
+    "pfexec", "runuser", "setpriv", "machinectl", "systemd-run",
+})
+_PRIVILEGE_MENTION_RE = re.compile(r"(?<![\w.-])(sudo|doas)(?![\w-])")
+_ADMIN_PRIVILEGES_RE = re.compile(r"with\s+administrator\s+privileges", re.IGNORECASE)
+# Programs that delete their operands, and the delete verb whose rules they follow.
+_DELETE_PROGRAMS = {"srm": "shred", "wipe": "shred", "rimraf": "rm", "trash": "rm", "trash-put": "rm"}
+# Variables whose value a program runs as a shell command.
+_COMMAND_VARIABLES = frozenset({
+    "GIT_PAGER", "PAGER", "MANPAGER", "GIT_EDITOR", "EDITOR", "VISUAL", "GIT_SEQUENCE_EDITOR",
+    "GIT_SSH_COMMAND", "GIT_SSH", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "SSH_ASKPASS",
+    "SUDO_ASKPASS", "GIT_PROXY_COMMAND", "LESSOPEN", "LESSCLOSE", "BROWSER", "FCEDIT", "RSYNC_RSH",
+    "PROMPT_COMMAND", "PS0", "PS1", "PS2", "PS4", "PROMPT", "RPROMPT",
+})
+# Variables naming files a program loads (D6): file lists and directory lists.
+_LOADER_FILE_VARIABLES = frozenset({
+    "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PYTHONSTARTUP", "BASH_ENV", "ENV", "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM", "GIT_CONFIG",
+})
+_LOADER_DIR_VARIABLES = frozenset({
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PERL5LIB", "RUBYLIB", "PYTHONPATH", "NODE_PATH",
+})
+# Commands that only read the files they name (D6), so naming a file is not writing it.
+_NON_WRITERS = frozenset({
+    "cat", "ls", "head", "tail", "wc", "stat", "file", "grep", "egrep", "fgrep", "rg", "ag", "test",
+    "[", "[[", "echo", "printf", "chmod", "chown", "touch", "mkdir", "realpath", "readlink",
+    "dirname", "basename", "which", "type", "diff", "cmp", "less", "more", "bat", "shellcheck",
+    "md5", "md5sum", "shasum", "sha256sum", "sha1sum", "find", "fd", "tree", "du", "pwd", "true",
+    "false", "mypy", "pyright", "flake8", "pylint", "pyflakes", "bandit", "yamllint", "jq", "yq",
+    "sort", "uniq", "cut", "tr", "nl", "od", "xxd", "hexdump", "strings", "lsof", "open", "code",
+    "cd", "pushd", "popd", "export", "set", "unset", "local", "declare", "typeset", "readonly",
+    "sleep", "kill", "pkill", "pgrep", "ps", "date", "wait", "exit", "return", "shift", "read",
+})
+_GIT_READ_SUBCOMMANDS = frozenset({
+    "add", "diff", "log", "status", "blame", "ls-files", "show", "grep", "rev-parse", "branch",
+    "commit", "stash", "fetch", "push", "pull", "remote", "tag",
+})
+# Commands that transform a file already on disk with a literal program (D6): opacity only.
+_SOFT_WRITERS = frozenset({
+    "gcc", "cc", "clang", "g++", "c++", "clang++", "go", "rustc", "cargo", "javac", "tsc", "swiftc",
+    "zig", "ruff", "black", "isort", "prettier", "eslint", "gofmt", "rustfmt", "clang-format",
+    "patch",
+})
+# Commands that write files named in their arguments by copying or fetching (D6).
+_COPY_WRITERS = frozenset({
+    "cp", "gcp", "mv", "gmv", "ln", "gln", "install", "ginstall", "sponge", "tee", "dd", "rsync",
+    "ditto", "curl", "wget", "scp",
+})
+# Archive extractors write names the hook cannot see.
+_EXTRACTORS = frozenset({"unzip", "7z", "7za", "cpio", "bsdtar", "tar", "gtar"})
+# Language and tool families (D6): a file matching a pattern is loaded by any command of the family.
+_FAMILIES: tuple[tuple[frozenset[str], tuple[str, ...]], ...] = (
+    (frozenset({"python", "pypy", "pytest", "pip", "pip3", "uv", "uvx", "poetry", "pdm", "hatch",
+                "tox", "nox", "ipython"}),
+     ("*.py", "*.pth", "*.pyc", "setup.cfg", "pyproject.toml", "tox.ini")),
+    (frozenset({"node", "nodejs", "npm", "npx", "yarn", "pnpm", "bun", "bunx", "deno", "tsx",
+                "ts-node"}),
+     ("*.js", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.jsx", "package.json", ".npmrc")),
+    (frozenset({"ruby", "bundle", "rake", "irb", "gem"}), ("*.rb", "gemfile", "rakefile")),
+    (frozenset({"perl"}), ("*.pl", "*.pm")),
+    (frozenset({"make", "gmake"}), ("makefile", "gnumakefile", "*.mk")),
+    (frozenset({"cargo"}), ("build.rs", "cargo.toml")),
+    (frozenset({"just"}), ("justfile", ".justfile")),
+    (frozenset({"pre-commit"}), (".pre-commit-config.yaml",)),
+    (frozenset({"direnv"}), (".envrc",)),
+)
+_SHELL_FAMILY = ("*.sh", "*.bash", "*.zsh", ".zshenv", ".zshrc", ".zprofile", ".zlogin",
+                 ".bashrc", ".bash_profile", ".profile", ".envrc")
+_SYSTEM_DIRS = ("/usr/", "/bin/", "/sbin/", "/opt/homebrew/", "/System/", "/Library/")
+_PYTHON_NAME_RE = re.compile(r"^(i?python[0-9.]*|pypy[0-9.]*|micropython)$")
+# Programs that read file names (not code) from stdin, so `xargs -I` fed by them supplies names.
+_FILE_LISTERS = frozenset({"find", "gfind", "fd", "ls", "sort", "uniq", "head", "tail", "rg"})
+_GIT_LISTING = frozenset({"ls-files", "diff", "status", "ls-tree", "rev-list", "for-each-ref"})
+# Runners whose arguments are shell text (D4, D13): option that holds the text, if any.
+_SHELL_TEXT_RUNNERS = frozenset({"watch", "ssh", "trap", "su", "script", "flock", "emulate"})
+_SSH_VALUE_OPTS = frozenset("bcDEeFIiJLlmOopQRSWw")
 
 
 @dataclass(frozen=True, slots=True)
@@ -843,6 +1121,66 @@ class _Delete:
     allow_missing: bool
     overwrites: bool = False
     root_ok: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Feed:
+    """Where a simple command's stdin comes from, as far as running a program from it matters.
+
+    ``pipe``: an earlier command in the line ends with a pipe (``{ }``, ``if`` and loops pass it
+    on). ``pipe_text``: the exact text of a readable producer piped directly into the command.
+    ``producers``: the commands earlier in the same pipeline. ``dup``: stdin duplicated from a
+    descriptor. ``procsub``: inside a process substitution, under ``coproc``, or stdin redirected
+    from a process substitution. ``stdin_file``: a literal ``<`` target. ``xargs_replace``: run by
+    ``xargs`` with a replacement string; ``xargs_names``: that xargs is fed by file listers only."""
+
+    pipe: bool = False
+    pipe_text: str | None = None
+    producers: tuple[SimpleCommand, ...] = ()
+    dup: bool = False
+    procsub: bool = False
+    stdin_file: Word | None = None
+    heredocs: tuple[Heredoc, ...] = ()
+    xargs_replace: bool = False
+    xargs_names: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Write:
+    """A file the line writes: ``path`` (literal, or empty when ``everything``), the writing
+    command's serial id, and the exact text written when the producer is readable."""
+
+    path: str
+    cid: int
+    content: str | None
+    append: bool = False
+    everything: bool = False
+    soft: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Exec:
+    """A path the line executes, sources, includes or loads. ``kind`` is ``exact`` (a script
+    operand or program path), ``name`` (a command name, so only redirect-style writes count),
+    ``pattern`` (fnmatch, ``*`` for an operand the hook cannot spell out), or ``dir``.
+    ``executor`` is ``shell``, ``python`` or ``other``."""
+
+    path: str
+    cid: int
+    kind: str
+    executor: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandText:
+    """The text of one simple command, for finding commands that name a written path."""
+
+    cid: int
+    name: str
+    text: str
+    role: str  # "reader", "soft", "copy", "code" (inline interpreter code) or "other"
+    # Python code the command runs from the line (inline or heredoc): its writes can be read.
+    py_code: str | None = None
 
 
 @dataclass(slots=True)
@@ -873,6 +1211,25 @@ class _Scan:
     # Every command of the line is a read-only companion or whitelisted runner
     # (hard_deny_shapes.line_is_read_only): only then is a read-only awk not opaque.
     read_only_line: bool = False
+    # Code the line builds or feeds that the hook cannot read: _UNREADABLE_* trigger identifiers.
+    unreadable: list[str] = field(default_factory=list)
+    # Privilege commands found in command positions: privilege:<name> trigger identifiers.
+    privilege: list[str] = field(default_factory=list)
+    # Variables the line sets (hard_deny_code.analyse_names), extended by every nested text.
+    names: NameInfo = field(default_factory=NameInfo)
+    # Python code from the line (inline -c, here-strings): shell-outs to a delete are refused.
+    python_code: list[str] = field(default_factory=list)
+    # Python text the line writes and runs, or pipes into python: any delete call is refused.
+    python_files: list[str] = field(default_factory=list)
+    # Inline node -e/-p code: child_process calls to a delete are refused.
+    node_code: list[str] = field(default_factory=list)
+    # Write then execute (D6).
+    writes: list[_Write] = field(default_factory=list)
+    executions: list[_Exec] = field(default_factory=list)
+    texts: list[_CommandText] = field(default_factory=list)
+    family_cids: dict[int, set[int]] = field(default_factory=dict)
+    serial: int = 0
+    ctx: HookContext | None = None
 
     @property
     def opaque(self) -> bool:
@@ -907,7 +1264,7 @@ RULES = frozenset({
     "delete-opaque", "delete-outside-allowed", "inline-delete", "delete-by-move",
     "inline-delete-by-move", "script-file", "heredoc", "gh-api-delete", "gh-release-delete",
     "curl-mutation", "curl-data", "sudo", "opentabs-self-approval", "telemetry-read",
-    "git-branch-force-delete", "git-push-delete", "analysis-error",
+    "git-branch-force-delete", "git-push-delete", "unreadable-code", "analysis-error",
 })
 
 # Why a command is opaque.
@@ -923,6 +1280,24 @@ _OPAQUE_FUNCTION = "function-definition"
 _OPAQUE_DATA_HEREDOC = "data-heredoc-next-to-code"
 _OPAQUE_TOO_DEEP = "nesting-too-deep"
 _OPAQUE_UNPARSEABLE = "unparseable"
+_OPAQUE_INTERP_STDIN = "interpreter-reads-stdin"
+_OPAQUE_SCRIPT_WRITTEN = "script-written-in-line"
+_OPAQUE_SCRIPT_CHANGED = "script-changed-in-line"
+_OPAQUE_XARGS_CODE = "xargs-supplies-code"
+_OPAQUE_DYNAMIC_PYTHON = "dynamic-python-code"
+_OPAQUE_GIT_INCLUDE = "git-config-include"
+
+# Why the line runs code it builds or feeds itself (rule unreadable-code).
+_UNREADABLE_LINE_BUILT = "line-built-code"
+_UNREADABLE_STDIN = "stdin-code"
+_UNREADABLE_XARGS = "xargs-code"
+_UNREADABLE_SCRIPT_WRITE = "unreadable-script-write"
+_UNREADABLE_GLOB = "glob-qualifier-code"
+_UNREADABLE_EXPANSION = "expansion-runs-code"
+_UNREADABLE_TABLE = "command-table"
+_DECODER_PREFIX = "decoder:"
+_PRIVILEGE_PREFIX = "privilege:"
+_DELETE_OPTION_PREFIX = "delete-option:"
 
 # Why a delete's targets cannot be known (plus _DYNAMIC_COMMAND_WORD).
 _UNRESOLVABLE_XARGS = "xargs-targets"
@@ -1010,9 +1385,33 @@ def _skip_options(words: tuple[Word, ...], i: int, arg_opts: frozenset[str]) -> 
     return i
 
 
-def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int = 0) -> None:
+_NO_FEED = _Feed()
+_PIPES = ("|", "|&")
+_WRITE_OPS = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
+# Written files that are data, not code: a wildcard operand does not match them.
+_DATA_SUFFIXES = (
+    ".txt", ".json", ".log", ".csv", ".tsv", ".md", ".out", ".err", ".png", ".jpg", ".html",
+    ".xml", ".lock", ".pdf",
+)
+_SED_WRITE_RE = re.compile(r"(^|[;\n}])\s*w\s|/w\s")
+_SED_CODE_RE = re.compile(r"y/|/[gpiImMw0-9]*e[gpiImMw0-9]*(\s|;|$)|(^|[;\n{])\s*e(\s|$)")
+_TOKEN_SPLIT_RE = re.compile(r"[\s'\"=:,;()<>|&]+")
+# Settings whose value git runs as a command: a value that cannot be parsed makes the line opaque.
+_GIT_COMMAND_KEY_RE = re.compile(
+    r"^(alias\..+|core\.(pager|editor|sshcommand|fsmonitor|askpass|hookspath)|.+\.(command|textconv"
+    r"|clean|smudge|process|driver|cmd|tool|helper|program|uploadpack|receivepack)|credential\..*"
+    r"|gpg\..*program|sequence\.editor|pager\..+|interactive\.difffilter|diff\.external"
+    r"|uploadpack\.packobjectshook)$",
+    re.IGNORECASE,
+)
+
+
+def _scan_text(
+    text: str, scan: _Scan, *, from_xargs: bool = False, depth: int = 0,
+    feed: _Feed = _NO_FEED,
+) -> None:
     """Parse *text* as a command line (a ``bash -c`` string, ``eval`` args) and scan it.
-    Unparseable text makes the command opaque."""
+    Unparseable text makes the command opaque. *feed* is the stdin the text inherits."""
     try:
         commands = split_commands(text)
     except ShellParseError:
@@ -1021,14 +1420,309 @@ def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int =
     # Text run by a nested shell or eval is not the line the read-only test looked at.
     read_only_line, scan.read_only_line = scan.read_only_line, False
     try:
-        for cmd in commands:
-            _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
+        _scan_commands(commands, scan, from_xargs=from_xargs, depth=depth, feed=feed)
     finally:
         scan.read_only_line = read_only_line
 
 
+def _scan_commands(
+    commands: list[SimpleCommand], scan: _Scan, *, from_xargs: bool = False, depth: int = 0,
+    feed: _Feed = _NO_FEED,
+) -> None:
+    """Scan a parsed line, tracking what each command's stdin is."""
+    scan.names.merge(analyse_names(commands))
+    pipe_seen = feed.pipe
+    for k, cmd in enumerate(commands):
+        producers: list[SimpleCommand] = []
+        j = k - 1
+        while j >= 0 and commands[j].terminator in _PIPES:
+            producers.insert(0, commands[j])
+            j -= 1
+        direct = bool(producers)
+        pipe_text: str | None = None
+        if direct and len(producers) == 1:
+            pipe_text = readable_output(producers[0], scan.names)
+        elif not direct and k == 0:
+            pipe_text = feed.pipe_text
+        cmd_feed = replace(
+            feed, pipe=pipe_seen or direct, pipe_text=pipe_text,
+            producers=tuple(producers) if direct else feed.producers,
+            procsub=feed.procsub or cmd.procsub, heredocs=cmd.heredocs, stdin_file=None,
+        )
+        _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth, feed=cmd_feed)
+        _check_decoder_pipe(commands, k, scan)
+        pipe_seen = pipe_seen or cmd.terminator in _PIPES
+
+
+def _head(words: tuple[Word, ...]) -> int:
+    i = 0
+    while i < len(words) and (
+        _ASSIGNMENT_RE.match(words[i].value) or words[i].value in _KEYWORDS
+    ):
+        i += 1
+    return i
+
+
+def _head_name(cmd: SimpleCommand) -> tuple[str, tuple[Word, ...]]:
+    i = _head(cmd.words)
+    if i >= len(cmd.words):
+        return "", ()
+    return os.path.basename(cmd.words[i].value.lstrip("=")).lower(), cmd.words[i + 1:]
+
+
+def _check_decoder_pipe(commands: list[SimpleCommand], k: int, scan: _Scan) -> None:
+    """A decoder whose output is piped into anything but a data sink runs decoded text."""
+    cmd = commands[k]
+    if cmd.terminator not in _PIPES:
+        return
+    name, rest = _head_name(cmd)
+    decoder = decoder_command(name, rest)
+    if decoder is None:
+        return
+    j = k + 1
+    while j < len(commands) and _head_name(commands[j])[0] == "cat" and (
+        commands[j].terminator in _PIPES
+    ):
+        j += 1
+    if j < len(commands) and _head_name(commands[j])[0] not in DATA_SINKS:
+        scan.unreadable.append(f"{_DECODER_PREFIX}{decoder}")
+
+
+def _line_fed(word: Word, scan: _Scan) -> bool:
+    return word_is_line_fed(word, scan.names)
+
+
+def _check_words(cmd: SimpleCommand, scan: _Scan, cid: int, depth: int) -> None:
+    """zsh code in globs and expansions, command-table assignments, command-valued and
+    loader variables, and assignment values that hold a substitution."""
+    words = (*cmd.words, *cmd.herestrings, *(t for _op, t in cmd.redirects))
+    for word in words:
+        if any(glob_group_runs_code(g) for g in word.glob_groups):
+            scan.unreadable.append(_UNREADABLE_GLOB)
+        if any(expansion_runs_code(e) for e in word.expansions):
+            scan.unreadable.append(_UNREADABLE_EXPANSION)
+    for doc in cmd.heredocs:
+        if any(expansion_runs_code(e) for e in doc.expansions):
+            scan.unreadable.append(_UNREADABLE_EXPANSION)
+    head = _head(cmd.words)
+    assignments = [w for w in cmd.words[:head] if _ASSIGNMENT_RE.match(w.value)]
+    if head < len(cmd.words) and os.path.basename(cmd.words[head].value) in (
+        "export", "declare", "typeset", "local", "readonly", "env",
+    ):
+        assignments += [w for w in cmd.words[head + 1:] if _ASSIGNMENT_RE.match(w.value)]
+    for word in assignments:
+        _check_assignment(word, scan, cid, depth)
+
+
+def _check_assignment(word: Word, scan: _Scan, cid: int, depth: int) -> None:
+    match = _ASSIGNMENT_RE.match(word.value)
+    if match is None:
+        return
+    name, value = match.group(1), word.value[match.end():]
+    if assigns_command_table(word):
+        scan.unreadable.append(_UNREADABLE_TABLE)
+    if name in _COMMAND_VARIABLES or name.startswith("GIT_CONFIG_VALUE_"):
+        if _line_fed(word, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        else:
+            scan.runs_code = True
+            _scan_text(value.lstrip("!"), scan, depth=depth + 1)
+    elif name == "GIT_CONFIG_PARAMETERS":
+        _scan_git_parameters(value, scan, depth)
+    elif not word.dynamic and ("$(" in value or "`" in value or "<(" in value):
+        # A literal value the shell may evaluate later (arithmetic subscripts, prompts).
+        _scan_text(value, scan, depth=depth + 1)
+    if name in _LOADER_FILE_VARIABLES:
+        for part in re.split(r"[:\s]+", value):
+            if part:
+                scan.executions.append(_Exec(part, cid, "exact", "other"))
+    elif name in _LOADER_DIR_VARIABLES:
+        for part in value.split(":"):
+            scan.executions.append(_Exec(part or ".", cid, "dir", "other"))
+    elif name == "NODE_OPTIONS":
+        parts = value.split()
+        for k, part in enumerate(parts):
+            if part in ("-r", "--require", "--import") and k + 1 < len(parts):
+                scan.executions.append(_Exec(parts[k + 1], cid, "exact", "other"))
+            elif part.startswith(("--require=", "--import=")):
+                scan.executions.append(_Exec(part.split("=", 1)[1], cid, "exact", "other"))
+    elif name == "PERL5OPT":
+        for module in re.findall(r"-M-?([A-Za-z0-9_:]+)", value):
+            scan.executions.append(_Exec(module.split("::")[-1] + ".pm", cid, "exact", "other"))
+    elif name == "RUBYOPT":
+        for lib in re.findall(r"-r\s*(\S+)", value):
+            scan.executions.append(_Exec(os.path.basename(lib) + ".rb", cid, "exact", "other"))
+
+
+def _scan_git_parameters(value: str, scan: _Scan, depth: int) -> None:
+    """``GIT_CONFIG_PARAMETERS``: shell-quoted ``'key'='value'`` pairs."""
+    try:
+        commands = split_commands(value)
+    except ShellParseError:
+        scan.opacity.append(_OPAQUE_UNPARSEABLE)
+        return
+    for cmd in commands:
+        for word in cmd.words:
+            key, _eq, setting = word.value.partition("=")
+            _git_setting(key, setting, word, scan, depth)
+
+
+def _feed_redirects(cmd: SimpleCommand, feed: _Feed) -> _Feed:
+    dup = feed.dup
+    procsub = feed.procsub
+    stdin_file: Word | None = None
+    for op, target in cmd.redirects:
+        if op == "<&" and target.value not in ("-", "0"):
+            dup = True
+        elif op == "<":
+            if any(e.kind == "command" for e in target.expansions):
+                procsub = True
+            elif not target.dynamic:
+                stdin_file = target
+    return replace(feed, dup=dup, procsub=procsub, stdin_file=stdin_file)
+
+
+def _record_writes(cmd: SimpleCommand, cid: int, scan: _Scan, feed: _Feed) -> None:
+    """Every file the command's redirections write, with the text when the producer is
+    readable (hard_deny_code.readable_output)."""
+    targets = [
+        (op, t) for op, t in cmd.redirects
+        if op in _WRITE_OPS or (op == ">&" and not t.value.isdigit() and t.value != "-")
+    ]
+    name, rest = _head_name(cmd)
+    content: str | None = None
+    if (targets or name == "tee") and cmd.terminator not in ("&", *_PIPES) and not feed.producers:
+        content = readable_output(cmd, scan.names)
+    for op, target in targets:
+        _add_write(target, cid, content, scan, append=op in (">>", "&>>"))
+    if name == "tee":
+        for word in rest:
+            if not word.value.startswith("-"):
+                _add_write(word, cid, content, scan, append="-a" in (w.value for w in rest))
+    elif name == "dd":
+        for word in rest:
+            if word.value.startswith("of="):
+                scan.writes.append(_Write(word.value[3:], cid, None))
+    elif name in _EXTRACTORS and _extracts(name, rest):
+        scan.writes.append(_Write("", cid, None, everything=True))
+
+
+def _add_write(target: Word, cid: int, content: str | None, scan: _Scan, *, append: bool) -> None:
+    if not target.dynamic:
+        scan.writes.append(_Write(target.value, cid, content, append=append))
+        return
+    if _line_fed(target, scan):
+        scan.writes.append(_Write("", cid, None, everything=True))
+        return
+    # `$F` with F assigned literally once in the line: the value is known.
+    m = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", target.raw.strip('"'))
+    if m and m.group(1) in scan.names.literal:
+        scan.writes.append(_Write(scan.names.literal[m.group(1)], cid, content, append=append))
+
+
+def _extracts(name: str, args: tuple[Word, ...]) -> bool:
+    values = [w.value for w in args]
+    if name in ("unzip", "cpio"):
+        return name == "unzip" or any(v in ("-i", "--extract") or (
+            v.startswith("-") and not v.startswith("--") and "i" in v) for v in values)
+    if name in ("7z", "7za"):
+        return values[:1] in (["x"], ["e"])
+    first = values[0] if values else ""
+    return "--extract" in values or "--get" in values or (
+        not first.startswith("-") and "x" in first
+    ) or any(v.startswith("-") and not v.startswith("--") and "x" in v for v in values)
+
+
+def _unwrapped(name: str, rest: tuple[Word, ...]) -> tuple[str, tuple[Word, ...]]:
+    """The command a wrapper runs (first reading only), for deciding a command's role."""
+    for _ in range(4):
+        wrapper = _wrapper_spec(name, rest)
+        if wrapper is None and name != "env":
+            break
+        spec, extra = wrapper if wrapper is not None else (WrapperSpec(), 0)
+        k = extra
+        while k < len(rest) and (
+            rest[k].value.startswith("-") or _ASSIGNMENT_RE.match(rest[k].value)
+        ):
+            k += 2 if rest[k].value in spec.value_opts else 1
+        k += spec.positional
+        if k >= len(rest):
+            break
+        name, rest = os.path.basename(rest[k].value).lower(), rest[k + 1:]
+    return name, rest
+
+
+def _record_text(cmd: SimpleCommand, cid: int, scan: _Scan) -> None:
+    """The command's text, and whether it only reads, edits code in place, copies, or may write
+    the files it names (write then execute, D6)."""
+    name, rest = _unwrapped(*_head_name(cmd))
+    if not name:
+        return
+    values = [w.value for w in rest]
+    if name in _NON_WRITERS or name in _HEADER_KEYWORDS:
+        role = "reader"
+    elif name == "git" and _git_subcommand(rest) in _GIT_READ_SUBCOMMANDS:
+        role = "reader"
+    elif name in AWK_NAMES and awk_is_read_only(rest):
+        role = "reader"
+    elif name in ("sed", "gsed") and not any(
+        v == "--in-place" or re.match(r"^-[a-zA-Z]*i", v) or _SED_WRITE_RE.search(v) for v in values
+    ):
+        role = "reader"
+    elif name in _SOFT_WRITERS:
+        role = "soft"
+    elif name in ("sed", "gsed") and any(v == "--in-place" or re.match(r"^-[a-zA-Z]*i", v) for v in values):
+        role = "other" if any(_SED_CODE_RE.search(v) for v in values) else "soft"
+    elif name == "perl" and any(re.match(r"^-[a-zA-Z]*i", v) for v in values):
+        role = "soft"
+    elif name in _COPY_WRITERS:
+        role = "copy"
+    else:
+        role = "other"
+    py_code = None
+    if _PYTHON_NAME_RE.match(name):
+        program = reader_program(name, rest)
+        if program.source == "code":
+            py_code = "\n".join(w.value for w in program.words)
+        elif program.source == "stdin" and cmd.heredocs:
+            py_code = "\n".join(d.body for d in cmd.heredocs)
+    if role == "copy":
+        # A copy or fetch writes only its destination.
+        text = "\n".join(_copy_destinations(name, values))
+    else:
+        text = "\n".join([*values, *(h.value for h in cmd.herestrings), *(d.body for d in cmd.heredocs)])
+    scan.texts.append(_CommandText(cid, name, text, role, py_code))
+
+
+def _copy_destinations(name: str, values: list[str]) -> list[str]:
+    """What a copy, link, move or fetch command writes (D6)."""
+    operands = [v for v in values if not v.startswith("-")]
+    for k, v in enumerate(values):
+        if v in ("-t", "--target-directory", "-o", "--output", "-O", "--output-document") and (
+            k + 1 < len(values)
+        ):
+            return [values[k + 1]]
+        if v.startswith(("--target-directory=", "--output=", "--output-document=", "of=")):
+            return [v.split("=", 1)[1]]
+    if name in ("curl", "wget"):
+        return [v for v in operands if "://" in v]  # -O / default saves the URL's base name
+    if name in ("tee", "sponge"):
+        return operands
+    if name == "dd":
+        return [v[3:] for v in values if v.startswith("of=")]
+    return operands[-1:]
+
+
+def _git_subcommand(args: tuple[Word, ...]) -> str:
+    i = 0
+    while i < len(args) and args[i].value.startswith("-"):
+        i += 2 if args[i].value in _GIT_VALUE_OPTS else 1
+    return args[i].value if i < len(args) else ""
+
+
 def _scan_simple(
-    cmd: SimpleCommand, scan: _Scan, *, from_xargs: bool = False, depth: int = 0
+    cmd: SimpleCommand, scan: _Scan, *, from_xargs: bool = False, depth: int = 0,
+    feed: _Feed = _NO_FEED,
 ) -> None:
     # A function body can hide a cd or a delete behind a plain name; arithmetic
     # expands variables whose values may hold command substitutions.
@@ -1037,22 +1731,523 @@ def _scan_simple(
     if cmd.arithmetic:
         scan.opacity.append(_OPAQUE_ARITHMETIC)
     scan.decoded_words.extend(w.value for w in (*cmd.words, *cmd.herestrings))
+    scan.serial += 1
+    cid = scan.serial
+    _check_words(cmd, scan, cid, depth)
+    feed = _feed_redirects(cmd, replace(feed, heredocs=cmd.heredocs))
+    _record_writes(cmd, cid, scan, feed)
     ran_code_before = scan.runs_code
     scan.runs_code = False
     _scan_command(
         cmd.words, scan, from_xargs=from_xargs, herestrings=cmd.herestrings,
         stdin_redirected=cmd.stdin_redirected, has_heredoc=cmd.has_heredoc, depth=depth,
+        feed=feed, cid=cid,
     )
+    _record_text(cmd, cid, scan)
     if cmd.has_heredoc and not scan.runs_code:
         scan.data_heredoc = True  # e.g. `cat > s.sh <<EOF`, which something may then run
     scan.runs_code = scan.runs_code or ran_code_before
+
+
+def _zsh_group_end(words: tuple[Word, ...]) -> int | None:
+    """In zsh, `{ list }` needs no separator before `}`: the index of that `}` when the command
+    starts with `{` and holds an unquoted `}` later, so the rest is a separate command."""
+    i = 0
+    while i < len(words) and _ASSIGNMENT_RE.match(words[i].value):
+        i += 1
+    if i >= len(words) or words[i].raw != "{":
+        return None
+    for k in range(i + 2, len(words)):
+        if words[k].raw == "}":
+            return k
+    return None
+
+
+def _dynamic_name_patterns(head: Word, scan: _Scan) -> list[str]:
+    """Name patterns a computed command word can match: today's pattern, plus `*` for a brace
+    word, plus the literal value written out (whole and up to its first blank) or `*` when the
+    value cannot be known (D11)."""
+    patterns = [os.path.basename(head.value).replace(DYNAMIC, "*")]
+    if head.brace:
+        return [*patterns, "*"]
+    zsh_split = any(set(e.ops) & {"=", "^", "~"} for e in head.expansions if e.kind == "param")
+    if not (head.split_risk or zsh_split):
+        return patterns
+    if scan.names.ifs_assigned:
+        return [*patterns, "*"]
+    value = head.value
+    for e in head.expansions:
+        literal = scan.names.literal.get(e.name) if e.kind == "param" else None
+        if e.kind == "param" and e.name == "IFS" and not e.ops:
+            literal = " "  # IFS holds the blanks the shell splits on
+        if literal is None:
+            if is_line_fed(e, scan.names) or e.name in scan.names.assigned:
+                return [*patterns, "*"]
+            literal = "*"
+        value = value.replace(DYNAMIC, literal, 1)
+    first = value.split()[0] if value.split() else value
+    return [*patterns, os.path.basename(value), os.path.basename(first)]
+
+
+def _operand_patterns(word: Word, scan: _Scan) -> list[str]:
+    """Patterns for a script operand the hook cannot spell out (D6): a loop variable's literal
+    words, else the value with each expansion as `*`."""
+    if word.value == DYNAMIC and len(word.expansions) == 1:
+        values = scan.names.loop_values.get(word.expansions[0].name)
+        if values is not None:
+            return [os.path.basename(v) for v in values]
+    return [os.path.basename(word.value.replace(DYNAMIC, "*")) or "*"]
+
+
+def _exec_operand(
+    word: Word, scan: _Scan, cid: int, executor: str, *, from_xargs: bool = False,
+    find_roots: tuple[Word, ...] | None = None,
+) -> None:
+    """Record *word*, a script operand, as a path the line executes."""
+    if from_xargs or (find_roots is not None and "{}" in word.value):
+        scan.executions.append(_Exec("*", cid, "pattern", executor))
+    elif word.dynamic or word.has_glob or word.brace:
+        for pattern in _operand_patterns(word, scan):
+            scan.executions.append(_Exec(pattern, cid, "pattern", executor))
+    else:
+        scan.executions.append(_Exec(word.value, cid, "exact", executor))
+
+
+def _note_family(name: str, cid: int, scan: _Scan) -> None:
+    for index, (members, _patterns) in enumerate(_FAMILIES):
+        if name in members or (index == 0 and _PYTHON_NAME_RE.match(name)):
+            scan.family_cids.setdefault(index, set()).add(cid)
+    if name in _SHELLS or name in ("source", "."):
+        scan.family_cids.setdefault(len(_FAMILIES), set()).add(cid)
+    if name == "git":
+        scan.family_cids.setdefault(len(_FAMILIES) + 1, set()).add(cid)
+
+
+def _program_text(text: str, executor: str, scan: _Scan, depth: int) -> None:
+    """Text a program reader takes as its program: a shell's is scanned as a command line,
+    Python's goes through the call check; any other reader's cannot be read."""
+    if executor == "shell":
+        _scan_text(text, scan, depth=depth + 1)
+    elif executor == "python":
+        scan.python_files.append(text)
+        if _python_builds_code(text):
+            scan.opacity.append(_OPAQUE_DYNAMIC_PYTHON)
+    else:
+        scan.unreadable.append(_UNREADABLE_STDIN)
+
+
+def _stdin_program(
+    executor: str, scan: _Scan, feed: _Feed, herestrings: tuple[Word, ...], *,
+    from_xargs: bool, depth: int,
+) -> None:
+    """A program reader that takes its program from stdin (D5)."""
+    if from_xargs:
+        scan.unreadable.append(_UNREADABLE_XARGS)
+        return
+    if feed.procsub or feed.dup:
+        scan.unreadable.append(_UNREADABLE_STDIN)
+        return
+    if feed.heredocs or herestrings:
+        if any(is_line_fed(e, scan.names) for d in feed.heredocs for e in d.expansions) or any(
+            _line_fed(h, scan) for h in herestrings
+        ):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        # Heredoc bodies of interpreters keep the existing heredoc scan (rule `heredoc`).
+        texts = [h.value for h in herestrings] + (
+            [d.body for d in feed.heredocs] if executor == "shell" else []
+        )
+        if executor != "other":
+            for text in texts:
+                _program_text(text, executor, scan, depth)
+        return
+    if feed.stdin_file is not None:
+        scan.executions.append(_Exec(feed.stdin_file.value, scan.serial, "exact", executor))
+        return
+    if feed.pipe:
+        if feed.pipe_text is not None:
+            _program_text(feed.pipe_text, executor, scan, depth)
+        else:
+            scan.unreadable.append(_UNREADABLE_STDIN)
+        return
+    scan.opacity.append(_OPAQUE_SHELL_STDIN if executor == "shell" else _OPAQUE_INTERP_STDIN)
+
+
+def _xargs_code(scan: _Scan, feed: _Feed) -> None:
+    """`xargs -I` puts its input into the code it runs."""
+    if feed.xargs_replace:
+        if feed.xargs_names:
+            scan.opacity.append(_OPAQUE_XARGS_CODE)
+        else:
+            scan.unreadable.append(_UNREADABLE_XARGS)
+
+
+def _scan_reader(
+    name: str, args: tuple[Word, ...], scan: _Scan, *, feed: _Feed, from_xargs: bool,
+    find_roots: tuple[Word, ...] | None, herestrings: tuple[Word, ...], cid: int, depth: int,
+) -> None:
+    """A program reader that is not a shell: where its program comes from (D4, D5)."""
+    program = reader_program(name, args)
+    executor = "python" if _PYTHON_NAME_RE.match(name) else "other"
+    if from_xargs:
+        _xargs_code(scan, feed)
+    if program.source == "code":
+        whole_only = executor == "python" or name in ("node", "nodejs")
+        for word in program.words:
+            if _line_fed(word, scan) and (not whole_only or word.value == DYNAMIC):
+                scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        code = "\n".join(w.value for w in program.words)
+        if executor == "python":
+            scan.python_code.append(code)
+            if _python_builds_code(code):
+                scan.opacity.append(_OPAQUE_DYNAMIC_PYTHON)
+        elif name in ("node", "nodejs"):
+            scan.node_code.append(code)
+        scan.texts.append(_CommandText(
+            cid, name, code, "code", code if executor == "python" else None
+        ))
+    elif program.source == "script":
+        word = program.words[0]
+        if word.value.startswith("/proc/self/fd/") or (
+            word.value.startswith("/dev/fd/") and word.value != "/dev/fd/0"
+        ):
+            scan.unreadable.append(_UNREADABLE_STDIN)
+        elif _line_fed(word, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        else:
+            _exec_operand(word, scan, cid, executor, from_xargs=from_xargs, find_roots=find_roots)
+    elif program.source == "stdin":
+        _stdin_program(executor, scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
+
+
+def _scan_runner_text(name: str, args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int) -> None:
+    """Runners whose arguments are shell text (`watch`, `ssh`, `trap`, `su -c`, `script -c`,
+    `flock -c`, `emulate -c`): a line-built value there is refused, and the literal text is
+    scanned as a command line (D4). The runner stays opaque."""
+    code: list[Word] = []
+    words: tuple[Word, ...] = ()
+    values = [w.value for w in args]
+    if name == "watch":
+        i = 0
+        while i < len(args) and values[i].startswith("-"):
+            i += 2 if values[i] in ("-n", "--interval", "-q", "--equexit") else 1
+        code = list(args[i:])
+    elif name == "ssh":
+        i = 0
+        while i < len(args) and values[i].startswith("-") and len(values[i]) > 1:
+            letter = values[i][-1]
+            i += 2 if letter in _SSH_VALUE_OPTS and len(values[i]) == 2 else 1
+        code = list(args[i + 1:])
+    elif name == "trap":
+        rest = [w for w in args if w.value not in ("-p", "-l", "--")]
+        code = rest[:1] if rest and rest[0].value != "-" else []
+    elif name in ("su", "script", "flock", "emulate"):
+        for k, word in enumerate(args):
+            if word.value in ("-c", "--command") and k + 1 < len(args):
+                code = [args[k + 1]]
+                break
+            if word.value.startswith("--command="):
+                code = [word]
+                break
+        else:
+            if name in ("script", "flock"):
+                i = 0
+                while i < len(args) and values[i].startswith("-"):
+                    i += 1
+                words = args[i + 1:]
+    if any(_line_fed(w, scan) for w in code):
+        scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+    if code:
+        text = " ".join(w.value.split("=", 1)[1] if w.value.startswith("--command=") else w.value
+                        for w in code)
+        scan.runs_code = True
+        _scan_text(text, scan, depth=depth + 1)
+    elif words:
+        _scan_command(words, scan, depth=depth + 1, cid=cid)
+
+
+def _scan_source(args: tuple[Word, ...], scan: _Scan, feed: _Feed, cid: int, depth: int) -> None:
+    rest = [w for w in args if w.value != "--"]
+    if not rest:
+        return
+    operand = rest[0]
+    if operand.value in ("/dev/stdin", "-"):
+        _stdin_program("shell", scan, feed, (), from_xargs=False, depth=depth)
+    elif operand.value.startswith("/proc/self/fd/") or (
+        operand.value.startswith("/dev/fd/") and operand.value != "/dev/fd/0"
+    ):
+        scan.unreadable.append(_UNREADABLE_STDIN)
+    elif _line_fed(operand, scan):
+        scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+    else:
+        _exec_operand(operand, scan, cid, "shell")
+
+
+def _scan_file_options(
+    name: str, args: tuple[Word, ...], scan: _Scan, feed: _Feed, cid: int, depth: int,
+) -> None:
+    """`make -f`/`--eval` and `awk` program, `-f`, `-e`/`--source` (D4, D5, D6)."""
+    file_opts = ("-f", "--file", "--makefile") if name in ("make", "gmake") else ("-f", "--file")
+    code_opts = ("--eval",) if name in ("make", "gmake") else ("-e", "--source")
+    has_file = False
+    i = 0
+    while i < len(args):
+        v = args[i].value
+        key, eq, glued = v.partition("=")
+        value_word: Word | None = None
+        if v in file_opts or v in code_opts:
+            value_word = args[i + 1] if i + 1 < len(args) else None
+            i += 1
+        elif eq and key in (*file_opts, *code_opts):
+            value_word = args[i]
+        elif v.startswith("-f") and len(v) > 2 and name not in ("make", "gmake"):
+            value_word = args[i]
+        if value_word is not None:
+            is_file = (key if eq else v) in file_opts or v.startswith("-f")
+            if _line_fed(value_word, scan):
+                scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+            elif is_file:
+                has_file = True
+                path = value_word.value.split("=", 1)[1] if eq else (
+                    value_word.value[2:] if value_word is args[i] and v.startswith("-f") and len(v) > 2
+                    else value_word.value
+                )
+                if path in ("-", "/dev/stdin"):
+                    _stdin_program("other", scan, feed, (), from_xargs=False, depth=depth)
+                else:
+                    scan.executions.append(_Exec(path, cid, "exact", "other"))
+        i += 1
+    if name in AWK_NAMES and not has_file:
+        k = 0
+        while k < len(args) and args[k].value.startswith("-") and args[k].value != "-":
+            # -F and -v take a separate value unless it is glued on.
+            k += 2 if args[k].value in ("-F", "-v", "-e", "--source", "--assign") else 1
+        if k < len(args) and _line_fed(args[k], scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+
+
+def _wrapper_spec(name: str, rest: tuple[Word, ...]) -> tuple[WrapperSpec, int] | None:
+    """The wrapper *name* (with its subcommand words in *rest*) and how many of those words
+    belong to its name."""
+    if name == "uv" and [w.value for w in rest[:2]] == ["tool", "run"]:
+        return WRAPPER_PAIRS[("uv", "run")], 2
+    if rest and (name, rest[0].value) in WRAPPER_PAIRS:
+        return WRAPPER_PAIRS[(name, rest[0].value)], 1
+    if name in WRAPPERS:
+        return WRAPPERS[name], 0
+    return None
+
+
+def _wrapper_starts(
+    words: tuple[Word, ...], j: int, spec: WrapperSpec, scan: _Scan, depth: int,
+) -> list[int]:
+    """Indices where the wrapped command may start. An option of a strict wrapper that the
+    table does not know is read both as a flag and as taking the next word (D12)."""
+    if not spec.strict:
+        k = _skip_options(words, j, spec.value_opts) + spec.positional
+        if spec.positional_is_cwd:
+            scan.cwd_changed = True
+        return [k] if k < len(words) else []
+    if spec.command_opts:
+        for k in range(j, len(words)):
+            if words[k].value in spec.command_opts:
+                return [k + 1] if k + 1 < len(words) else []
+        return []
+    results: list[int] = []
+    frontier = [j]
+    seen: set[int] = set()
+    while frontier:
+        k = frontier.pop()
+        while k < len(words):
+            v = words[k].value
+            if v == "--":
+                k += 1
+                break
+            key, eq, inline = v.partition("=")
+            if key in spec.text_opts:
+                text_word = words[k] if eq else (words[k + 1] if k + 1 < len(words) else None)
+                k += 1 if eq else 2
+                if text_word is not None:
+                    if _line_fed(text_word, scan):
+                        scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+                    scan.runs_code = True
+                    _scan_text(inline if eq else text_word.value, scan, depth=depth + 1)
+                continue
+            if key in spec.cwd_opts:
+                scan.cwd_changed = True
+            if v in spec.value_opts:
+                k += 2
+                continue
+            if v.startswith("-") and len(v) > 1:
+                if not eq and v not in spec.flags and k + 1 < len(words) and (
+                    not words[k + 1].value.startswith("-")
+                ):
+                    frontier.append(k + 2)
+                k += 1
+                continue
+            break
+        if spec.all_text:
+            for word in words[k:]:
+                if _line_fed(word, scan):
+                    scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+                scan.runs_code = True
+                _scan_text(word.value, scan, depth=depth + 1)
+            return []
+        k += spec.positional
+        if spec.positional_is_cwd:
+            scan.cwd_changed = True
+        if k < len(words) and k not in seen:
+            seen.add(k)
+            results.append(k)
+    return results
+
+
+def _delete_option(name: str, args: tuple[Word, ...]) -> str | None:
+    """The tool whose option or subcommand deletes files the hook cannot list (D13)."""
+    values = [w.value for w in args]
+    if name in ("tar", "gtar", "bsdtar"):
+        for v in values:
+            option = v.split("=", 1)[0]
+            if (len(option) >= 5 and "--remove-files".startswith(option)) or (
+                len(option) >= 11 and "--recursive-unlink".startswith(option)
+            ):
+                return "tar"
+    elif name == "rsync":
+        if any(v.startswith("--del") for v in values):
+            return "rsync"
+    elif name == "git":
+        if _git_subcommand(args) == "clean" and not any(
+            v == "--dry-run" or re.match(r"^-[a-zA-Z]*n", v) for v in values
+        ):
+            return "git-clean"
+    elif name == "rclone":
+        first = next((v for v in values if not v.startswith("-")), "")
+        if first in ("delete", "deletefile", "purge", "rmdir", "rmdirs"):
+            return "rclone"
+    elif name == "diskutil":
+        first = next((v for v in values if not v.startswith("-")), "")
+        if first.lower().startswith(("erase", "secureerase", "zerodisk", "randomdisk")):
+            return "diskutil"
+    return None
+
+
+def _fed_by_file_listers(producers: tuple[SimpleCommand, ...]) -> bool:
+    if not producers:
+        return False
+    for producer in producers:
+        name, rest = _head_name(producer)
+        if name == "git":
+            if _git_subcommand(rest) not in _GIT_LISTING:
+                return False
+        elif name in ("grep", "egrep", "fgrep"):
+            if not any(re.match(r"^-[a-zA-Z]*[lL]", w.value) for w in rest):
+                return False
+        elif name not in _FILE_LISTERS:
+            return False
+    return True
+
+
+def _xargs_replaces(options: tuple[Word, ...]) -> bool:
+    return any(
+        w.value in ("-I", "-J", "--replace") or w.value.startswith(("-I", "-i", "--replace"))
+        for w in options
+    )
+
+
+def _git_setting(key: str, value: str, word: Word, scan: _Scan, depth: int) -> None:
+    """A git setting from `-c`, `--config-env`, `git config` or `GIT_CONFIG_*` (D13)."""
+    lowered = key.lower()
+    if _line_fed(word, scan):
+        scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        return
+    cid = scan.serial
+    if lowered == "include.path" or (lowered.startswith("includeif.") and lowered.endswith(".path")):
+        scan.opacity.append(_OPAQUE_GIT_INCLUDE)
+        scan.executions.append(_Exec(value, cid, "exact", "other"))
+        return
+    if lowered == "core.hookspath":
+        scan.executions.append(_Exec(value, cid, "dir", "other"))
+    text = value[1:] if value.startswith("!") else value
+    try:
+        split_commands(text)
+    except ShellParseError:
+        if _GIT_COMMAND_KEY_RE.match(lowered):
+            scan.opacity.append(_OPAQUE_UNPARSEABLE)
+        return
+    scan.runs_code = True
+    _scan_text(text, scan, depth=depth + 1)
+
+
+def _scan_git_values(args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int) -> None:
+    """Code git runs from its options, its settings and `git config` values (D13)."""
+    i = 0
+    while i < len(args) and args[i].value.startswith("-"):
+        option = args[i].value
+        if option == "-c" and i + 1 < len(args):
+            key, _eq, value = args[i + 1].value.partition("=")
+            _git_setting(key, value, args[i + 1], scan, depth)
+        elif option.startswith("--config-env="):
+            key, _eq, var = option[len("--config-env="):].partition("=")
+            if var in scan.names.fed:
+                scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+            elif var in scan.names.literal:
+                _git_setting(key, scan.names.literal[var], args[i], scan, depth)
+            else:
+                scan.opacity.append(_OPAQUE_GIT_INCLUDE)
+        elif option == "--git-dir" or option.startswith("--git-dir="):
+            directory = option.split("=", 1)[1] if "=" in option else (
+                args[i + 1].value if i + 1 < len(args) else ""
+            )
+            scan.executions.append(_Exec(os.path.join(directory, "config"), cid, "exact", "other"))
+            scan.executions.append(_Exec(os.path.join(directory, "hooks"), cid, "dir", "other"))
+        i += 2 if option in _GIT_VALUE_OPTS else 1
+    if i >= len(args):
+        return
+    subcommand, rest = args[i].value, args[i + 1:]
+    if subcommand == "config":
+        operands = [w for w in rest if not w.value.startswith("-")]
+        if len(operands) >= 2:
+            _git_setting(operands[0].value, operands[-1].value, operands[-1], scan, depth)
+        return
+    texts: list[Word] = []
+    for k, word in enumerate(rest):
+        name, eq, value = word.value.partition("=")
+        nxt = rest[k + 1] if k + 1 < len(rest) else None
+        if name in ("--upload-pack", "--receive-pack", "--exec", "--to-cmd", "--cc-cmd",
+                    "--open-files-in-pager", "--extcmd") or name.endswith("-filter"):
+            if eq:
+                texts.append(word)
+            elif nxt is not None:
+                texts.append(nxt)
+        elif subcommand == "grep" and word.value.startswith("-O") and len(word.value) > 2:
+            texts.append(word)
+        elif subcommand in ("clone", "ls-remote") and word.value == "-u" and nxt is not None:
+            texts.append(nxt)
+        elif subcommand in ("rebase", "difftool") and word.value == "-x" and nxt is not None:
+            texts.append(nxt)
+    if subcommand == "bisect" and [w.value for w in rest[:1]] == ["run"]:
+        _scan_command(rest[1:], scan, depth=depth + 1, cid=cid)
+    if subcommand == "submodule" and "foreach" in (w.value for w in rest):
+        after = rest[[w.value for w in rest].index("foreach") + 1:]
+        texts.extend(after[-1:] if len(after) == 1 else [])
+        if len(after) > 1:
+            _scan_command(after, scan, depth=depth + 1, cid=cid)
+    for word in texts:
+        if _line_fed(word, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        text = word.value
+        if text.startswith("-O"):
+            text = text[2:]
+        elif "=" in text and text.startswith("-"):
+            text = text.split("=", 1)[1]
+        scan.runs_code = True
+        _scan_text(text, scan, depth=depth + 1)
 
 
 def _scan_command(
     words: tuple[Word, ...], scan: _Scan, *, from_xargs: bool = False,
     find_roots: tuple[Word, ...] | None = None, herestrings: tuple[Word, ...] = (),
     stdin_redirected: bool = False, has_heredoc: bool = False, depth: int = 0,
-    find_root_ok: bool = False,
+    find_root_ok: bool = False, feed: _Feed = _NO_FEED, cid: int | None = None,
 ) -> None:
     """Record what the simple command *words* does that matters to the delete checks.
 
@@ -1060,11 +2255,26 @@ def _scan_command(
     ``find_roots``: the command runs from ``find -exec``; ``{}`` stands for a match
     under these start paths (which may be the scratchpad itself when
     ``find_root_ok``). ``herestrings``: ``<<<`` text fed to its stdin;
-    ``stdin_redirected``: stdin comes from a file or process. Command names are
+    ``stdin_redirected``: stdin comes from a file or process. ``feed``: where its stdin
+    comes from, for programs read from stdin. Command names are
     compared case-insensitively, because a case-insensitive filesystem runs ``RM`` as
     ``rm``, and a leading ``=`` (zsh's command-path expansion) is ignored."""
     if depth > _MAX_NESTING:
         scan.opacity.append(_OPAQUE_TOO_DEEP)
+        return
+    cid = scan.serial if cid is None else cid
+    kwargs = dict(
+        from_xargs=from_xargs, find_roots=find_roots, herestrings=herestrings,
+        stdin_redirected=stdin_redirected, has_heredoc=has_heredoc, depth=depth,
+        find_root_ok=find_root_ok, feed=feed, cid=cid,
+    )
+    group_end = _zsh_group_end(words)
+    if group_end is not None:
+        rest_words = words[group_end + 1:]
+        if rest_words and rest_words[0].raw == "always":
+            rest_words = rest_words[1:]
+        _scan_command(words[:group_end], scan, **kwargs)  # type: ignore[arg-type]
+        _scan_command(rest_words, scan, **kwargs)  # type: ignore[arg-type]
         return
     for k, w in enumerate(words):
         if _INTERP_WORD_RE.match(os.path.basename(w.value).lower()):
@@ -1078,8 +2288,9 @@ def _scan_command(
     while i < len(words):
         while i < len(words) and (
             _ASSIGNMENT_RE.match(words[i].value) or words[i].value in _KEYWORDS
+            or (words[i].raw == "repeat" and i + 1 < len(words))
         ):
-            i += 1
+            i += 2 if words[i].raw == "repeat" else 1
         if i >= len(words):
             return
         head = words[i]
@@ -1087,12 +2298,17 @@ def _scan_command(
             # `$C dir`, `rm${IFS}x`, `/bin/r[m]`, `{rm,-rf,x}`: the shell decides
             # the command name at run time.
             scan.opacity.append(_DYNAMIC_COMMAND_WORD)
-            name_pattern = os.path.basename(head.value).replace(DYNAMIC, "*")
-            if any(fnmatch.fnmatchcase(verb, name_pattern) for verb in _DELETE_VERBS):
+            patterns = _dynamic_name_patterns(head, scan)
+            if any(fnmatch.fnmatchcase(verb, p) for p in patterns for verb in _DELETE_VERBS):
                 scan.unresolvable.append(_DYNAMIC_COMMAND_WORD)
+            elif "/" in head.value:
+                _exec_operand(head, scan, cid, "path")
+            if any(fnmatch.fnmatchcase(n, p) for p in patterns for n in _PRIVILEGE_COMMANDS):
+                scan.privilege.append(f"{_PRIVILEGE_PREFIX}dynamic")
             return
         name = os.path.basename(head.value.lstrip("=")).lower()
         scan.command_names.add(name)
+        _note_family(name, cid, scan)
         rest = words[i + 1:]
         if head.value in _HEADER_KEYWORDS:
             return
@@ -1101,22 +2317,68 @@ def _scan_command(
             return
         if "/" in head.value:
             scan.runs_code = True  # a script or program run by path
+            scan.executions.append(_Exec(head.value, cid, "exact", "path"))
+        elif name not in SHELL_BUILTINS:
+            scan.executions.append(_Exec(head.value, cid, "name", "path"))
+        if name in _PRIVILEGE_COMMANDS:
+            scan.privilege.append(f"{_PRIVILEGE_PREFIX}{name}")
+        if changes_command_table(name, rest):
+            scan.unreadable.append(_UNREADABLE_TABLE)
         if name in _CWD_CHANGERS:
             scan.cwd_changed = True
             return
         if name in AWK_NAMES and scan.read_only_line and not from_xargs and awk_is_read_only(rest):
             return  # a read-only awk program: readable in full (hard_deny_shapes)
+        if name in _DELETE_PROGRAMS:
+            _record_delete(
+                _DELETE_PROGRAMS[name], rest, scan, from_xargs=from_xargs, find_roots=find_roots,
+                find_root_ok=find_root_ok,
+            )
+            return
+        if name == "gio" and rest and rest[0].value in ("trash", "remove"):
+            _record_delete(
+                "rm", rest[1:], scan, from_xargs=from_xargs, find_roots=find_roots,
+                find_root_ok=find_root_ok,
+            )
+            return
+        delete_option = _delete_option(name, rest)
+        if delete_option is not None:
+            scan.unresolvable.append(f"{_DELETE_OPTION_PREFIX}{delete_option}")
+        if name == "rsync" and any(
+            w.value in ("--remove-source-files", "--remove-sent-files") for w in rest
+        ):
+            scan.mv_commands.append(rest)
+        if reader_options(name) is not None:
+            _scan_reader(
+                name, rest, scan, feed=feed, from_xargs=from_xargs, find_roots=find_roots,
+                herestrings=herestrings, cid=cid, depth=depth,
+            )
+        if name in _SHELL_TEXT_RUNNERS:
+            _scan_runner_text(name, rest, scan, depth=depth, cid=cid)
+        if name in ("source", "."):
+            _scan_source(rest, scan, feed, cid, depth)
+        if name in ("make", "gmake") or name in AWK_NAMES:
+            _scan_file_options(name, rest, scan, feed, cid, depth)
+        if from_xargs and (name == "eval" or name in _OPAQUE_RUNNERS):
+            _xargs_code(scan, feed)
         if name in _OPAQUE_RUNNERS:
             # `name` is a member of the hook's own list, so no command text reaches the id.
             scan.opacity.append(f"{_OPAQUE_RUNNER_PREFIX}{name}")
             return
-        if name in _WRAPPERS:
-            if name == "command" and any(w.value in ("-v", "-V") for w in rest[:1]):
+        if name == "command" and any(w.value in ("-v", "-V") for w in rest[:1]):
+            return
+        wrapper = _wrapper_spec(name, rest)
+        if wrapper is not None:
+            spec, extra_words = wrapper
+            if name == "coproc":
+                feed = replace(feed, procsub=True)
+                kwargs["feed"] = feed
+            starts = _wrapper_starts(words, i + 1 + extra_words, spec, scan, depth)
+            if not starts:
                 return
-            i = _skip_options(words, i + 1, _WRAPPERS[name])
-            continue
-        if name in _WRAPPERS_WITH_POSITIONAL:
-            i = _skip_options(words, i + 1, _WRAPPERS_WITH_POSITIONAL[name]) + 1
+            for start in starts[1:]:
+                _scan_command(words[start:], scan, **kwargs)  # type: ignore[arg-type]
+            i = starts[0]
             continue
         if name == "env":
             i = _scan_env(words, i + 1, scan, depth=depth)
@@ -1128,25 +2390,35 @@ def _scan_command(
             _scan_shell(
                 rest, scan, from_xargs=from_xargs, herestrings=herestrings,
                 stdin_redirected=stdin_redirected, has_heredoc=has_heredoc, depth=depth,
+                feed=feed, cid=cid, find_roots=find_roots,
             )
             return
         if name == "eval":
+            if any(_line_fed(w, scan) for w in rest):
+                scan.unreadable.append(_UNREADABLE_LINE_BUILT)
             if any(w.dynamic for w in rest):
                 scan.opacity.append(_OPAQUE_EVAL)
             _scan_text(
-                " ".join(w.value for w in rest), scan, from_xargs=from_xargs, depth=depth + 1
+                " ".join(w.value for w in rest), scan, from_xargs=from_xargs, depth=depth + 1,
+                feed=feed,
             )
             return
         if name in ("xargs", "gxargs"):
             j = _skip_options(rest, 0, _XARGS_ARG_OPTS)
             if j < len(rest):
-                _scan_command(rest[j:], scan, from_xargs=True, depth=depth + 1)
+                inner = _Feed(
+                    xargs_replace=_xargs_replaces(rest[:j]),
+                    xargs_names=_fed_by_file_listers(feed.producers) and not stdin_redirected
+                    and not any(w.value.startswith(("-a", "--arg-file")) for w in rest[:j]),
+                )
+                _scan_command(rest[j:], scan, from_xargs=True, depth=depth + 1, feed=inner, cid=cid)
             return
         if name in ("find", "gfind"):
             _scan_find(rest, scan, depth=depth)
             return
         if name == "git":
             scan.git_commands.append((rest, from_xargs))
+            _scan_git_values(rest, scan, depth=depth, cid=cid)
             return
         if name in ("git-push", "git-branch"):
             scan.git_commands.append(((_literal_word(name[4:]), *rest), from_xargs))
@@ -1201,12 +2473,14 @@ def _scan_env(words: tuple[Word, ...], i: int, scan: _Scan, *, depth: int) -> in
 
 def _scan_shell(
     args: tuple[Word, ...], scan: _Scan, *, from_xargs: bool, herestrings: tuple[Word, ...],
-    stdin_redirected: bool, has_heredoc: bool, depth: int,
+    stdin_redirected: bool, has_heredoc: bool, depth: int, feed: _Feed = _NO_FEED,
+    cid: int = 0, find_roots: tuple[Word, ...] | None = None,
 ) -> None:
-    """``bash``/``sh``/... : scan the ``-c`` string or ``<<<`` here-string. A dynamic
-    ``-c`` string, or a shell reading its commands from a pipe, a redirect, ``-`` or
-    ``/dev/stdin``, makes the command opaque. A script file operand is checked
-    elsewhere; an interpreter heredoc is checked by the heredoc scan."""
+    """``bash``/``sh``/... : scan the ``-c`` string, ``<<<`` here-string or heredoc. A
+    dynamic ``-c`` string, or a shell reading its commands from a redirect or with no input,
+    makes the command opaque; code built by the line, or read from a pipe, a process
+    substitution or a descriptor, is unreadable (D4, D5). A script operand is a path the line
+    executes (D6)."""
     has_c = False
     has_s = False
     i = 0
@@ -1227,17 +2501,46 @@ def _scan_shell(
             i += 1
             continue
         break
+    if from_xargs:
+        _xargs_code(scan, feed)
+    inherited = replace(feed, heredocs=(), stdin_file=None)
     if has_c:
         if i < len(args):
+            if _line_fed(args[i], scan):
+                scan.unreadable.append(_UNREADABLE_LINE_BUILT)
             if args[i].dynamic:
                 scan.opacity.append(_OPAQUE_SHELL_STRING)
-            _scan_text(args[i].value, scan, from_xargs=from_xargs, depth=depth + 1)
+            _scan_text(args[i].value, scan, from_xargs=from_xargs, depth=depth + 1, feed=inherited)
+        elif from_xargs:
+            scan.unreadable.append(_UNREADABLE_XARGS)
         return
     for here in herestrings:
+        if _line_fed(here, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
         if here.dynamic:
             scan.opacity.append(_OPAQUE_HERE_STRING)
         _scan_text(here.value, scan, from_xargs=from_xargs, depth=depth + 1)
+    for doc in feed.heredocs:
+        if any(is_line_fed(e, scan.names) for e in doc.expansions):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        _scan_text(doc.body, scan, from_xargs=from_xargs, depth=depth + 1)
     operand = args[i] if i < len(args) else None
+    if operand is not None and not has_s:
+        value = operand.value
+        if operand.raw.startswith("<(") or any(e.kind == "command" for e in operand.expansions):
+            scan.unreadable.append(_UNREADABLE_STDIN if stdin_redirected else _UNREADABLE_LINE_BUILT)
+        elif value.startswith("/proc/self/fd/") or (
+            value.startswith("/dev/fd/") and value != "/dev/fd/0"
+        ):
+            scan.unreadable.append(_UNREADABLE_STDIN)
+        elif _line_fed(operand, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        elif value in ("-", "/dev/stdin", "/dev/fd/0"):
+            _stdin_program("shell", scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
+        else:
+            _exec_operand(operand, scan, cid, "shell", from_xargs=from_xargs, find_roots=find_roots)
+    elif not herestrings and not has_heredoc:
+        _stdin_program("shell", scan, feed, (), from_xargs=from_xargs, depth=depth)
     if stdin_redirected or has_s or (
         operand is not None
         and (operand.dynamic or operand.value in ("-", "/dev/stdin")
@@ -1246,6 +2549,160 @@ def _scan_shell(
         scan.opacity.append(_OPAQUE_SHELL_STDIN)
     elif operand is None and not herestrings and not has_heredoc:
         scan.opacity.append(_OPAQUE_SHELL_STDIN)
+
+
+def _tokens(text: str) -> set[str]:
+    return {
+        os.path.basename(t).casefold() for t in _TOKEN_SPLIT_RE.split(text)
+        if t and not any(c in t for c in "*?[" + DYNAMIC)
+    }
+
+
+def _family_execs(scan: _Scan) -> list[_Exec]:
+    """Pattern executions implied by the tools in the line (D6): a Python tool loads `*.py`, make
+    reads Makefiles, git reads its config and hooks, a shell reads its start-up files."""
+    execs: list[_Exec] = []
+    for index, cids in scan.family_cids.items():
+        if index < len(_FAMILIES):
+            patterns: tuple[str, ...] = _FAMILIES[index][1]
+            executor = "python" if index == 0 else "other"
+        elif index == len(_FAMILIES):
+            patterns, executor = _SHELL_FAMILY, "shell"
+        else:
+            for c in cids:
+                execs.append(_Exec(".gitconfig", c, "family", "other"))
+                execs.append(_Exec(".git/config", c, "suffix", "other"))
+                execs.append(_Exec(".git/hooks", c, "dir", "other"))
+            continue
+        for c in cids:
+            execs.extend(_Exec(p, c, "family", executor) for p in patterns)
+    return execs
+
+
+def _same_file(a: str, b: str, scan: _Scan) -> bool:
+    ctx = scan.ctx
+    if ctx is None or ctx.cwd is None or scan.cwd_changed:
+        return False
+    pa, pb = os.path.join(ctx.cwd, a), os.path.join(ctx.cwd, b)
+    try:
+        return os.path.exists(pa) and os.path.exists(pb) and os.path.samefile(pa, pb)
+    except OSError:
+        return False
+
+
+def _write_matches(write: _Write, execution: _Exec, scan: _Scan) -> bool:
+    if write.everything:
+        # An archive or a computed name can write any file the line can reach, but not the
+        # system's own program directories.
+        return execution.kind in ("exact", "pattern") and not execution.path.startswith(
+            _SYSTEM_DIRS
+        )
+    base = os.path.basename(write.path).casefold()
+    target = execution.path.casefold()
+    if execution.kind in ("exact", "name"):
+        return base == os.path.basename(target) or (
+            execution.kind == "exact" and _same_file(write.path, execution.path, scan)
+        )
+    if execution.kind in ("pattern", "family"):
+        if target == "*" and base.endswith(_DATA_SUFFIXES):
+            return False
+        return fnmatch.fnmatchcase(base, target)
+    if execution.kind == "suffix":
+        return write.path.casefold().endswith(target)
+    directory = target.rstrip("/") or "."
+    path = write.path.casefold()
+    if directory in (".", "./"):
+        return "/" not in path.removeprefix("./")
+    return path.startswith(directory + "/") or os.path.dirname(path) == directory
+
+
+def _executes_token(text: _CommandText, token: str, execution: _Exec, scan: _Scan) -> bool:
+    """True when the command of *text* itself runs the path *token* stands for (`pytest t.py`,
+    a second `python3 x.py`), so naming it is not writing it. Inline code that names a file may
+    write it."""
+    if text.role == "code":
+        return False
+    for other in scan.executions:
+        if other.cid == text.cid and other.kind in ("exact", "pattern") and fnmatch.fnmatchcase(
+            token, os.path.basename(other.path).casefold()
+        ):
+            return True
+    if execution.kind not in ("exact", "pattern"):
+        return any(text.cid in cids for cids in scan.family_cids.values())
+    return False
+
+
+def _evaluate_writes(scan: _Scan, depth: int) -> None:
+    """Write then execute (D6): a path the line both writes and executes is unreadable unless
+    every writer is a readable producer, whose exact text is then checked."""
+    seen: set[tuple[str, int, str]] = set()
+    for _round in range(4):
+        execs = [*scan.executions, *_family_execs(scan)]
+        pending = [e for e in execs if (e.path, e.cid, e.kind) not in seen]
+        if not pending or scan.unreadable:
+            return
+        for execution in pending:
+            seen.add((execution.path, execution.cid, execution.kind))
+            # An operand or program path spelled out: any command naming it may write it. A pattern,
+            # a command name, or a file a tool loads by convention: only copies, inline code and
+            # in-place editors count (D6); a command name only copies.
+            family = execution.kind != "exact"
+            writes = [
+                w for w in scan.writes if w.cid != execution.cid and _write_matches(w, execution, scan)
+            ]
+            namers = []
+            for text in scan.texts:
+                if text.cid == execution.cid or text.role == "reader":
+                    continue
+                if family and text.role not in ("copy", "code", "soft"):
+                    continue
+                if execution.kind == "name" and text.role != "copy":
+                    continue
+                hits = [
+                    t for t in _tokens(text.text)
+                    if _write_matches(_Write(t, text.cid, None), execution, scan)
+                ]
+                soft = text
+                if text.py_code is not None:
+                    written = _python_write_targets(text.py_code)
+                    if written is not None:
+                        hits = [t for t in hits if t in written]
+                        edited = _python_in_place_edits(text.py_code)
+                        if hits and all(t in edited for t in hits):
+                            # Readable Python that rewrites a file from that file and literals,
+                            # like `sed -i`: opacity only.
+                            soft = replace(text, role="soft")
+                if hits and not all(_executes_token(text, t, execution, scan) for t in hits):
+                    namers.append(soft)
+            if not writes and not namers:
+                continue
+            if any(w.everything or (w.content is None and not w.soft) for w in writes) or any(
+                t.role != "soft" for t in namers
+            ):
+                scan.unreadable.append(_UNREADABLE_SCRIPT_WRITE)
+                return
+            if namers:
+                scan.opacity.append(_OPAQUE_SCRIPT_CHANGED)
+                continue
+            content = ""
+            for write in sorted(writes, key=lambda w: w.cid):
+                content = (content if write.append else "") + (write.content or "")
+            executor = execution.executor
+            if executor == "path":
+                first = content.split("\n", 1)[0]
+                executor = "other" if first.startswith("#!") and not re.search(
+                    r"\b(sh|bash|zsh|dash|ksh)\b", first
+                ) else "shell"
+                if first.startswith("#!") and "python" in first:
+                    executor = "python"
+            if executor == "shell":
+                _scan_text(content, scan, depth=depth + 1)
+            elif executor == "python":
+                scan.python_files.append(content)
+                if _python_builds_code(content):
+                    scan.opacity.append(_OPAQUE_DYNAMIC_PYTHON)
+            else:
+                scan.opacity.append(_OPAQUE_SCRIPT_WRITTEN)
 
 
 def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
@@ -1436,7 +2893,7 @@ def _glob_in_scratchpad(
 
 def _target_in_scratchpad(word: Word, delete: _Delete, ctx: HookContext, scan: _Scan) -> bool:
     roots = _scratch_roots(ctx)
-    if not roots or word.dynamic or word.tilde or word.brace or not word.value:
+    if not roots or word.dynamic or word.tilde or word.brace or word.glob_groups or not word.value:
         return False
     cwd = None if scan.cwd_changed else ctx.cwd
     if word.has_glob:
@@ -1527,12 +2984,12 @@ _INLINE_DELETE_BLOCK = "BLOCKED: Destructive file operation in inline script"
 _MV_BLOCK = "BLOCKED: Delete-by-move detected (mv into tmp-like location)"
 
 
-def _scan_whole(command: str) -> _Scan:
+def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
     """Scan every command in *command*; text that cannot be parsed is opaque."""
-    scan = _Scan(read_only_line=line_is_read_only(command))
+    scan = _Scan(read_only_line=line_is_read_only(command), ctx=ctx)
     try:
-        for cmd in split_commands(command):
-            _scan_simple(cmd, scan)
+        _scan_commands(split_commands(command), scan)
+        _evaluate_writes(scan, 0)
     except ShellParseError:
         scan = _Scan(opacity=[_OPAQUE_UNPARSEABLE])
     except RecursionError:
@@ -1556,12 +3013,30 @@ def _outside_trigger(scan: _Scan, ctx: HookContext) -> str:
     return _OUTSIDE_TARGET
 
 
-def _check_parsed_deletes(command: str, ctx: HookContext) -> Denial | None:
-    """Checks 1-3 (delete, inline delete, delete-by-move) on the parsed command."""
+_UNREADABLE_BLOCK = (
+    "BLOCKED: The command runs code that it builds or feeds itself and that this hook cannot "
+    "read: code piped, substituted or redirected into a shell or interpreter, a script written "
+    "and run in the same command, a decoder whose output may run, zsh code in a glob or "
+    "expansion, or a change to what a command name runs. Write the script with the Write tool "
+    "and run it in a separate command, use a quoted heredoc (<<'EOF') or literal echo/printf so "
+    "the hook can read it, or ask the user to run it."
+)
+
+
+def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial | None:
+    """Checks 1-3 (unreadable code, delete, inline delete, delete-by-move) on the parsed
+    command."""
     guidance = _deletion_guidance(ctx.scratchpad)
-    scan = _scan_whole(command)
+    if scan.unreadable:
+        return Denial("unreadable-code", (scan.unreadable[0],), _UNREADABLE_BLOCK)
     # Quote-decoded words too: `$'\trm'` hides the verb from the raw text.
     mention_text = "\n".join([command, *scan.decoded_words])
+    decoder = decoder_in_text(mention_text) if scan.opaque else None
+    if decoder is not None:
+        return Denial("unreadable-code", (f"{_DECODER_PREFIX}{decoder}",), _UNREADABLE_BLOCK)
+    if set(scan.opacity) == {_OPAQUE_XARGS_CODE}:
+        # The word `xargs` is the construct itself here, not a delete mention.
+        mention_text = re.sub(r"\bxargs\b", "", mention_text, flags=re.IGNORECASE)
     runner_triggers = {f"{_OPAQUE_RUNNER_PREFIX}{name}" for name in RUNNER_NAMES}
     if scan.opaque and set(scan.opacity) <= runner_triggers:
         # A whitelisted runner in a read-only line: only its own words can reach it.
@@ -1593,6 +3068,21 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> Denial | None:
         )
     if any(_inline_script_has_unsafe_delete(s, ctx, allowance) for s in scan.inline_scripts):
         return Denial("inline-delete", (), f"{_INLINE_DELETE_BLOCK}. {guidance}")
+    if any(_python_shells_out_to_delete(code) for code in scan.python_code) or any(
+        _NODE_SHELL_DELETE_RE.search(code) for code in scan.node_code
+    ):
+        return Denial("inline-delete", (), f"{_INLINE_DELETE_BLOCK}. {guidance}")
+    for text in scan.python_files:
+        py = _python_delete_calls(text)
+        stripped = _strip_comment_lines(text)
+        destructive = _py_unsafe(py, stripped, _FILE_PY_DEL_RE) if py is not None else bool(
+            _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
+        )
+        if destructive:
+            return Denial("script-file", (_CONTENT_DELETE,), (
+                "BLOCKED: Python code written or piped in this command contains a destructive "
+                f"file operation. {guidance}"
+            ))
     if _detect_mv_to_tmp(command) or any(
         _mv_into_temp_root(args, ctx, scan) for args in scan.mv_commands
     ):
@@ -1927,8 +3417,10 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     ctx = ctx if ctx is not None else HookContext()
     guidance = _deletion_guidance(ctx.scratchpad)
 
-    # 1-3. Deletes, inline-script deletes and delete-by-move, in command positions.
-    parsed = _check_parsed_deletes(command, ctx)
+    # 1-3. Unreadable code, deletes, inline-script deletes and delete-by-move, in command
+    # positions.
+    scan = _scan_whole(command, ctx)
+    parsed = _check_parsed_deletes(command, ctx, scan)
     if parsed is not None:
         if _refused_only_for_dynamic_word(parsed):
             return _check_fixed_variable(command, ctx, parsed)
@@ -1942,7 +3434,7 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
         )
 
     # 5. Destructive op or delete-by-move in a script file passed to an interpreter.
-    script = _check_script_file(command, guidance)
+    script = _check_script_file(command, guidance, None if scan.cwd_changed else ctx.cwd)
     if script is not None:
         return script
 
@@ -1973,9 +3465,20 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
             "ask the user for explicit approval."
         ))
 
-    # 10. sudo.
-    if _SUDO_RE.search(command):
-        return Denial("sudo", (), "BLOCKED: Command contains sudo. Ask the user for explicit approval.")
+    # 10. sudo and other privilege commands, from parsed words, then from the raw text.
+    privilege = next(iter(scan.privilege), None)
+    if privilege is None and scan.opaque:
+        mention_text = "\n".join([command, *scan.decoded_words])
+        mentioned = _PRIVILEGE_MENTION_RE.search(mention_text)
+        if mentioned is not None:
+            privilege = f"mention:{mentioned.group(1).lower()}"
+        elif _ADMIN_PRIVILEGES_RE.search(mention_text):
+            privilege = "mention:admin-privileges"
+    if privilege is not None or _SUDO_RE.search(command):
+        return Denial(
+            "sudo", (privilege,) if privilege else (),
+            "BLOCKED: Command contains sudo. Ask the user for explicit approval.",
+        )
 
     # 11. opentabs plugin_mark_reviewed (self-approval prevention).
     #

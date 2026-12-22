@@ -93,13 +93,23 @@ _FIXED_TRIGGERS = frozenset({
     "rmdir-parents", "find-files0-from", "find-follows-symlinks", "no-literal-targets",
     "target-outside-allowed", "no-session-scratchpad", "opaque-command",
     "link-or-move-in-command", "delete", "delete-by-move", "move-call", "gh-delete",
-    "curl-delete",
+    "curl-delete", "interpreter-reads-stdin", "script-written-in-line", "script-changed-in-line",
+    "xargs-supplies-code", "dynamic-python-code", "git-config-include", "line-built-code",
+    "stdin-code", "xargs-code", "unreadable-script-write", "glob-qualifier-code",
+    "expansion-runs-code", "command-table",
+})
+_DECODERS = frozenset({
+    "base64", "base32", "basenc", "b64decode", "b32decode", "b16decode", "a85decode", "b85decode",
+    "decodebytes", "atob", "xxd", "uudecode", "openssl", "unhexlify", "fromhex", "fromcharcode",
+    "rot13", "gunzip", "zcat", "bunzip2", "unxz", "unzstd", "gzip", "bzip2", "xz", "zstd",
+    "decompress", "buffer-from",
 })
 _OPACITY = _FIXED_TRIGGERS - {
     "xargs-targets", "rmdir-parents", "find-files0-from", "find-follows-symlinks",
     "no-literal-targets", "target-outside-allowed", "no-session-scratchpad",
     "opaque-command", "link-or-move-in-command", "delete", "delete-by-move", "move-call",
-    "gh-delete", "curl-delete",
+    "gh-delete", "curl-delete", "line-built-code", "stdin-code", "xargs-code",
+    "unreadable-script-write", "glob-qualifier-code", "expansion-runs-code", "command-table",
 }
 
 
@@ -110,7 +120,15 @@ def _is_fixed_trigger(trigger: str) -> bool:
     if kind == "opaque-runner":
         return name in bash_hard_deny._OPAQUE_RUNNERS
     if kind == "mention":
-        return name in bash_hard_deny._MENTION_IDS or name == "other"
+        return name in bash_hard_deny._MENTION_IDS or name in (
+            "other", "sudo", "doas", "admin-privileges",
+        )
+    if kind == "privilege":
+        return name in bash_hard_deny._PRIVILEGE_COMMANDS or name == "dynamic"
+    if kind == "decoder":
+        return name in _DECODERS
+    if kind == "delete-option":
+        return name in ("tar", "rsync", "git-clean", "rclone", "diskutil")
     return False
 
 

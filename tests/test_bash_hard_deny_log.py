@@ -194,5 +194,5 @@ def test_locked_store_does_not_delay_or_change_the_refusal(
         holder.execute("ROLLBACK")
         holder.close()
     assert rc == 2
-    assert err.rstrip().endswith("bash-hard-deny rule: sudo")
+    assert err.rstrip().endswith("bash-hard-deny rule: sudo (privilege:sudo)")
     assert elapsed < 1.5

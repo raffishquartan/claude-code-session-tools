@@ -70,7 +70,7 @@ def _denial(command: str) -> bash_hard_deny.Denial:
         ("gh release delete v1 --yes", "gh-release-delete", ()),
         ("curl -X POST https://example.com/api", "curl-mutation", ()),
         ("curl https://example.com/api -d x=1", "curl-data", ()),
-        ("sudo ls", "sudo", ()),
+        ("sudo ls", "sudo", ("privilege:sudo",)),
         ("opentabs tool call plugin_mark_reviewed x", "opentabs-self-approval", ()),
         ("sqlite3 ~/.local/share/claude/telemetry.db 'select 1'", "telemetry-read", ()),
         ("git branch -D feature-x", "git-branch-force-delete", ()),
@@ -92,7 +92,7 @@ def test_script_file_rule(tmp_path: Path) -> None:
 
 
 def test_message_ends_with_rule_line() -> None:
-    assert check_command("sudo ls", _CTX).endswith("\nbash-hard-deny rule: sudo")  # type: ignore[union-attr]
+    assert check_command("sudo ls", _CTX).endswith("\nbash-hard-deny rule: sudo (privilege:sudo)")  # type: ignore[union-attr]
     message = check_command("ssh host-alpha 'rm -rf x'", _CTX)
     assert message is not None
     assert message.endswith(

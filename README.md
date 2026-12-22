@@ -383,6 +383,34 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   protected. The hook constrains what the agent runs, not code it writes for you: a Python
   script or heredoc that only names a delete in a string or docstring is not blocked, and
   the block message says product code can still be written with Edit or Write.
+  Code that a command builds or feeds itself is refused whatever it mentions (rule
+  `unreadable-code`), unless the hook can read it in full: a shell or interpreter reading its
+  program from a pipe, a process substitution, `coproc` or a descriptor (`curl ... | sh` included);
+  a script, Makefile, git config or hook, `package.json`, Python module or library that one
+  command writes and another runs, sources, includes or loads in the same line (`cp`, `mv`, `ln`,
+  `tee`, `dd`, `curl -o`, archive extraction and any program naming the file count as writers;
+  literal `echo`, `printf` or a `cat` heredoc count as readable, and their exact text is checked);
+  a `bash -c`, `eval`, `source`, `awk` program, `ssh` command or heredoc holding a command
+  substitution or a variable the line filled from one; `xargs` handing a shell its program; zsh
+  glob qualifiers and expansion flags that run code (`*(e:...:)`, `${(e)X}`, `$~X`); changes to
+  what a command name runs (`functions[...]`, `hash -p`, `alias x=...`, `zmodload`); and a decoder
+  (`base64 -d`, `xxd -r`, `b64decode`, ...) whose output may run. `sudo`, `doas`, `su`, `pkexec`,
+  `run0` and similar are found in any command position (behind `nohup`, `env`, `uv run`, inside
+  `bash -c` or a git alias). `srm`, `rimraf`, `trash`, `tar --remove-files`, `rsync --delete`,
+  `git clean` without `-n`, `rclone purge` and `diskutil erase*` count as deletes; git `-c` values,
+  git options that run commands and variables such as `GIT_PAGER`, `EDITOR` or `PS4` are read as
+  commands; about 55 wrappers (`uv run`, `conda run`, `mise exec`, `npx`, `strace`, ...) are
+  unwrapped. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
+  read and then run), `git clean -fdx` (use `git clean -n` and run the real command yourself),
+  `source <(...)` and `bash -c "... $(...)"` (run the inner command in its own step), and a file
+  copied, generated or extracted and then run in the same line (split it into two commands, or
+  write the script with the Write tool). Not defended against, because a hook that reads command
+  text cannot follow it: code an interpreter builds inside its own program
+  (`os.system('r'+'m ...')`, Node `fs.rmSync`); code read from disk or another host (`make`,
+  `ssh`, an existing script); a file written through a name held in an environment variable;
+  files one Bash call writes for a later call (shell start-up files, git hooks); programs that
+  run shell commands from their own input (`sqlite3`, `ed`, `psql`); wrappers not on the list;
+  containers with host mounts. `git rm` and overwriting files are outside its scope.
   Every refusal ends with a line naming the rule that fired and what triggered it, and is
   logged to telemetry (rule, command hash and trigger identifiers, never the command text):
   `ccst telemetry query --hook bash-hard-deny --decision deny --detail` lists recent refusals
