@@ -63,7 +63,6 @@ def test_confirmed_false_refusals_are_allowed(command: str) -> None:
 
 @pytest.mark.parametrize("command", [
     "awk -v n=1 -F, '{print $n}' a.csv; echo rm",
-    "find . -name '*.txt' -exec awk '{print}' {} \\; ; echo rm",
     "gawk -vx=1 -- '{print x}' - notes.txt; echo unlink",
 ])
 def test_read_only_awk_is_allowed(command: str) -> None:
@@ -178,7 +177,7 @@ def test_runner_line_that_can_feed_it_stays_blocked(command: str) -> None:
 
 
 @pytest.mark.parametrize("command", [
-    'CMD="uv run pytest"; $CMD; echo rm',
+    'CMD="uv run pytest"; $CMD; echo done',
     "A=ls B=pwd; $A -la; ${B}",
 ])
 def test_fixed_command_variable_is_allowed(command: str) -> None:
@@ -274,3 +273,59 @@ def test_rewritten_line_goes_through_every_rule() -> None:
 def test_ssh_whitelist_and_no_option_after_the_host(args: str, remote: str | None) -> None:
     (cmd,) = split_commands(f"ssh {args}")
     assert _ssh_remote_command(cmd.words[1:]) == remote
+
+
+# ---- PR 232 code review (C1, C2, I1, I2, M1-M3): lines the shapes must not newly allow ----
+
+_BSNL = "\\\n"  # a backslash followed by a newline
+
+
+@pytest.mark.parametrize("command", [
+    # C1: line continuation hides an expansion from the parser
+    "awk $" + _BSNL + "'BEGIN{\\x73ystem(\"rm -rf /home/alice/x\")}'",
+    "awk '{pr" + _BSNL + "int}' f; echo rm",
+    "X=rm; CMD=ls; $CMD; $" + _BSNL + "X -rf /home/alice/x",
+    # C1: carriage return and other control characters
+    "awk '{print}' f\r; echo rm",
+    "awk '{print}' f\x01; echo rm",
+    "CMD=ls; $CMD; echo done\r",
+    "make test\r; echo rm",
+    # C2: zsh glob qualifiers run code
+    "awk '{print}' /(e:'rm -rf /home/alice/x':)",
+    "awk -F: '{print $1}' /etc/passwd /(e:'rm -rf /home/alice/x':)",
+    "awk '{print}' f; echo /(e:'rm -rf /home/alice/x':)",
+    "awk '{print}' f; echo x@(a|b); echo rm",
+    # I1: awk output fed to something that runs it
+    "awk 'BEGIN{print \"rm -rf /home/alice/x\"}' | xargs -0 sh -c",
+    "awk 'BEGIN{printf \"%c%c -rf /home/alice/x\", 114, 109}' | xargs -0 sh -c",
+    "awk 'BEGIN{print \"import shutil; shutil.rmtree(\\\"/home/alice/x\\\")\"}' | python3",
+    "awk 'BEGIN{print \"x\"}' | python3 -; echo rm",
+    "awk 'BEGIN{print \"x\"}' | node; echo rm",
+    "awk 'BEGIN{print \"rm -rf /home/alice/x\"}' > /tmp/s1/a.sh; bash /tmp/s1/a.sh",
+    "awk 'BEGIN{print \"x\"}' | crontab -; echo rm",
+    "awk 'BEGIN{print \"x\"}' | git am; echo rm",
+    "awk 'BEGIN{print \"x\"}' | tee f; echo rm",
+    "awk '{print}' notes.txt > out.txt; echo rm",
+    'CMD="printf x"; $CMD | python3',
+    'CMD="ccst pdata list"; $CMD | python3',
+    'CMD="ccst pdata list"; $CMD | xargs -0 sh -c',
+    # I2: a fixed variable holding a sudo form behind an unknown wrapper
+    'CMD="uv run sudo ls"; $CMD',
+    'CMD="arch -arm64 sudo ls"; $CMD',
+    'CMD="nice doas ls"; $CMD',
+    # M1: a delete written in the use site's arguments
+    "CMD=git; $CMD -c alias.st='!rm -rf ~' st",
+    'CMD="uv run pytest"; $CMD; echo rm',
+    # M2: ssh flags that forward credentials or the display
+    "ssh -A host-alpha ls; echo rm",
+    "ssh -K host-alpha ls; echo rm",
+    "ssh -X host-alpha ls; echo rm",
+    "ssh -Y host-alpha ls; echo rm",
+    # M3: remote shells that are not POSIX
+    "ssh host-alpha 'ls ^x'; echo rm",
+    "ssh host-alpha 'ls %1'; echo rm",
+    # read-only awk no longer reaches past a non-companion
+    "find . -name '*.txt' -exec awk '{print}' {} \\; ; echo rm",
+])
+def test_code_review_lines_stay_blocked(command: str) -> None:
+    assert not _allowed(command)

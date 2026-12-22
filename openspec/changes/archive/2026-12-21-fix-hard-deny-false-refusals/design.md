@@ -284,6 +284,41 @@ All allowed today, not changed here, and outside this change's scope:
   `direnv exec`, `arch`, `strace`, `ltrace`, `npx`.
 - bash 4+ `BASH_CMDS[ls]=/bin/rm; ls` (not confirmable here: only bash 3.2 is installed).
 
+## Follow-up after the PR 232 code review (2026-12-22)
+
+Fixed in this change, for lines that only the new shapes allowed:
+
+- C1: a backslash-newline (also after `$`), a carriage return or another control character in the
+  line stops every shape from applying (`text_admits_shapes`). The parser reads
+  `$\<newline>'...'` as plain text, while the shell decodes it as ANSI-C text.
+- C2: an unquoted `(` (a zsh glob qualifier such as `/(e:'code':)`, or an extended pattern) is read by
+  the parser as a subshell. Every shape now refuses a line with any subshell, and that includes awk
+  through the next item. Quoted parentheses inside awk programs stay allowed.
+- I1: a read-only awk is not opaque only when the whole line is a read-only line: every command is
+  a read-only companion or a whitelisted runner, with the runner rules (`line_is_read_only`). Its
+  output can then reach nothing that runs code or writes a file. As a result
+  `find ... -exec awk ...` and `awk ... ; rm <scratchpad>/x` are opaque again. In the variable shape,
+  only a read-only companion may read the output of a pipe.
+- I2: in the variable shape, a value that names `sudo` or `doas` as a word is refused, because an
+  unknown wrapper (`uv run sudo ls`) would hide it from rule 10 and from the opacity test.
+- M1: the variable shape requires that the whole line, raw and quote-decoded, mention no delete,
+  so delete text in the use site's arguments (`$CMD -c alias.x='!rm ...'`) is refused.
+- M2: `ssh -A`, `-K`, `-X` and `-Y` were removed from the whitelist.
+- M3: an ssh remote command with `^` or `%` is refused (non-POSIX login shells).
+- M4: `PREFIX_KEYWORDS` and `ASSIGNMENT_RE` live once in `hooks.shell_names`.
+
+Deferred to chunk 8 (allowed on the base branch too, so not newly allowed here):
+
+- C1 and C2 in the parser itself: `$\<newline>X`, `$\<newline>'\x72m'` and zsh glob qualifiers in
+  lines that use no shape (`ls /(e:'...':)`, `make test; $\<newline>X -rf ...`).
+- I1 root gaps: an interpreter reading stdin (`... | python3`, `node`), `xargs <shell> -c`, and a
+  script written then run in the same line, with `echo` or `printf` as the writer.
+- I2: rule 10 is a raw-text pattern. Decide `sudo`/`doas` from parsed words.
+- M1: gaps the written-out form inherits: `git -c alias.X='!cmd'`, `tar --remove-files`,
+  `rsync --delete`, `srm`, `find -execdir`, `npx rimraf`, `git clean -fdx`.
+- A dynamic command word glued to a control character (`$CMD<CR>`) is allowed when the line
+  mentions no delete.
+
 ## Migration Plan
 
 None. Behaviour changes only by allowing more commands. Rollback is a revert.

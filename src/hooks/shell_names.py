@@ -13,6 +13,15 @@ if a name is missing here.
 """
 from __future__ import annotations
 
+import re
+
+# Keywords that may stand in front of a command in a simple command, as the parser splits it.
+PREFIX_KEYWORDS: frozenset[str] = frozenset(
+    {"!", "{", "}", "if", "then", "else", "elif", "while", "until", "do"}
+)
+# An assignment word: name, optional subscript, optional `+`, then `=`.
+ASSIGNMENT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?(\+?)=")
+
 SHELL_BUILTINS: frozenset[str] = frozenset({
     # bash builtins and reserved words
     ":", ".", "[", "[[", "]]", "!", "{", "}", "alias", "bg", "bind", "break", "builtin", "caller",

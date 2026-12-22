@@ -25,15 +25,17 @@ Categorically blocked, in file order (checks run in this exact order):
      runner (see ``_OPAQUE_RUNNERS``) - get no scratchpad allowance and are blocked
      whenever their text mentions a delete. Unparseable input is opaque.
      Three exact shapes are read in full instead (``hooks.hard_deny_shapes``, every word
-     literal: no expansion, glob, brace, tilde or ``$"``): a read-only ``awk`` (options
-     ``-F``/``-v``/``--`` only, a program without ``system``, ``getline``, ``|``, ``>`` or
-     ``@``) is not opaque; ``ssh``/``make``/``gmake`` in a whitelisted form, in a line of
+     literal: no expansion, glob, brace, tilde or ``$"``; no backslash-newline or control
+     character in the line): a read-only ``awk`` (options ``-F``/``-v``/``--`` only, a
+     program without ``system``, ``getline``, ``|``, ``>`` or ``@``) in a line made only of
+     read-only commands is not opaque; ``ssh``/``make``/``gmake`` in a whitelisted form, in a line of
      read-only companions with no pipe before the runner, no file redirect, no stdin feed and
      no assignment, are searched for a delete mention in their own words only; and a command
      word ``$NAME`` held in a literal assignment at the start of the line is checked by
      writing the value out (split for bash, unsplit for zsh) when nothing else in the line can
      change it (no shell-managed name such as ``IFS`` assigned, no builtin but
-     ``echo``/``true``/``false``/``pwd``).
+     ``echo``/``true``/``false``/``pwd``, no delete text anywhere in the line, no
+     ``sudo``/``doas`` in the value, only read-only commands after a pipe).
      Shared-tmp exception: a delete is also allowed when every target resolves
      strictly inside ``realpath(/tmp)``, under the same rules as the scratchpad below.
      Scratchpad exception: a delete is allowed when every target resolves strictly
@@ -135,9 +137,11 @@ from hooks.hard_deny_shapes import (
     RUNNER_NAMES,
     awk_is_read_only,
     fixed_variable_rewrites,
+    line_is_read_only,
     runner_own_words,
 )
 from hooks.merged_branch import parse_branch_delete, refusal_reason
+from hooks.shell_names import ASSIGNMENT_RE, PREFIX_KEYWORDS
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
 from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
@@ -785,12 +789,12 @@ _OPAQUE_RUNNERS = frozenset({
     "let", "[[", "declare", "typeset",
 })
 _CWD_CHANGERS = frozenset({"cd", "pushd", "popd"})
-_KEYWORDS = frozenset({"!", "{", "}", "if", "then", "else", "elif", "while", "until", "do"})
+_KEYWORDS = PREFIX_KEYWORDS
 _HEADER_KEYWORDS = frozenset({"for", "case", "select", "in", "esac", "done", "fi"})
 _INTERP_WORD_RE = re.compile(
     r"^(i?python[0-9.]*|micropython|pypy[0-9.]*|node|nodejs|bun|deno)$"
 )
-_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
+_ASSIGNMENT_RE = ASSIGNMENT_RE
 
 # Wrapper -> options that take a separate argument. Every other option is a flag.
 _WRAPPERS: dict[str, frozenset[str]] = {
@@ -866,6 +870,9 @@ class _Scan:
     runs_code: bool = False
     data_heredoc: bool = False
     decoded_words: list[str] = field(default_factory=list)
+    # Every command of the line is a read-only companion or whitelisted runner
+    # (hard_deny_shapes.line_is_read_only): only then is a read-only awk not opaque.
+    read_only_line: bool = False
 
     @property
     def opaque(self) -> bool:
@@ -1011,8 +1018,13 @@ def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int =
     except ShellParseError:
         scan.opacity.append(_OPAQUE_UNPARSEABLE)
         return
-    for cmd in commands:
-        _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
+    # Text run by a nested shell or eval is not the line the read-only test looked at.
+    read_only_line, scan.read_only_line = scan.read_only_line, False
+    try:
+        for cmd in commands:
+            _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
+    finally:
+        scan.read_only_line = read_only_line
 
 
 def _scan_simple(
@@ -1092,7 +1104,7 @@ def _scan_command(
         if name in _CWD_CHANGERS:
             scan.cwd_changed = True
             return
-        if name in AWK_NAMES and not from_xargs and awk_is_read_only(rest):
+        if name in AWK_NAMES and scan.read_only_line and not from_xargs and awk_is_read_only(rest):
             return  # a read-only awk program: readable in full (hard_deny_shapes)
         if name in _OPAQUE_RUNNERS:
             # `name` is a member of the hook's own list, so no command text reaches the id.
@@ -1517,7 +1529,7 @@ _MV_BLOCK = "BLOCKED: Delete-by-move detected (mv into tmp-like location)"
 
 def _scan_whole(command: str) -> _Scan:
     """Scan every command in *command*; text that cannot be parsed is opaque."""
-    scan = _Scan()
+    scan = _Scan(read_only_line=line_is_read_only(command))
     try:
         for cmd in split_commands(command):
             _scan_simple(cmd, scan)

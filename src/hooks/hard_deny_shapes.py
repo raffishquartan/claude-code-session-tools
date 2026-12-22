@@ -16,13 +16,28 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from hooks.shell_names import ASSIGNMENT_RE as _ASSIGNMENT_RE
+from hooks.shell_names import PREFIX_KEYWORDS as _PREFIX_KEYWORDS
 from hooks.shell_names import SHELL_BUILTINS, SHELL_MANAGED_NAMES
 from hooks.shell_parse import ShellParseError, SimpleCommand, Word, split_commands
 
-# Shell keywords that may stand in front of a command, and the closers that stand alone.
-_PREFIX_KEYWORDS = frozenset({"!", "{", "}", "if", "then", "else", "elif", "while", "until", "do"})
+# Closing keywords that stand alone as a command.
 _CLOSERS = frozenset({"fi", "done"})
-_ASSIGNMENT_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(\[[^\]]*\])?(\+?)=")
+# What no line using a shape may contain, read on the raw text so it fails closed:
+# - a backslash-newline, which the shell removes before it reads `$` and quotes, so
+#   `$\<newline>'...'` is ANSI-C text and `$\<newline>X` an expansion the parser misses;
+# - a carriage return or other control character.
+# An unquoted `(` needs no text test: the parser reads it as a subshell (that is how it sees a
+# zsh glob qualifier such as `/(e:'code':)` or a pattern such as `x@(a|b)`), and every shape
+# refuses a line with any command in a subshell.
+_UNSAFE_TEXT_RE = re.compile(r"\\\n|[\x00-\x08\x0b-\x1f\x7f]")
+_PRIVILEGE_RE = re.compile(r"(?<![A-Za-z0-9_])(sudo|doas)(?![A-Za-z0-9_])")
+
+
+def text_admits_shapes(text: str) -> bool:
+    """False when *text* holds a construct the parser may read differently from the shell
+    (see ``_UNSAFE_TEXT_RE``); no shape applies to such a line."""
+    return _UNSAFE_TEXT_RE.search(text) is None
 
 
 def is_literal(word: Word) -> bool:
@@ -182,7 +197,8 @@ def _companion_ok(name: str, args: tuple[Word, ...]) -> bool:
     return opts is not None and _options_ok(args, opts)
 
 
-_SSH_FLAGS = frozenset("46AaCKknqTtvXxYy")
+# No -A, -K, -X or -Y: they hand local credentials or the display to the remote host.
+_SSH_FLAGS = frozenset("46aCknqTtvxy")
 _SSH_VALUED = frozenset("pli")
 _MAKE_FLAGS = frozenset({"-k", "-s", "-n", "-B", "-i", "--no-print-directory"})
 _MAKE_TARGET_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
@@ -249,11 +265,29 @@ def _redirects_ok(cmd: SimpleCommand) -> bool:
 def runner_own_words(command: str) -> list[str] | None:
     """The own words of every runner in *command* when the whole line is a read-only line around
     whitelisted runners (spec: "A whitelisted runner in a read-only line ..."), else None."""
+    commands = _shape_commands(command)
+    if commands is None:
+        return None
+    own = _read_only_line(commands, runners_allowed=True)
+    return own if own else None
+
+
+def line_is_read_only(command: str) -> bool:
+    """True when every command of *command* is a read-only companion or a whitelisted runner,
+    under the runner rules (no pipe into a runner, no file redirect or stdin feed, no
+    assignment, every word literal). Only in such a line is a read-only awk not opaque, so its
+    output can reach nothing that runs code or writes a file."""
+    commands = _shape_commands(command)
+    return commands is not None and _read_only_line(commands, runners_allowed=True) is not None
+
+
+def _shape_commands(command: str) -> list[SimpleCommand] | None:
+    if not text_admits_shapes(command):
+        return None
     try:
-        commands = split_commands(command)
+        return split_commands(command)
     except ShellParseError:
         return None
-    return _read_only_line(commands, runners_allowed=True)
 
 
 def _read_only_line(
@@ -289,10 +323,13 @@ def _read_only_line(
             elif not _companion_ok(name, args):
                 return None
         after_pipe = after_pipe or cmd.terminator in ("|", "|&")
-    return own if (found_runner or not runners_allowed) else None
+    return own
 
 
 def _remote_not_read_only(remote: str) -> bool:
+    # A non-POSIX login shell (fish before 3.3) reads `^` as a redirect and `%` as a job.
+    if "^" in remote or "%" in remote or not text_admits_shapes(remote):
+        return True
     try:
         commands = split_commands(remote)
     except ShellParseError:
@@ -319,10 +356,12 @@ def fixed_variable_rewrites(
     split into words (bash) and once as one quoted word (zsh's default). None when the line is
     outside the shape (spec: "A command word held in a leading literal variable ...").
     *mentions_delete* is the hook's delete-mention test."""
-    try:
-        commands = split_commands(command)
-    except ShellParseError:
+    commands = _shape_commands(command)
+    if commands is None:
         return None
+    decoded = "\n".join([command, *(w.value for c in commands for w in c.words)])
+    if mentions_delete(decoded):
+        return None  # a delete written anywhere in the line, even as an argument
     if not commands or any(
         c.subshell or c.arithmetic or c.defines_function or c.has_heredoc or c.herestrings
         for c in commands
@@ -340,20 +379,25 @@ def fixed_variable_rewrites(
         return None
     uses: list[tuple[tuple[int, int], str]] = []
     tokens = {n: re.compile(rf"(?<![A-Za-z0-9_]){n}(?![A-Za-z0-9_])") for n in values}
+    after_pipe = False
     for cmd in rest:
         start = _after_keywords(cmd.words)
         words = cmd.words[start:]
-        if not words:
+        piped = after_pipe
+        after_pipe = after_pipe or cmd.terminator in ("|", "|&")
+        if not words or (words[0].raw in _CLOSERS and len(words) == 1):
             continue
         head = words[0]
         used = next((n for n in values if head.raw in (f"${n}", f"${{{n}}}")), None)
         checked = words[1:] if used is not None else words
         if used is not None:
-            if head.span is None:
+            if head.span is None or piped:
                 return None
             uses.append((head.span, values[used]))
         elif not _other_command_ok(words, values):
             return None
+        elif piped and not _companion_ok(head.value, words[1:]):
+            return None  # only a read-only companion may read the output of a pipe
         for word in checked:
             if not is_literal(word) or any(t.search(word.value) for t in tokens.values()):
                 return None
@@ -397,6 +441,7 @@ def _resolvable_values(
             and _NAME_RE.match(name) and name not in SHELL_MANAGED_NAMES
             and not (word.dynamic or word.has_glob or word.brace or '$"' in word.raw)
             and _VALUE_RE.match(value) and not mentions_delete(value)
+            and not _PRIVILEGE_RE.search(value)
             and not _builtin_not_allowed(value.split()[0])
         ):
             candidates[name] = value

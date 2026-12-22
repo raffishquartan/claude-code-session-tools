@@ -20,6 +20,47 @@ text. One shared helper SHALL decide this for all shapes.
 - **WHEN** the command is `awk * notes.txt; echo rm`
 - **THEN** the command is blocked
 
+### Requirement: No shape applies to a line the parser may misread
+No shape SHALL apply to a line whose text holds a backslash followed by a newline (the shell
+removes it before reading `$` and quotes, so `$\<newline>'...'` is ANSI-C text the parser does
+not decode), a carriage return, or another control character other than tab and newline. An
+unquoted `(`, such as a zsh glob qualifier, puts a command in a subshell, which every shape refuses.
+
+#### Scenario: Line continuation after a dollar sign
+- **WHEN** the command is `awk $` followed by a backslash-newline and `'BEGIN{\x73ystem("rm -rf /home/alice/x")}'`
+- **THEN** the command is blocked
+
+#### Scenario: zsh glob qualifier next to awk
+- **WHEN** the command is `awk '{print}' /(e:'rm -rf /home/alice/x':)`
+- **THEN** the command is blocked
+
+### Requirement: A read-only awk is not opaque only in a read-only line
+A read-only `awk` SHALL be treated as not opaque only when every command of the line is a read-only
+companion or a whitelisted runner, under the rules for a runner's line (no file redirect, no stdin
+feed, no assignment, no subshell, literal words). Its output can then reach nothing that runs code
+or writes a file. Elsewhere, including after `find -exec`, it stays opaque.
+
+#### Scenario: awk output fed to code
+- **WHEN** the command is `awk 'BEGIN{print "rm -rf /home/alice/x"}' | xargs -0 sh -c`, `awk 'BEGIN{print "x"}' | python3 -; echo rm` or `awk 'BEGIN{print "rm -rf /home/alice/x"}' > /tmp/s1/a.sh; bash /tmp/s1/a.sh`
+- **THEN** the command is blocked
+
+### Requirement: The variable shape needs a line with no delete text and no privilege command
+The variable shape SHALL NOT apply when the line, raw or quote-decoded, mentions a delete anywhere
+(arguments included), when the value names `sudo` or `doas` as a word, or when a command after a
+pipe is not a read-only companion.
+
+#### Scenario: Privilege command behind an unknown wrapper
+- **WHEN** the command is `CMD="uv run sudo ls"; $CMD`
+- **THEN** the command is blocked
+
+#### Scenario: Delete text in the use site's arguments
+- **WHEN** the command is `CMD=git; $CMD -c alias.st='!rm -rf ~' st`
+- **THEN** the command is blocked
+
+#### Scenario: Output of the variable's command fed to code
+- **WHEN** the command is `CMD="ccst pdata list"; $CMD | python3`
+- **THEN** the command is blocked
+
 ### Requirement: A command word held in a leading literal variable is checked as written out
 When a line meets the two requirements below, the hook SHALL check each unquoted `$NAME` or
 `${NAME}` command word as if the value were written in its place, in two versions checked by every
@@ -121,8 +162,8 @@ using `||` is also opaque, an accepted over-refusal.
 ### Requirement: A whitelisted runner in a read-only line is searched only in its own words
 When a line runs `ssh`, `make` or `gmake` in a whitelisted form and meets the two requirements
 below, the hook SHALL search only each runner's own words for a delete mention. `ssh` allows flags
-from `46AaCKknqTtvXxYy`, `-p`/`-l`/`-i` with a value, a host, and a remote command of read-only
-companions, with no word after the host starting with `-`. `make`/`gmake` allow
+from `46aCknqTtvxy`, `-p`/`-l`/`-i` with a value, a host, and a remote command of read-only
+companions without `^` or `%`, with no word after the host starting with `-`. `make`/`gmake` allow
 `-k -s -n -B -i --no-print-directory -j[N] -C <dir>` and plain targets.
 
 #### Scenario: make followed by a git log search for a delete word
