@@ -182,3 +182,21 @@ def test_rcfile_is_executed(command: str, ctx: HookContext) -> None:
 
 def test_rcfile_written_literally_is_checked(ctx: HookContext) -> None:
     assert _verdict("echo 'export X=1' > s; bash --rcfile s -ic true", ctx) is None
+
+
+# ---- Medium 8: git ext:: transports run a command ----
+
+@pytest.mark.parametrize("command", [
+    "git -c protocol.ext.allow=always fetch 'ext::rm -rf /home/alice/x'",
+    "git -c protocol.ext.allow=always clone 'ext::sudo ls' x",
+    "git -c protocol.allow=always clone 'ext::doas ls' x",
+    "git clone 'ext::rm% -rf% /home/alice/x' y",
+    "git remote add o 'ext::rm -rf /home/alice/x'",
+    "git -c remote.o.url='ext::rm -rf /home/alice/x' fetch o",
+])
+def test_git_ext_transport_is_a_command(command: str, ctx: HookContext) -> None:
+    assert _verdict(command, ctx) is not None, command
+
+
+def test_git_ordinary_remote_is_allowed(ctx: HookContext) -> None:
+    assert _verdict("git clone https://example.com/r.git x", ctx) is None

@@ -2202,6 +2202,10 @@ def _git_setting(key: str, value: str, word: Word, scan: _Scan, depth: int) -> N
         return
     if lowered == "core.hookspath":
         scan.executions.append(_Exec(value, cid, "dir", "other"))
+    if value.startswith("ext::"):
+        scan.runs_code = True
+        _scan_text(_git_ext_command(value), scan, depth=depth + 1)
+        return
     text = value[1:] if value.startswith("!") else value
     try:
         split_commands(text)
@@ -2211,6 +2215,21 @@ def _git_setting(key: str, value: str, word: Word, scan: _Scan, depth: int) -> N
         return
     scan.runs_code = True
     _scan_text(text, scan, depth=depth + 1)
+
+
+def _git_ext_command(url: str) -> str:
+    """The command an `ext::` remote runs: `%%` is `%`, `% ` a space inside one argument, and
+    `%s`, `%S`, `%G` are placeholders git fills in."""
+    text = url[len("ext::"):]
+    text = re.sub(r"%[sSG]", "x", text)
+    return text.replace("% ", " ").replace("%%", "%")
+
+
+def _scan_git_ext(word: Word, scan: _Scan, depth: int) -> None:
+    if _line_fed(word, scan):
+        scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+    scan.runs_code = True
+    _scan_text(_git_ext_command(word.value), scan, depth=depth + 1)
 
 
 def _scan_git_values(args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int) -> None:
@@ -2236,6 +2255,9 @@ def _scan_git_values(args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: in
             scan.executions.append(_Exec(os.path.join(directory, "config"), cid, "exact", "other"))
             scan.executions.append(_Exec(os.path.join(directory, "hooks"), cid, "dir", "other"))
         i += 2 if option in _GIT_VALUE_OPTS else 1
+    for word in args:
+        if word.value.startswith("ext::"):
+            _scan_git_ext(word, scan, depth)
     if i >= len(args):
         return
     subcommand, rest = args[i].value, args[i + 1:]

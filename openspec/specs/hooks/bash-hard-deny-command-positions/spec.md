@@ -173,7 +173,7 @@ The hook SHALL check as a command line, with every rule: the value of each `git 
 literally; each value set with `git config`; each git option value that git runs as a command
 (`grep -O` and `--open-files-in-pager`, `--upload-pack`, `--receive-pack`, `--exec`, `--to-cmd`,
 `--cc-cmd`, `clone -u`, `ls-remote -u`, `rebase -x`/`--exec`, `bisect run`, `submodule foreach`,
-`difftool -x`/`--extcmd`, `filter-branch` filters); and the value of an assignment (prefix, `env`
+`difftool -x`/`--extcmd`, `filter-branch` filters); the command of an `ext::` remote URL, in any git argument or setting (`%%` read as `%`, `% ` as a space, `%s`/`%S`/`%G` as placeholders); and the value of an assignment (prefix, `env`
 or `export`) to `GIT_PAGER`, `PAGER`, `MANPAGER`, `GIT_EDITOR`, `EDITOR`, `VISUAL`,
 `GIT_SEQUENCE_EDITOR`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`,
 `SSH_ASKPASS`, `SUDO_ASKPASS`, `GIT_PROXY_COMMAND`, `LESSOPEN`, `LESSCLOSE`, `BROWSER`, `FCEDIT`,
@@ -197,6 +197,10 @@ literal text of `watch`, the `ssh` remote command, `trap`, `su -c`, `script -c`,
 
 #### Scenario: Values evaluated by the shell, and runner text
 - **WHEN** the command is `PS4='$(cat f | sh)' bash -xc :`, `X='a[$(cat f|sh)]'; echo $((X))`, `watch 'r\m -rf /home/alice/x'` or `emulate sh -c 'rm -rf /home/alice/x'`
+- **THEN** the command is blocked
+
+#### Scenario: git ext:: transport
+- **WHEN** the command is `git -c protocol.ext.allow=always fetch 'ext::rm -rf /home/alice/x'` or `git clone 'ext::rm% -rf% /home/alice/x' y`
 - **THEN** the command is blocked
 
 #### Scenario: Ordinary settings
