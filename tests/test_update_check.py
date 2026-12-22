@@ -20,6 +20,12 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 INSTALLED = "5.2.0"
 
 
+@pytest.fixture(autouse=True)
+def _no_host_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI runners set CI, which switches the check off; tests that want that set it."""
+    monkeypatch.delenv("CI", raising=False)
+
+
 class Tty(io.StringIO):
     def __init__(self, tty: bool = True) -> None:
         super().__init__()
@@ -321,6 +327,11 @@ def test_status_with_empty_cache(tmp_path: Path) -> None:
 def test_status_reports_the_opt_out(tmp_path: Path) -> None:
     done = _status(tmp_path, extra_env={"CCST_NO_UPDATE_CHECK": "1"})
     assert "off (CCST_NO_UPDATE_CHECK is set)" in done.stdout
+
+
+def test_status_reports_ci(db_path: Path) -> None:
+    lines = update_check.status_lines(INSTALLED, env={"CI": "true"}, now=NOW, path=db_path)
+    assert "update check: off (CI is set)" in lines
 
 
 def test_status_lines_show_cached_latest(db_path: Path) -> None:
