@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.2] - 2026-12-22
+
+### Security
+
+- The `move-session` cleanup script shell-quotes every path it mentions. Before, `$(...)` or
+  backticks in a directory name ran when the script was run.
+- The cleanup script is created owner-only (it was world-readable in `/tmp`).
+
+### Fixed
+
+- Two `move-session` runs for same-tagged sessions in the same second no longer overwrite each
+  other's cleanup script; each script now has a unique name.
+
 ## [5.4.1] - 2026-12-22
 
 ### Fixed

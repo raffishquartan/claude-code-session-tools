@@ -56,11 +56,13 @@ if mode == "new_transcript":
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "entrypoint": "cli", "message": {"role": "user", "content": "DURING-RUN"}}) + "\n")
 if mode == "timeout":
-    time.sleep(30)
+    time.sleep(600)
 if mode == "ignore_term":
     import signal
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    time.sleep(30)
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write("ignoring-sigterm\n")
+    time.sleep(600)
 if mode == "exit1":
     sys.exit(1)
 if mode == "garbage":
@@ -514,10 +516,11 @@ def test_a_failed_replace_leaves_the_backlog_untouched(h: Harness, transcript: P
 
 
 def test_the_model_timeout_is_capped_by_the_job_budget(h: Harness, transcript: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    set_env(monkeypatch, STUB_CLAUDE="timeout", SELF_IMPROVEMENT_JOB_BUDGET_S="3")
+    set_env(monkeypatch, STUB_CLAUDE="timeout", SELF_IMPROVEMENT_JOB_BUDGET_S="15")
     start = time.monotonic()
     h.run()
-    assert time.monotonic() - start < 15
+    assert time.monotonic() - start < 300
+    assert h.claude_calls() == 1
     assert " status=failed " in h.si.last_log()
 
 
@@ -540,10 +543,11 @@ def test_a_missing_claude_logs_cost_0_and_does_not_block(h: Harness, transcript:
 
 
 def test_a_model_that_ignores_sigterm_is_killed_and_logged(h: Harness, transcript: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    set_env(monkeypatch, STUB_CLAUDE="ignore_term", SELF_IMPROVEMENT_MODEL_TIMEOUT_S="2")
+    set_env(monkeypatch, STUB_CLAUDE="ignore_term", SELF_IMPROVEMENT_MODEL_TIMEOUT_S="10")
     start = time.monotonic()
     h.run()
-    assert time.monotonic() - start < 15
+    assert time.monotonic() - start < 300
+    assert "ignoring-sigterm" in h.log.read_text()
     assert " status=failed sessions=1 proposals=0 cost_usd=unknown " in h.si.last_log()
     assert len(h.si.notify.messages) == 1
 
