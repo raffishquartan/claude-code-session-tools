@@ -116,3 +116,55 @@ def test_each_substitution_and_group_is_its_own_subshell() -> None:
     inner = [by_name[n] for n in "acdef"]
     assert all(len(s) == 1 for s in inner)
     assert len(set(inner)) == len(inner)
+
+
+# ---- Positions, terminators and redirections (used by bash-hard-deny's readable shapes) ----
+
+
+def test_top_level_word_spans_index_the_text() -> None:
+    text = 'CMD="a b"; for i in 1 2; do $CMD; ${CMD} x; done'
+    for cmd in split_commands(text):
+        for word in cmd.words:
+            assert word.span is not None
+            start, end = word.span
+            assert text[start:end] == word.raw
+
+
+@pytest.mark.parametrize(
+    "text, terminators",
+    [
+        ("a; b && c || d | e |& f & g\nh", [";", "&&", "||", "|", "|&", "&", "\n", ""]),
+        ("( a; b )", [";", ""]),
+        ("a;; b", [";;", ""]),
+    ],
+)
+def test_each_command_records_its_terminator(text: str, terminators: list[str]) -> None:
+    assert [cmd.terminator for cmd in split_commands(text)] == terminators
+
+
+def _redirects(text: str) -> list[list[tuple[str, str]]]:
+    return [[(op, w.value) for op, w in cmd.redirects] for cmd in split_commands(text)]
+
+
+def test_redirections_are_recorded_with_their_targets() -> None:
+    assert _redirects("a >/dev/null 2>&1 >&f < in >> out &> both <<< here") == [[
+        (">", "/dev/null"), (">&", "1"), (">&", "f"), ("<", "in"), (">>", "out"),
+        ("&>", "both"), ("<<<", "here"),
+    ]]
+
+
+def test_heredoc_redirection_is_recorded() -> None:
+    assert _redirects("cat <<'EOF' > s.sh\nbody\nEOF") == [[("<<", "EOF"), (">", "s.sh")]]
+
+
+def test_a_substitution_in_a_target_does_not_take_the_outer_redirections() -> None:
+    cmds = split_commands("a > /dev/null 2> $(b) c")
+    inner, outer = cmds
+    assert [w.value for w in inner.words] == ["b"] and inner.redirects == ()
+    assert [op for op, _w in outer.redirects] == [">", ">"]
+
+
+def test_redirect_on_a_closing_keyword_belongs_to_it() -> None:
+    cmds = split_commands("{ true; make x; } < f")
+    assert [w.value for w in cmds[-1].words] == ["}"]
+    assert [op for op, _w in cmds[-1].redirects] == ["<"]

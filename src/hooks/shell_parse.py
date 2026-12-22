@@ -52,7 +52,10 @@ class Word:
     ``value`` is the word after quote removal, with expansions replaced by
     :data:`DYNAMIC`. ``raw`` is its source text. ``glob_mask[i]`` is True when
     ``value[i]`` is an unquoted glob metacharacter. ``tilde`` and ``brace`` flag an
-    unquoted leading ``~`` and an unquoted ``{`` (brace expansion candidates).
+    unquoted leading ``~`` and an unquoted ``{`` (brace expansion candidates). ``span`` is
+    the word's start and end offset in the text of the parser that read it (None for words
+    built elsewhere, such as redirection targets); for a command that is not inside a
+    substitution or heredoc body, that text is the whole command line.
     """
 
     value: str
@@ -60,6 +63,7 @@ class Word:
     glob_mask: tuple[bool, ...]
     tilde: bool
     brace: bool
+    span: tuple[int, int] | None = None
 
     @property
     def dynamic(self) -> bool:
@@ -79,7 +83,12 @@ class SimpleCommand:
     variables whose values may hold command substitutions.
 
     ``subshell`` identifies the ``( ... )`` groups and substitutions around the command,
-    outermost first, empty at top level, so callers can tell how far a ``cd`` reaches."""
+    outermost first, empty at top level, so callers can tell how far a ``cd`` reaches.
+
+    ``terminator`` is the operator that ended the command (``;``, ``&&``, ``||``, ``|``,
+    ``|&``, ``&``, ``;;``, a newline, or empty at the end of the text or before ``)``).
+    ``redirects`` lists each redirection operator with its target word, in order; the file
+    descriptor number before an operator is not part of it (``2>&1`` is ``(">&", "1")``)."""
 
     words: tuple[Word, ...]
     herestrings: tuple[Word, ...] = ()
@@ -88,6 +97,8 @@ class SimpleCommand:
     defines_function: bool = False
     arithmetic: bool = False
     subshell: tuple[int, ...] = ()
+    terminator: str = ""
+    redirects: tuple[tuple[str, Word], ...] = ()
 
 
 def _is_case_header(words: list[Word]) -> bool:
@@ -133,10 +144,10 @@ class _WordBuilder:
     def empty(self) -> bool:
         return not self.chars
 
-    def build(self, raw: str) -> Word:
+    def build(self, raw: str, span: tuple[int, int] | None = None) -> Word:
         value = "".join(self.chars)
         brace = self.brace and value != "{}"
-        return Word(value, raw, tuple(self.mask), self.tilde, brace)
+        return Word(value, raw, tuple(self.mask), self.tilde, brace, span)
 
 
 @dataclass
@@ -162,6 +173,7 @@ class _Parser:
         self._has_heredoc = False
         self._defines_function = False
         self._arithmetic_seen = False
+        self._redirects: list[tuple[str, Word]] = []
 
     # ---- command lists ----
 
@@ -170,6 +182,15 @@ class _Parser:
         or :data:`_CASE_END` for a ``case`` list, which ``;;`` ``;&`` ``;;&`` or
         ``esac`` ends."""
         outer = self.subshell
+        # A nested list (a substitution in a word or a redirection target) must neither take
+        # nor drop the redirections the enclosing command has collected so far.
+        outer_redirects, self._redirects = self._redirects, []
+        try:
+            self._parse_list(stop, outer)
+        finally:
+            self._redirects = outer_redirects
+
+    def _parse_list(self, stop: str | None, outer: tuple[int, ...]) -> None:
         if stop == ")":
             self.subshell = (*outer, next(self.subshell_ids))
         words: list[Word] = []
@@ -186,7 +207,7 @@ class _Parser:
             elif c == "\\" and s.startswith("\\\n", self.i):
                 self.i += 2
             elif c == "\n":
-                self._flush(words, here)
+                self._flush(words, here, "\n")
                 redirected = False
                 self.i += 1
                 self._read_heredoc_bodies()
@@ -197,7 +218,10 @@ class _Parser:
                 self._redirection(words, here)
                 redirected = True
             elif c in ";&|":
-                self._flush(words, here)
+                end = self.i
+                while end < len(s) and s[end] in ";&|":
+                    end += 1
+                self._flush(words, here, s[self.i:end])
                 redirected = False
                 while self.i < len(s) and s[self.i] in ";&|":
                     if stop == _CASE_END and s.startswith((";;", ";&"), self.i):
@@ -231,7 +255,7 @@ class _Parser:
                     self.i = start  # left for _case_body to consume
                     self._flush(words, here)
                     return
-                words.append(builder.build(raw))
+                words.append(builder.build(raw, (start, self.i)))
                 # After a redirection, bash reads "case" as an ordinary command name.
                 if (
                     raw == "in"
@@ -297,14 +321,16 @@ class _Parser:
             else:
                 return
 
-    def _flush(self, words: list[Word], here: list[Word]) -> None:
+    def _flush(self, words: list[Word], here: list[Word], terminator: str = "") -> None:
         if words or here or self._arithmetic_seen:
             self.commands.append(SimpleCommand(
                 tuple(words), tuple(here), self._stdin_redirected, self._has_heredoc,
                 self._defines_function, self._arithmetic_seen, self.subshell,
+                terminator, tuple(self._redirects),
             ))
             words.clear()
             here.clear()
+        self._redirects = []
         self._arithmetic_seen = False
         self._stdin_redirected = False
         self._has_heredoc = False
@@ -330,9 +356,12 @@ class _Parser:
         if self.i >= len(s) or s[self.i] in _WORD_BREAK:
             return
         start = self.i
+        pending, self._redirects = self._redirects, []
         target = self._read_word()
+        target_word = target.build(s[start:self.i])
+        self._redirects = [*pending, (op, target_word)]
         if op == "<<<":
-            here.append(target.build(s[start:self.i]))
+            here.append(target_word)
         elif op in ("<<", "<<-"):
             # bash removes quotes from the delimiter word but never expands it.
             raw = s[start:self.i]

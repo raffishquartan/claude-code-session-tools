@@ -24,6 +24,18 @@ Categorically blocked, in file order (checks run in this exact order):
      ``make``, arithmetic, a function definition, a data heredoc next to a code
      runner (see ``_OPAQUE_RUNNERS``) - get no scratchpad allowance and are blocked
      whenever their text mentions a delete. Unparseable input is opaque.
+     Three exact shapes are read in full instead (``hooks.hard_deny_shapes``, every word
+     literal: no expansion, glob, brace, tilde or ``$"``; no backslash-newline or control
+     character in the line): a read-only ``awk`` (options ``-F``/``-v``/``--`` only, a
+     program without ``system``, ``getline``, ``|``, ``>`` or ``@``) in a line made only of
+     read-only commands is not opaque; ``ssh``/``make``/``gmake`` in a whitelisted form, in a line of
+     read-only companions with no pipe before the runner, no file redirect, no stdin feed and
+     no assignment, are searched for a delete mention in their own words only; and a command
+     word ``$NAME`` held in a literal assignment at the start of the line is checked by
+     writing the value out (split for bash, unsplit for zsh) when nothing else in the line can
+     change it (no shell-managed name such as ``IFS`` assigned, no builtin but
+     ``echo``/``true``/``false``/``pwd``, no delete text anywhere in the line, no
+     ``sudo``/``doas`` in the value, only read-only commands after a pipe).
      Shared-tmp exception: a delete is also allowed when every target resolves
      strictly inside ``realpath(/tmp)``, under the same rules as the scratchpad below.
      Scratchpad exception: a delete is allowed when every target resolves strictly
@@ -120,7 +132,16 @@ from pathlib import Path
 from cc_session_tools.lib import telemetry_store
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
 from hooks.cache import sha256_command
+from hooks.hard_deny_shapes import (
+    AWK_NAMES,
+    RUNNER_NAMES,
+    awk_is_read_only,
+    fixed_variable_rewrites,
+    line_is_read_only,
+    runner_own_words,
+)
 from hooks.merged_branch import parse_branch_delete, refusal_reason
+from hooks.shell_names import ASSIGNMENT_RE, PREFIX_KEYWORDS
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
 from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
@@ -768,12 +789,12 @@ _OPAQUE_RUNNERS = frozenset({
     "let", "[[", "declare", "typeset",
 })
 _CWD_CHANGERS = frozenset({"cd", "pushd", "popd"})
-_KEYWORDS = frozenset({"!", "{", "}", "if", "then", "else", "elif", "while", "until", "do"})
+_KEYWORDS = PREFIX_KEYWORDS
 _HEADER_KEYWORDS = frozenset({"for", "case", "select", "in", "esac", "done", "fi"})
 _INTERP_WORD_RE = re.compile(
     r"^(i?python[0-9.]*|micropython|pypy[0-9.]*|node|nodejs|bun|deno)$"
 )
-_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
+_ASSIGNMENT_RE = ASSIGNMENT_RE
 
 # Wrapper -> options that take a separate argument. Every other option is a flag.
 _WRAPPERS: dict[str, frozenset[str]] = {
@@ -849,6 +870,9 @@ class _Scan:
     runs_code: bool = False
     data_heredoc: bool = False
     decoded_words: list[str] = field(default_factory=list)
+    # Every command of the line is a read-only companion or whitelisted runner
+    # (hard_deny_shapes.line_is_read_only): only then is a read-only awk not opaque.
+    read_only_line: bool = False
 
     @property
     def opaque(self) -> bool:
@@ -994,8 +1018,13 @@ def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int =
     except ShellParseError:
         scan.opacity.append(_OPAQUE_UNPARSEABLE)
         return
-    for cmd in commands:
-        _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
+    # Text run by a nested shell or eval is not the line the read-only test looked at.
+    read_only_line, scan.read_only_line = scan.read_only_line, False
+    try:
+        for cmd in commands:
+            _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
+    finally:
+        scan.read_only_line = read_only_line
 
 
 def _scan_simple(
@@ -1075,6 +1104,8 @@ def _scan_command(
         if name in _CWD_CHANGERS:
             scan.cwd_changed = True
             return
+        if name in AWK_NAMES and scan.read_only_line and not from_xargs and awk_is_read_only(rest):
+            return  # a read-only awk program: readable in full (hard_deny_shapes)
         if name in _OPAQUE_RUNNERS:
             # `name` is a member of the hook's own list, so no command text reaches the id.
             scan.opacity.append(f"{_OPAQUE_RUNNER_PREFIX}{name}")
@@ -1498,7 +1529,7 @@ _MV_BLOCK = "BLOCKED: Delete-by-move detected (mv into tmp-like location)"
 
 def _scan_whole(command: str) -> _Scan:
     """Scan every command in *command*; text that cannot be parsed is opaque."""
-    scan = _Scan()
+    scan = _Scan(read_only_line=line_is_read_only(command))
     try:
         for cmd in split_commands(command):
             _scan_simple(cmd, scan)
@@ -1531,6 +1562,12 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> Denial | None:
     scan = _scan_whole(command)
     # Quote-decoded words too: `$'\trm'` hides the verb from the raw text.
     mention_text = "\n".join([command, *scan.decoded_words])
+    runner_triggers = {f"{_OPAQUE_RUNNER_PREFIX}{name}" for name in RUNNER_NAMES}
+    if scan.opaque and set(scan.opacity) <= runner_triggers:
+        # A whitelisted runner in a read-only line: only its own words can reach it.
+        own_words = runner_own_words(command)
+        if own_words is not None:
+            mention_text = "\n".join(own_words)
     mention = _OPAQUE_DELETE_MENTION_RE.search(mention_text) if scan.opaque else None
     if mention is not None:
         return Denial(
@@ -1560,6 +1597,29 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> Denial | None:
         _mv_into_temp_root(args, ctx, scan) for args in scan.mv_commands
     ):
         return Denial("delete-by-move", (), f"{_MV_BLOCK}. {guidance}")
+    return None
+
+
+def _refused_only_for_dynamic_word(denial: Denial) -> bool:
+    """True when the dynamic command word alone caused *denial*."""
+    if denial.rule == "delete-outside-allowed":
+        return denial.trigger == (_DYNAMIC_COMMAND_WORD,)
+    return denial.rule == "delete-opaque" and denial.trigger[:-1] == (_DYNAMIC_COMMAND_WORD,)
+
+
+def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> Denial | None:
+    """A command word held in a leading literal variable: check the line with the value written
+    out, split (bash) and unsplit (zsh's default). Each rewrite must be readable in full and
+    pass every rule; outside the shape, the original refusal stands."""
+    rewrites = fixed_variable_rewrites(
+        command, lambda value: _OPAQUE_DELETE_MENTION_RE.search(value) is not None
+    )
+    if rewrites is None or any(_scan_whole(text).opaque for text in rewrites):
+        return original
+    for text in rewrites:
+        denial = check_command_detailed(text, ctx)
+        if denial is not None:
+            return denial
     return None
 
 
@@ -1870,6 +1930,8 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     # 1-3. Deletes, inline-script deletes and delete-by-move, in command positions.
     parsed = _check_parsed_deletes(command, ctx)
     if parsed is not None:
+        if _refused_only_for_dynamic_word(parsed):
+            return _check_fixed_variable(command, ctx, parsed)
         return parsed
 
     # 4. Delete-by-move in an inline python/node -c/-e script.

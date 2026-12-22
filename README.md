@@ -365,7 +365,17 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   refspec or flag held wholly in a variable, a script, or `gh` and the GitHub API. Everything else is
   auto-approved so routine compound commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
   in a quoted `grep` pattern, an `echo` body or a commit message is not blocked, while one
-  inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. One exception to the delete rule:
+  inside `bash -c`, `$(...)`, `xargs` or `find -exec` is. A command that runs code the hook
+  cannot read (`ssh`, `make`, `awk`, a variable as the command, ...) is blocked when the line
+  mentions a delete anywhere, with three exact exceptions read in full: a read-only `awk`
+  program (`-F`/`-v` options only, no `system`, `getline`, pipes or redirects) in a line of
+  read-only commands; `ssh` or `make`
+  in a whitelisted form whose other commands are read-only (`grep`, `git log`, `echo`, ...),
+  where only the runner's own words are searched; and `CMD="..."; ... $CMD` with a literal value
+  that nothing else in the line can change, checked as if written out (only in a line that names
+  no delete). On zsh an unquoted
+  `$CMD` is not split into words, so such a loop fails there with "command not found"; use a
+  function or an array. Anything outside these shapes is treated as before. One exception to the delete rule:
   a session may delete files inside its own Claude Code scratchpad
   (`/tmp/claude-<uid>/<encoded project dir>/<session id>/scratchpad`, or under
   `CLAUDE_CODE_TMPDIR`) or anywhere strictly inside `/tmp` when every target is a literal

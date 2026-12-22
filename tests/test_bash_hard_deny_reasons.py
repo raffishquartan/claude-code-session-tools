@@ -37,7 +37,7 @@ def _denial(command: str) -> bash_hard_deny.Denial:
     [
         ("ssh host-alpha 'rm -rf x'", "delete-opaque", ("opaque-runner:ssh", "mention:rm")),
         (
-            "awk '{print $1}' notes.txt | grep -c unlink",
+            "awk -f prog.awk notes.txt | grep -c unlink",
             "delete-opaque",
             ("opaque-runner:awk", "mention:unlink"),
         ),

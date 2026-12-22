@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `bash-hard-deny` no longer refuses three kinds of command that delete nothing. The release that
+  ships this (5.3.0) sets the version. Each kind is an exact shape that the hook reads in full, and
+  in each one every word must be literal: no expansion, glob, brace, tilde or `$"`.
+  - A read-only `awk` program in a line made only of read-only commands
+    (`awk '{print $1}' notes.txt | grep -c unlink`).
+  - `ssh` or `make` in a whitelisted form in a line of read-only commands, where only the runner's
+    own words are searched for a delete (`make test && git log --oneline | grep -i "rm "`).
+  - A command held in a variable assigned literally at the start of the line, checked as if
+    written out, in a line that names no delete. On zsh such a loop runs nothing, because zsh does
+    not split `$CMD`.
+
+  Everything outside these shapes is refused as before, including the hostile variants found in
+  review: brace words, `IFS` splitting, pipes into `{ }`, options after the `ssh` host,
+  assignments in the line, line continuations and control characters, zsh glob qualifiers, `awk`
+  output piped into a program, and `sudo` behind an unknown wrapper in a variable.
+
+### Changed
+
+- `hooks.shell_parse` records each word's position, the operator that ends each command and every
+  redirection with its target.
+
 ## [5.2.0] - 2026-12-21
 
 ### Added
