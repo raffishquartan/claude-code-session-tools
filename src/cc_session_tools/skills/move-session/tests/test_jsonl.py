@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -356,6 +358,39 @@ class TestWriteCleanupScript:
         )
         assert str(out).startswith("/tmp/move-session-cleanup-20260503-x-")
         assert out.suffix == ".sh"
+
+
+    def test_same_second_moves_get_separate_private_scripts(self, ms, tmp_path, monkeypatch):
+        class Frozen:
+            @staticmethod
+            def now():
+                return datetime(2026, 5, 3, 12, 0, 0)
+
+        monkeypatch.setattr(ms, "datetime", Frozen)
+        scripts = []
+        for name in ("first", "second"):
+            src_dir = tmp_path / name / "cc-sessions" / "20260503-x"
+            src_dir.mkdir(parents=True)
+            scripts.append((src_dir, ms.write_cleanup_script(
+                src_session_dir=src_dir, src_jsonl=None, src_tag="20260503-x",
+                dst_cwd_abs="/p", session_uuid="u",
+            )))
+        (first_dir, first), (second_dir, second) = scripts
+        assert first != second
+        assert str(first_dir) in first.read_text() and str(second_dir) not in first.read_text()
+        assert first.stat().st_mode & 0o777 == 0o700
+
+    def test_shell_syntax_in_names_is_not_executed(self, ms, tmp_path):
+        tag = 'x$(touch injected)"`touch injected`\n touch injected'
+        src_dir = tmp_path / "cc-sessions" / tag
+        src_dir.mkdir(parents=True)
+        out = ms.write_cleanup_script(
+            src_session_dir=src_dir, src_jsonl=None, src_tag="x",
+            dst_cwd_abs=str(src_dir), session_uuid="u",
+        )
+        subprocess.run(["bash", str(out)], cwd=tmp_path, check=True, capture_output=True)
+        assert not src_dir.exists()
+        assert not (tmp_path / "injected").exists()
 
 
 class TestRollbackCreated:

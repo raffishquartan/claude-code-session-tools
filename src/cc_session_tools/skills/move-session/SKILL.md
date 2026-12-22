@@ -34,7 +34,7 @@ The `YYYYMMDD-` start-date prefix is **immutable** in all cases. Every other par
 
 ## Defaults and safety
 
-- **Copy, not move.** Source files are never deleted by the script. After a successful EXECUTE, the script writes a `/tmp/move-session-cleanup-<tag>-<ts>.sh` bash script the user can run themselves once they have verified the destination resumes correctly. This indirection exists because the global `bash-hard-deny` hook blocks `rm` of local files from inside CC, so the script cannot perform the cleanup itself.
+- **Copy, not move.** Source files are never deleted by the script. After a successful EXECUTE, the script writes a `/tmp/move-session-cleanup-<tag>-<ts>-<random>.sh` bash script the user can run themselves once they have verified the destination resumes correctly. This indirection exists because the global `bash-hard-deny` hook blocks `rm` of local files from inside CC, so the script cannot perform the cleanup itself.
 - **Dry-run by default.** No filesystem changes happen unless `--execute` is passed.
 - **Memory mostly not copied, but auto-included when source key has only this session.** `~/.claude/projects/<encoded-cwd>/memory/` is shared per project key. By default, memory is NOT copied unless `--include-memory` is passed. Exception: if the source project key contains exactly one session (the one being moved), the memory effectively belonged to it, and the script auto-includes it to avoid orphaning the dir. The output names which path was taken.
 - **Tombstone on by default.** In copy mode with `--execute`, the script appends a synthetic user/assistant exchange to the SOURCE jsonl announcing the move, plus drops a `TOMBSTONE.md` in the source `cc-sessions/<tag>/`. Disable with `--no-tombstone`.
@@ -206,7 +206,7 @@ These rules are defined once in `scripts/cc_session_rules.py` and shared with `c
      - Does NOT touch memory - same project key, same memory; if `--include-memory` was passed it is ignored with a `WARNING` line.
      - Tombstone: writes a `TOMBSTONE.md` into the source `cc-sessions/<tag>/` only. Does NOT append tombstone records to the jsonl: they are conversation content claiming the session has moved, and in the transcript the user resumes into they would corrupt the conversation.
    - Both branches (tag-changing only): upsert the new tag suffix into `sessions.db`'s `session_tags` table, keyed by uuid.
-   - Both branches: write a `/tmp/move-session-cleanup-<tag>-<ts>.sh` script the user can `bash` after verifying the destination resumes (the cleanup script omits the jsonl `rm` for RENAME-only).
+   - Both branches: write a `/tmp/move-session-cleanup-<tag>-<ts>-<random>.sh` script the user can `bash` after verifying the destination resumes (the cleanup script omits the jsonl `rm` for RENAME-only).
 
 ## Verification
 
