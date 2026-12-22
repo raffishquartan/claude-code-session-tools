@@ -149,3 +149,19 @@ def test_arithmetic_after_a_keyword_keeps_the_scratchpad(tmp_path: Path) -> None
     (pad / "x").write_text("")
     ctx = HookContext(cwd=str(tmp_path), scratchpad=pad)
     assert check_command_detailed(f"while((0)); do rm -rf {pad}/x; done", ctx) is None
+
+
+# ---- Medium 6: rendered printf text is searched for deletes and privilege ----
+
+@pytest.mark.parametrize("command", [
+    "printf 'all:\\n\\trm -rf /home/alice/x\\n' > Makefile; make",
+    "printf 'all:\\n\\trm -rf /home/alice/x\\n' > m.mk; make -f m.mk",
+    "printf 'all:\\n\\tsudo ls\\n' > Makefile; make",
+    "printf '\\trm -rf /home/alice/x\\n' > t.pl; perl t.pl",
+])
+def test_rendered_printf_text_is_searched(command: str, ctx: HookContext) -> None:
+    assert _verdict(command, ctx) is not None, command
+
+
+def test_rendered_printf_without_a_delete_is_allowed(ctx: HookContext) -> None:
+    assert _verdict("printf 'all:\\n\\techo hi\\n' > Makefile; make", ctx) is None

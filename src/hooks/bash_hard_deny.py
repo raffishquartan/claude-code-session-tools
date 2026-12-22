@@ -1469,6 +1469,8 @@ def _scan_commands(
             # A group's output is not one producer's text.
             if not producers[0].closes_group:
                 pipe_text = readable_output(producers[0], scan.names)
+                if pipe_text is not None:
+                    scan.decoded_words.append(pipe_text)
         elif not direct and k == 0:
             pipe_text = feed.pipe_text
         cmd_feed = replace(
@@ -1620,6 +1622,10 @@ def _record_writes(cmd: SimpleCommand, cid: int, scan: _Scan, feed: _Feed) -> No
     content: str | None = None
     if (targets or name == "tee") and cmd.terminator not in ("&", *_PIPES) and not feed.producers:
         content = readable_output(cmd, scan.names)
+    if content is not None:
+        # The rendered bytes (`printf '\trm ...'` decodes to a tab before the verb), so the
+        # delete-mention, privilege and decoder searches read what the file will hold.
+        scan.decoded_words.append(content)
     for op, target in targets:
         _add_write(target, cid, content, scan, append=op in (">>", "&>>"))
     if name == "tee":
