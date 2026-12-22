@@ -333,3 +333,40 @@ def test_cas_update_returns_false_for_missing_row(tmp_path):
     conn.close()
 
     assert ok is False
+
+
+class _StalePragma:
+    """A connection whose PRAGMA table_info hides *hidden*: the view of a process that read
+    the schema just before another process added that column."""
+
+    def __init__(self, conn, hidden):
+        self._conn = conn
+        self._hidden = hidden
+
+    def execute(self, sql, *args):
+        rows = self._conn.execute(sql, *args)
+        if sql.startswith("PRAGMA table_info"):
+            return [r for r in rows if r["name"] != self._hidden]
+        return rows
+
+    def commit(self):
+        self._conn.commit()
+
+
+def test_add_missing_columns_tolerates_a_concurrent_add(tmp_path):
+    conn = db.connect(tmp_path / "store.db", ddl=_DDL)
+    conn.execute("ALTER TABLE widgets ADD COLUMN created_at TEXT")  # the other process won
+    conn.commit()
+    db.add_missing_columns(_StalePragma(conn, "created_at"), "widgets", {"created_at": "TEXT"})
+    cols = [row["name"] for row in conn.execute("PRAGMA table_info(widgets)")]
+    conn.close()
+    assert cols.count("created_at") == 1
+
+
+def test_add_missing_columns_raises_other_alter_errors(tmp_path):
+    conn = db.connect(tmp_path / "store.db", ddl=_DDL)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            db.add_missing_columns(conn, "no_such_table", {"created_at": "TEXT"})
+    finally:
+        conn.close()

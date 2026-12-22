@@ -373,6 +373,10 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   protected. The hook constrains what the agent runs, not code it writes for you: a Python
   script or heredoc that only names a delete in a string or docstring is not blocked, and
   the block message says product code can still be written with Edit or Write.
+  Every refusal ends with a line naming the rule that fired and what triggered it, and is
+  logged to telemetry (rule, command hash and trigger identifiers, never the command text):
+  `ccst telemetry query --hook bash-hard-deny --decision deny --detail` lists recent refusals
+  and `ccst telemetry recover <hash>` finds a refused command in its session transcript.
 - **`bash-security-review`** - a tiered review of shell commands: a fast allowlist and
   command cache, read-only pre-filters and heuristics, and an LLM-backed review only for
   anything unusual. Results are cached so the common case stays fast. Use
@@ -842,8 +846,9 @@ person running Claude Code hard, on one or more of their own machines. Everythin
 under `~/.local/share/claude/`, one file per subsystem (sessions, messages, scheduler,
 telemetry, command cache), and all of it is inspectable with `ccst telemetry query`,
 `ccst gc report`, `ccst sessions list`, or a plain `sqlite3` shell. Telemetry stores only a
-hash of each reviewed command; `ccst telemetry recover <hash>` finds the command behind it in
-the firing session's transcripts. `ccst doctor` is the one
+hash of each reviewed or refused command (plus, for `bash-hard-deny` refusals, fixed rule and
+trigger identifiers); `ccst telemetry recover <hash>` finds the command behind it in the firing
+session's transcripts. `ccst doctor` is the one
 command that checks all of it at once. Run it any time something feels off.
 
 ## Contributing

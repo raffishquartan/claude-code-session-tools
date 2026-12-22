@@ -30,8 +30,9 @@ Current subcommands:
   telemetry query                Query recent hook fires from telemetry.db (see
                                  ccst telemetry query --help).
   telemetry recover <hash>...    Recover the Bash command behind each bash-security-review
-                                 input_hash from the firing sessions' transcripts, one
-                                 compact line per hash (requires CCST_FIRES_ACCESS=1; see
+                                 or bash-hard-deny input_hash from the firing sessions'
+                                 transcripts, one compact line per hash (requires
+                                 CCST_FIRES_ACCESS=1; see
                                  ccst telemetry recover --help).
   gc report                      Report orphaned per-session-uuid entries across the
                                  scheduler, messaging, and session-env stores (never
@@ -1012,6 +1013,8 @@ def _cmd_telemetry_query(args: argparse.Namespace) -> int:
         argv += ["--since", args.since]
     if args.limit != 50:
         argv += ["--limit", str(args.limit)]
+    if args.detail:
+        argv.append("--detail")
     if getattr(args, "hooks_dir", None):
         argv += ["--hooks-dir", args.hooks_dir]
 
@@ -3577,13 +3580,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--limit", type=int, default=50, metavar="N", help="Max rows to print (default: 50)",
     )
     telemetry_query_parser.add_argument(
+        "--detail", action="store_true",
+        help="Also print each row's detail (for bash-hard-deny: trigger=<identifiers>)",
+    )
+    telemetry_query_parser.add_argument(
         "--hooks-dir", default=None, metavar="DIR",
         help="telemetry.db directory (default: CCST_HOOKS_DIR or ~/.local/share/claude/)",
     )
 
     telemetry_recover_parser = telemetry_sub.add_parser(
         "recover",
-        help="Recover the Bash command behind bash-security-review input hashes",
+        help="Recover the Bash command behind bash-security-review or bash-hard-deny input hashes",
         description=(
             "For each hash (full, or a prefix of at least 8 hex characters; a sha256: "
             "prefix is accepted) print one tab-separated line: hash as given (normalised), "

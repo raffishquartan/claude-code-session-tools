@@ -133,3 +133,32 @@ def test_cli_query_invalid_decision_rejected(tmp_path: Path) -> None:
 def test_cli_query_invalid_since_rejected(tmp_path: Path) -> None:
     result = _run("telemetry", "query", "--hooks-dir", str(tmp_path), "--since", "bogus")
     assert result.returncode != 0
+
+
+def _insert_with_detail(hooks_dir: Path, *, ts: str, detail: str) -> None:
+    conn = telemetry_store.connect(hooks_dir)
+    conn.execute(
+        "INSERT INTO telemetry_events "
+        "(ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash,"
+        " detail) VALUES (?, 'bash-hard-deny', 'PreToolUse', 'Bash', 's1', 'x', 'deny', 'none',"
+        " 'sudo', '', ?)",
+        (ts, detail),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_cli_query_detail_flag_prints_detail(tmp_path: Path) -> None:
+    _insert_with_detail(tmp_path, ts="2026-07-01T00:00:00Z", detail="trigger=xargs-targets")
+    result = _run("telemetry", "query", "--hooks-dir", str(tmp_path), "--detail")
+    assert result.returncode == 0
+    assert result.stdout.rstrip("\n").endswith(" detail=trigger=xargs-targets")
+
+
+def test_cli_query_without_detail_flag_is_unchanged(tmp_path: Path) -> None:
+    _insert_with_detail(tmp_path, ts="2026-07-01T00:00:00Z", detail="trigger=xargs-targets")
+    result = _run("telemetry", "query", "--hooks-dir", str(tmp_path))
+    assert result.stdout == (
+        "2026-07-01T00:00:00Z  bash-hard-deny             PreToolUse       deny      "
+        "cache=none tool=Bash       verdict=sudo\n"
+    )

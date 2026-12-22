@@ -512,7 +512,7 @@ def test_hook_error_blocks(monkeypatch: pytest.MonkeyPatch, env: Env) -> None:
     def boom(command: str, ctx: object) -> None:
         raise ValueError("unexpected")
 
-    monkeypatch.setattr("hooks.bash_hard_deny.check_command", boom)
+    monkeypatch.setattr("hooks.bash_hard_deny.check_command_detailed", boom)
     err = _blocked(monkeypatch, env, "ls")
     assert "could not analyse" in err
 

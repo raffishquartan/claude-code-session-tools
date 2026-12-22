@@ -48,7 +48,7 @@ from pathlib import Path
 from hooks import cache as cache_mod
 from hooks import normalise as norm_mod
 from hooks import script_allowlist
-from hooks.telemetry import TelemetryEntry, log_event, _shorten_cwd
+from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
 
 _TRIVIAL_RE = re.compile(
@@ -327,7 +327,7 @@ def _emit_telemetry(
         event="PreToolUse",
         tool=hi.tool_name,
         session_id=hi.session_id,
-        cwd_short=_shorten_cwd(hi.cwd),
+        cwd_short=shorten_cwd(hi.cwd),
         decision=decision,  # type: ignore[arg-type]
         cache=cache_state,  # type: ignore[arg-type]
         verdict=verdict,

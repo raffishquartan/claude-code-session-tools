@@ -148,3 +148,13 @@ def test_telemetry_cli_log_subcommand(tmp_hooks_dir: Path) -> None:
     assert rows[0]["hook"] == "bash-security-review"
     assert rows[0]["session_id"] == "sess-1"
     assert rows[0]["cwd_short"] == "repos/foo"
+
+
+def test_log_event_writes_detail(tmp_hooks_dir: Path) -> None:
+    log_event(_make_entry(detail="trigger=sudo"), hooks_dir=tmp_hooks_dir)
+    assert _rows(tmp_hooks_dir)[0]["detail"] == "trigger=sudo"
+
+
+def test_log_event_detail_defaults_to_empty(tmp_hooks_dir: Path) -> None:
+    log_event(_make_entry(), hooks_dir=tmp_hooks_dir)
+    assert _rows(tmp_hooks_dir)[0]["detail"] == ""

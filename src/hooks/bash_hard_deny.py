@@ -90,6 +90,15 @@ there is no equivalent exemption for those.
      ``cd <absolute path> &&``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
 
+Every refusal names its rule (one of ``RULES``) and, where useful, trigger identifiers
+(what made a command opaque, why a delete is outside the allowed folders, what a script
+or heredoc contained), in a final message line ``bash-hard-deny rule: <rule> (<triggers>)``.
+Each refusal also writes one telemetry row: verdict = rule, ``input_hash`` = sha256 of the
+command, ``detail`` = ``trigger=<identifiers>``. Rules and triggers come only from this
+module's fixed lists, so telemetry never holds command text; ``ccst telemetry recover``
+finds the command from its hash. Read refusals back with
+``ccst telemetry query --hook bash-hard-deny --decision deny --detail``.
+
 NOTE: deny rules in settings.json take precedence over this hook's "allow". So
 even if this hook approves a command, a matching deny rule will still block it.
 Other PreToolUse hooks (e.g. bash-security-review) run after this one.
@@ -103,13 +112,17 @@ import json
 import os
 import re
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cc_session_tools.lib import telemetry_store
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
+from hooks.cache import sha256_command
 from hooks.merged_branch import parse_branch_delete, refusal_reason
 from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
+from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
 # ---- Common guidance suffix for deletion-style blocks ----
 # Repeated in every deletion / delete-by-move BLOCKED message so Claude sees the
@@ -528,8 +541,8 @@ def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bo
     return _has_unsafe_py_delete(text, regex) if regex.search(text) else True
 
 
-def _check_script_file(command: str, guidance: str) -> str | None:
-    """Return a BLOCKED message if *command* invokes an interpreter on a readable
+def _check_script_file(command: str, guidance: str) -> Denial | None:
+    """Return a refusal if *command* invokes an interpreter on a readable
     script file whose (comment-stripped) contents contain a destructive op or a
     delete-by-move. Otherwise None.
 
@@ -569,20 +582,20 @@ def _check_script_file(command: str, guidance: str) -> str | None:
                         _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
                     )
                 if destructive:
-                    return (
+                    return Denial("script-file", (_CONTENT_DELETE,), (
                         f"BLOCKED: Script file '{file}' contains a destructive file "
                         f"operation. {guidance}"
-                    )
+                    ))
                 if _detect_mv_to_tmp(stripped):
-                    return (
+                    return Denial("script-file", (_CONTENT_DELETE_BY_MOVE,), (
                         f"BLOCKED: Script file '{file}' contains a delete-by-move "
                         f"(mv into tmp-like location). {guidance}"
-                    )
+                    ))
                 if _detect_script_move_to_tmp(stripped):
-                    return (
+                    return Denial("script-file", (_CONTENT_MOVE_CALL,), (
                         f"BLOCKED: Script file '{file}' contains a delete-by-move in "
                         f"a python/node call. {guidance}"
-                    )
+                    ))
             break
     return None
 
@@ -637,8 +650,8 @@ def _scan_heredoc_body(body: str, interpreter: str = "") -> str | None:
     return None
 
 
-def _check_heredoc(command: str, guidance: str) -> str | None:
-    """Return a BLOCKED message if a heredoc body fed to an interpreter contains a
+def _check_heredoc(command: str, guidance: str) -> Denial | None:
+    """Return a refusal if a heredoc body fed to an interpreter contains a
     destructive op, delete-by-move, gh delete, or curl DELETE. Otherwise None.
 
     Residual gaps (accepted): line-continuation between interpreter and `<<`,
@@ -672,7 +685,9 @@ def _check_heredoc(command: str, guidance: str) -> str | None:
                 kind = _scan_heredoc_body(body, interpreter)
                 if kind is not None:
                     message = _HEREDOC_MESSAGES[kind]
-                    return f"{message} {guidance}" if kind in _HEREDOC_DELETION_KINDS else message
+                    if kind in _HEREDOC_DELETION_KINDS:
+                        message = f"{message} {guidance}"
+                    return Denial("heredoc", (_HEREDOC_TRIGGERS[kind],), message)
                 # No hit — reset and keep looking for a further heredoc.
                 in_hd = False
                 delim = ""
@@ -685,7 +700,19 @@ def _check_heredoc(command: str, guidance: str) -> str | None:
     return None
 
 
+# What a script file or heredoc body contained: trigger identifiers (see "Rule and
+# trigger identifiers" below).
+_CONTENT_DELETE = "delete"
+_CONTENT_DELETE_BY_MOVE = "delete-by-move"
+_CONTENT_MOVE_CALL = "move-call"
+_CONTENT_GH_DELETE = "gh-delete"
+_CONTENT_CURL_DELETE = "curl-delete"
+
 _HEREDOC_DELETION_KINDS = frozenset({"del", "mv-direct", "mv-script"})
+_HEREDOC_TRIGGERS = {
+    "del": _CONTENT_DELETE, "mv-direct": _CONTENT_DELETE_BY_MOVE, "mv-script": _CONTENT_MOVE_CALL,
+    "gh-delete": _CONTENT_GH_DELETE, "curl-delete": _CONTENT_CURL_DELETE,
+}
 _HEREDOC_MESSAGES: dict[str, str] = {
     "del": (
         "BLOCKED: Heredoc body fed to an interpreter contains a destructive file "
@@ -808,17 +835,28 @@ class _Scan:
     delete, which is what the hook did before it parsed commands."""
 
     deletes: list[_Delete] = field(default_factory=list)
-    unresolvable_delete: bool = False
+    # Why some delete's targets cannot be known, as trigger identifiers (_UNRESOLVABLE_*).
+    unresolvable: list[str] = field(default_factory=list)
     command_names: set[str] = field(default_factory=set)
     cwd_changed: bool = False
     inline_scripts: list[str] = field(default_factory=list)
     mv_commands: list[tuple[Word, ...]] = field(default_factory=list)
     # The arguments of each git command, and whether xargs adds more of them from stdin.
     git_commands: list[tuple[tuple[Word, ...], bool]] = field(default_factory=list)
-    opaque: bool = False
+    # Each kind of construct that made the command opaque, as trigger identifiers
+    # (_OPAQUE_* or opaque-runner:<name>), in the order found.
+    opacity: list[str] = field(default_factory=list)
     runs_code: bool = False
     data_heredoc: bool = False
     decoded_words: list[str] = field(default_factory=list)
+
+    @property
+    def opaque(self) -> bool:
+        return bool(self.opacity)
+
+    @property
+    def unresolvable_delete(self) -> bool:
+        return bool(self.unresolvable)
 
 
 _DELETE_VERB_MENTION_RE = re.compile(
@@ -833,6 +871,95 @@ _OPAQUE_DELETE_MENTION_RE = re.compile(
     + r"|\.unlink\(|\.rmdir\(|\bunlink\(|\bsystem\(",
     re.IGNORECASE,
 )
+
+
+# ---- Rule and trigger identifiers ----
+#
+# Every refusal names one rule (logged as the telemetry verdict) and zero or more trigger
+# identifiers (logged in the telemetry detail). Both come only from the fixed strings below,
+# never from the command, so telemetry holds no command text.
+
+RULES = frozenset({
+    "delete-opaque", "delete-outside-allowed", "inline-delete", "delete-by-move",
+    "inline-delete-by-move", "script-file", "heredoc", "gh-api-delete", "gh-release-delete",
+    "curl-mutation", "curl-data", "sudo", "opentabs-self-approval", "telemetry-read",
+    "git-branch-force-delete", "git-push-delete", "analysis-error",
+})
+
+# Why a command is opaque.
+_DYNAMIC_COMMAND_WORD = "dynamic-command-word"
+_OPAQUE_SHELL_STRING = "dynamic-shell-string"
+_OPAQUE_HERE_STRING = "dynamic-here-string"
+_OPAQUE_SHELL_STDIN = "shell-reads-stdin"
+_OPAQUE_EVAL = "dynamic-eval"
+_OPAQUE_INLINE_SCRIPT = "dynamic-inline-script"
+_OPAQUE_RUNNER_PREFIX = "opaque-runner:"
+_OPAQUE_ARITHMETIC = "arithmetic"
+_OPAQUE_FUNCTION = "function-definition"
+_OPAQUE_DATA_HEREDOC = "data-heredoc-next-to-code"
+_OPAQUE_TOO_DEEP = "nesting-too-deep"
+_OPAQUE_UNPARSEABLE = "unparseable"
+
+# Why a delete's targets cannot be known (plus _DYNAMIC_COMMAND_WORD).
+_UNRESOLVABLE_XARGS = "xargs-targets"
+_UNRESOLVABLE_RMDIR_P = "rmdir-parents"
+_UNRESOLVABLE_FILES0 = "find-files0-from"
+_UNRESOLVABLE_FOLLOWS = "find-follows-symlinks"
+_UNRESOLVABLE_NO_TARGETS = "no-literal-targets"
+
+# Why a resolvable delete is still outside what is allowed.
+_OUTSIDE_TARGET = "target-outside-allowed"
+_OUTSIDE_NO_SCRATCHPAD = "no-session-scratchpad"
+_OUTSIDE_OPAQUE = "opaque-command"
+_OUTSIDE_LINK_OR_MOVE = "link-or-move-in-command"
+
+# _OPAQUE_DELETE_MENTION_RE matches a finite set of spellings; each folds (lower-cased) to
+# one identifier here, and anything else becomes "other", so no command text is logged.
+# Call spellings lose their leading "." and trailing "(" first, so a method call and the
+# verb share an identifier (and this source holds no call-shaped literal for the
+# script-file scan to find when the hook's own file is checked).
+_MENTION_ALIASES = {
+    "-delete": "find-delete", "-exec": "find-exec", "-execdir": "find-exec",
+    "-ok": "find-ok", "-okdir": "find-ok",
+}
+_MENTION_IDS = _DELETE_VERBS | frozenset({
+    "find-delete", "find-exec", "find-ok", "xargs", "os.remove", "os.unlink", "os.rmdir",
+    "shutil.rmtree", "unlinksync", "rmdirsync", "rmsync", "system",
+})
+_MAX_LOGGED_TRIGGERS = 5
+
+
+def _mention_id(matched: str) -> str:
+    folded = matched.lower().lstrip(".").rstrip("(")
+    folded = _MENTION_ALIASES.get(folded, folded)
+    return f"mention:{folded if folded in _MENTION_IDS else 'other'}"
+
+
+@dataclass(frozen=True, slots=True)
+class Denial:
+    """One refusal: the rule that fired, its trigger identifiers, and the message prose.
+
+    ``message`` is what the agent sees: the prose, then a final line naming the rule and
+    triggers. ``detail`` is what telemetry stores: trigger identifiers only."""
+
+    rule: str
+    trigger: tuple[str, ...]
+    prose: str
+
+    @property
+    def message(self) -> str:
+        line = f"bash-hard-deny rule: {self.rule}"
+        if self.trigger:
+            line += f" ({', '.join(self.trigger)})"
+        return f"{self.prose.rstrip(chr(10))}\n{line}"
+
+    @property
+    def detail(self) -> str:
+        return "trigger=" + ",".join(self.trigger[:_MAX_LOGGED_TRIGGERS])
+
+
+def _unique(items: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(items))
 
 
 def _skip_options(words: tuple[Word, ...], i: int, arg_opts: frozenset[str]) -> int:
@@ -865,7 +992,7 @@ def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int =
     try:
         commands = split_commands(text)
     except ShellParseError:
-        scan.opaque = True
+        scan.opacity.append(_OPAQUE_UNPARSEABLE)
         return
     for cmd in commands:
         _scan_simple(cmd, scan, from_xargs=from_xargs, depth=depth)
@@ -874,10 +1001,12 @@ def _scan_text(text: str, scan: _Scan, *, from_xargs: bool = False, depth: int =
 def _scan_simple(
     cmd: SimpleCommand, scan: _Scan, *, from_xargs: bool = False, depth: int = 0
 ) -> None:
-    if cmd.defines_function or cmd.arithmetic:
-        # A function body can hide a cd or a delete behind a plain name; arithmetic
-        # expands variables whose values may hold command substitutions.
-        scan.opaque = True
+    # A function body can hide a cd or a delete behind a plain name; arithmetic
+    # expands variables whose values may hold command substitutions.
+    if cmd.defines_function:
+        scan.opacity.append(_OPAQUE_FUNCTION)
+    if cmd.arithmetic:
+        scan.opacity.append(_OPAQUE_ARITHMETIC)
     scan.decoded_words.extend(w.value for w in (*cmd.words, *cmd.herestrings))
     ran_code_before = scan.runs_code
     scan.runs_code = False
@@ -906,14 +1035,14 @@ def _scan_command(
     compared case-insensitively, because a case-insensitive filesystem runs ``RM`` as
     ``rm``, and a leading ``=`` (zsh's command-path expansion) is ignored."""
     if depth > _MAX_NESTING:
-        scan.opaque = True
+        scan.opacity.append(_OPAQUE_TOO_DEEP)
         return
     for k, w in enumerate(words):
         if _INTERP_WORD_RE.match(os.path.basename(w.value).lower()):
             scan.runs_code = True
             code = (*words[k + 1:], *herestrings)
             if any(x.dynamic for x in code) or stdin_redirected:
-                scan.opaque = True
+                scan.opacity.append(_OPAQUE_INLINE_SCRIPT)
             scan.inline_scripts.append(" ".join(x.value for x in code))
             break
     i = 0
@@ -928,10 +1057,10 @@ def _scan_command(
         if head.dynamic or head.has_glob or head.brace or head.tilde:
             # `$C dir`, `rm${IFS}x`, `/bin/r[m]`, `{rm,-rf,x}`: the shell decides
             # the command name at run time.
-            scan.opaque = True
+            scan.opacity.append(_DYNAMIC_COMMAND_WORD)
             name_pattern = os.path.basename(head.value).replace(DYNAMIC, "*")
             if any(fnmatch.fnmatchcase(verb, name_pattern) for verb in _DELETE_VERBS):
-                scan.unresolvable_delete = True
+                scan.unresolvable.append(_DYNAMIC_COMMAND_WORD)
             return
         name = os.path.basename(head.value.lstrip("=")).lower()
         scan.command_names.add(name)
@@ -939,7 +1068,7 @@ def _scan_command(
         if head.value in _HEADER_KEYWORDS:
             return
         if head.value == "function":
-            scan.opaque = True
+            scan.opacity.append(_OPAQUE_FUNCTION)
             return
         if "/" in head.value:
             scan.runs_code = True  # a script or program run by path
@@ -947,7 +1076,8 @@ def _scan_command(
             scan.cwd_changed = True
             return
         if name in _OPAQUE_RUNNERS:
-            scan.opaque = True
+            # `name` is a member of the hook's own list, so no command text reaches the id.
+            scan.opacity.append(f"{_OPAQUE_RUNNER_PREFIX}{name}")
             return
         if name in _WRAPPERS:
             if name == "command" and any(w.value in ("-v", "-V") for w in rest[:1]):
@@ -971,7 +1101,7 @@ def _scan_command(
             return
         if name == "eval":
             if any(w.dynamic for w in rest):
-                scan.opaque = True
+                scan.opacity.append(_OPAQUE_EVAL)
             _scan_text(
                 " ".join(w.value for w in rest), scan, from_xargs=from_xargs, depth=depth + 1
             )
@@ -1069,12 +1199,12 @@ def _scan_shell(
     if has_c:
         if i < len(args):
             if args[i].dynamic:
-                scan.opaque = True
+                scan.opacity.append(_OPAQUE_SHELL_STRING)
             _scan_text(args[i].value, scan, from_xargs=from_xargs, depth=depth + 1)
         return
     for here in herestrings:
         if here.dynamic:
-            scan.opaque = True
+            scan.opacity.append(_OPAQUE_HERE_STRING)
         _scan_text(here.value, scan, from_xargs=from_xargs, depth=depth + 1)
     operand = args[i] if i < len(args) else None
     if stdin_redirected or has_s or (
@@ -1082,9 +1212,9 @@ def _scan_shell(
         and (operand.dynamic or operand.value in ("-", "/dev/stdin")
              or operand.value.startswith("/dev/fd/"))
     ):
-        scan.opaque = True
+        scan.opacity.append(_OPAQUE_SHELL_STDIN)
     elif operand is None and not herestrings and not has_heredoc:
-        scan.opaque = True
+        scan.opacity.append(_OPAQUE_SHELL_STDIN)
 
 
 def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
@@ -1112,7 +1242,7 @@ def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
     while i < len(args):
         v = args[i].value
         if v == "-files0-from":
-            scan.unresolvable_delete = True  # start paths come from a file
+            scan.unresolvable.append(_UNRESOLVABLE_FILES0)  # start paths come from a file
         elif v == "-delete":
             scan.deletes.append(_Delete(root_words, allow_missing=False, root_ok=root_ok))
         elif v in _FIND_ACTIONS_EXEC:
@@ -1128,7 +1258,7 @@ def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
             i = j
         i += 1
     if follows and (len(scan.deletes) > deletes_before):
-        scan.unresolvable_delete = True
+        scan.unresolvable.append(_UNRESOLVABLE_FOLLOWS)
 
 
 def _literal_word(text: str) -> Word:
@@ -1140,11 +1270,13 @@ def _record_delete(
     find_roots: tuple[Word, ...] | None, find_root_ok: bool,
 ) -> None:
     # xargs appends targets from stdin; `rmdir -p` also removes every parent it empties.
-    if from_xargs or (
-        verb in ("rmdir", "grmdir")
-        and any(w.value == "--parents" or re.match(r"^-[a-z]*p", w.value) for w in args)
+    if from_xargs:
+        scan.unresolvable.append(_UNRESOLVABLE_XARGS)
+        return
+    if verb in ("rmdir", "grmdir") and any(
+        w.value == "--parents" or re.match(r"^-[a-z]*p", w.value) for w in args
     ):
-        scan.unresolvable_delete = True
+        scan.unresolvable.append(_UNRESOLVABLE_RMDIR_P)
         return
     arg_opts = frozenset({"-n", "-s", "--iterations", "--size", "--random-source"}) if (
         verb in ("shred", "gshred")
@@ -1167,7 +1299,7 @@ def _record_delete(
         i += 1
     if not targets:
         if find_roots is None:
-            scan.unresolvable_delete = True
+            scan.unresolvable.append(_UNRESOLVABLE_NO_TARGETS)
         return
     scan.deletes.append(_Delete(
         tuple(targets), allow_missing=verb in _NO_FOLLOW_VERBS,
@@ -1370,25 +1502,43 @@ def _scan_whole(command: str) -> _Scan:
     try:
         for cmd in split_commands(command):
             _scan_simple(cmd, scan)
-    except (ShellParseError, RecursionError):
-        scan = _Scan(opaque=True)
+    except ShellParseError:
+        scan = _Scan(opacity=[_OPAQUE_UNPARSEABLE])
+    except RecursionError:
+        scan = _Scan(opacity=[_OPAQUE_TOO_DEEP])
     # A data heredoc next to something that runs code may be a script written and run.
     if scan.data_heredoc and scan.runs_code:
-        scan.opaque = True
+        scan.opacity.append(_OPAQUE_DATA_HEREDOC)
     return scan
 
 
-def _check_parsed_deletes(command: str, ctx: HookContext) -> str | None:
+def _outside_trigger(scan: _Scan, ctx: HookContext) -> str:
+    """The one trigger identifier for a delete refused as outside the allowed folders."""
+    if scan.unresolvable:
+        return scan.unresolvable[0]
+    if not _scratch_roots(ctx):
+        return _OUTSIDE_NO_SCRATCHPAD
+    if scan.opaque:
+        return _OUTSIDE_OPAQUE
+    if scan.command_names & _LINK_OR_MOVE_COMMANDS:
+        return _OUTSIDE_LINK_OR_MOVE
+    return _OUTSIDE_TARGET
+
+
+def _check_parsed_deletes(command: str, ctx: HookContext) -> Denial | None:
     """Checks 1-3 (delete, inline delete, delete-by-move) on the parsed command."""
     guidance = _deletion_guidance(ctx.scratchpad)
     scan = _scan_whole(command)
     # Quote-decoded words too: `$'\trm'` hides the verb from the raw text.
     mention_text = "\n".join([command, *scan.decoded_words])
-    if scan.opaque and _OPAQUE_DELETE_MENTION_RE.search(mention_text):
-        return (
+    mention = _OPAQUE_DELETE_MENTION_RE.search(mention_text) if scan.opaque else None
+    if mention is not None:
+        return Denial(
+            "delete-opaque",
+            (*_unique(scan.opacity), _mention_id(mention.group(0))),
             f"{_DELETE_BLOCK}: the command runs code this hook cannot read (a variable "
             "or substitution as a command or script, eval, source, a shell reading stdin, "
-            f"trap/ssh/su/watch, ...) and mentions a delete. {guidance}"
+            f"trap/ssh/su/watch, ...) and mentions a delete. {guidance}",
         )
     allowance = (
         bool(_scratch_roots(ctx))
@@ -1399,13 +1549,17 @@ def _check_parsed_deletes(command: str, ctx: HookContext) -> str | None:
         not allowance or not all(_target_in_scratchpad(t, d, ctx, scan) for t in d.targets)
         for d in scan.deletes
     ):
-        return f"{_DELETE_BLOCK} outside this session's scratchpad and /tmp. {guidance}"
+        return Denial(
+            "delete-outside-allowed",
+            (_outside_trigger(scan, ctx),),
+            f"{_DELETE_BLOCK} outside this session's scratchpad and /tmp. {guidance}",
+        )
     if any(_inline_script_has_unsafe_delete(s, ctx, allowance) for s in scan.inline_scripts):
-        return f"{_INLINE_DELETE_BLOCK}. {guidance}"
+        return Denial("inline-delete", (), f"{_INLINE_DELETE_BLOCK}. {guidance}")
     if _detect_mv_to_tmp(command) or any(
         _mv_into_temp_root(args, ctx, scan) for args in scan.mv_commands
     ):
-        return f"{_MV_BLOCK}. {guidance}"
+        return Denial("delete-by-move", (), f"{_MV_BLOCK}. {guidance}")
     return None
 
 
@@ -1703,54 +1857,63 @@ _ALLOW_PAYLOAD = {
 def check_command(command: str, ctx: HookContext | None = None) -> str | None:
     """Return a BLOCKED message if *command* matches a hard-deny pattern, else
     None. *ctx* carries the calling session's scratchpad and cwd; without it no
-    delete is allowed anywhere."""
+    delete is allowed anywhere. The message ends with a line naming the rule."""
+    denial = check_command_detailed(command, ctx)
+    return None if denial is None else denial.message
+
+
+def check_command_detailed(command: str, ctx: HookContext | None = None) -> Denial | None:
+    """The refusal for *command* (rule, trigger identifiers, prose), or None to allow."""
     ctx = ctx if ctx is not None else HookContext()
     guidance = _deletion_guidance(ctx.scratchpad)
 
     # 1-3. Deletes, inline-script deletes and delete-by-move, in command positions.
-    parsed_msg = _check_parsed_deletes(command, ctx)
-    if parsed_msg is not None:
-        return parsed_msg
+    parsed = _check_parsed_deletes(command, ctx)
+    if parsed is not None:
+        return parsed
 
     # 4. Delete-by-move in an inline python/node -c/-e script.
     if _INLINE_INTERP_RE.search(command) and _detect_script_move_to_tmp(command):
-        return f"BLOCKED: Delete-by-move detected in inline script. {guidance}"
+        return Denial(
+            "inline-delete-by-move", (),
+            f"BLOCKED: Delete-by-move detected in inline script. {guidance}",
+        )
 
     # 5. Destructive op or delete-by-move in a script file passed to an interpreter.
-    script_msg = _check_script_file(command, guidance)
-    if script_msg is not None:
-        return script_msg
+    script = _check_script_file(command, guidance)
+    if script is not None:
+        return script
 
     # 6. Destructive op or delete-by-move in a heredoc body fed to an interpreter.
-    heredoc_msg = _check_heredoc(command, guidance)
-    if heredoc_msg is not None:
-        return heredoc_msg
+    heredoc = _check_heredoc(command, guidance)
+    if heredoc is not None:
+        return heredoc
 
     # 7. gh api with DELETE method.
     if _GH_API_DELETE_RE.search(command):
-        return "BLOCKED: gh api with DELETE method. Use a dedicated MCP tool or ask the user for explicit approval."
+        return Denial("gh-api-delete", (), "BLOCKED: gh api with DELETE method. Use a dedicated MCP tool or ask the user for explicit approval.")
 
     # 8. gh release delete / gh release rm.
     if _GH_RELEASE_DELETE_RE.search(command):
-        return "BLOCKED: gh release delete must be done by the user in their own terminal."
+        return Denial("gh-release-delete", (), "BLOCKED: gh release delete must be done by the user in their own terminal.")
 
     # 9a. curl/wget with a destructive HTTP method.
     if _CURL_METHOD_RE.search(command):
-        return (
+        return Denial("curl-mutation", (), (
             "BLOCKED: curl/wget with destructive HTTP method (POST/PUT/DELETE/PATCH). "
             "Use a dedicated MCP tool or ask the user for explicit approval."
-        )
+        ))
 
     # 9b. curl with implicit POST (--data flags).
     if _CURL_DATA_RE.search(command):
-        return (
+        return Denial("curl-data", (), (
             "BLOCKED: curl with --data (implicit POST). Use a dedicated MCP tool or "
             "ask the user for explicit approval."
-        )
+        ))
 
     # 10. sudo.
     if _SUDO_RE.search(command):
-        return "BLOCKED: Command contains sudo. Ask the user for explicit approval."
+        return Denial("sudo", (), "BLOCKED: Command contains sudo. Ask the user for explicit approval.")
 
     # 11. opentabs plugin_mark_reviewed (self-approval prevention).
     #
@@ -1761,7 +1924,7 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
     # conversation, so the only safe rule is to deny and require the user to run it
     # themselves in a separate terminal where this hook does not apply.
     if _OPENTABS_MARK_REVIEWED_RE.search(command):
-        return (
+        return Denial("opentabs-self-approval", (), (
             "BLOCKED: opentabs plugin_mark_reviewed must be run by the user manually, "
             "not by Claude through the harness. Even after a model-side 8-digit gate "
             "has matched, this hook adds belt-and-braces by requiring the human to "
@@ -1771,7 +1934,7 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
             "need to be inside Claude Code) and run it. Then tell Claude the result.\n"
             "\n"
             f"    {command}\n"
-        )
+        ))
 
     # 12. Direct reads of the telemetry log (fires.jsonl* or telemetry.db).
     #
@@ -1783,31 +1946,31 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
     # ``analyse-cc-usage`` — set CCST_FIRES_ACCESS=1 before invoking the read.
     if os.environ.get("CCST_FIRES_ACCESS", "0") != "1":
         if _FIRES_READ_RE.search(command):
-            return (
+            return Denial("telemetry-read", (), (
                 "BLOCKED: Direct reads of the hook telemetry log (fires.jsonl*) are "
                 "blocked to prevent credential/session-data exfiltration via prompt "
                 "injection. Use the update-command-cache or analyse-cc-usage skill, "
                 f"or set CCST_FIRES_ACCESS=1 in the environment. (Log lives at "
                 f"{_FIRES_LOG_PATH}.)"
-            )
+            ))
         if _TELEMETRY_DB_READ_RE.search(command):
-            return (
+            return Denial("telemetry-read", (), (
                 "BLOCKED: Direct sqlite3 reads of telemetry.db are blocked to prevent "
                 "credential/session-data exfiltration via prompt injection. Use "
                 "`ccst telemetry query`, the update-command-cache skill, or "
                 f"set CCST_FIRES_ACCESS=1 in the environment. (DB lives at "
                 f"{_TELEMETRY_DB_PATH}.)"
-            )
+            ))
 
     # 13. git branch force-delete (-D, or -d/--delete + -f/--force).
     if _detect_git_branch_force_delete(command):
-        return (
+        return Denial("git-branch-force-delete", (), (
             "BLOCKED: git branch force-delete (-D, or -d/--delete combined with "
             "-f/--force). If this branch's work already landed (e.g. a squash-merged "
             "PR), tell the user the exact command and branch name and ask them to run "
             "it themselves in their own terminal. Plain 'git branch -d <name>' (refuses "
             "on anything not actually merged) is not blocked."
-        )
+        ))
 
     # 14. Removal of remote refs by git push, except the verified branch of a merged pull
     # request.
@@ -1821,15 +1984,45 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
             else refusal_reason(delete, ctx.cwd)
         )
         if reason is not None:
-            return (
+            return Denial("git-push-delete", (), (
                 "BLOCKED: git push branch deletion or other removal of remote refs "
                 "(--delete/-d, ':<branch>', --mirror, --prune, or arguments from xargs). "
                 f"{reason} Deleting a remote branch affects every other clone "
                 "and any CI/PR referencing it - if it still needs deleting, tell the user the "
                 "exact command and branch name and ask them to run it in their own terminal."
-            )
+            ))
 
     return None
+
+
+# Longest a refusal waits for its telemetry row before the hook exits anyway.
+_LOG_WAIT_SECONDS = 1.0
+
+
+def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
+    """Write one telemetry row for *denial*: the rule, the command's hash and the trigger
+    identifiers, never the command text. Runs after the refusal is printed, and no error
+    here may escape: an exception would end the hook with a non-blocking exit code and
+    let the refused command run."""
+    try:
+        hooks_dir_env = os.environ.get(telemetry_store.HOOKS_DIR_ENV)
+        log_event(
+            TelemetryEntry(
+                hook="bash-hard-deny",
+                event="PreToolUse",
+                tool="Bash",
+                session_id=str(data.get("session_id", "")),
+                cwd_short=shorten_cwd(str(data.get("cwd", ""))),
+                decision="deny",
+                cache="none",
+                verdict=denial.rule,
+                input_hash=f"sha256:{sha256_command(command)}",
+                detail=denial.detail,
+            ),
+            hooks_dir=Path(hooks_dir_env) if hooks_dir_env else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - see docstring: the refusal must stand
+        print(f"[telemetry-warn] bash-hard-deny could not log: {type(exc).__name__}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1851,14 +2044,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        blocked = check_command(command, context_from_payload(data))
+        denial = check_command_detailed(command, context_from_payload(data))
     except Exception as exc:  # noqa: BLE001 - a crashing hook would let the command run
-        blocked = (
+        denial = Denial(
+            "analysis-error",
+            # The class name only: the exception text may quote the command.
+            (f"exception:{type(exc).__name__}",),
             f"BLOCKED: bash-hard-deny could not analyse this command "
-            f"({type(exc).__name__}: {exc}), so it is blocked rather than allowed unchecked."
+            f"({type(exc).__name__}: {exc}), so it is blocked rather than allowed unchecked.",
         )
-    if blocked is not None:
-        print(blocked, file=sys.stderr)
+    if denial is not None:
+        print(denial.message, file=sys.stderr)
+        sys.stderr.flush()
+        # The refusal is decided and printed; logging must not delay it. A locked
+        # telemetry.db can make SQLite wait up to its busy timeout, longer than the hook's
+        # own timeout, and Claude Code treats a timed-out hook as non-blocking, so the
+        # refused command would run. The write therefore runs in a daemon thread that gets
+        # at most _LOG_WAIT_SECONDS; if it is still waiting then, the process exits with
+        # the refusal anyway and that row is lost.
+        writer = threading.Thread(
+            target=_log_refusal, args=(data, command, denial), daemon=True
+        )
+        writer.start()
+        writer.join(_LOG_WAIT_SECONDS)
         return 2
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the

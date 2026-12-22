@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS telemetry_events (
     decision   TEXT    NOT NULL,
     cache      TEXT    NOT NULL,
     verdict    TEXT    NOT NULL,
-    input_hash TEXT    NOT NULL
+    input_hash TEXT    NOT NULL,
+    detail     TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_telemetry_events_ts ON telemetry_events(ts);
 CREATE INDEX IF NOT EXISTS idx_telemetry_events_hook_decision
@@ -98,12 +99,25 @@ def db_path(explicit: Path | None = None) -> Path:
     return hooks_dir(explicit) / DB_FILENAME
 
 
+# Columns added to telemetry_events after it shipped. CREATE TABLE IF NOT EXISTS does not
+# add a column to an existing table, so connect() adds these to stores made by earlier
+# versions. They are additive: older code inserts named columns and gets the default.
+_ADDED_EVENT_COLUMNS = {"detail": "TEXT NOT NULL DEFAULT ''"}
+
+
 def connect(explicit_dir: Path | None = None) -> sqlite3.Connection:
     """Open telemetry.db with the shared WAL/busy-timeout pragma set and the
     telemetry_events/catchup_events schema applied (idempotent — safe to call
     on every access, matching design-spec Section 8.3's "each script creates
-    its schema on first connection" convention)."""
-    return db.connect(db_path(explicit_dir), ddl=_DDL)
+    its schema on first connection" convention), including columns added since
+    the table shipped (safe when two processes open an old store at once)."""
+    conn = db.connect(db_path(explicit_dir), ddl=_DDL)
+    try:
+        db.add_missing_columns(conn, "telemetry_events", _ADDED_EVENT_COLUMNS)
+    except sqlite3.Error:
+        conn.close()
+        raise
+    return conn
 
 
 def checkpoint_and_vacuum(conn: sqlite3.Connection) -> None:

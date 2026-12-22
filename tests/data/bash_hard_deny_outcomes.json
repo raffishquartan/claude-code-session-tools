@@ -1,0 +1,1578 @@
+[
+ {
+  "command": "ls -la /tmp",
+  "blocked": false
+ },
+ {
+  "command": "cat /tmp/file.txt",
+  "blocked": false
+ },
+ {
+  "command": "git status",
+  "blocked": false
+ },
+ {
+  "command": "cat /tmp/data.json | python3 -c \"import json, sys; print(json.load(sys.stdin))\"",
+  "blocked": false
+ },
+ {
+  "command": "git log --oneline -5 && echo done",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c \"with open('/tmp/f.txt') as f: print(f.read())\"",
+  "blocked": false
+ },
+ {
+  "command": "rm /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /home/alice/somedir",
+  "blocked": true
+ },
+ {
+  "command": "rmdir /home/alice/emptydir",
+  "blocked": true
+ },
+ {
+  "command": "unlink /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "shred /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "echo done | rm /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "echo done; rm /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "echo done && rm /home/alice/file.txt",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.remove('/home/alice/f.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import shutil; shutil.rmtree('/home/alice/dir')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.unlink('/home/alice/f.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "node -e \"fs.unlinkSync('/home/alice/f.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "curl -X DELETE https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl -X POST https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl -X PUT https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl -X PATCH https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl --data 'key=value' https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl -d 'key=value' https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "wget --request POST https://api.example.com/resource",
+  "blocked": true
+ },
+ {
+  "command": "curl https://api.example.com/resource",
+  "blocked": false
+ },
+ {
+  "command": "wget https://api.example.com/resource",
+  "blocked": false
+ },
+ {
+  "command": "sudo apt-get install something",
+  "blocked": true
+ },
+ {
+  "command": "echo hello && sudo rm -rf /",
+  "blocked": true
+ },
+ {
+  "command": "grep -r 'rm' /tmp/docs/",
+  "blocked": false
+ },
+ {
+  "command": "echo 'do not rm this file'",
+  "blocked": false
+ },
+ {
+  "command": "git commit -m 'Block os.remove and fs.unlinkSync in inline scripts'",
+  "blocked": false
+ },
+ {
+  "command": "python3 /tmp/this-file-does-not-exist-20260418.py",
+  "blocked": false
+ },
+ {
+  "command": "python3 -m venv /tmp/venv-20260418",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c \"import tempfile, os; fd, p = tempfile.mkstemp(); os.close(fd); os.remove(p)\"",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c \"import tempfile, os; fd, p = tempfile.mkstemp(); os.close(fd); os.remove('/home/alice/important.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 <<EOF\nimport tempfile, os\nfd, tmp_html = tempfile.mkstemp()\nos.close(fd)\nos.remove(tmp_html)\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "python3 <<EOF\nimport os\nos.remove('/tmp/target.txt')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt /tmp/",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt /tmp/foo.txt",
+  "blocked": true
+ },
+ {
+  "command": "mv -f myfile.txt /tmp/",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt /var/tmp/archive.txt",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt ~/.Trash/",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt ~/tmp/",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt $HOME/.Trash/",
+  "blocked": true
+ },
+ {
+  "command": "echo done && mv myfile.txt /tmp/",
+  "blocked": true
+ },
+ {
+  "command": "echo done; mv myfile.txt /tmp/",
+  "blocked": true
+ },
+ {
+  "command": "mv myfile.txt \"/tmp/foo\"",
+  "blocked": true
+ },
+ {
+  "command": "mv /tmp/foo.txt ./out/",
+  "blocked": false
+ },
+ {
+  "command": "mv /tmp/foo.txt /tmp/bar.txt",
+  "blocked": false
+ },
+ {
+  "command": "mv /var/tmp/foo.txt /tmp/bar.txt",
+  "blocked": false
+ },
+ {
+  "command": "mv ~/.Trash/a ~/.Trash/b",
+  "blocked": false
+ },
+ {
+  "command": "mv a.txt b.txt ./out/",
+  "blocked": false
+ },
+ {
+  "command": "cp myfile.txt /tmp/",
+  "blocked": false
+ },
+ {
+  "command": "echo hello > /tmp/foo.txt",
+  "blocked": false
+ },
+ {
+  "command": "touch /tmp/foo.txt",
+  "blocked": false
+ },
+ {
+  "command": "grep -r 'mv' /tmp/docs/",
+  "blocked": false
+ },
+ {
+  "command": "echo 'remember to mv foo to /tmp'",
+  "blocked": false
+ },
+ {
+  "command": "mv foo /home/user/my-tmp-work/",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c \"import shutil; shutil.move('myfile.txt', '/tmp/foo.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.rename('myfile.txt', '/tmp/foo.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.replace('myfile.txt', '/tmp/foo.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "node -e \"require('fs').renameSync('myfile.txt', '/tmp/foo.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import shutil; shutil.move('myfile.txt', '~/.Trash/foo.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import shutil; shutil.move('/tmp/foo.txt', '/tmp/bar.txt')\"",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c \"import shutil; shutil.move('/tmp/foo.txt', './out/bar.txt')\"",
+  "blocked": false
+ },
+ {
+  "command": "bash <<EOF\necho starting\nrm -rf /tmp/target-dir\necho done\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 <<'EOF'\nimport shutil\nshutil.rmtree('/tmp/target')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "bash <<-EOF\n\trm -rf /tmp/target\n\tEOF\n",
+  "blocked": true
+ },
+ {
+  "command": "bash <<EOF\n# Below is the kind of thing we never do: rm -rf /\n# Also avoid os.remove() and shutil.rmtree() in production\necho safe\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "python3 <<EOF\nprint('hello, world')\nx = 1 + 1\nprint(f'2 == {x}')\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "bash <<EOF\nmv /home/alice/important.txt /tmp/\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 <<EOF\nimport shutil\nshutil.move('/home/alice/important.txt', '/tmp/x.txt')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 <<EOF\nimport os\nos.rename('/home/alice/important.txt', '/tmp/x.txt')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "node <<EOF\nrequire('fs').renameSync('/home/alice/important.txt', '/tmp/x.txt')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "bash <<EOF\nmv /tmp/a.txt /tmp/b.txt\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "python3 <<EOF\nimport shutil\nshutil.move('/tmp/a.txt', '/tmp/b.txt')\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "opentabs tool call plugin_mark_reviewed example-plugin",
+  "blocked": true
+ },
+ {
+  "command": "echo hi && opentabs tool call plugin_mark_reviewed some-plugin",
+  "blocked": true
+ },
+ {
+  "command": "opentabs tool call plugin_list_tabs",
+  "blocked": false
+ },
+ {
+  "command": "myopentabs tool call plugin_mark_reviewed example-plugin",
+  "blocked": false
+ },
+ {
+  "command": "gh api -X DELETE /repos/o/r/issues/1",
+  "blocked": true
+ },
+ {
+  "command": "gh api repos/o/r/git/refs/tags/v1 --method DELETE",
+  "blocked": true
+ },
+ {
+  "command": "gh api some/endpoint --method=DELETE",
+  "blocked": true
+ },
+ {
+  "command": "gh api /repos/o/r/issues",
+  "blocked": false
+ },
+ {
+  "command": "gh release delete v1.2.3 --yes",
+  "blocked": true
+ },
+ {
+  "command": "gh release rm v1.2.3",
+  "blocked": true
+ },
+ {
+  "command": "gh release list",
+  "blocked": false
+ },
+ {
+  "command": "gh release create v1.2.3 --notes 'x'",
+  "blocked": false
+ },
+ {
+  "command": "cat ~/.claude/hooks/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "tail ~/.claude/hooks/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "head ~/.claude/hooks/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "hexdump ~/.claude/hooks/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "xxd ~/.claude/hooks/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "cat /tmp/somefile.txt",
+  "blocked": false
+ },
+ {
+  "command": "cat ~/.claude/hooks/fires.2026-W20.jsonl.gz",
+  "blocked": true
+ },
+ {
+  "command": "cat ~/.cache/claude/logs/fires.jsonl",
+  "blocked": true
+ },
+ {
+  "command": "sqlite3 ~/.local/share/claude/telemetry.db \"select * from telemetry_events\"",
+  "blocked": true
+ },
+ {
+  "command": "sqlite3 telemetry.db '.dump'",
+  "blocked": true
+ },
+ {
+  "command": "sqlite3 /tmp/scratch.db '.tables'",
+  "blocked": false
+ },
+ {
+  "command": "cat ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "head ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "tail ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "less ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "more ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "hexdump ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "xxd ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "strings ~/.local/share/claude/telemetry.db",
+  "blocked": true
+ },
+ {
+  "command": "git branch -D f/2.10.1",
+  "blocked": true
+ },
+ {
+  "command": "git branch --delete --force f/2.10.1",
+  "blocked": true
+ },
+ {
+  "command": "git branch --delete -f f/2.10.1",
+  "blocked": true
+ },
+ {
+  "command": "git branch -df f/2.10.1",
+  "blocked": true
+ },
+ {
+  "command": "git branch -fd f/2.10.1",
+  "blocked": true
+ },
+ {
+  "command": "git branch -D f/2.10.1 f/2.9.1",
+  "blocked": true
+ },
+ {
+  "command": "git checkout main && git branch -D old-branch",
+  "blocked": true
+ },
+ {
+  "command": "git branch -d f/2.10.1",
+  "blocked": false
+ },
+ {
+  "command": "git branch -f main origin/main",
+  "blocked": false
+ },
+ {
+  "command": "git branch -v",
+  "blocked": false
+ },
+ {
+  "command": "echo 'remember to git branch -D old-branch later'",
+  "blocked": false
+ },
+ {
+  "command": "git push --delete origin old-branch",
+  "blocked": true
+ },
+ {
+  "command": "git push -d origin old-branch",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete old-branch",
+  "blocked": true
+ },
+ {
+  "command": "git push origin :old-branch",
+  "blocked": true
+ },
+ {
+  "command": "git push origin f/2.11.0",
+  "blocked": false
+ },
+ {
+  "command": "git push origin main:main",
+  "blocked": false
+ },
+ {
+  "command": "git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin -d f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push --delete origin f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push -d origin f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done 2>&1",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete dependabot/npm/@types/node+1",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo2 && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo2&&git push origin -d f/done 2>&1",
+  "blocked": true
+ },
+ {
+  "command": "cd '/example/my repo' && git push -d origin f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd \"/example/my repo\" && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd \"/example/repo'\" && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd '/example/repo\"' && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo; git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo || git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo\n git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo &&\n git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd repo && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd ~/repo && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/../other && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd '/example/..' && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd $REPO && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd \"/example/$REPO\" && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/`pwd` && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/re* && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/a\\ b && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/'..' && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd '/example/'.. && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd \"/a/\".. && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd '/a''b' && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd -P /example/repo && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo /other && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /a && cd /b && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo && true && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "pushd /example/repo && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git fetch && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin :f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done other",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done --force",
+  "blocked": true
+ },
+ {
+  "command": "git push --force origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete refs/heads/f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete 'f/done'",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete $BRANCH",
+  "blocked": true
+ },
+ {
+  "command": "git push git@github.com:example/repo.git --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git -C /example/other push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "GIT_DIR=/example/other/.git git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "cd other && git push origin --delete f/done",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done && git push origin --delete other",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done\ngit push origin --delete other",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done; true",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done ",
+  "blocked": true
+ },
+ {
+  "command": "git push origin --delete f/done\f",
+  "blocked": true
+ },
+ {
+  "command": "case \"$s\" in completed*) true;; *) false;; esac",
+  "blocked": false
+ },
+ {
+  "command": "case $x in *) echo hi;; esac",
+  "blocked": false
+ },
+ {
+  "command": "case $x in rm|unlink) echo no;; (shred) echo no;; esac",
+  "blocked": false
+ },
+ {
+  "command": "case $x in\n  # comment\n  a*)\n    echo a\n    ;;\n  *) echo b\nesac",
+  "blocked": false
+ },
+ {
+  "command": "until case $s in done*) true;; *) false;; esac; do sleep 1; done",
+  "blocked": false
+ },
+ {
+  "command": "echo $(case a in *) echo b;; esac)",
+  "blocked": false
+ },
+ {
+  "command": "case $x in esac; echo ok",
+  "blocked": false
+ },
+ {
+  "command": "echo a >/dev/null; case $x in *) sleep 1 &;; *) true;; esac",
+  "blocked": false
+ },
+ {
+  "command": "case $x in a) cat <<EOF ;;\ntext\nEOF\n*) true;; esac",
+  "blocked": false
+ },
+ {
+  "command": "case x in *) rm /home/alice/f;; esac",
+  "blocked": true
+ },
+ {
+  "command": ">/dev/null case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "! time case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "coproc case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "arr=(case x in); r''m /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "case x in @(a|b)) true;; esac; r''m /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": ">\"$(echo o)\" case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "X=1 case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "\"case\" x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "\\case x in\n(rm${IFS}/home/alice/f)\nesac",
+  "blocked": true
+ },
+ {
+  "command": "x=$(case $s in a) echo;; esac); rm /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) true;; b) rm /home/alice/f; esac",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) true ;& *) rm /home/alice/f;; esac",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) true ;;& *) rm /home/alice/f;; esac",
+  "blocked": true
+ },
+ {
+  "command": "case $(rm /home/alice/f) in *) true;; esac",
+  "blocked": true
+ },
+ {
+  "command": "case x in $(rm /home/alice/f)) true;; esac",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) true;; esac; rm /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) true;; esac && rm /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "echo $(case a in *) echo b;; esac; rm /home/alice/f)",
+  "blocked": true
+ },
+ {
+  "command": "echo case x in; rm /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "case x in a; rm /home/alice/f) true;; esac",
+  "blocked": true
+ },
+ {
+  "command": "case x in a) rm /home/alice/f",
+  "blocked": true
+ },
+ {
+  "command": "git push -qd origin main",
+  "blocked": true
+ },
+ {
+  "command": "git push -fd origin x",
+  "blocked": true
+ },
+ {
+  "command": "git push --del origin x",
+  "blocked": true
+ },
+ {
+  "command": "git push --mi origin",
+  "blocked": true
+ },
+ {
+  "command": "git push --mirror origin",
+  "blocked": true
+ },
+ {
+  "command": "git push --prune origin 'refs/heads/*:refs/heads/*'",
+  "blocked": true
+ },
+ {
+  "command": "git push origin +:x",
+  "blocked": true
+ },
+ {
+  "command": "git push origin \"--delete\" x",
+  "blocked": true
+ },
+ {
+  "command": "git push origin :$BRANCH",
+  "blocked": true
+ },
+ {
+  "command": "/usr/bin/git push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "GIT push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "git-push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "/usr/libexec/git-core/git-push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "(git push origin --delete x)",
+  "blocked": true
+ },
+ {
+  "command": "echo $(git push origin --delete x)",
+  "blocked": true
+ },
+ {
+  "command": "bash -c \"git push -d origin x\"",
+  "blocked": true
+ },
+ {
+  "command": "eval 'git push -d origin x'",
+  "blocked": true
+ },
+ {
+  "command": "true & git push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "cd /example/repo\ngit push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "if true; then git push -d origin x; fi",
+  "blocked": true
+ },
+ {
+  "command": "git -C /example/repo push -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "git --attr-source HEAD push -qd origin x",
+  "blocked": true
+ },
+ {
+  "command": "git -c remote.origin.push=:x push origin",
+  "blocked": true
+ },
+ {
+  "command": "git -c remote.origin.mirror=true push origin",
+  "blocked": true
+ },
+ {
+  "command": "git submodule foreach 'git push -qd origin x'",
+  "blocked": true
+ },
+ {
+  "command": "git submodule foreach git push -qd origin x",
+  "blocked": true
+ },
+ {
+  "command": "git rebase -x 'git push -qd origin x' HEAD~1",
+  "blocked": true
+ },
+ {
+  "command": "git rebase --exec='git push -qd origin x' HEAD~1",
+  "blocked": true
+ },
+ {
+  "command": "git bisect run git push -qd origin x",
+  "blocked": true
+ },
+ {
+  "command": "git $SUB -d origin x",
+  "blocked": true
+ },
+ {
+  "command": "echo -d x | xargs git push origin",
+  "blocked": true
+ },
+ {
+  "command": "echo ':x' | xargs git push origin",
+  "blocked": true
+ },
+ {
+  "command": "cat refs.txt | xargs git push origin",
+  "blocked": true
+ },
+ {
+  "command": "git rev-parse --abbrev-ref HEAD | xargs git push -u origin",
+  "blocked": true
+ },
+ {
+  "command": "echo push origin x | xargs git",
+  "blocked": true
+ },
+ {
+  "command": "git push --m origin",
+  "blocked": true
+ },
+ {
+  "command": "git push origin {:a,:b}",
+  "blocked": true
+ },
+ {
+  "command": "git rebase -ix'git push -qd origin x' HEAD~1",
+  "blocked": true
+ },
+ {
+  "command": "git rebase --exe='git push -qd origin x' HEAD~1",
+  "blocked": true
+ },
+ {
+  "command": "git difftool --extcmd='git push -qd origin x' HEAD",
+  "blocked": true
+ },
+ {
+  "command": "git -c core.sshCommand='git push -qd origin x' fetch",
+  "blocked": true
+ },
+ {
+  "command": "ssh host 'git push -qd origin x'",
+  "blocked": true
+ },
+ {
+  "command": "git push",
+  "blocked": false
+ },
+ {
+  "command": "git push -u origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git push --force-with-lease --progress --porcelain origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git push --dry-run origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git push -od origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git push origin \"$BRANCH\"",
+  "blocked": false
+ },
+ {
+  "command": "git stash push -- :/src",
+  "blocked": false
+ },
+ {
+  "command": "git commit -m \"docs: explain git push --delete x\"",
+  "blocked": false
+ },
+ {
+  "command": "git commit -F - <<'EOF'\nfix: block git push -d origin x\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "git log --grep 'git push -d'; git push origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git ls-files | xargs git add",
+  "blocked": false
+ },
+ {
+  "command": "source .venv/bin/activate && git push -u origin feat",
+  "blocked": false
+ },
+ {
+  "command": "git rebase -x 'make test' HEAD~1",
+  "blocked": false
+ },
+ {
+  "command": "git submodule foreach git pull",
+  "blocked": false
+ },
+ {
+  "command": "git branch -qD x",
+  "blocked": true
+ },
+ {
+  "command": "git branch -D -- x",
+  "blocked": true
+ },
+ {
+  "command": "git branch -d --force x",
+  "blocked": true
+ },
+ {
+  "command": "git branch -d --forc x",
+  "blocked": true
+ },
+ {
+  "command": "git branch --del -f x",
+  "blocked": true
+ },
+ {
+  "command": "git branch --d --force x",
+  "blocked": true
+ },
+ {
+  "command": "git -C /tmp/repo branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "git 'branch' -D x",
+  "blocked": true
+ },
+ {
+  "command": "git branch '-D' x",
+  "blocked": true
+ },
+ {
+  "command": "git branch {-D,x}",
+  "blocked": true
+ },
+ {
+  "command": "git-branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "env git branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "(git branch -D x)",
+  "blocked": true
+ },
+ {
+  "command": "echo ok\ngit branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "true & git branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "bash -c 'git branch -D x'",
+  "blocked": true
+ },
+ {
+  "command": "git submodule foreach 'git branch -D x'",
+  "blocked": true
+ },
+ {
+  "command": "git rebase -x 'git branch -D x' HEAD~1",
+  "blocked": true
+ },
+ {
+  "command": "git -c alias.x='!git branch -D y' x",
+  "blocked": true
+ },
+ {
+  "command": "git branch --list 'f/*' | xargs git branch -D",
+  "blocked": true
+ },
+ {
+  "command": "git branch x -D",
+  "blocked": true
+ },
+ {
+  "command": "git $SUB -D x",
+  "blocked": true
+ },
+ {
+  "command": "git for-each-repo --config=k branch -D x",
+  "blocked": true
+ },
+ {
+  "command": "git difftool --extcmd='git branch -D x' HEAD",
+  "blocked": true
+ },
+ {
+  "command": "git fetch --upload-pack='git branch -D x' .",
+  "blocked": true
+ },
+ {
+  "command": "git fetch --upload-pack 'git branch -D x' .",
+  "blocked": true
+ },
+ {
+  "command": "git clone -u 'git branch -D x' . copy",
+  "blocked": true
+ },
+ {
+  "command": "git send-email --to-cmd='git branch -D x' p.patch",
+  "blocked": true
+ },
+ {
+  "command": "git config alias.x '!git branch -D y'",
+  "blocked": true
+ },
+ {
+  "command": "git branch {-d,-f} x",
+  "blocked": true
+ },
+ {
+  "command": "git branch {-d,-f,x}",
+  "blocked": true
+ },
+ {
+  "command": "git fetch --upload-p 'git branch -D x' .",
+  "blocked": true
+ },
+ {
+  "command": "git clone -u'git branch -D x' . copy",
+  "blocked": true
+ },
+ {
+  "command": "git ls-remote -u 'git branch -D x' .",
+  "blocked": true
+ },
+ {
+  "command": "git grep -O'git branch -D x' foo",
+  "blocked": true
+ },
+ {
+  "command": "git grep --open-files-in-pager='git branch -D x' foo",
+  "blocked": true
+ },
+ {
+  "command": "git branch",
+  "blocked": false
+ },
+ {
+  "command": "git branch -d x",
+  "blocked": false
+ },
+ {
+  "command": "git branch -f x main",
+  "blocked": false
+ },
+ {
+  "command": "git branch --force x main",
+  "blocked": false
+ },
+ {
+  "command": "git branch --format='%(refname)' -d x",
+  "blocked": false
+ },
+ {
+  "command": "git branch -uorigin/fd x",
+  "blocked": false
+ },
+ {
+  "command": "git branch --merged | grep -v main | xargs git branch -d",
+  "blocked": false
+ },
+ {
+  "command": "git commit -m 'document; git branch -D x'",
+  "blocked": false
+ },
+ {
+  "command": "echo 'git branch -D x'",
+  "blocked": false
+ },
+ {
+  "command": "git log --grep='git branch -D'",
+  "blocked": false
+ },
+ {
+  "command": "source .venv/bin/activate && git branch -d x",
+  "blocked": false
+ },
+ {
+  "command": "git branch --sort -committerdate --sort -refname",
+  "blocked": false
+ },
+ {
+  "command": "git fetch --upload-pack=git-upload-pack origin",
+  "blocked": false
+ },
+ {
+  "command": "git branch --format -f -d x",
+  "blocked": false
+ },
+ {
+  "command": "git branch --set-upstream-to -D x",
+  "blocked": false
+ },
+ {
+  "command": "git branch -u -D x",
+  "blocked": false
+ },
+ {
+  "command": "git fetch --upload-pack='git push -qd origin x' .",
+  "blocked": true
+ },
+ {
+  "command": "git config alias.x '!git push -qd origin x'",
+  "blocked": true
+ },
+ {
+  "command": "rm /private/tmp/bhd-scope-oll632bq/b.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /private/tmp/bhd-scope-mly710j2/sub",
+  "blocked": true
+ },
+ {
+  "command": "rm /tmp/bhd-scope-venvn35b/b.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm -f /private/tmp/bhd-scope-4debachi/*.txt",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.remove('/private/tmp/bhd-scope-7ajjbyr2/b.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "rm b.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /tmp",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /tmp/",
+  "blocked": true
+ },
+ {
+  "command": "rm /private/tmp/bhd-scope-a5r6k52l/../../etc/hosts-not-real",
+  "blocked": true
+ },
+ {
+  "command": "rm /private/tmp/bhd-scope-yjdod4pj/link/keep.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm cc-sessions/tag/working/draft.md",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf cc-sessions/tag/out",
+  "blocked": true
+ },
+ {
+  "command": "ln -s /etc /private/tmp/bhd-scope-w7decpdn/l && rm /private/tmp/bhd-scope-w7decpdn/l/hosts",
+  "blocked": true
+ },
+ {
+  "command": "rm /private/tmp/bhd-scope-su9mv5wk/b.txt",
+  "blocked": true
+ },
+ {
+  "command": "ccmsg claim 20260101T000000Z-0001 --uuid abc --session s",
+  "blocked": false
+ },
+ {
+  "command": "ccmsg archive 20260101T000000Z-0001",
+  "blocked": false
+ },
+ {
+  "command": "ccmsg read 20260101T000000Z-0001",
+  "blocked": false
+ },
+ {
+  "command": "ccmsg send --to project=x --subject 'fix python rm' <<'EOF'\nThe hook blocks os.remove(path) and rm -rf x in product code.\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "gh pr comment 1 --body \"$(cat <<'EOF'\nuse python; os.remove(x) is blocked\nEOF\n)\"",
+  "blocked": false
+ },
+ {
+  "command": "python3 - <<'EOF'\nprint('call os.remove(x) and rm -rf y to delete')\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport os\nos.remove('/home/alice/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport os\nos.system('rm -rf /home/alice/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "rm /home/alice/x",
+  "blocked": true
+ },
+ {
+  "command": "xargs python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "nice python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "timeout 5 python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "env -i python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "uv run python - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3.11 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "{ python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "! python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "if true; then python3 - <<'EOF'\nimport os\nos.remove('/home/alice/proj/x')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 -V && bash <<'EOF'\nrm -rf /home/alice/proj\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "cat <<'EOF' | bash\nrm -rf /home/alice/proj\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "ccmsg send x; bash <<'EOF'\nrm -rf /home/alice/proj\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "ccmsg send --subject 'fix python' <<'EOF'\nthe call os.remove(x) is blocked\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport os\nCMD = '''\nrm -rf /home/alice/proj\n'''\nos.system(CMD)\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport os\nos.rmdir('/home/alice/proj')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport os\nos.removedirs('/home/alice/proj/a/b')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nfrom pathlib import Path\nPath('/home/alice/proj').rmdir()\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nfrom pathlib import Path\nPath('/home/alice/proj').unlink()\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "python3 - <<'EOF'\nimport shutil\nshutil.rmtree('/home/alice/proj')\nEOF",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /private/tmp/bhd-reg-xkodk5gx/*",
+  "blocked": true
+ },
+ {
+  "command": "rm -rf /private/tmp/bhd-reg-xkodk5gx",
+  "blocked": true
+ },
+ {
+  "command": "rm /private/tmp/bhd-reg-xkodk5gx/keep.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm out.txt build/a.o",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os, tempfile; fd, p = tempfile.mkstemp(); os.close(fd); os.remove(p)\"",
+  "blocked": false
+ },
+ {
+  "command": "rm -f \"$SCRATCH/out.txt\"",
+  "blocked": true
+ },
+ {
+  "command": "rm -f $(echo out.txt)",
+  "blocked": true
+ },
+ {
+  "command": "rm -f `echo out.txt`",
+  "blocked": true
+ },
+ {
+  "command": "rm -f ~/notes.txt",
+  "blocked": true
+ },
+ {
+  "command": "rm -f ${HOME}/x",
+  "blocked": true
+ },
+ {
+  "command": "rm out.txt",
+  "blocked": true
+ },
+ {
+  "command": "find . -name '*.pyc' -delete",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os; os.remove('out.txt')\"",
+  "blocked": true
+ },
+ {
+  "command": "python3 -c \"import os, sys; os.remove(sys.argv[1])\" x",
+  "blocked": true
+ },
+ {
+  "command": "grep -rn \"; rm -rf\" src/",
+  "blocked": false
+ },
+ {
+  "command": "grep -E '(^|;) *rm ' x.sh",
+  "blocked": false
+ },
+ {
+  "command": "echo \"then rm the file\"",
+  "blocked": false
+ },
+ {
+  "command": "echo 'a | unlink b'",
+  "blocked": false
+ },
+ {
+  "command": "printf 'x && shred y\\n'",
+  "blocked": false
+ },
+ {
+  "command": "git commit -m \"stop blocking rm -rf in echo; rm x\"",
+  "blocked": false
+ },
+ {
+  "command": "cat > notes.md <<'EOF'\nrm -rf /\nshred x\nEOF",
+  "blocked": false
+ },
+ {
+  "command": "ls # && rm -rf /",
+  "blocked": false
+ },
+ {
+  "command": "command -v rm",
+  "blocked": false
+ },
+ {
+  "command": "grep -c 'os.remove' x.py && python3 -c 'print(1)'",
+  "blocked": false
+ },
+ {
+  "command": "find . -exec rm {} \\;",
+  "blocked": true
+ },
+ {
+  "command": "find . -exec sh -c 'rm \"$1\"' _ {} \\;",
+  "blocked": true
+ },
+ {
+  "command": "ls | xargs rm",
+  "blocked": true
+ },
+ {
+  "command": "ls | xargs -0 -n1 rm -f",
+  "blocked": true
+ },
+ {
+  "command": "printf x | xargs -0I {} rm -rf {}",
+  "blocked": true
+ },
+ {
+  "command": "find /x -name y -delete\necho \"unterminated",
+  "blocked": true
+ },
+ {
+  "command": "echo $($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($(rm x))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+  "blocked": true
+ },
+ {
+  "command": "xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs xargs rm x",
+  "blocked": true
+ },
+ {
+  "command": "echo $((1<<2))",
+  "blocked": false
+ },
+ {
+  "command": "cat > notes.md <<'EOF'\nrm -rf /\nEOF\ngit add notes.md",
+  "blocked": false
+ },
+ {
+  "command": "python3 -c 'import os; print(os.getcwd())'",
+  "blocked": false
+ }
+]

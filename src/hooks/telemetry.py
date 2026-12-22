@@ -36,6 +36,8 @@ class TelemetryEntry:
     cache: Literal["hit", "miss", "none"]
     verdict: str
     input_hash: str
+    # Fixed identifiers only (for example bash-hard-deny's trigger list); never command text.
+    detail: str = ""
 
 
 def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
@@ -45,12 +47,12 @@ def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
         try:
             conn.execute(
                 "INSERT INTO telemetry_events "
-                "(ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(ts, hook, event, tool, session_id, cwd_short, decision, cache, verdict, input_hash,"
+                " detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     telemetry_store.now_iso(), entry.hook, entry.event, entry.tool,
                     entry.session_id, entry.cwd_short, entry.decision, entry.cache,
-                    entry.verdict, entry.input_hash,
+                    entry.verdict, entry.input_hash, entry.detail,
                 ),
             )
             conn.commit()
@@ -60,7 +62,7 @@ def log_event(entry: TelemetryEntry, *, hooks_dir: Path | None = None) -> None:
         print(f"[telemetry-warn] log write failed: {e}", file=sys.stderr)
 
 
-def _shorten_cwd(cwd: str) -> str:
+def shorten_cwd(cwd: str) -> str:
     """Keep last 2 path components to limit PII exposure in the log."""
     parts = Path(cwd).parts
     return "/".join(parts[-2:]) if len(parts) >= 2 else cwd
@@ -90,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         event=args.event,
         tool=str(data.get("tool_name", "")),
         session_id=str(data.get("session_id", "")),
-        cwd_short=_shorten_cwd(str(data.get("cwd", ""))),
+        cwd_short=shorten_cwd(str(data.get("cwd", ""))),
         decision=args.decision,
         cache=args.cache,
         verdict=args.verdict,
