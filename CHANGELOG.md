@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every check of a real start. A real start needs a terminal. `ccst doctor` checks that `ccp` is on
   `PATH`. Guide: `docs/orchestration-command.md`.
 - The orchestration skill ships `references/default-prompt.md`, the fill-in default that
-  `ccp init` writes.
+  `ccp init` writes. Its Sources section reminds the session to run the mirror skill for every data
+  source and communication channel at the start of each orchestration, before the report.
 
 ### Changed
 

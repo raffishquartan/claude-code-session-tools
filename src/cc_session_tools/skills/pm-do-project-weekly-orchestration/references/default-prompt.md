@@ -12,6 +12,8 @@ Edit it freely: `ccp init` never overwrites it. A field that still reads `<fill 
 
 <fill in> (default: none; channels are reported as unswept)
 
+List every data source and communication channel the project uses (email, messaging apps, correspondence portals, recordings, calendar, shared drives) and the mirror skill that sweeps each. At the start of every orchestration, before the report, the session runs those mirror skills so the project folder and pdata hold a current copy of every source and communication since the previous orchestration. A channel with no mirror skill is reported as unswept, and the session offers to create one with `pm-create-project-mirror-skill`.
+
 ## Tag pattern
 
 <fill in> (default: the word `orchestrat`)

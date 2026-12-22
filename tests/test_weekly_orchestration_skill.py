@@ -100,6 +100,17 @@ def test_default_prompt_has_an_unfilled_section_per_profile_field(field: str) ->
     assert "<fill in>" in section
 
 
+def test_default_prompt_reminds_to_mirror_sources_and_communications_at_the_start() -> None:
+    text = (SKILL_DIR / "references" / "default-prompt.md").read_text()
+    section = text.split("## Sources\n", 1)[1].split("\n## ", 1)[0]
+    assert "<fill in>" in section
+    assert "At the start of every orchestration" in section
+    assert "mirror skill" in section
+    assert "data source and communication channel" in section
+    assert "before the report" in section
+    assert "pm-create-project-mirror-skill" in section
+
+
 def test_default_prompt_names_the_project_placeholder() -> None:
     assert "<project>" in (SKILL_DIR / "references" / "default-prompt.md").read_text()
 
