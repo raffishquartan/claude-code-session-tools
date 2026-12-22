@@ -290,11 +290,11 @@ def print_in_session_recipe(
     print()
     print("  # 2. From a normal shell, re-run with the same flags:")
     cmd_lines = ["  ccst move-session"]
-    cmd_lines.append(f"      --src-session {src_session_dir}")
+    cmd_lines.append(f"      --src-session {shlex.quote(str(src_session_dir))}")
     if cwd_changed:
-        cmd_lines.append(f"      --dst-cwd     {dst_cwd_abs}")
+        cmd_lines.append(f"      --dst-cwd     {shlex.quote(dst_cwd_abs)}")
     if tag_changed:
-        cmd_lines.append(f"      --rename-tag  {dst_tag}")
+        cmd_lines.append(f"      --rename-tag  {shlex.quote(dst_tag)}")
     if uuid_hint:
         cmd_lines.append(f"      --uuid        {uuid_hint}")
     if include_memory:
@@ -306,14 +306,14 @@ def print_in_session_recipe(
     print()
     if session_uuid:
         print("  # 3. Resume from the new location:")
-        print(f"  cd {dst_cwd_abs} && claude --resume {session_uuid}")
+        print(f"  cd {shlex.quote(dst_cwd_abs)} && claude --resume {session_uuid}")
         print()
     print("  # 4. (Optional, only after you have verified the destination works)")
-    print(f"  rm -rf {src_session_dir}")
+    print(f"  rm -rf {shlex.quote(str(src_session_dir))}")
     if cwd_changed and session_uuid:
         # MOVE / MOVE+RENAME: source jsonl is in a different project key dir from
         # the destination, so it can be safely deleted.
-        print(f"  rm     {src_key_dir}/{session_uuid}.jsonl")
+        print(f"  rm     {shlex.quote(f'{src_key_dir}/{session_uuid}.jsonl')}")
     elif tag_changed:
         # RENAME-only: project key unchanged, so the jsonl is shared between
         # source and destination. Deleting it would destroy the live transcript.
@@ -1406,14 +1406,14 @@ def main() -> int:
     print("=" * 72)
     if tag_note:
         print(f"  {tag_note}")
-    print(f"  Resume with:  cd {dst_cwd_abs} && claude --resume {session_uuid}")
+    print(f"  Resume with:  cd {shlex.quote(dst_cwd_abs)} && claude --resume {session_uuid}")
     if tag_changed:
         print(f"  The session resumes with picker label {dst_tag!r}.")
     print()
     print(f"  After verifying the destination resumes correctly, run this to")
     print(f"  delete the stale source files (script generated for you because")
     print(f"  bash-hard-deny blocks rm of local files from inside CC):")
-    print(f"    bash {cleanup_script}")
+    print(f"    bash {shlex.quote(str(cleanup_script))}")
     return 0
 
 

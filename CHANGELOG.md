@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `move-session` cleanup script shell-quotes every path it mentions. Before, `$(...)` or
   backticks in a directory name ran when the script was run.
+- The commands `move-session` prints for you to paste (cleanup, resume, re-run and `rm`) are
+  shell-quoted for the same reason.
 - The cleanup script is created owner-only (it was world-readable in `/tmp`).
 
 ### Fixed

@@ -800,6 +800,24 @@ class TestTaskMigration:
         # cc-sessions dir must NOT have been copied either - abort is pre-flight
         assert not (dst_cwd / "cc-sessions" / "20260503-src").exists()
 
+    def test_printed_cleanup_command_runs_nothing_from_the_tag(
+            self, tmp_home, projects_root, roots_file, make_session, tmp_path):
+        """The printed `bash <script>` line is pasted into a shell, so it must be quoted."""
+        src_dir, _, uuid = make_session("srcproj", "20260503-a$(touch injected) b")
+        dst_cwd = projects_root / "dstproj"
+        dst_cwd.mkdir()
+
+        rc, out, err = _run(
+            "--src-session", str(src_dir), "--dst-cwd", str(dst_cwd), "--uuid", uuid,
+            "--execute", env={"HOME": str(tmp_home)},
+        )
+        assert rc == 0, f"{err}\n{out}"
+        command = next(line.strip() for line in out.splitlines() if line.strip().startswith("bash "))
+        subprocess.run(["bash", "-c", command], cwd=tmp_path, check=True, capture_output=True)
+
+        assert not src_dir.exists()
+        assert not (tmp_path / "injected").exists()
+
     def test_cleanup_script_contains_task_dir_removal(
             self, tmp_home, projects_root, roots_file, make_session, tmp_path):
         """After execute, the cleanup script includes rm -rf of the src task dir."""
