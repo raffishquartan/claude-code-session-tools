@@ -1,8 +1,10 @@
 """Model id -> context window size, cache-read and cache-write prices, display name.
 
-Consumed by context_window_warning to phrase its nudge in terms of "% of the
-model's actual window" and to estimate a per-turn cost with a warm cache (cache
-reads) and with a cold one (the whole context written back to the cache).
+Consumed by context_window_warning to name the model, to estimate a per-turn cost
+with a warm cache (cache reads) and with a cold one (the whole context written
+back to the cache), and for the window only as a fallback: the hook prefers the
+window Claude Code reports in its hook input and uses `context_window` here only
+when that is missing or implausible.
 
 Context windows as of 2026-09-29: Fable 5 / Mythos 5 / Opus 5 / Opus 4.6-4.8 /
 Sonnet 5 / Sonnet 5.5 / Opus 5.5 / Fable 5.1 / Mythos 5.1 / Sonnet 4.6 all 1,000,000 tokens

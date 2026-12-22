@@ -9,9 +9,15 @@ full rationale. The two thresholds are fixed absolute token counts,
 deliberately NOT scaled to the active model's context window: cache-read cost
 and compaction cost scale with absolute tokens, not with what fraction of a
 200k or a 1M window that represents. What DOES depend on the model is the
-message text (via model_info), so the same absolute trigger doesn't read as
-"nearly out of room" on a large-window model when it isn't. Neither tier uses
-alarm language - both are non-blocking nudges, and the message says so.
+message text, so the same absolute trigger doesn't read as "nearly out of room"
+on a large-window model when it isn't. Neither tier uses alarm language - both
+are non-blocking nudges, and the message says so.
+
+The window is the `context_window.context_window_size` Claude Code reports in
+the hook input (v2.1.345+) when that is plausible (see _payload_window), else
+model_info's table entry for the transcript's model id. The token count always
+comes from the transcript: the hook input carries no usage. A malformed hook
+input field falls back silently and never crashes the hook.
 
 Escape hatch: if the user has run /context-override this session (a per-
 session row in sessions.db's context_overrides table, keyed by session_id),
@@ -36,6 +42,8 @@ from hooks import model_info
 
 THRESHOLD_ORANGE = 150_000
 THRESHOLD_RED = 200_000
+# Ten times the largest window in use today: above it a reported size is treated as corrupt.
+MAX_REPORTED_WINDOW = 10_000_000
 
 
 class TranscriptError(Exception):
@@ -144,9 +152,31 @@ def _pct_of_window(tokens: int, window: int) -> int:
 
 
 def _window_label(window: int) -> str:
-    if window >= 1_000_000:
-        return f"{window // 1_000_000}M"
-    return f"{(window + 500) // 1000}k"
+    k = (window + 500) // 1000
+    return f"{k // 1000}M" if k and k % 1000 == 0 else f"{k}k"
+
+
+def _payload_window(stdin_obj: dict, tokens: int) -> int | None:
+    """The window Claude Code reports in the hook input, or None when it is missing or implausible.
+
+    Usable only as an int (not a bool or float) between the tokens already in the context, since a
+    smaller window contradicts the measured context, and MAX_REPORTED_WINDOW."""
+    reported = stdin_obj.get("context_window")
+    if not isinstance(reported, dict):
+        return None
+    size = reported.get("context_window_size")
+    if isinstance(size, bool) or not isinstance(size, int):
+        return None
+    return size if tokens <= size <= MAX_REPORTED_WINDOW else None
+
+
+_ONE_M_SUFFIX = re.compile(r"\[1m\]$", re.IGNORECASE)
+
+
+def _payload_model_id(stdin_obj: dict) -> str:
+    """The hook input's model id without a trailing `[1m]` (any case), or "" if it is not a string."""
+    model = stdin_obj.get("model")
+    return _ONE_M_SUFFIX.sub("", model) if isinstance(model, str) else ""
 
 
 def _format_cost(*, tokens: int, price_per_mtok: float) -> str:
@@ -252,20 +282,64 @@ def _reason_unknown(
     )
 
 
+def _reason_reported(
+    *, tokens: int, window: int, price: float, cold_price: float, model_id: str, now: str, expiry: str,
+    red: bool,
+) -> str:
+    """Message for a model id missing from model_info's table when Claude Code reports the window:
+    the window is attributed to Claude Code (for an id it does not recognise it is Claude Code's own
+    default), and only the prices are stated as defaults. With no id there is nothing to add to the
+    table, so the remediation hint is left out."""
+    k = _k_tokens(tokens)
+    pct = _pct_of_window(tokens, window)
+    label = _window_label(window)
+    cost = _format_cost(tokens=tokens, price_per_mtok=price)
+    cold = _format_cost(tokens=tokens, price_per_mtok=cold_price)
+    model = _model_phrase(model_id)
+    emoji = "🔴" if red else "🟠"
+    when = "when you get a natural break" if red else "whenever convenient"
+    if model_id:
+        source = (
+            f"the {label}-token window Claude Code reports for {model}. That model is not in ccst's "
+            f"model table, so the cost figures use default prices."
+        )
+        visible_model, hint = model, f" {REMEDIATION_HINT}"
+    else:
+        source = (
+            f"the {label}-token window Claude Code reports; no model id was recorded, so the cost "
+            f"figures use default prices."
+        )
+        visible_model, hint = "no model id was recorded", ""
+    return (
+        f"The context window has passed {k}k tokens - about {pct}% of {source} THIS IS A WARNING ONLY - "
+        f"output the two lines below at the start of your response, then end your turn as you "
+        f"normally would. Do not restart or repeat any work.\n"
+        f"'{emoji} CONTEXT ({now}, cached till {expiry}): ~{k}k tokens - ~{pct}% of the {label}-token "
+        f"window Claude Code reports ({visible_model}). ~${cost}/turn cache reads assumes the default "
+        f"${price:.2f}/MTok cache-read price and ~${cold}/turn uncached assumes the default "
+        f"${cold_price:.2f}/MTok cache-write price. This is a nudge, not a limit - keep going; "
+        f"/compact {when}.{hint}'\n"
+        f"'(To silence this warning for the rest of the session, run /context-override.)'"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
-        stdin_obj = json.loads(sys.stdin.read() or "{}")
+        parsed = json.loads(sys.stdin.read() or "{}")
     except json.JSONDecodeError:
-        stdin_obj = {}
+        parsed = {}
+    stdin_obj = parsed if isinstance(parsed, dict) else {}
 
     if stdin_obj.get("stop_hook_active"):
         return 0
 
-    transcript_path_str = stdin_obj.get("transcript_path") or ""
-    if not transcript_path_str:
+    transcript_path_str = stdin_obj.get("transcript_path")
+    if not isinstance(transcript_path_str, str) or not transcript_path_str:
         return 0
 
-    session_id = stdin_obj.get("session_id") or Path(transcript_path_str).stem
+    session_id = stdin_obj.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        session_id = Path(transcript_path_str).stem
 
     try:
         usage = _current_context_tokens(Path(transcript_path_str))
@@ -273,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"context-window-warning: {exc}", file=sys.stderr)
         return 1
 
-    tokens, model_id = usage.tokens, usage.model
+    tokens, model_id = usage.tokens, usage.model or _payload_model_id(stdin_obj)
     if tokens < THRESHOLD_ORANGE:
         return 0
     if _is_overridden(session_id):
@@ -285,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         print("context-window-warning: usage entry has no timestamp", file=sys.stderr)
         return 1
 
-    window = model_info.context_window(model_id)
+    reported_window = _payload_window(stdin_obj, tokens)
+    window = model_info.context_window(model_id) if reported_window is None else reported_window
     price = model_info.cache_read_price_per_mtok(model_id)
     cold_price = model_info.cache_write_price_per_mtok(model_id, usage.cache_ttl)
     expiry = _expiry_label(usage.responded_at, usage.cache_ttl)
@@ -296,6 +371,11 @@ def main(argv: list[str] | None = None) -> int:
         reason = _reason(
             tokens=tokens, window=window, price=price, cold_price=cold_price,
             name=model_info.display_name(model_id), now=now, expiry=expiry, red=red,
+        )
+    elif reported_window is not None:
+        reason = _reason_reported(
+            tokens=tokens, window=window, price=price, cold_price=cold_price, model_id=model_id,
+            now=now, expiry=expiry, red=red,
         )
     else:
         reason = _reason_unknown(
