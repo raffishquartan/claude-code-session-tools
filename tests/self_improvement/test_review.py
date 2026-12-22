@@ -519,7 +519,8 @@ def test_the_model_timeout_is_capped_by_the_job_budget(h: Harness, transcript: P
     set_env(monkeypatch, STUB_CLAUDE="timeout", SELF_IMPROVEMENT_JOB_BUDGET_S="15")
     start = time.monotonic()
     h.run()
-    assert time.monotonic() - start < 300
+    # Well under the 240 s default model timeout, which is what would apply without the cap.
+    assert time.monotonic() - start < 120
     assert h.claude_calls() == 1
     assert " status=failed " in h.si.last_log()
 
