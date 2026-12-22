@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-22
+
 ### Added
 
 - `ccp <project>` and `ccst orch <project>` start a project's weekly orchestration session: they
@@ -3171,7 +3173,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.0...HEAD
+[5.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...v5.4.0
 [5.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.1...v5.2.0
 [5.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.0...v5.1.1
