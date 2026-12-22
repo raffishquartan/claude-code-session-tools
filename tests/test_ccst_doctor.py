@@ -39,7 +39,6 @@ from cc_session_tools.lib.doctor import (
     format_results,
     run_all_checks,
     _extract_bundle_hook_names,
-    _version_tuple,
     _wrap_reason,
 )
 from cc_session_tools.lib import db as _db
@@ -54,21 +53,6 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
         text=True,
         cwd=str(Path(__file__).parent.parent),
     )
-
-
-# ---------- _version_tuple ----------
-
-def test_version_tuple_simple() -> None:
-    assert _version_tuple("1.2.3") == (1, 2, 3)
-
-
-def test_version_tuple_single() -> None:
-    assert _version_tuple("10") == (10,)
-
-
-def test_version_tuple_non_numeric_part() -> None:
-    t = _version_tuple("1.2.3a")
-    assert t == (1, 2, 0)  # non-numeric → 0
 
 
 # ---------- check_cli_on_path ----------

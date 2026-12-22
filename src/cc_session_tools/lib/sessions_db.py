@@ -88,6 +88,13 @@ CREATE TABLE IF NOT EXISTS install_sync (
     created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS update_check (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS context_overrides (
     session_id TEXT PRIMARY KEY,
     state      TEXT NOT NULL,
@@ -218,7 +225,12 @@ def pre_uuid_sessions_table(path: Path) -> bool:
         conn.close()
 
 
-def connect(*, path: Path | None = None, readonly: bool = False) -> sqlite3.Connection:
+def connect(
+    *,
+    path: Path | None = None,
+    readonly: bool = False,
+    busy_timeout_ms: int = db._BUSY_TIMEOUT_MS,
+) -> sqlite3.Connection:
     """Open sessions.db (or an explicit override path — used by tests and by
     ccst doctor --mutes-file). readonly=True skips schema creation; callers
     that only read must handle sqlite3.OperationalError for a not-yet-created
@@ -235,7 +247,7 @@ def connect(*, path: Path | None = None, readonly: bool = False) -> sqlite3.Conn
     if readonly:
         return db.connect(target, readonly=True)
     is_new_file = not target.exists()
-    conn = db.connect(target, ddl=DDL)
+    conn = db.connect(target, ddl=DDL, busy_timeout_ms=busy_timeout_ms)
     _migrate_tables(conn)
     if is_new_file:
         db.record_migration(conn, SESSIONS_UUID_MIGRATION, applied_at=_now_iso())

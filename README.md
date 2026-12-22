@@ -820,6 +820,29 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_MACHINE_NAME`                      | explicit machine identity for `pdata` multi-machine sync                     |
 | `CCS_DEFAULT_GLOBAL=1`                   | make `ccs`/`ccl` search globally by default                                  |
 | `CCST_NO_AUTO_SYNC=1`                    | disable the automatic post-upgrade install sync (CI, bisecting, development) |
+| `CCST_NO_UPDATE_CHECK=1`                 | turn off the up-to-date notice and its daily lookup (also off when `CI` is set) |
+
+### Up-to-date notice
+
+On by default. When a newer `claude-code-session-tools` is on PyPI, an ordinary `ccst` command
+prints one line on stderr (stdout is never touched) naming the two versions and
+`uv tool upgrade claude-code-session-tools`, at most once a day per release.
+
+- The line comes from a cache in `sessions.db`; a command never waits for the network. At most once
+  a day a command in a terminal starts a detached background lookup, so the notice appears from the
+  next command on.
+- What is sent: one HTTPS request for `https://pypi.org/pypi/claude-code-session-tools/json` with
+  the User-Agent `claude-code-session-tools-update-check` and httpx's standard Accept,
+  Accept-Encoding and Connection headers. No version, path, user or session data. PyPI sees your IP
+  address and that a ccst install asked, about once a day. `HTTPS_PROXY` is honoured.
+- Silent when stderr is not a terminal (hooks, scheduled jobs, pipes, redirected logs), for
+  `ccst hooks run`, `doctor`, `install-everything`, `sessions`, `repair`, `migrate`,
+  `install`/`uninstall` verbs and `ccst update-check`, for path/editable/VCS installs, when `CI` is
+  set, and on any failure (offline, timeout, unreadable store).
+- Turn it off: `export CCST_NO_UPDATE_CHECK=1` in your shell profile. There is no config-file
+  setting; ccst has no user config file.
+- `ccst update-check status` shows whether it is on, the latest known version and the lookup
+  timings; `--refresh` looks up now.
 
 ## Health checks, upgrades and uninstalling
 

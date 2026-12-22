@@ -74,6 +74,9 @@ Current subcommands:
   pdata migration-notice         Print the migrate-uuid dry run and a framed banner when any
                                  project is still format 3; nothing otherwise. Used by
                                  install-everything.sh; always exits 0.
+  update-check status [--refresh] Show the up-to-date check's state (and look up now with
+                                 --refresh). Ordinary commands print one stderr line when a
+                                 newer release exists; CCST_NO_UPDATE_CHECK=1 turns it off.
   machine-identity show          Print this laptop's resolved machine id and whether it's
                                  confirmed.
   machine-identity confirm       Store this laptop's confirmed machine id (--name NAME), used
@@ -125,6 +128,7 @@ import math
 import os
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -2449,6 +2453,32 @@ def _sync_check_line(result: SyncCheckResult) -> str:
     return "a live session is working in this project - skipped"
 
 
+# ---------- update-check status ----------
+
+
+def _cmd_update_check_status(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import update_check
+    from cc_session_tools.lib.update_check_refresh import refresh
+
+    if args.refresh:
+        if os.environ.get(update_check.OPT_OUT_ENV, "") not in ("", "0"):
+            print(
+                f"{update_check.OPT_OUT_ENV} is set; --refresh looks it up once anyway.",
+                file=sys.stderr,
+            )
+        # httpx's timeout does not bound name resolution, so a hung resolver gets a hard stop.
+        outcome: list[bool] = []
+        worker = threading.Thread(target=lambda: outcome.append(refresh()), daemon=True)
+        worker.start()
+        worker.join(update_check.CHILD_WATCHDOG_S)
+        if not outcome or not outcome[0]:
+            print("Lookup failed, timed out or the result could not be stored.", file=sys.stderr)
+            return 1
+    for line in update_check.status_lines(__version__):
+        print(line)
+    return 0
+
+
 # ---------- machine-identity show / confirm ----------
 
 
@@ -4176,6 +4206,19 @@ def _build_parser() -> argparse.ArgumentParser:
     from cc_session_tools.lib.pdata.output_help import add_output_help
     add_output_help(pdata_sub)
 
+    # ---- update-check ----
+    update_check_parser = sub.add_parser(
+        "update-check", help="State of the up-to-date check that ordinary commands run"
+    )
+    update_check_sub = update_check_parser.add_subparsers(dest="verb", metavar="<verb>")
+    update_check_sub.required = True
+    update_check_status_parser = update_check_sub.add_parser(
+        "status", help="Show whether the check is on, the latest known version and the timings"
+    )
+    update_check_status_parser.add_argument(
+        "--refresh", action="store_true", help="Look up PyPI now and store the result"
+    )
+
     # ---- machine-identity ----
     machine_identity_parser = sub.add_parser(
         "machine-identity", help="This laptop's identity for pdata's cross-machine vector clock"
@@ -4585,7 +4628,7 @@ def main() -> None:
         parser.print_help(sys.stderr)
         sys.exit(1)
 
-    from cc_session_tools.lib import install_sync
+    from cc_session_tools.lib import install_sync, update_check
 
     # Bring ~/.claude's registration into line with the installed version
     # before dispatching. What goes stale on an upgrade is registration, not
@@ -4613,6 +4656,15 @@ def main() -> None:
         verb=getattr(args, "verb", None),
         installed_version=__version__,
     )
+
+    # After the sync so a freshly applied install is in place; one cached read, never the
+    # network (see lib/update_check). Skips hooks, doctor and the other exempt invocations.
+    update_check.maybe_notify(
+        noun=args.noun, verb=getattr(args, "verb", None), installed_version=__version__
+    )
+
+    if args.noun == "update-check":
+        sys.exit(_cmd_update_check_status(args))
 
     if args.noun == "hooks":
         if args.verb == "install":
