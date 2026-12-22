@@ -40,7 +40,7 @@ candidate with exactly that name, else the only candidate that starts with it. N
 be joined into a path. Anything else SHALL be reported as not a project.
 
 #### Scenario: Injection attempts
-- **WHEN** the argument is `x; touch f`, `$(id)`, `../project-bravo` or `project-alpha//`
+- **WHEN** the argument is `x; touch f`, `$(id)`, `../project-bravo`, `project-alpha//` or an absolute path (even to a symlink)
 - **THEN** it is reported as not a project, the list is shown, and no directory is changed and no process started
 
 #### Scenario: Symlink out of the root
@@ -141,6 +141,10 @@ other answer exits 1. Without a terminal it SHALL exit 1 naming `ccp init <proje
 - **WHEN** the prompt is missing, the user is on a terminal and answers `y`
 - **THEN** the default prompt is written and the session is launched
 
+#### Scenario: Another check fails first
+- **WHEN** `claude` is missing, or stdout is not a terminal, and the user would answer `y`
+- **THEN** the question is not asked and nothing is created
+
 #### Scenario: Declined or no terminal
 - **WHEN** the user answers `n`, or stdin is not a terminal
 - **THEN** no file is created, nothing is launched and the exit code is 1
@@ -148,7 +152,7 @@ other answer exits 1. Without a terminal it SHALL exit 1 naming `ccp init <proje
 ### Requirement: An existing profile elsewhere is never shadowed
 Before creating a default prompt (by start's offer, `init` or `init --force`) the command SHALL look
 for `orchestration-profile.md` in the project root and for an `orchestration profile:` line in the
-project's `CLAUDE.md` that names a file other than `prompts/orchestration.md`. When one exists the
+project's `CLAUDE.md` that names an existing file other than `prompts/orchestration.md`. When one exists the
 command SHALL create nothing, exit 1, name where the profile is and tell the user to move it to
 `prompts/orchestration.md`. It SHALL NOT copy it.
 
@@ -160,6 +164,10 @@ command SHALL create nothing, exit 1, name where the profile is and tell the use
 - **WHEN** the project's `CLAUDE.md` has the line `orchestration profile: docs/profile.md`
 - **THEN** the same refusal names the CLAUDE.md line
 
+#### Scenario: Line names no existing file
+- **WHEN** the `CLAUDE.md` line is prose (`orchestration profile: none yet`) or names a file that does not exist
+- **THEN** it is not a profile and `init` and start proceed
+
 #### Scenario: CLAUDE.md names the prompt file itself
 - **WHEN** the line names `prompts/orchestration.md`
 - **THEN** it is not treated as another location
@@ -168,7 +176,7 @@ command SHALL create nothing, exit 1, name where the profile is and tell the use
 `ccp init PROJECT` SHALL write `prompts/orchestration.md` from the skill's `references/default-prompt.md`
 with `<project>` replaced, using exclusive creation. An existing file SHALL be left untouched with exit 0.
 `--force` SHALL first save the old file beside it as `orchestration.md.<yyyy.MM.dd-HHmm>.bak`, never
-overwriting an earlier backup. A symlinked `prompts` or target SHALL be refused. Without a project, or
+overwriting an earlier backup. A symlinked `prompts` or target, a target that is not a regular file, and a failed write SHALL each be refused with a message and exit 1. The new file and the `.bak` SHALL keep the old file's mode. Without a project, or
 with an unknown one (exact name only), it SHALL exit 2 and offer no chooser.
 
 #### Scenario: First run
@@ -190,6 +198,22 @@ with an unknown one (exact name only), it SHALL exit 2 and offer no chooser.
 #### Scenario: Force twice in a minute
 - **WHEN** `--force` runs twice within one minute
 - **THEN** both backups exist under different names
+
+#### Scenario: Target is a directory
+- **WHEN** `prompts/orchestration.md` is a directory and `--force` is given
+- **THEN** init exits 1 saying it is not a regular file, with no traceback
+
+#### Scenario: Unwritable project
+- **WHEN** the project folder cannot be written (also through start's offer)
+- **THEN** the command exits 1 with a message that contains `cannot write` and creates nothing
+
+#### Scenario: Failed replace
+- **WHEN** the final replace fails
+- **THEN** the old file is unchanged and no temporary file remains
+
+#### Scenario: Permissions kept
+- **WHEN** `--force` replaces a file with mode 0600
+- **THEN** the new file and the `.bak` are 0600
 
 #### Scenario: Symlinked prompts folder
 - **WHEN** `prompts` is a symlink to a directory
@@ -239,8 +263,8 @@ alike, before changing directory, and SHALL pass any `ccd` validation failure th
 - **THEN** the command exits 1 saying so
 
 ### Requirement: Dry run runs every check of a real start
-`ccp --dry-run [PROJECT]` SHALL run the same checks in the same order as a real start (project, prompt,
-existing profile, tag rule and collision, `claude` on `PATH`), except the terminal requirement, SHALL
+`ccp --dry-run [PROJECT]` SHALL run the same checks in the same order as a real start (project, tag rule and
+collision, prompt, existing profile, `claude` on `PATH`), except the terminal requirement, SHALL
 report a missing prompt as an error without offering to create it, and on success SHALL print the
 project, prompt state, tag, session folder, launch command and message, creating and launching nothing.
 
@@ -256,12 +280,20 @@ project, prompt state, tag, session folder, launch command and message, creating
 `ccp status` and `ccst orch status` SHALL print the strict root, then for each candidate project its name,
 prompt state (`present`, `missing` or `invalid: <reason>`, using the start checks, with the location of
 an older profile when one exists) and the newest `cc-sessions/yyyyMMdd-*` folder whose name contains
-`orchestrat`, or `-`. A folder named by `CLD_SESSION_DIR` and any folder whose session has no user
-messages SHALL NOT count. It SHALL be read-only and SHALL exit 2 on extra arguments.
+`orchestrat`, or `-`. A folder named by `CLD_SESSION_DIR` and any folder whose session is known to have no user
+messages SHALL NOT count; a folder whose transcript cannot be found SHALL count; same-day numbered folders sort by number. It SHALL be read-only and SHALL exit 2 on extra arguments.
 
 #### Scenario: Mixed projects
 - **WHEN** `project-alpha` has a prompt and a used orchestration session folder and `project-bravo` has neither
 - **THEN** the table shows `present` and the folder name for `project-alpha`, and `missing` and `-` for `project-bravo`
+
+#### Scenario: Transcript gone
+- **WHEN** an orchestration folder's transcript can no longer be found
+- **THEN** the folder still counts, because it is not known to be empty
+
+#### Scenario: Numbered folders
+- **WHEN** `...-orchestration-9` and `...-orchestration-10` exist for the same day
+- **THEN** `-10` is shown
 
 #### Scenario: Just-created scaffold
 - **WHEN** the newest orchestration folder holds a session with no user messages

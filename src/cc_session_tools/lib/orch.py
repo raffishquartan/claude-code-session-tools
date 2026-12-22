@@ -8,11 +8,14 @@ tests inject it; the default launcher lives in ``cli/ccp.py`` (lib code does not
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import posixpath
 import re
 import shlex
+import shutil
 import stat
+import tempfile
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,7 +26,7 @@ from cc_session_tools import __version__
 from cc_session_tools.lib import rules
 from cc_session_tools.lib.levenshtein import distance
 from cc_session_tools.lib.roots import RootsConfigError, require_proj_root
-from cc_session_tools.lib.sessions import is_empty_session, session_name_taken
+from cc_session_tools.lib.sessions import session_is_empty_safe, session_name_taken
 
 PROMPT_RELPATH = "prompts/orchestration.md"
 # One read of the session's Read tool returns about 25,000 tokens (roughly 100 KiB); 64 KiB is what
@@ -61,6 +64,7 @@ ERROR_FRAGMENTS: dict[str, str] = {
     "other_profile": "already has a profile at",
     "prompts_not_dir": "is not a directory",
     "write_through_link": "refusing to write through a symlink",
+    "cannot_write": "cannot write",
     "tag_refused": "tag check failed",
     "no_free_tag": "no free tag",
     "no_claude": "claude is not on PATH",
@@ -69,7 +73,8 @@ ERROR_FRAGMENTS: dict[str, str] = {
 }
 
 _ARG_RE = re.compile(r"[a-z0-9-]+")
-_SESSION_FOLDER_RE = re.compile(r"^\d{8}-")
+_SESSION_FOLDER_RE = re.compile(r"^(\d{8})-[A-Za-z0-9][A-Za-z0-9-]*$")
+_TRAILING_NUMBER_RE = re.compile(r"^(.*?)(?:-(\d+))?$")
 _PROFILE_LINE_RE = re.compile(r"^\W*orchestration profile:\s*(.+?)\s*$", re.IGNORECASE)
 _CLAUDE_MD_READ_LIMIT = 1 << 20
 SUGGESTION_DISTANCE = 2
@@ -121,11 +126,11 @@ def default_io(launch: Callable[[Path, str, str, datetime], int]) -> IO:
 # ---------- projects ----------
 
 
-def projects_root() -> Path:
+def projects_root(prog: str) -> Path:
     try:
         return require_proj_root()
     except RootsConfigError as err:
-        raise OrchError(str(err)) from err
+        raise OrchError(f"{prog}: {err}") from err
 
 
 def list_projects(root: Path) -> list[str]:
@@ -192,7 +197,8 @@ def _complaint(arg: str, names: list[str], root: Path, prog: str) -> str:
             f"{prog}: {arg!r} {ERROR_FRAGMENTS['ambiguous']}: " + ", ".join(match.candidates)
         )
     lines = [f"{prog}: {arg!r} {ERROR_FRAGMENTS['not_a_project']} under {root}"]
-    why = explain_unlisted(root, arg.rstrip("/"))
+    plain = arg[:-1] if arg.endswith("/") else arg
+    why = explain_unlisted(root, plain) if _ARG_RE.fullmatch(plain) else None
     if why:
         lines.append(f"{prog}: {why}")
     close = suggest(arg, names)
@@ -303,20 +309,26 @@ def prompt_state(project_dir: Path) -> PromptState:
 
 
 def find_other_profile(project_dir: Path) -> str | None:
-    """Where the project keeps a profile in an older place the skill still reads, or None."""
+    """Where the project keeps a profile in an older place the skill still reads, or None. A
+    ``CLAUDE.md`` line counts only when it names a file that exists and is not the prompt file
+    itself (the skill treats a named file that is absent as no profile)."""
     if (project_dir / "orchestration-profile.md").is_file():
         return "orchestration-profile.md"
+    claude_md = project_dir / "CLAUDE.md"
     try:
-        with (project_dir / "CLAUDE.md").open("r", encoding="utf-8", errors="replace") as handle:
+        if not stat.S_ISREG(claude_md.stat().st_mode):
+            return None
+        with claude_md.open("r", encoding="utf-8", errors="replace") as handle:
             text = handle.read(_CLAUDE_MD_READ_LIMIT)
     except OSError:
         return None
+    own = prompt_path(project_dir).resolve()
     for line in text.splitlines():
         found = _PROFILE_LINE_RE.match(line)
         if found is None:
             continue
-        named = posixpath.normpath(found.group(1).strip("`'\" "))
-        if named != PROMPT_RELPATH:
+        candidate = project_dir / found.group(1).strip("`'\" ")
+        if candidate.is_file() and candidate.resolve() != own:
             return f"a line in CLAUDE.md ({line.strip()!r})"
     return None
 
@@ -374,17 +386,37 @@ def init_prompt(project_dir: Path, *, force: bool, now: datetime, prog: str) -> 
         raise OrchError(f"{prog}: {ERROR_FRAGMENTS['write_through_link']}: {prompts_dir if prompts_dir.is_symlink() else target}")
     if prompts_dir.exists() and not prompts_dir.is_dir():
         raise OrchError(f"{prog}: {prompts_dir} {ERROR_FRAGMENTS['prompts_not_dir']}")
-    prompts_dir.mkdir(exist_ok=True)
-    if not exists:
-        with target.open("x", encoding="utf-8") as handle:
-            handle.write(text)
-        return InitResult("created", target)
+    if exists and not stat.S_ISREG(target.lstat().st_mode):
+        raise OrchError(f"{prog}: {target} {ERROR_FRAGMENTS['prompt_not_file']}; remove it, then run init")
+    try:
+        prompts_dir.mkdir(exist_ok=True)
+        if not exists:
+            with target.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+            return InitResult("created", target)
+        return _replace_with_backup(target, prompts_dir, text, now)
+    except FileExistsError:
+        raise
+    except OSError as err:
+        raise OrchError(f"{prog}: {ERROR_FRAGMENTS['cannot_write']} {target}: {err.strerror}") from err
+
+
+def _replace_with_backup(target: Path, prompts_dir: Path, text: str, now: datetime) -> InitResult:
+    """Save ``target`` as a ``.bak`` (same mode), then replace it with ``text`` through a temporary
+    file in the same folder (same mode, removed if the replace does not happen)."""
     backup = _backup_path(prompts_dir, now)
     with target.open("rb") as source, backup.open("xb") as saved:
         saved.write(source.read())
-    scratch = prompts_dir / f".orchestration.md.{os.getpid()}.tmp"
-    scratch.write_text(text, encoding="utf-8")
-    os.replace(scratch, target)
+    shutil.copymode(target, backup)
+    descriptor, scratch_name = tempfile.mkstemp(prefix=".orchestration.md.", suffix=".tmp", dir=prompts_dir)
+    scratch = Path(scratch_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        shutil.copymode(target, scratch)
+        os.replace(scratch, target)
+    finally:
+        scratch.unlink(missing_ok=True)
     return InitResult("replaced", target, backup)
 
 
@@ -406,9 +438,19 @@ def pick_tag(project_dir: Path, now: datetime, prog: str) -> str:
     raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_free_tag']} for today after {MAX_TAG_TRIES} tries in {project_dir.name}")
 
 
+def _folder_order(name: str) -> tuple[str, int, str]:
+    """Sort key: date, then the numeric tag suffix (``-10`` after ``-9``; none counts as 1), then name."""
+    date = name[:8]
+    found = _TRAILING_NUMBER_RE.match(name)
+    number = found.group(2) if found else None
+    return (date, int(number) if number else 1, name)
+
+
 def last_orchestration(project_dir: Path) -> str | None:
     """Newest ``yyyyMMdd-*`` session folder whose name contains ``orchestrat``, skipping the folder
-    ``CLD_SESSION_DIR`` names (this session's own) and any whose session has no user messages."""
+    ``CLD_SESSION_DIR`` names (this session's own) and any whose session is known to have no user
+    messages. A folder whose transcript cannot be found (Claude Code deletes old ones) still counts,
+    as it does for the skill."""
     sessions = project_dir / "cc-sessions"
     if not sessions.is_dir():
         return None
@@ -420,10 +462,11 @@ def last_orchestration(project_dir: Path) -> str | None:
             for p in sessions.iterdir()
             if p.is_dir() and _SESSION_FOLDER_RE.match(p.name) and "orchestrat" in p.name
         ),
+        key=_folder_order,
         reverse=True,
     )
     for name in names:
-        if name != own_name and not is_empty_session(name, project_dir):
+        if name != own_name and session_is_empty_safe(name, project_dir) is not True:
             return name
     return None
 
@@ -432,7 +475,7 @@ def last_orchestration(project_dir: Path) -> str | None:
 
 
 def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
-    root = projects_root()
+    root = projects_root(prog)
     names = list_projects(root)
     if not names:
         raise OrchError(f"{prog}: {root} {ERROR_FRAGMENTS['no_projects']}; create a project folder there first")
@@ -447,6 +490,7 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
     state = prompt_state(project_dir)
     if state.kind == "invalid":
         raise OrchError(f"{prog}: {state.detail}")
+    offer = False
     if state.kind == "missing":
         other = find_other_profile(project_dir)
         if other:
@@ -454,6 +498,13 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
         missing = f"{prog}: {name} {ERROR_FRAGMENTS['no_prompt']} ({PROMPT_RELPATH})"
         if dry_run or not (io.stdin_tty and io.stderr_tty):
             raise OrchError(f"{missing}; run: ccp init {name}")
+        offer = True
+
+    if io.which("claude") is None:
+        raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
+    if not dry_run and not (io.stdin_tty and io.stdout_tty):
+        raise OrchError(f"{prog}: an interactive session {ERROR_FRAGMENTS['no_terminal']}; run it in a terminal")
+    if offer:
         print(f"{missing}. Create the default and start? [y/N] ", end="", file=io.err, flush=True)
         try:
             answer = io.read_line().strip().lower()
@@ -463,9 +514,6 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
             raise OrchError(f"{missing}; nothing created. Run ccp init {name} when ready")
         result = init_prompt(project_dir, force=False, now=now, prog=prog)
         print(f"{prog}: wrote {result.path}", file=io.err)
-
-    if io.which("claude") is None:
-        raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
 
     session_dir = project_dir / "cc-sessions" / f"{now:%Y%m%d}-{tag}"
     if dry_run:
@@ -477,8 +525,6 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
         print(f"  session_dir: {session_dir}", file=io.out)
         print(f"  launch_command: {shlex.join(['ccd', tag, FIRST_MESSAGE])}", file=io.out)
         return 0
-    if not (io.stdin_tty and io.stdout_tty):
-        raise OrchError(f"{prog}: an interactive session {ERROR_FRAGMENTS['no_terminal']}; run it in a terminal")
     if tag != f"{name}-{TAG_LABEL}":
         first = f"{name}-{TAG_LABEL}"
         print(f"{prog}: today's {first} session already exists; starting {tag} (resume the first with: ccr {first})", file=io.err)
@@ -488,7 +534,7 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
 def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
     if arg is None:
         raise OrchError(f"{prog}: {ERROR_FRAGMENTS['init_needs_project']}: {prog} init PROJECT [--force]", EXIT_USAGE)
-    root = projects_root()
+    root = projects_root(prog)
     names = list_projects(root)
     if arg not in names:
         text = _complaint(arg, names, root, prog) if names else f"{prog}: {root} {ERROR_FRAGMENTS['no_projects']}"
@@ -506,8 +552,8 @@ def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
     return 0
 
 
-def run_status(*, io: IO) -> int:
-    root = projects_root()
+def run_status(*, io: IO, prog: str) -> int:
+    root = projects_root(prog)
     names = list_projects(root)
     print(f"projects root: {root}", file=io.out)
     if not names:
@@ -568,14 +614,15 @@ def cli(argv: list[str], *, prog: str, io: IO) -> int:
     else:
         verb, rest = "start", args
     try:
-        parsed = _parser(verb, prog).parse_args(rest)
+        with contextlib.redirect_stdout(io.out), contextlib.redirect_stderr(io.err):
+            parsed = _parser(verb, prog).parse_args(rest)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else (0 if stop.code is None else EXIT_USAGE)
     try:
         if verb == "init":
             return run_init(parsed.project, force=parsed.force, io=io, prog=prog)
         if verb == "status":
-            return run_status(io=io)
+            return run_status(io=io, prog=prog)
         return run_start(parsed.project, dry_run=parsed.dry_run, io=io, prog=prog)
     except OrchError as err:
         print(str(err), file=io.err)

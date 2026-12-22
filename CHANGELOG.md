@@ -17,8 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the `pm-do-project-weekly-orchestration` skill. With no project, or an unknown one, they show a
   numbered list to pick from; a unique prefix works as the argument. `ccp init <project>` writes the
   default prompt without ever overwriting an edited file (`--force` saves a `.bak` first and refuses
-  when the project already keeps a profile in `orchestration-profile.md` or a `CLAUDE.md` line);
-  `ccp status` shows each project's last orchestration session and prompt state; `--dry-run` runs
+  when the project already keeps a profile in `orchestration-profile.md` or a `CLAUDE.md` line that
+  names an existing file; it keeps the old file's permissions and reports unwritable folders as an
+  error, not a traceback);
+  `ccp status` shows each project's last orchestration session (a folder whose transcript Claude Code
+  has deleted still counts; same-day numbered folders sort numerically) and prompt state; `--dry-run` runs
   every check of a real start. A real start needs a terminal. `ccst doctor` checks that `ccp` is on
   `PATH`. Guide: `docs/orchestration-command.md`.
 - The orchestration skill ships `references/default-prompt.md`, the fill-in default that

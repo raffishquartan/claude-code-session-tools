@@ -8,6 +8,9 @@ from __future__ import annotations
 import io as stdio
 import json
 import os
+import signal
+import stat
+import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -175,14 +178,19 @@ def test_suggest_close_and_lowercase_names() -> None:
     assert orch.suggest("zzzzzzzz", NAMES) == []
 
 
-@pytest.mark.parametrize("arg", ["x; touch f", "$(id)", "../project-bravo", "project-alpha//"])
-def test_injection_samples_start_nothing(env: Path, arg: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("arg", ["x; touch f", "$(id)", "../project-bravo", "project-alpha//", "/abs/path"])
+def test_injection_samples_start_nothing(env: Path, arg: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def forbidden(*_a: object, **_k: object) -> None:
+        raise AssertionError("a process was started")
+
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(os, "system", forbidden)
+    monkeypatch.setattr(os, "execvpe", forbidden)
     make_project(env, "project-alpha")
     fake = Fake(stdin_tty=False)
     assert run(fake, arg) == 2
     assert "is not a project" in fake.err.getvalue()
     assert fake.launched == []
-    assert not (tmp_path / "f").exists()
 
 
 def test_named_symlink_out_of_root_says_where_it_goes(env: Path, tmp_path: Path) -> None:
@@ -409,6 +417,8 @@ def test_find_other_profile(env: Path) -> None:
     (project / "orchestration-profile.md").write_text("x")
     assert orch.find_other_profile(project) == "orchestration-profile.md"
     (project / "orchestration-profile.md").unlink()
+    (project / "docs").mkdir()
+    (project / "docs" / "profile.md").write_text("x")
     (project / "CLAUDE.md").write_text("# p\n- orchestration profile: `docs/profile.md`\n")
     assert "CLAUDE.md" in (orch.find_other_profile(project) or "")
     (project / "CLAUDE.md").write_text("orchestration profile: prompts/orchestration.md\n")
@@ -431,6 +441,8 @@ def test_start_with_an_older_profile_creates_nothing_and_does_not_offer(env: Pat
 @pytest.mark.parametrize("extra", [[], ["--force"]])
 def test_init_with_an_older_profile_creates_nothing(env: Path, extra: list[str]) -> None:
     project = make_project(env, "project-alpha", prompt=None)
+    (project / "docs").mkdir()
+    (project / "docs" / "profile.md").write_text("x")
     (project / "CLAUDE.md").write_text("orchestration profile: docs/profile.md\n")
     fake = Fake()
     assert run(fake, "init", "project-alpha", *extra) == 1
@@ -895,12 +907,12 @@ def test_status_roots_error(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------- command line ----------
 
 
-def test_version_and_help_exit_zero(capsys: pytest.CaptureFixture[str]) -> None:
+def test_version_and_help_exit_zero() -> None:
     fake = Fake()
     assert run(fake, "--version") == 0
-    assert capsys.readouterr().out.startswith("ccp ")
+    assert fake.out.getvalue().startswith("ccp ")
     assert run(fake, "--help") == 0
-    assert "init PROJECT" in capsys.readouterr().out
+    assert "init PROJECT" in fake.out.getvalue()
 
 
 def test_unknown_option_is_a_usage_error() -> None:
@@ -911,3 +923,185 @@ def test_every_error_fragment_is_used_by_the_module() -> None:
     source = Path(orch.__file__).read_text()
     for key in orch.ERROR_FRAGMENTS:
         assert f"ERROR_FRAGMENTS['{key}']" in source or key in ("roots", "ccd_refused"), key
+
+
+# ---------- code review 9 ----------
+
+
+def test_init_force_over_a_directory_is_refused_not_a_traceback(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    (project / "prompts" / "orchestration.md").mkdir(parents=True)
+    fake = Fake()
+    assert run(fake, "init", "project-alpha", "--force") == 1
+    assert "is not a regular file" in fake.err.getvalue()
+    assert "Traceback" not in fake.err.getvalue()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_init_in_a_read_only_project_is_a_structured_error(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    project.chmod(0o555)
+    try:
+        fake = Fake()
+        assert run(fake, "init", "project-alpha") == 1
+    finally:
+        project.chmod(0o755)
+    assert "cannot write" in fake.err.getvalue()
+    assert not (project / "prompts").exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_the_start_offer_in_a_read_only_project_is_a_structured_error(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    project.chmod(0o555)
+    try:
+        fake = Fake(answers=["y"])
+        assert run(fake, "project-alpha") == 1
+    finally:
+        project.chmod(0o755)
+    assert "cannot write" in fake.err.getvalue()
+    assert fake.launched == []
+
+
+def test_init_force_failing_to_replace_leaves_no_temp_file_and_the_original(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = make_project(env, "project-alpha")
+    before = orch.prompt_path(project).read_bytes()
+
+    def boom(src: object, dst: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(orch.os, "replace", boom)
+    fake = Fake()
+    assert run(fake, "init", "project-alpha", "--force") == 1
+    assert "cannot write" in fake.err.getvalue()
+    assert orch.prompt_path(project).read_bytes() == before
+    assert [p.name for p in (project / "prompts").iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_init_force_keeps_the_file_mode_on_the_new_file_and_the_backup(env: Path) -> None:
+    project = make_project(env, "project-alpha")
+    orch.prompt_path(project).chmod(0o600)
+    old = os.umask(0o022)
+    try:
+        assert run(Fake(), "init", "project-alpha", "--force") == 0
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(orch.prompt_path(project).stat().st_mode) == 0o600
+    [backup] = list((project / "prompts").glob("*.bak"))
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Orchestration profile: none yet",
+        "orchestration profile: docs/gone.md",
+        "orchestration profile:",
+    ],
+)
+def test_a_profile_line_naming_no_existing_file_is_not_a_profile(env: Path, line: str) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    (project / "CLAUDE.md").write_text(f"# p\n{line}\n")
+    assert orch.find_other_profile(project) is None
+    fake = Fake()
+    assert run(fake, "init", "project-alpha") == 0
+    assert orch.prompt_path(project).exists()
+
+
+def test_a_profile_line_naming_an_existing_file_is_found(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    (project / "docs").mkdir()
+    (project / "docs" / "profile.md").write_text("x")
+    (project / "CLAUDE.md").write_text("- orchestration profile: `docs/profile.md`\n")
+    assert "docs/profile.md" in (orch.find_other_profile(project) or "")
+
+
+def test_a_profile_line_naming_the_prompt_through_a_link_is_not_another_location(env: Path) -> None:
+    project = make_project(env, "project-alpha")
+    (project / "alias.md").symlink_to(orch.prompt_path(project))
+    (project / "CLAUDE.md").write_text("orchestration profile: alias.md\n")
+    assert orch.find_other_profile(project) is None
+
+
+def test_a_claude_md_that_is_a_fifo_does_not_hang(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    os.mkfifo(project / "CLAUDE.md")
+
+    def stuck(_n: int, _f: object) -> None:
+        raise TimeoutError("find_other_profile blocked on a FIFO")
+
+    signal.signal(signal.SIGALRM, stuck)
+    signal.alarm(5)
+    try:
+        assert orch.find_other_profile(project) is None
+    finally:
+        signal.alarm(0)
+
+
+def test_status_counts_a_used_session_whose_transcript_is_gone(env: Path) -> None:
+    project = make_project(env, "project-bravo")
+    (project / "cc-sessions" / "20261101-project-bravo-orchestration").mkdir(parents=True)
+    fake = Fake()
+    assert run(fake, "status") == 0
+    assert fake.out.getvalue().splitlines()[-1].split()[1] == "20261101-project-bravo-orchestration"
+
+
+def test_start_offer_writes_nothing_when_claude_is_missing_or_stdout_is_redirected(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    for fake in (Fake(claude=False, answers=["y"]), Fake(stdout_tty=False, answers=["y"])):
+        assert run(fake, "project-alpha") == 1
+        assert fake.reads == 0
+        assert not (project / "prompts").exists()
+        assert fake.launched == []
+
+
+def test_an_absolute_path_argument_is_never_followed(env: Path, tmp_path: Path) -> None:
+    make_project(env, "project-alpha")
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "lnk"
+    link.symlink_to(target)
+    fake = Fake(stdin_tty=False)
+    assert run(fake, str(link)) == 2
+    assert "resolves" not in fake.err.getvalue()
+    assert str(target) not in fake.err.getvalue()
+
+
+def test_the_roots_error_carries_the_program_prefix(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT")
+    fake = Fake()
+    assert run(fake, "status") == 1
+    assert fake.err.getvalue().startswith("ccp: ")
+    fake = Fake()
+    assert run(fake, "status", prog="ccst orch") == 1
+    assert fake.err.getvalue().startswith("ccst orch: ")
+
+
+def test_same_day_numbered_folders_sort_numerically(env: Path) -> None:
+    project = make_project(env, "project-alpha")
+    for n in (None, 2, 3, 9, 10, 20):
+        suffix = "" if n is None else f"-{n}"
+        make_session(project, f"{TODAY}-project-alpha-orchestration{suffix}", user_typed=True)
+    assert orch.last_orchestration(project) == f"{TODAY}-project-alpha-orchestration-20"
+    (project / "cc-sessions" / f"{TODAY}-project-alpha-orchestration-20").rename(
+        project / "cc-sessions" / "gone"
+    )
+    assert orch.last_orchestration(project) == f"{TODAY}-project-alpha-orchestration-10"
+
+
+def test_a_session_folder_with_odd_characters_is_never_listed(env: Path) -> None:
+    project = make_project(env, "project-alpha")
+    make_session(project, "20261215-project-alpha-orchestration", user_typed=True)
+    make_session(project, "20261216-orchestrat\x1b[31mion", user_typed=True)
+    assert orch.last_orchestration(project) == "20261215-project-alpha-orchestration"
+
+
+def test_usage_errors_go_to_the_injected_streams(env: Path) -> None:
+    fake = Fake()
+    assert run(fake, "--nope") == 2
+    assert "usage:" in fake.err.getvalue()
+    fake = Fake()
+    assert run(fake, "--version") == 0
+    assert fake.out.getvalue().startswith("ccp ")

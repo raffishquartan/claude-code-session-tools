@@ -25,10 +25,11 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 ### 1. Install or upgrade the package
 
 ```sh
-uv tool install --reinstall claude-code-session-tools
+uv tool upgrade claude-code-session-tools    # or: uv tool install --reinstall claude-code-session-tools
 ```
 
-The `ccp` command appears only after a reinstall that includes this version. Run any `ccst` command
+The `ccp` command appears once the installed version includes it (an upgrade or a reinstall both add
+the new command). Run any `ccst` command
 once afterwards (for example `ccst doctor`): that syncs the skills in `~/.claude/skills`, which `ccp`
 itself does not do (`ccd` and `ccr` do not either; `ccst orch` does).
 
@@ -105,13 +106,16 @@ directory.
   it from a session that ran and finished. Ctrl-C at the list or the question exits 130.
 - A real start needs a terminal (stdin and stdout). The list needs stdin and stderr to be terminals;
   without them it prints the list and exits 2.
-- `ccp init --force` saves the old file beside it as `orchestration.md.<yyyy.MM.dd-HHmm>.bak`.
+- `ccp status` counts an orchestration folder even when Claude Code has already deleted its transcript
+  (it keeps them 30 days by default), and skips only a folder known to hold no user messages.
+- `ccp init --force` keeps the old file's permissions on the new file and on the `.bak`, and saves the old file beside it as `orchestration.md.<yyyy.MM.dd-HHmm>.bak`.
 - Exit codes: 0 done, dry run, cancelled; 1 an error (the table below); 2 usage or a choice needed with
   no terminal; 130 interrupted.
 
 ## Errors and fixes
 
-Every message starts with `ccp:` (or `ccst orch:`).
+Messages from this command start with `ccp:` (or `ccst orch:`); `ccd`'s start with `ccd:` and
+argument errors with `usage:`.
 
 | Message contains | Cause | Fix |
 | --- | --- | --- |
@@ -129,6 +133,7 @@ Every message starts with `ccp:` (or `ccst orch:`).
 | `is larger than` | The file exceeds 65536 bytes | Trim it; link long background material instead of pasting it. |
 | `already has a profile at` | An older profile exists (`orchestration-profile.md` or a `CLAUDE.md` line) and no prompt file | Move that file to `project-alpha/prompts/orchestration.md` yourself. |
 | `is not a directory` | `prompts` is a file | Rename or remove it, then `ccp init`. |
+| `cannot write` | The project folder or `prompts` is not writable, the disk is full, or the replace failed (the old file is kept) | Fix the permissions or space, then run `ccp init` again. |
 | `refusing to write through a symlink` | `init` found `prompts` or the prompt file is a symlink | Replace the link with a real folder or file, or leave the shared file alone. |
 | `tag check failed` | `ccd`'s rule rejects the tag (usually a project folder name `ccd` does not accept) | Rename the folder to lower-case letters, digits and single dashes. |
 | `no free tag` | Twenty orchestration sessions already exist today | Resume one with `ccr`, or wait until tomorrow. |
