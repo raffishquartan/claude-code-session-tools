@@ -1,6 +1,6 @@
 ---
 name: pm-update-central-files
-description: Use when the user is about to end a session or wants all coordination and record-keeping files brought up to date before exit. Triggers on "/pm-update-central-files", "wrap up the session", "update all the files", "before I exit", "bring everything up to date", "sync session state", or any prompt that signals pre-exit cleanup. Auto-updates items already mandated by global CLAUDE.md (WORKLOG.md, auto-memory, session-output index) without asking; presents a checkpoint table only for items that need human judgement (out/ deliverable renames, project CLAUDE.md edits, central coordination files, git commits).
+description: Use when the user is about to end a session or wants all coordination and record-keeping files brought up to date before exit. Triggers on "/pm-update-central-files", "wrap up the session", "update all the files", "before I exit", "bring everything up to date", "sync session state", or any prompt that signals pre-exit cleanup. Auto-updates items already mandated by global CLAUDE.md (WORKLOG.md, auto-memory, session-output index) without asking; presents a checkpoint table only for items that need human judgement (out/ deliverable renames, project CLAUDE.md edits, central coordination files, git commits, pdata groups worked on, project files the project CLAUDE.md names, the correspondence audit).
 ---
 
 # Update Central Files (pm-)
@@ -59,7 +59,9 @@ Do NOT use for:
 2. **Project `CLAUDE.md`** (working dir) - if a durable project-level fact was learned this session that warrants codifying. Do NOT add session narrative.
 3. **Central coordination files** in the parent folder (INDEX.md, PEOPLE.md, STATUS.md, timelines, tracking logs) - per-file judgement. Read first, diff mentally, propose minimal updates.
 4. **Git** - if the working directory is a git repo with uncommitted session changes, show `git status` and ask whether to commit. NEVER auto-commit (per global CLAUDE.md). Follow the one-branch-per-feature and small-coherent-commits rules.
-5. **Correspondence audit** (conditional - see Step 1b) - only in projects where the working directory has a `correspondence/` folder and a project CLAUDE.md that mandates archiving. Surfaces any session-referenced messages not archived to `correspondence/`. Present as NEEDS ACTION (list each gap with "archive via the project's correspondence mirror skill", or, when the project has none, "archive by hand; `/pm-create-project-mirror-skill` can create one") or OK (no gaps). Never skip this row in qualifying projects.
+5. **pdata groups worked on** - groups the session's WORKLOG mentions, plus groups the project CLAUDE.md says to update after the kind of work done, excluding `session-output` (AUTO item 3 owns it). "Should have touched" is judged only from the CLAUDE.md list. Compare each group's rows with what the session did (`ccst pdata schema list --project <project> --format json` for `row_count` and `max_updated_at`, an epoch to compare with the session start; `ccst pdata query --project <project> --group <group> --where "updated_at >= <session start epoch>"` for the rows the session added or changed). Present missing or stale rows with the proposed adds or updates, or OK. Write only after approval, one record at a time, matching on the natural key before adding (the match-before-add rule in `pm-project-mirror-reference/references/closeout.md` section 2). Apply AUTO item 3's guard: if the pdata commands fail because `<project>` is outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, skip this item and say so in the Step 5 report.
+6. **Project files the project CLAUDE.md names** (analysis write-ups, deadline tables, people files, pointer files) - read each, propose minimal edits as a per-file diff, or OK. These are in the project itself, not the central coordination files of item 3. If the CLAUDE.md names none, say so in the Step 5 report.
+7. **Correspondence audit** (conditional - see Step 1b) - only in projects where the working directory has a `correspondence/` folder and a project CLAUDE.md that mandates archiving. Surfaces any session-referenced messages not archived to `correspondence/`. Present as NEEDS ACTION (list each gap with "archive via the project's correspondence mirror skill", or, when the project has none, "archive by hand; `/pm-create-project-mirror-skill` can create one") or OK (no gaps). Never skip this row in qualifying projects.
 
 ## Process
 
@@ -71,6 +73,7 @@ Before doing anything, list:
 - Parent folder of working directory for central coordination files (files only, not just dir listing)
 - `git status` if a repo
 - `~/.claude/projects/<...>/memory/` to see what already exists
+- `ccst pdata schema list --project <project> --format json` for the groups and their last update (input to CHECKPOINT item 5), and the files the project `CLAUDE.md` names for update (CHECKPOINT item 6)
 - `ccst pdata list --project <project> --group session-output` to see what the index already has for this project (informs Step 2's session-output AUTO item - only new files need adding)
 
 ### Step 1b: Correspondence audit (conditional)
@@ -91,7 +94,7 @@ If both conditions are met:
 
 2. **List `correspondence/`.** Run `ls <working-dir>/correspondence/` and note the filenames.
 
-3. **Cross-check each reference.** The naming pattern is `<yyyy.MM.dd> <HHmm> - <sender> <channel> to <recipient>.<ext>`. A reference is covered if a `.md` file exists for that message (matching date, sender, and channel). A visual record (`.png` or `.pdf`) should also be present - note `.md`-only entries as a secondary gap.
+3. **Cross-check each reference.** The naming pattern is the project's if its CLAUDE.md states one, else the default in `pm-project-mirror-reference/references/file-names.md`. A reference is covered if a `.md` file exists for that message (matching date, sender, and channel). A visual record (`.png` or `.pdf`) should also be present - note `.md`-only entries as a secondary gap. Attachment files (`-att-<n>` suffix) never count as the message's record or visual record.
 
 4. **Compile the gap list.** Any referenced message with no matching `.md` in `correspondence/` is an unarchived gap. Messages flagged as "outstanding" in the WORKLOG count as gaps even if not individually identified in step 1.
 
@@ -111,7 +114,7 @@ Work through the approved list. Minimal, surgical edits.
 
 ### Step 5: Final report
 
-Summarise: what auto-applied, what checkpoint-approved-and-applied, what skipped, what still open. Include file paths so the user can spot-check.
+Summarise: what auto-applied, what checkpoint-approved-and-applied, what skipped, what still open. Include two lines: pdata groups updated and project files updated, each with a reason, or "none applicable" with the reason (for example the project is outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, or its CLAUDE.md names no files). Never omit them silently. Include file paths so the user can spot-check.
 
 ## Common Mistakes
 
@@ -151,4 +154,6 @@ Summarise: what auto-applied, what checkpoint-approved-and-applied, what skipped
 | Project CLAUDE.md | Working dir | CHECKPOINT | Surface durable-fact change for approval |
 | Central files | Parent folder | CHECKPOINT | Read, diff, propose minimal update |
 | Git | Working dir repo | CHECKPOINT | Show status, ask for commit |
+| pdata groups worked on | `ccst pdata` groups from the WORKLOG and CLAUDE.md, not `session-output` | CHECKPOINT | Propose missing or stale rows; skip outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` |
+| Project files named in CLAUDE.md | Working dir | CHECKPOINT | Per-file diff proposal |
 | Correspondence audit | `correspondence/` in working dir | CHECKPOINT (conditional) | Run Step 1b; surface gaps with "archive via the project's correspondence mirror skill" |

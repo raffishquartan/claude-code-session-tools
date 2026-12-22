@@ -73,6 +73,16 @@ COVERAGE = [
     ('references/meetings-and-calls.md', 'only after the user confirms'),
     ('references/meetings-and-calls.md', 'recorded as C'),
     ('references/meetings-and-calls.md', 'ask which to use and write nothing'),
+    ('references/file-names.md', 'the project\'s CLAUDE.md wins'),
+    ('references/file-names.md', '`xxxx`'),
+    ('references/file-names.md', '-att-<n>'),
+    ('references/file-names.md', 'summary file for a call, else its transcript, else its audio file'),
+    ('references/file-names.md', 'by default the user last'),
+    ('references/file-names.md', 'default for correspondence'),
+    ('references/file-names.md', 'default for calls and meetings'),
+    ('references/file-names.md', 'default for messaging apps'),
+    ('references/file-names.md', 'never a file type'),
+    ('references/closeout.md', 'references/file-names.md'),
 ]
 
 

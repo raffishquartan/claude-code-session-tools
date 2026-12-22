@@ -4,7 +4,7 @@
 
 Read these from the project CLAUDE.md by grepping its section headings; do not load the whole file. Ask the user once for anything missing, record the answer in the WORKLOG and propose it as a CLAUDE.md addition (a checkpoint item, not an automatic edit).
 
-1. File-name pattern for correspondence and for calls, including the unknown-time token and the attachment suffix.
+1. File-name pattern (with its unknown-time token and attachment suffix): the project's CLAUDE.md wins, else the defaults in `references/file-names.md`.
 2. Folder layout: `correspondence/` (flat or nested), `meetings-and-calls/`, filing destinations, workstream folders.
 3. pdata groups: the `correspondence` group and its key field (`ccst pdata schema show --project <p> --group correspondence`); the `meetings-and-calls` group if any; the people groups.
 4. Relevance source: a relevance spec, a monitored-sender table, or the matter column.

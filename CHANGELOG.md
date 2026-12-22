@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `pm-project-mirror-reference/references/file-names.md`: the one shipped place that defines
+  file-name patterns for correspondence, messaging apps, calls and meetings, the unknown-time token
+  (`xxxx`), the attachment suffix (`-att-<n>`) and the precedence (project CLAUDE.md first).
+  `pm-update-central-files`, `pm-create-project-mirror-skill`, the layout reference and the
+  close-out reference point to it instead of copying the pattern.
+- `pm-update-central-files` checks the pdata groups the session worked on and the project files the
+  project CLAUDE.md names (checkpoint items, `session-output` excluded) and reports both; its
+  correspondence audit ignores attachment files.
 - Ordinary `ccst` commands print one stderr line, at most once a day, when a newer release is on
   PyPI, naming `uv tool upgrade claude-code-session-tools`. On by default, read from a cache so no
   command waits for the network, silent off a terminal, for hooks and for path installs.
