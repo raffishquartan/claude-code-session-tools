@@ -158,3 +158,8 @@ def test_a_process_substitution_after_a_redirection_is_its_target() -> None:
     assert [w.value for w in bash.words] == ["bash", "s.sh"]
     assert bash.stdin_redirected
     assert [(op, t.expansions[0].kind) for op, t in bash.redirects] == [("<", "command")]
+
+
+def test_a_reserved_word_ends_at_a_glued_paren() -> None:
+    first = split_commands("for((i=0;i<3;i++)); do echo $i; done")
+    assert all(not w.glob_groups for c in first for w in c.words)

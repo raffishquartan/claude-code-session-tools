@@ -128,3 +128,24 @@ def test_rendered_script_inherits_stdin(command: str, ctx: HookContext) -> None:
 
 def test_rendered_script_without_stdin_is_allowed(ctx: HookContext) -> None:
     assert _verdict("echo ls > s.sh; bash s.sh", ctx) is None
+
+
+# ---- Medium 5: `for((...))` and `while((...))` are arithmetic, not glob groups ----
+
+@pytest.mark.parametrize("command", [
+    "for((i=0;i<3;i++)); do echo $i; done",
+    "for((i=0;i<3;i++)); do uv run pytest -q; done",
+    "i=0; while((i++<3)); do ls; done",
+    "until((i>3)); do ls; done",
+    "if((1)); then ls; fi",
+])
+def test_arithmetic_after_a_keyword_is_allowed(command: str, ctx: HookContext) -> None:
+    assert _verdict(command, ctx) is None, (command, _verdict(command, ctx))
+
+
+def test_arithmetic_after_a_keyword_keeps_the_scratchpad(tmp_path: Path) -> None:
+    pad = tmp_path / "pad"
+    pad.mkdir()
+    (pad / "x").write_text("")
+    ctx = HookContext(cwd=str(tmp_path), scratchpad=pad)
+    assert check_command_detailed(f"while((0)); do rm -rf {pad}/x; done", ctx) is None

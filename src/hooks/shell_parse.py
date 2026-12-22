@@ -223,6 +223,11 @@ class _PendingHeredoc:
     owner: int | None = None
 
 
+# Reserved words that a glued `(` ends rather than extends.
+_RESERVED_BEFORE_PAREN = frozenset({
+    "for", "while", "until", "if", "elif", "select", "do", "then", "else", "time", "!",
+    "function", "repeat", "coproc",
+})
 # An assignment word up to its `=`: an array assignment `name=(...)` follows it.
 _ASSIGNMENT_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$")
 
@@ -650,7 +655,10 @@ class _Parser:
     def _glued_group_starts(self, b: _WordBuilder) -> bool:
         """True when the `(` at the cursor, glued to word text, opens a glob group: not an array
         assignment (`name=(...)`) and not a function definition (`name ()`)."""
-        if _ASSIGNMENT_PREFIX_RE.match("".join(b.chars)):
+        text = "".join(b.chars)
+        if _ASSIGNMENT_PREFIX_RE.match(text) or text in _RESERVED_BEFORE_PAREN:
+            # An array assignment, or a reserved word, which bash and zsh end at `(`
+            # (`for((i=0;i<3;i++))`, `while((n--))`).
             return False
         return not self.s[self.i + 1:].lstrip(" \t").startswith(")")
 
