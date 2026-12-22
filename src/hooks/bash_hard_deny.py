@@ -1394,6 +1394,16 @@ def _skip_options(words: tuple[Word, ...], i: int, arg_opts: frozenset[str]) -> 
 
 
 _NO_FEED = _Feed()
+# Shell options that take the next word as their value, and options whose value is code.
+_SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"})
+_SHELL_CODE_OPTS = frozenset({"-C", "--init-command", "--command"})
+# Long flags of bash, zsh and fish that take no value.
+_SHELL_KNOWN_LONG_FLAGS = frozenset({
+    "--norc", "--noprofile", "--login", "--posix", "--verbose", "--version", "--help",
+    "--debugger", "--restricted", "--noediting", "--pretty-print", "--dump-strings",
+    "--dump-po-strings", "--no-rcs", "--no-globalrcs", "--interactive", "--privileged",
+    "--no-config", "--private", "--no-execute", "--profile",
+})
 # Earlier commands of one pipeline kept for the xargs feeder check.
 _MAX_PRODUCERS = 32
 _PIPES = ("|", "|&")
@@ -2496,16 +2506,29 @@ def _scan_shell(
     executes (D6)."""
     has_c = False
     has_s = False
+    unknown = False
+    # Code given to an option rather than as the `-c` string: fish -C/--init-command/--command.
+    code: list[tuple[Word, str]] = []
     i = 0
     while i < len(args):
         v = args[i].value
         if v == "--":
             i += 1
             break
-        if v in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+        if v in _SHELL_VALUE_OPTS:
             i += 2
             continue
+        if v in _SHELL_CODE_OPTS:
+            if i + 1 < len(args):
+                code.append((args[i + 1], args[i + 1].value))
+            i += 2
+            continue
+        if v.startswith(tuple(f"{o}=" for o in _SHELL_CODE_OPTS if o.startswith("--"))):
+            code.append((args[i], v.split("=", 1)[1]))
+            i += 1
+            continue
         if v.startswith("--"):
+            unknown = unknown or v.split("=", 1)[0] not in _SHELL_KNOWN_LONG_FLAGS
             i += 1
             continue
         if len(v) > 1 and v[0] in "-+":
@@ -2514,9 +2537,23 @@ def _scan_shell(
             i += 1
             continue
         break
+    if unknown and not has_c:
+        # An option the loop does not know may have taken the next word as its value, so a later
+        # `-c` may still be the shell's: read its string too (fail safe).
+        for k in range(i, len(args) - 1):
+            if re.match(r"^-[A-Za-z]*c[A-Za-z]*$", args[k].value):
+                code.append((args[k + 1], args[k + 1].value))
+                break
     if from_xargs:
         _xargs_code(scan, feed)
     inherited = replace(feed, heredocs=(), stdin_file=None)
+    for word, text in code:
+        if _line_fed(word, scan):
+            scan.unreadable.append(_UNREADABLE_LINE_BUILT)
+        if word.dynamic:
+            scan.opacity.append(_OPAQUE_SHELL_STRING)
+        scan.runs_code = True
+        _scan_text(text, scan, from_xargs=from_xargs, depth=depth + 1, feed=inherited)
     if has_c:
         if i < len(args):
             if _line_fed(args[i], scan):
