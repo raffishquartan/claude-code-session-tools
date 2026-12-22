@@ -165,3 +165,20 @@ def test_rendered_printf_text_is_searched(command: str, ctx: HookContext) -> Non
 
 def test_rendered_printf_without_a_delete_is_allowed(ctx: HookContext) -> None:
     assert _verdict("printf 'all:\\n\\techo hi\\n' > Makefile; make", ctx) is None
+
+
+# ---- Medium 7: bash --rcfile and --init-file run their file ----
+
+@pytest.mark.parametrize("command", [
+    f"{B64} > s; bash --rcfile s -ic true",
+    f"{B64} > s; bash --init-file s -ic true",
+    "rev <<< x > s; bash --rcfile=s -ic true",
+    "rev <<< x > s; bash --init-file=s -ic true",
+])
+def test_rcfile_is_executed(command: str, ctx: HookContext) -> None:
+    verdict = _verdict(command, ctx)
+    assert verdict is not None and verdict[0] == "unreadable-code", (command, verdict)
+
+
+def test_rcfile_written_literally_is_checked(ctx: HookContext) -> None:
+    assert _verdict("echo 'export X=1' > s; bash --rcfile s -ic true", ctx) is None

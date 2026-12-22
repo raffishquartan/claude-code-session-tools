@@ -1399,6 +1399,7 @@ _NO_FEED = _Feed()
 # Shell options that take the next word as their value, and options whose value is code.
 _SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file", "--emulate"})
 _SHELL_CODE_OPTS = frozenset({"-C", "--init-command", "--command"})
+_SHELL_START_FILE_OPTS = ("--rcfile", "--init-file")
 # Long flags of bash, zsh and fish that take no value.
 _SHELL_KNOWN_LONG_FLAGS = frozenset({
     "--norc", "--noprofile", "--login", "--posix", "--verbose", "--version", "--help",
@@ -2527,6 +2528,13 @@ def _scan_shell(
         if v == "--":
             i += 1
             break
+        if v in _SHELL_START_FILE_OPTS and i + 1 < len(args):
+            _exec_operand(args[i + 1], scan, cid, "shell", feed=feed)  # a start-up file it runs
+        elif v.startswith(tuple(f"{o}=" for o in _SHELL_START_FILE_OPTS)):
+            path = v.split("=", 1)[1]
+            scan.executions.append(_Exec(path, cid, "exact", "shell", feed))
+            i += 1
+            continue
         if v in _SHELL_VALUE_OPTS:
             i += 2
             continue

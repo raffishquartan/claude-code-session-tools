@@ -58,7 +58,7 @@ line (`Makefile`, `GNUmakefile`, `*.mk`, `setup.py`, `pyproject.toml`, `build.rs
 `justfile`, `noxfile.py`, `tox.ini`, `.pre-commit-config.yaml`); git configuration or hooks
 (`.git/config`, `.gitconfig`, `.git/hooks/*`, and the targets of `include.path`, `includeIf.*.path`,
 `core.hooksPath`, `--git-dir`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG`) with `git`;
-a shell start-up file with a shell; or a file named by `LD_PRELOAD`, `LD_LIBRARY_PATH`,
+a shell start-up file with a shell, or the file given to `bash --rcfile`/`--init-file` (spaced or with `=`); or a file named by `LD_PRELOAD`, `LD_LIBRARY_PATH`,
 `DYLD_INSERT_LIBRARIES`, `DYLD_LIBRARY_PATH`, `NODE_OPTIONS`, `PERL5OPT`, `PERL5LIB`, `RUBYOPT`,
 `RUBYLIB`, `PYTHONPATH`, `PYTHONSTARTUP`, `BASH_ENV` or `ENV`. A computed, glob, `{}` or
 xargs-supplied operand or program path SHALL match every written path. Base names SHALL be compared
