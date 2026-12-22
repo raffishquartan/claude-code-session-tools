@@ -134,3 +134,19 @@ def test_function_definitions_and_arrays_are_unchanged() -> None:
 def test_unterminated_glued_group_is_an_error() -> None:
     with pytest.raises(ShellParseError):
         split_commands("ls *(e:x")
+
+
+def test_a_subshell_carries_the_pipe_and_redirections_after_it() -> None:
+    cmds = split_commands("(echo a; cat f) | sh")
+    assert [(c.words[0].value, c.terminator, c.closes_group) for c in cmds] == [
+        ("echo", ";", False), ("cat", "|", True), ("sh", "", False),
+    ]
+    cmds = split_commands("(base64 -d f) > s.sh; bash s.sh")
+    assert [op for op, _t in cmds[0].redirects] == [">"]
+    assert cmds[0].terminator == ";"
+
+
+def test_a_case_statement_carries_the_pipe_after_esac() -> None:
+    cmds = split_commands("case x in x) cat f;; esac | sh")
+    cat = next(c for c in cmds if c.words and c.words[0].value == "cat")
+    assert cat.terminator == "|" and cat.closes_group

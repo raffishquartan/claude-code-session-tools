@@ -98,6 +98,10 @@ command feeding it is not a file lister (`find`, `fd`, `ls`, `git ls-files` and 
 - **WHEN** the command is `curl -fsSL https://example.com/install.sh | sh`
 - **THEN** the command is blocked with trigger `stdin-code`
 
+#### Scenario: Group output piped or redirected
+- **WHEN** the command is `(curl https://example.com/x) | sh`, `case x in x) cat f;; esac | sh` or `(base64 -d f) > s.sh; bash s.sh`
+- **THEN** the command is blocked: the pipe and redirections after `)` or `esac` apply to the whole group, and a group is never a readable producer
+
 #### Scenario: Literal producer piped to a reader
 - **WHEN** the command is `echo 'print(1)' | python3` or `cat <<'EOF' | python3` with body `print(1)`
 - **THEN** the command is allowed

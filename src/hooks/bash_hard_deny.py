@@ -1464,7 +1464,9 @@ def _scan_commands(
         direct = bool(producers)
         pipe_text: str | None = None
         if direct and len(producers) == 1:
-            pipe_text = readable_output(producers[0], scan.names)
+            # A group's output is not one producer's text.
+            if not producers[0].closes_group:
+                pipe_text = readable_output(producers[0], scan.names)
         elif not direct and k == 0:
             pipe_text = feed.pipe_text
         cmd_feed = replace(

@@ -135,7 +135,9 @@ class SimpleCommand:
     ``redirects`` lists each redirection operator with its target word, in order; the file
     descriptor number before an operator is not part of it (``2>&1`` is ``(">&", "1")``).
     ``heredocs`` holds the command's heredoc bodies; ``procsub`` marks a command inside a process
-    substitution (``<(...)``, ``>(...)``, zsh ``=(...)``)."""
+    substitution (``<(...)``, ``>(...)``, zsh ``=(...)``). ``closes_group`` marks the last command
+    of a ``( ... )`` subshell or ``case`` statement, which then carries the group's terminator; the
+    group's redirections are copied onto each of its commands."""
 
     words: tuple[Word, ...]
     herestrings: tuple[Word, ...] = ()
@@ -148,6 +150,7 @@ class SimpleCommand:
     redirects: tuple[tuple[str, Word], ...] = ()
     heredocs: tuple[Heredoc, ...] = ()
     procsub: bool = False
+    closes_group: bool = False
 
 
 def _is_case_header(words: list[Word]) -> bool:
@@ -242,6 +245,8 @@ class _Parser:
         self._arithmetic_seen = False
         self._redirects: list[tuple[str, Word]] = []
         self._procsub_depth = 0
+        # The commands of the ( ... ) subshell or case statement that just closed (start, end).
+        self._group: tuple[int, int] | None = None
 
     # ---- line continuations ----
 
@@ -277,10 +282,12 @@ class _Parser:
         # A nested list (a substitution in a word or a redirection target) must neither take
         # nor drop the redirections the enclosing command has collected so far.
         outer_redirects, self._redirects = self._redirects, []
+        outer_group, self._group = self._group, None
         try:
             self._parse_list(stop, outer)
         finally:
             self._redirects = outer_redirects
+            self._group = outer_group
 
     def _parse_list(self, stop: str | None, outer: tuple[int, ...]) -> None:
         if stop == ")":
@@ -339,7 +346,9 @@ class _Parser:
                 self._flush(words, here)
                 redirected = False
                 self.i += 1
+                start = len(self.commands)
                 self.parse_list(stop=")")
+                self._group = (start, len(self.commands)) if len(self.commands) > start else None
             elif c == ")":
                 self._flush(words, here)
                 redirected = False
@@ -366,7 +375,9 @@ class _Parser:
                     and _is_case_header(words)
                 ):
                     self._flush(words, here)
+                    start = len(self.commands)
                     self._case_body()
+                    self._group = (start, len(self.commands)) if len(self.commands) > start else None
         self._flush(words, here)
         if stop is not None:
             raise ShellParseError(f"unterminated {'case' if stop == _CASE_END else '('}")
@@ -424,6 +435,9 @@ class _Parser:
                 return
 
     def _flush(self, words: list[Word], here: list[Word], terminator: str = "") -> None:
+        if not (words or here or self._arithmetic_seen) and self._group is not None:
+            self._close_group(terminator)
+        self._group = None
         if words or here or self._arithmetic_seen:
             for doc in self._pending:
                 if doc.owner is None:
@@ -440,6 +454,29 @@ class _Parser:
         self._stdin_redirected = False
         self._has_heredoc = False
         self._defines_function = False
+
+    def _close_group(self, terminator: str) -> None:
+        """The operator and redirections after a ``( ... )`` subshell or a ``case ... esac`` apply
+        to the whole group: the group's last command ends with that operator (so the pipe's
+        reader sees the group as its producer), and every command in the group gets the
+        redirections and stdin source."""
+        start, end = self._group  # type: ignore[misc]
+        for doc in self._pending:
+            if doc.owner is None:
+                doc.owner = end - 1
+        for k in range(start, end):
+            cmd = self.commands[k]
+            self.commands[k] = replace(
+                cmd,
+                redirects=(*cmd.redirects, *self._redirects),
+                stdin_redirected=cmd.stdin_redirected or self._stdin_redirected,
+                has_heredoc=cmd.has_heredoc or self._has_heredoc,
+            )
+        last = self.commands[end - 1]
+        if terminator:
+            self.commands[end - 1] = replace(last, terminator=terminator, closes_group=True)
+        else:
+            self.commands[end - 1] = replace(last, closes_group=True)
 
     def _redirection(self, words: list[Word], here: list[Word]) -> None:
         s = self.s
