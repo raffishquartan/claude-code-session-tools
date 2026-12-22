@@ -4586,10 +4586,32 @@ def _build_parser() -> argparse.ArgumentParser:
         "`ccst move-session --help` for its options)",
     )
 
+    # Listed here for the help output only: main() forwards `ccst orch ...` to
+    # the same code as `ccp` before argparse runs (see _cmd_orch).
+    sub.add_parser(
+        ORCH_NOUN,
+        add_help=False,
+        help="Start a project's weekly orchestration session (same as `ccp`; "
+        "`ccst orch --help` for init and status)",
+    )
+
     return parser
 
 
 MOVE_SESSION_NOUN = "move-session"
+ORCH_NOUN = "orch"
+
+
+def _cmd_orch(orch_args: list[str]) -> int:
+    """Run ``ccp``'s code with ``orch_args`` unchanged (``ccst orch`` and ``ccp`` share one grammar,
+    so ``ccst orch PROJECT`` has no verb to parse here). Dispatched before argparse, like
+    move-session, and synced like any ordinary ccst command; ``ccp`` itself does not sync, as
+    ``ccd`` and ``ccr`` do not."""
+    from cc_session_tools.cli import ccp
+    from cc_session_tools.lib import install_sync
+
+    install_sync.ensure_synced(noun=ORCH_NOUN, verb=None, installed_version=__version__)
+    return ccp.run(orch_args, prog="ccst orch")
 
 
 def _cmd_move_session(script_args: list[str]) -> int:
@@ -4620,6 +4642,8 @@ def _cmd_move_session(script_args: list[str]) -> int:
 def main() -> None:
     if sys.argv[1:2] == [MOVE_SESSION_NOUN]:
         sys.exit(_cmd_move_session(sys.argv[2:]))
+    if sys.argv[1:2] == [ORCH_NOUN]:
+        sys.exit(_cmd_orch(sys.argv[2:]))
 
     parser = _build_parser()
     args = parser.parse_args()

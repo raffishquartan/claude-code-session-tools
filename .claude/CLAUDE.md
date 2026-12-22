@@ -163,8 +163,8 @@ uv tool install --reinstall ~/repos/claude-code-session-tools
 `--reinstall` is required: without it, uv detects the version number is unchanged
 and silently skips the build, leaving the old binary in place.
 
-This rebuilds the wheel from the current `main` and updates all four shims
-(ccd, ccr, ccs, claude-code-usage).
+This rebuilds the wheel from the current `main` and updates every shim (ccd, ccr, ccs, ccp,
+claude-code-usage, ccst, ccmsg, ccsched); a new shim such as `ccp` appears only after `--reinstall`.
 
 No follow-up `ccst install-everything --apply` is needed: the reinstall changes the installed
 version, and the next `ccst` command notices the mismatch and syncs skills, hooks, shell

@@ -40,6 +40,7 @@ that sustainable.
 - [Install](#install)
 - [Quick start](#quick-start)
 - [Sessions: `ccd`, `ccr`, `ccs`](#sessions-ccd-ccr-ccs)
+- [Weekly project orchestration: `ccp`](#weekly-project-orchestration-ccp)
 - [Sessions talking to each other: `ccmsg`](#sessions-talking-to-each-other-ccmsg)
 - [Scheduled jobs: `ccsched`](#scheduled-jobs-ccsched)
 - [Safety hooks](#safety-hooks)
@@ -84,7 +85,7 @@ uv tool install claude-code-session-tools   # recommended
 # or: pip install claude-code-session-tools
 ```
 
-This puts the commands `ccd`, `ccr`, `ccdapi`, `ccrapi`, `ccs`, `ccmsg`, `ccsched`, `ccst`,
+This puts the commands `ccd`, `ccr`, `ccdapi`, `ccrapi`, `ccs`, `ccp`, `ccmsg`, `ccsched`, `ccst`,
 `claude-code-usage` and `cccs-stats` on your `PATH`.
 
 ### 2. Tell CCST where your projects live
@@ -273,6 +274,26 @@ Keep it out of `~/.claude` and your shell rc files. Start from the value-free te
   (permissions, or it changed or vanished mid-run): fix the permissions or rerun it.
 - Skills (below) cover deleting empty sessions, moving or renaming a session, and archiving
   hook-review sessions.
+
+## Weekly project orchestration: `ccp`
+
+`ccp <project>` (also `ccst orch <project>`) starts a weekly orchestration session for one project.
+It changes into the project's directory and runs `ccd` there with the tag
+`<project>-orchestration` and a first message telling the session to read
+`<project>/prompts/orchestration.md` and run the `pm-do-project-weekly-orchestration` skill. The prompt
+file is the project's orchestration profile; each project edits its own copy.
+
+```sh
+ccp init project-alpha     # write the default prompt (never overwrites an edited one)
+ccp status                 # per project: last orchestration session, prompt state
+ccp --dry-run project-alpha
+ccp project-alpha          # start; omit the name to pick from a list
+```
+
+A missing or unknown project name shows a numbered list to pick from (a unique prefix also works). A
+real start needs a terminal; `--dry-run` works anywhere. Setup with a check for each step, how a
+second same-day session is named, and an error-to-fix table:
+[docs/orchestration-command.md](docs/orchestration-command.md).
 
 ## Sessions talking to each other: `ccmsg`
 
@@ -841,9 +862,10 @@ flag.
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |
 | `context-override`   | toggle the context-window warning for the current session                 |
+| `orch`               | start a project's weekly orchestration session (same as `ccp`); `init`, `status` |
 | `self-improvement`   | init, signal snapshot, headless review, nudge preview, status (see above) |
 
-Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccmsg`, `ccsched`,
+Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccp`, `ccmsg`, `ccsched`,
 `claude-code-usage`, `cccs-stats`. Every command has `--help` and `--version`.
 
 ## Configuration

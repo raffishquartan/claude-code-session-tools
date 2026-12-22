@@ -17,7 +17,7 @@ from cc_session_tools.lib.roots import (
     matched_session_root,
     uncovered_session_roots,
 )
-from cc_session_tools.lib.sessions import is_empty_session
+from cc_session_tools.lib.sessions import session_name_taken
 from cc_session_tools.lib.tasklist import id_for_project
 
 
@@ -114,7 +114,9 @@ def _print_dry_run_report(
     print(f"  launch_command: {shlex.join(cmd)}")
 
 
-def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
+def main(
+    argv: list[str] | None = None, *, api_key: bool = False, now: datetime | None = None
+) -> int:
     args = _build_parser(api_key).parse_args(argv)
     prog = "ccdapi" if api_key else "ccd"
 
@@ -148,7 +150,7 @@ def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
     # Validate tag/cwd via shared rules (on the possibly-corrected tag).
     ok, errors = rules.check_session_init(real_pwd, tag, force=args.force)
 
-    date_str = datetime.now().strftime("%Y%m%d")
+    date_str = (now or datetime.now()).strftime("%Y%m%d")
     session_name = f"{date_str}-{tag}"
     session_dir = real_pwd / "cc-sessions" / session_name
 
@@ -201,7 +203,7 @@ def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
     # started but got no typed messages leaves behind only the empty scaffold
     # dirs - that is safe to reuse, and reusing it is the ONLY way to recover,
     # since ccr cannot resume a transcript that was never created.
-    if session_dir.exists() and not is_empty_session(session_name, real_pwd):
+    if session_name_taken(real_pwd, session_name):
         print(
             f"{prog}: session '{session_name}' already started today in this directory.",
             file=sys.stderr,
