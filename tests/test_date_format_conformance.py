@@ -46,6 +46,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("cc_session_tools/cli/migrate_sessions_db.py", _BACKUP_UTC): "backup-stamp",
     ("cc_session_tools/cli/migrate_telemetry.py", _BACKUP_UTC): "backup-stamp",
     ("cc_session_tools/lib/install_sync.py", _MACHINE): "machine-iso",
+    ("cc_session_tools/lib/orch.py", "%Y%m%d"): "identifier",
+    ("cc_session_tools/lib/orch.py", "%Y.%m.%d-%H%M"): "backup-stamp",
     ("cc_session_tools/lib/update_check.py", _MACHINE): "machine-iso",
     ("cc_session_tools/lib/messaging/repository.py", _MACHINE): "machine-iso",
     ("cc_session_tools/lib/messaging/retention.py", _MACHINE): "machine-iso",
