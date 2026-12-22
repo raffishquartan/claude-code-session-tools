@@ -41,7 +41,14 @@ def extension_table_name(record_group: str) -> str:
     return "ext_" + record_group.replace("-", "_")
 
 
-_RESERVED_FIELD_NAMES = frozenset(BASE_RECORD_COLUMNS) | {"record_id"}
+# The extension table's own primary key, so no extension field can take its name.
+EXTENSION_KEY_COLUMN = "record_id"
+_RESERVED_FIELD_NAMES = frozenset(BASE_RECORD_COLUMNS) | {EXTENSION_KEY_COLUMN}
+
+
+def is_field_name(name: str) -> bool:
+    """Whether name has the shape of an extension field (reserved names aside)."""
+    return _FIELD_NAME_RE.match(name) is not None
 
 
 def validate_field_name(field_name: str) -> None:
@@ -50,7 +57,7 @@ def validate_field_name(field_name: str) -> None:
     doesn't collide with a base records column or the ext table's own record_id PK — a
     colliding extension field would silently overwrite the base column's value once
     get/list/query flatten base + extension fields into one dict."""
-    if not _FIELD_NAME_RE.match(field_name):
+    if not is_field_name(field_name):
         raise ValueError(
             f"invalid field name {field_name!r}: must match ^[a-z][a-z0-9_]*$"
         )

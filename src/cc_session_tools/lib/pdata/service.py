@@ -85,6 +85,61 @@ def _row_to_record(row: sqlite3.Row) -> Record:
     )
 
 
+_BASE_COLUMN_ADVICE = {
+    "content": "use --content",
+    "file_path": "use --file",
+    "created_at": "use --created-at (add only)",
+}
+
+
+def _unregistered_fields_error(
+    conn: sqlite3.Connection, *, project: str, record_group: str, unregistered: set[str],
+) -> ValueError:
+    """Name the unknown --field names, what is registered, and only advice that is safe to
+    follow: `schema add-field` on a mistyped group would create that group for good."""
+    names = sorted(unregistered)
+    lines = [
+        f"unregistered field(s) for group {record_group!r}: "
+        + ", ".join(repr(name) for name in names)
+    ]
+    groups = [str(g["record_group"]) for g in repository.list_record_groups(conn)]
+    if record_group not in groups:
+        lines.append(
+            f"group {record_group!r} does not exist; existing groups: "
+            f"{', '.join(groups) or '(none)'}"
+        )
+        lines.append(f"see: ccst pdata schema list --project {project}")
+        return ValueError("\n".join(lines))
+
+    registered = [
+        f"{column['name']} ({column['type']})"
+        for column in repository.show_schema_columns(conn, record_group)
+        if column["source"] == "extension"
+    ]
+    lines.append(f"registered fields: {', '.join(registered) or '(none)'}")
+    lines.append(f"see: ccst pdata schema show --project {project} --group {record_group}")
+    registrable = False
+    for name in names:
+        if name in naming.BASE_RECORD_COLUMNS:
+            advice = _BASE_COLUMN_ADVICE.get(name, "pdata sets it")
+            lines.append(f"{name!r} is a base column, not an extension field: {advice}")
+        elif name == naming.EXTENSION_KEY_COLUMN:
+            lines.append(f"{name!r} is reserved by pdata")
+        elif not naming.is_field_name(name):
+            lines.append(
+                f"{name!r} is not a valid field name (lowercase letters, digits and "
+                "underscores, starting with a letter)"
+            )
+        else:
+            registrable = True
+    if registrable:
+        lines.append(
+            f"register: ccst pdata schema add-field --project {project} "
+            f"--group {record_group} --field NAME:TYPE"
+        )
+    return ValueError("\n".join(lines))
+
+
 def add_record(
     *,
     project: str,
@@ -108,9 +163,8 @@ def add_record(
             live_columns = set(repository.list_extension_columns(conn, record_group))
             unregistered = set(fields) - live_columns
             if unregistered:
-                raise ValueError(
-                    f"unregistered field(s) for group {record_group!r}: "
-                    f"{sorted(unregistered)} — run 'ccst pdata schema add-field' first"
+                raise _unregistered_fields_error(
+                    conn, project=project, record_group=record_group, unregistered=unregistered,
                 )
             record_id = repository.insert_base_record(
                 conn, record_group=record_group, content=content, file_path=file_path,
@@ -162,6 +216,18 @@ def record_to_dict(record: Record) -> dict[str, object]:
     fields = d.pop("fields")
     d.update(fields)
     return d
+
+
+def record_columns(*, project: str, record_group: str) -> list[str]:
+    """The keys of record_to_dict for this group's records, known even when it has none."""
+    return [
+        *naming.BASE_RECORD_COLUMNS,
+        *(
+            str(column["name"])
+            for column in schema_show(project=project, record_group=record_group)
+            if column["source"] == "extension"
+        ),
+    ]
 
 
 def list_records(
@@ -370,9 +436,8 @@ def update_record(
         live_columns = set(repository.list_extension_columns(conn, record_group))
         unregistered = set(fields) - live_columns
         if unregistered:
-            raise ValueError(
-                f"unregistered field(s) for group {record_group!r}: "
-                f"{sorted(unregistered)} — run 'ccst pdata schema add-field' first"
+            raise _unregistered_fields_error(
+                conn, project=project, record_group=record_group, unregistered=unregistered,
             )
 
         with repository._immediate(conn):
