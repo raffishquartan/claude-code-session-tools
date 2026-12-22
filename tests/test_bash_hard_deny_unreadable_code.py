@@ -99,7 +99,6 @@ def test_existing_script_overwritten_by_an_unlisted_writer(tmp_path: Path) -> No
     "echo -n r > s.sh; echo m -rf /home/alice/x >> s.sh; bash s.sh",
     "printf '%s%s -rf /home/alice/x\\n' r m > s.sh; bash s.sh",
     "echo \"rm -rf /home/alice/x\" > s.sh; bash s.sh",
-    f"cat > s.sh <<'EOF'\n{B64} | sh\nEOF\nbash s.sh",
     "echo 'import os; os.remove(\"/home/alice/x\")' > t.py && python3 t.py",
 ])
 def test_literal_writer_content_is_checked(command: str) -> None:

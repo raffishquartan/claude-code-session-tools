@@ -17,8 +17,8 @@ strings, `eval`, command and process substitutions, subshells and groups, as the
 The trigger SHALL be `privilege:<name>` for that fixed name. A dynamic, glob or brace command word
 whose name pattern matches one of the names SHALL be refused with trigger `privilege:dynamic`. An
 opaque line whose raw or quote-decoded text names `sudo` or `doas` as a word SHALL be refused with
-trigger `mention:sudo` or `mention:doas`, and one naming `with administrator privileges` (macOS
-`osascript`) with trigger `mention:admin-privileges`. The raw-text check of earlier releases SHALL stay and
+trigger `mention:sudo` or `mention:doas`, and one naming `with administrator privileges` or
+`administratorPrivileges` (macOS `osascript`, AppleScript or JXA) with trigger `mention:admin-privileges`. The raw-text check of earlier releases SHALL stay and
 SHALL refuse without a trigger. This rule SHALL keep its position after the delete, script,
 heredoc, `gh` and `curl` rules.
 

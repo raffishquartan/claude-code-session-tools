@@ -299,4 +299,5 @@ WRAPPER_PAIRS: dict[tuple[str, str], WrapperSpec] = {
     ("aws-vault", "exec"): WrapperSpec(positional=1),
     ("doppler", "run"): WrapperSpec(value_opts=_f("-p", "-c", "--project", "--config")),
     ("launchctl", "asuser"): WrapperSpec(positional=1),
+    ("launchctl", "bsexec"): WrapperSpec(positional=1),
 }

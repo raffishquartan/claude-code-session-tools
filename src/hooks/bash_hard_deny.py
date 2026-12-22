@@ -1037,7 +1037,10 @@ _PRIVILEGE_COMMANDS = frozenset({
     "pfexec", "runuser", "setpriv", "machinectl", "systemd-run",
 })
 _PRIVILEGE_MENTION_RE = re.compile(r"(?<![\w.-])(sudo|doas)(?![\w-])")
-_ADMIN_PRIVILEGES_RE = re.compile(r"with\s+administrator\s+privileges", re.IGNORECASE)
+# AppleScript `with administrator privileges`, JXA `{administratorPrivileges: true}`.
+_ADMIN_PRIVILEGES_RE = re.compile(
+    r"with\s+administrator\s+privileges|administratorPrivileges", re.IGNORECASE
+)
 # Programs that delete their operands, and the delete verb whose rules they follow.
 _DELETE_PROGRAMS = {"srm": "shred", "wipe": "shred", "rimraf": "rm", "trash": "rm", "trash-put": "rm"}
 # Variables whose value a program runs as a shell command.
