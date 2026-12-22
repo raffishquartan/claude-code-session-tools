@@ -283,11 +283,13 @@ class _Parser:
         # nor drop the redirections the enclosing command has collected so far.
         outer_redirects, self._redirects = self._redirects, []
         outer_group, self._group = self._group, None
+        outer_flags = (self._stdin_redirected, self._has_heredoc)
         try:
             self._parse_list(stop, outer)
         finally:
             self._redirects = outer_redirects
             self._group = outer_group
+            self._stdin_redirected, self._has_heredoc = outer_flags
 
     def _parse_list(self, stop: str | None, outer: tuple[int, ...]) -> None:
         if stop == ")":
@@ -501,6 +503,19 @@ class _Parser:
             self._stdin_redirected = True
         while self.i < len(s) and (s[self.i] in " \t" or s.startswith("\\\n", self.i)):
             self.i += 2 if s[self.i] == "\\" else 1
+        if op in ("<", ">") and self._logical(self.i, 2)[0] in ("<(", ">("):
+            # `cmd < <(producer)`: the target is a process substitution.
+            self.i = self._logical(self.i, 2)[1][1]
+            pending = self._redirects
+            self._procsub_depth += 1
+            try:
+                self.parse_list(stop=")")
+            finally:
+                self._procsub_depth -= 1
+            builder = _WordBuilder()
+            builder.expand(Expansion("command"), quoted=True)
+            self._redirects = [*pending, (op, builder.build("<(...)"))]
+            return
         if self.i >= len(s) or s[self.i] in _WORD_BREAK:
             return
         start = self.i

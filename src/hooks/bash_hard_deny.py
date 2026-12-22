@@ -1170,6 +1170,8 @@ class _Exec:
     cid: int
     kind: str
     executor: str
+    # The executing command's stdin, which a script it runs inherits.
+    feed: _Feed | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1826,16 +1828,16 @@ def _operand_patterns(word: Word, scan: _Scan) -> list[str]:
 
 def _exec_operand(
     word: Word, scan: _Scan, cid: int, executor: str, *, from_xargs: bool = False,
-    find_roots: tuple[Word, ...] | None = None,
+    find_roots: tuple[Word, ...] | None = None, feed: _Feed | None = None,
 ) -> None:
     """Record *word*, a script operand, as a path the line executes."""
     if from_xargs or (find_roots is not None and "{}" in word.value):
-        scan.executions.append(_Exec("*", cid, "pattern", executor))
+        scan.executions.append(_Exec("*", cid, "pattern", executor, feed))
     elif word.dynamic or word.has_glob or word.brace:
         for pattern in _operand_patterns(word, scan):
-            scan.executions.append(_Exec(pattern, cid, "pattern", executor))
+            scan.executions.append(_Exec(pattern, cid, "pattern", executor, feed))
     else:
-        scan.executions.append(_Exec(word.value, cid, "exact", executor))
+        scan.executions.append(_Exec(word.value, cid, "exact", executor, feed))
 
 
 def _note_family(name: str, cid: int, scan: _Scan) -> None:
@@ -1886,7 +1888,7 @@ def _stdin_program(
                 _program_text(text, executor, scan, depth)
         return
     if feed.stdin_file is not None:
-        scan.executions.append(_Exec(feed.stdin_file.value, scan.serial, "exact", executor))
+        scan.executions.append(_Exec(feed.stdin_file.value, scan.serial, "exact", executor, feed))
         return
     if feed.pipe:
         if feed.pipe_text is not None:
@@ -1939,7 +1941,9 @@ def _scan_reader(
         elif _line_fed(word, scan):
             scan.unreadable.append(_UNREADABLE_LINE_BUILT)
         else:
-            _exec_operand(word, scan, cid, executor, from_xargs=from_xargs, find_roots=find_roots)
+            _exec_operand(
+                word, scan, cid, executor, from_xargs=from_xargs, find_roots=find_roots, feed=feed
+            )
     elif program.source == "stdin":
         _stdin_program(executor, scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
 
@@ -2004,7 +2008,7 @@ def _scan_source(args: tuple[Word, ...], scan: _Scan, feed: _Feed, cid: int, dep
     elif _line_fed(operand, scan):
         scan.unreadable.append(_UNREADABLE_LINE_BUILT)
     else:
-        _exec_operand(operand, scan, cid, "shell")
+        _exec_operand(operand, scan, cid, "shell", feed=feed)
 
 
 def _scan_file_options(
@@ -2327,7 +2331,7 @@ def _scan_command(
             if any(fnmatch.fnmatchcase(verb, p) for p in patterns for verb in _DELETE_VERBS):
                 scan.unresolvable.append(_DYNAMIC_COMMAND_WORD)
             elif "/" in head.value:
-                _exec_operand(head, scan, cid, "path")
+                _exec_operand(head, scan, cid, "path", feed=feed)
             if any(fnmatch.fnmatchcase(n, p) for p in patterns for n in _PRIVILEGE_COMMANDS):
                 scan.privilege.append(f"{_PRIVILEGE_PREFIX}dynamic")
             return
@@ -2342,7 +2346,7 @@ def _scan_command(
             return
         if "/" in head.value:
             scan.runs_code = True  # a script or program run by path
-            scan.executions.append(_Exec(head.value, cid, "exact", "path"))
+            scan.executions.append(_Exec(head.value, cid, "exact", "path", feed))
         elif name not in SHELL_BUILTINS:
             scan.executions.append(_Exec(head.value, cid, "name", "path"))
         if name in _PRIVILEGE_COMMANDS:
@@ -2590,7 +2594,9 @@ def _scan_shell(
         elif value in ("-", "/dev/stdin", "/dev/fd/0"):
             _stdin_program("shell", scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
         else:
-            _exec_operand(operand, scan, cid, "shell", from_xargs=from_xargs, find_roots=find_roots)
+            _exec_operand(
+                operand, scan, cid, "shell", from_xargs=from_xargs, find_roots=find_roots, feed=feed
+            )
     elif not herestrings and not has_heredoc:
         _stdin_program("shell", scan, feed, (), from_xargs=from_xargs, depth=depth)
     if stdin_redirected or has_s or (
@@ -2827,7 +2833,8 @@ def _evaluate_writes(scan: _Scan, depth: int) -> None:
                 if first.startswith("#!") and "python" in first:
                     executor = "python"
             if executor == "shell":
-                _scan_text(content, scan, depth=depth + 1)
+                inherited = replace(execution.feed or _NO_FEED, heredocs=(), stdin_file=None)
+                _scan_text(content, scan, depth=depth + 1, feed=inherited)
             elif executor == "python":
                 scan.python_files.append(content)
                 if _python_builds_code(content):

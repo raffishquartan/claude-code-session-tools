@@ -150,3 +150,11 @@ def test_a_case_statement_carries_the_pipe_after_esac() -> None:
     cmds = split_commands("case x in x) cat f;; esac | sh")
     cat = next(c for c in cmds if c.words and c.words[0].value == "cat")
     assert cat.terminator == "|" and cat.closes_group
+
+
+def test_a_process_substitution_after_a_redirection_is_its_target() -> None:
+    cmds = split_commands("bash s.sh < <(cat f)")
+    bash = next(c for c in cmds if c.words[0].value == "bash")
+    assert [w.value for w in bash.words] == ["bash", "s.sh"]
+    assert bash.stdin_redirected
+    assert [(op, t.expansions[0].kind) for op, t in bash.redirects] == [("<", "command")]
