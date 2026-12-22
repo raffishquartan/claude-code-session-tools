@@ -70,7 +70,7 @@ Do 0.1 to 0.3 on every machine, then repeat 0.4 round all machines until it sett
 ccst --version
 ```
 
-Expected: `ccst 3.<something>` (for example `ccst 3.16.2`). If it already says `ccst 4.0.0`, this
+Expected: `ccst 3.<something>` (for example `ccst 3.16.2`; `--version` does not run the install sync). If it already says `ccst 4.0.0`, this
 machine was upgraded early: go to section 6, "Unpublished changes", before continuing.
 
 0.3. Disable the pdata scheduled jobs so nothing writes behind your back:
@@ -332,30 +332,101 @@ error.
 |---|---|---|
 | `[NO] converged with the published format 3 dump` ... `unpublished changes` (or `never been published`) | This machine has format 3 changes no dump holds. 4.0.0 cannot publish format 3. | Unpublished changes recipe below. |
 | `[NO] converged ...` ... `the published format 3 dump is ahead` | Another machine published format 3 changes this one has not loaded. | Unpublished changes recipe below (3.x `sync-check` fast-forwards). |
-| `[NO] converged ...` ... `(fork)` | This machine and the format 3 dump both changed. | Install 3.16.2 as in the recipe below, resolve with `ccst pdata resolve --project <project>` (step 0.4), `sync-check` until unchanged, upgrade again, re-run. |
-| `[NO] converged ...` ... `fails its checksum` | The format 3 dump is damaged or was caught mid-sync. | Wait for the file sync to finish and re-run; if it persists, on 3.16.2 on the machine with good data run `ccst pdata dump --project <project> --force`. |
+| `[NO] converged ...` ... `(fork)` | This machine and the format 3 dump both changed. | Swap to the 3.x tool as in the recipe below, resolve with `ccst pdata resolve --project <project>` (step 0.4), `sync-check` until unchanged, upgrade again, re-run. |
+| `[NO] converged ...` ... `fails its checksum` | The format 3 dump is damaged or was caught mid-sync. | Wait for the file sync to finish and re-run; if it persists, on 3.16.2 (swap to the 3.x tool) on the machine with good data run `ccst pdata dump --project <project> --force`. |
 | `` [NO] no `claude` session is running in ... `` | A `claude` process is working in that project. | Close every `claude` session in the project and re-run from a plain terminal. |
 | `[NO] the database is not locked` | Another process has the database open for writing. | Close `claude` sessions, check `ccsched list` shows the pdata jobs disabled, wait a minute and re-run. |
 | `[NO] this database is the format 3 state the format 4 dump came from` (lineage mismatch), or `[NO] the format 4 dump holds every record of this database` | This machine wrote format 3 data after the first machine migrated, so its changes are not in the migrated lineage. | Lineage mismatch recipe below. |
 | `<project>: FAILED` ... `migration failed: ...; the original database was restored from the backup ...` (exit 2) | Something failed after the backup. Nothing is lost. | Read the error, fix it and re-run. Keep the named backup. |
 | `<project>: FAILED` ... `migration failed: ...; the original database is unchanged; the backup is ...` (exit 2) | Something failed before the rewrite was committed. Nothing is lost. | Read the error, fix it and re-run. Keep the named backup. |
 | `<project>: FAILED` ... `restoring the backup also failed ...` (exit 2) | The rewrite failed after it was committed, and putting the backup back failed too. | With no `ccst` or `claude` process running, copy the named backup over the database and remove any `-wal`/`-shm` files beside it (as in rollback, section 7), then re-run. |
+| `ccst doctor` FAILs `install:synced` after swapping back | A `ccst` command (often a scheduled job left enabled) ran under 3.16.2 without the opt-out and synced `~/.claude` from its older bundle. | Run any ordinary `ccst` command (or `ccst install-everything --apply`) so the current version syncs back, then run `ccst doctor` again. |
+| `uv tool install "git+...@v3.16.2"` fails, or `ccst` is not found afterwards | The tag install needs `git` on your `PATH` and network access; until it works the machine has no `ccst`. | Run `uv tool install claude-code-session-tools` to restore the current tool, fix the cause and swap again. |
 | `<project>: FAILED` ... `the steps finished before the failure are kept ...` (exit 2) | Finishing an earlier run failed part way. | Read the error, fix it and re-run the command it names. |
 | `<project>: this machine has no database for it and the project's only published dump is format 3 ...`, or sync reports `there is no database on this machine` | This machine has never had the project's database, and no machine has migrated the project yet. Nothing is created here, so the format 3 data can still be migrated. | Migrate the project on a machine that holds its format 3 database; this machine then loads the format 4 dump on its next sync. |
 | `<project>: the database was converted to format 4 by `ccst pdata migrate-uuid`, but that run did not finish ...` (from a record verb, `dump`, `sync-check` or the sync hook) | An earlier `--write` converted the database and stopped before verifying it. Nothing reads, publishes or syncs it until it is finished. | Re-run `ccst pdata migrate-uuid --write --project <project>` from a plain terminal. |
 | `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` ... `marker is missing` | An earlier `--write` stopped before finishing. | Re-run `ccst pdata migrate-uuid --write --project <project>`; it finishes the remaining steps (`finished an earlier migration`). |
 | `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` ... `marker is recorded but the database is still format 3` | A pre-migration backup was copied back over a migrated database. | Decide which data you want: to stay on 4.0.0, follow section 5 for that project; to stay on 3.x, follow rollback (section 7). |
 
-### Unpublished changes: back to 3.x, publish, upgrade again
+### Swapping to the 3.x tool
 
-For a machine already on 4.0.0 whose format 3 database has changes nobody else has:
+Both recipes below and the rollback (section 7) use this sequence once, so it is written once. 3.16.2
+is installed from its git tag: it no longer exists on PyPI under its own name, and `uv tool install
+cc-session-tools` with no pin installs an empty stub (PyPI lists a single release, `4.999.999`), so
+never install `cc-session-tools` from PyPI. uv needs `git` on your `PATH` for a `git+https` source.
+
+The tag installs a distribution named `cc-session-tools` that ships the same commands as
+`claude-code-session-tools`, so the two cannot be installed together: the current tool is removed first.
+
+1. Close every `claude` session. Their hooks call `ccst`, which does not exist during the swap.
+2. Disable every scheduled job that runs `ccst`, while `ccsched` still exists. The scheduler never
+   sees the `export` in step 4, so a job that fires while 3.16.2 is installed would run it with its
+   auto-sync on. Run `ccsched list`, write down every enabled job whose command starts with `ccst`
+   (the bundled ones are `pdata-sync-hourly`, `pm-session-output-reconcile`, `pdata-verify-all`,
+   `ccst-doctor-drift-weekly`, `session-gc-report-weekly`, `telemetry-trim-weekly`,
+   `self-improvement-signals` and `self-improvement-auto-review`, plus any job of your own), and
+   disable each with `ccsched disable <job id>`:
 
 ```sh
-uv tool install cc-session-tools==3.16.2
+ccsched list
+ccsched disable pdata-sync-hourly
+ccsched disable pm-session-output-reconcile
+ccsched disable pdata-verify-all
+# and the same for every other enabled job on your list
+```
+
+3. Check the tag has not moved. The line must begin `70b7c55e81c86885cf06079ca1a6fbacfec48b54`:
+
+```sh
+git ls-remote --tags https://github.com/raffishquartan/claude-code-session-tools v3.16.2
+```
+
+4. Swap. 3.16.2 runs an install sync before most commands (`pdata sync-check`, `resolve` and `dump`
+   included) and would rewrite your real `~/.claude` hooks, skills and jobs from its older bundle,
+   so the opt-out is exported for the whole time it is installed:
+
+```sh
+uv tool uninstall claude-code-session-tools
+uv tool install "git+https://github.com/raffishquartan/claude-code-session-tools@v3.16.2"
+export CCST_NO_AUTO_SYNC=1
 ccst --version                                    # ccst 3.16.2
-ccst pdata sync-check --all-projects              # repeat (step 0.4) until every project is unchanged
+```
+
+Do the recipe's own commands now, in this same shell. To swap back:
+
+```sh
+uv tool uninstall cc-session-tools
 uv tool install claude-code-session-tools --upgrade
-ccst --version                                    # ccst 4.0.0
+unset CCST_NO_AUTO_SYNC
+ccst --version                                    # ccst 4.0.0 or later
+ccst doctor
+ccsched enable pdata-sync-hourly
+ccsched enable pm-session-output-reconcile
+ccsched enable pdata-verify-all
+# and re-enable exactly the other jobs you disabled in step 2, no more
+```
+
+With the opt-out and every `ccst` job disabled, nothing ran 3.16.2 without it, so the machine-wide
+install stamp still names the current version and the first current `ccst` command does not re-sync;
+the skill links under `~/.claude` point at a tool folder uv recreates at the same path, so they
+resolve again. `ccst doctor` is the check that nothing is stale; if it FAILs `install:synced`, a
+3.16.2 command ran without the opt-out (see the troubleshooting table above).
+
+If the tag install fails (no `git`, no network, a build error) the machine has no `ccst`: run
+`uv tool install claude-code-session-tools` to restore the current tool, fix the cause and start again.
+
+### Unpublished changes: back to 3.x, publish, upgrade again
+
+For a machine already on 4.0.0 whose format 3 database has changes nobody else has.
+Do "Swapping to the 3.x tool" above up to its `ccst --version` line, then:
+
+```sh
+ccst pdata sync-check --all-projects              # repeat (step 0.4) until every project is unchanged
+```
+
+then swap back as that section ends, and:
+
+```sh
 ccst pdata migrate-uuid --all-projects            # the dry run should now show [ok] converged
 ```
 
@@ -389,23 +460,19 @@ archives (the last 24) were never modified, so 3.x keeps syncing from them for a
 kept. Anything written in format 4 after the migration - on this machine or on others that read
 its format 4 dump - is not in the backup and is lost to this machine.
 
+Do "Swapping to the 3.x tool" (section 6) up to its `ccst --version` line, then, in the same shell:
+
 ```sh
-ccsched disable pdata-sync-hourly
-ccsched disable pm-session-output-reconcile
-ccsched disable pdata-verify-all
-# close every claude session, then:
-uv tool install cc-session-tools==3.16.2
 mkdir -p ~/pdata-4.0.0-aside
 mv ~/.local/share/claude/project-db/<project>.db ~/pdata-4.0.0-aside/
 # and, if they exist, the <project>.db-wal and <project>.db-shm files beside it
 cp ~/.local/share/claude/project-db/migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db \
    ~/.local/share/claude/project-db/<project>.db
-ccst --version                                    # ccst 3.16.2
 ccst pdata sync-check --all-projects              # unchanged, as at the end of step 0
-ccsched enable pdata-sync-hourly
-ccsched enable pm-session-output-reconcile
-ccsched enable pdata-verify-all
 ```
+
+Stay on 3.x: the pdata jobs stay disabled until you re-enable them. To return to the current tool
+later, swap back as that section ends.
 
 Repeat the `mv` and `cp` lines for each project. Every machine that shares a project must be on
 the same format: roll back all of them or none.
