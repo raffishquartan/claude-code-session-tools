@@ -170,7 +170,7 @@ def _payload_window(stdin_obj: dict, tokens: int) -> int | None:
     return size if tokens <= size <= MAX_REPORTED_WINDOW else None
 
 
-_ONE_M_SUFFIX = re.compile(r"\[1m\]$", re.IGNORECASE)
+_ONE_M_SUFFIX = re.compile(r"\[1m\]\Z", re.IGNORECASE)
 
 
 def _payload_model_id(stdin_obj: dict) -> str:

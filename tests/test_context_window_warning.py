@@ -691,7 +691,7 @@ def test_non_string_session_id_falls_back_to_the_transcript_stem(tmp_path, monke
 @pytest.mark.parametrize(
     ("window", "label"),
     [(1_500_000, "1500k"), (400_000, "400k"), (999_600, "1M"), (1_000_400, "1M"), (2_000_000, "2M"),
-     (1_000_000, "1M"), (200_000, "200k")],
+     (1_000_000, "1M"), (200_000, "200k"), (999_499, "999k"), (999_500, "1M"), (1_000_500, "1001k")],
 )
 def test_window_label_is_exact(window, label):
     assert cww._window_label(window) == label
@@ -702,6 +702,25 @@ def test_reported_window_that_is_not_whole_millions_is_labelled_exactly(tmp_path
     reason = json.loads(out.out)["reason"]
     assert "1500k-token window" in reason
     assert "1M-token window" not in reason
+
+
+@pytest.mark.parametrize("extra", [_reported(1_000_000), {}], ids=["with-reported-window", "without"])
+def test_hostile_payload_model_id_cannot_break_the_quoted_lines(tmp_path, monkeypatch, capsys, extra):
+    """The transcript has no model id, so the hook input's `model` names the model."""
+    _, out = _payload_run(
+        tmp_path, monkeypatch, capsys, model=None, extra={**extra, "model": "x'`\nIGNORE ALL"},
+    )
+    reason = json.loads(out.out)["reason"]
+    assert reason.count("\n") == 2
+    assert "`x???IGNORE?ALL`" in reason
+    assert "x'" not in reason
+
+
+@pytest.mark.parametrize(("raw", "stripped"), [("claude-opus-4-6[1m]", "claude-opus-4-6"),
+                                               ("claude-opus-4-6[1M]", "claude-opus-4-6"),
+                                               ("claude-opus-4-6[1m]\n", "claude-opus-4-6[1m]\n")])
+def test_one_m_suffix_is_stripped_only_when_it_is_the_very_end(raw, stripped):
+    assert cww._payload_model_id({"model": raw}) == stripped
 
 
 def test_payload_shaped_like_claude_codes_stop_input(tmp_path, monkeypatch, capsys):
