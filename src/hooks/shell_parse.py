@@ -18,8 +18,9 @@ Malformed input (an unterminated quote, substitution or backtick) raises
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import count
 
 DYNAMIC = "\x00"
@@ -45,6 +46,43 @@ class ShellParseError(ValueError):
     """The command text is not well-formed enough to split safely."""
 
 
+# Operators of a braced parameter that only supply a default leave the value as it is.
+_PLAIN_DEFAULT_OPS = ("", "-", ":-")
+# zsh's unbraced parameter flags: `$~X` (glob the value), `$=X` (split it), `$^X`, `$+X`.
+_ZSH_FLAG_CHARS = frozenset("~=^+")
+
+
+@dataclass(frozen=True, slots=True)
+class Expansion:
+    """One expansion inside a word.
+
+    ``kind`` is ``param`` (a named variable), ``special`` (``$1``, ``$@``, ``$_``, ...),
+    ``command`` (``$(...)``, backticks, ``<(...)``, ``>(...)``, zsh ``=(...)``), ``arith``
+    (``$((...))``) or ``unknown`` (a literal NUL in the input, which the parser cannot tell from
+    its own placeholder). ``name`` is the variable or special character. ``ops`` is the operator
+    text of a braced parameter (``:-d``, ``/a/b``, ``@P``, ``!``, zsh ``(e)``, ``~``) or the flag
+    characters of zsh's unbraced forms (``$~X``, ``$=X``, ``$^X``, ``$+X``)."""
+
+    kind: str
+    name: str = ""
+    ops: str = ""
+
+    @property
+    def transformed(self) -> bool:
+        """True when the operators can change the value's text (anything but a plain default)."""
+        return bool(self.ops) and not self.ops.startswith(_PLAIN_DEFAULT_OPS[1:])
+
+
+@dataclass(frozen=True, slots=True)
+class Heredoc:
+    """A heredoc body, whether its delimiter was unquoted (``expands``), and the expansions an
+    unquoted body holds."""
+
+    body: str
+    expands: bool
+    expansions: tuple[Expansion, ...] = ()
+
+
 @dataclass(frozen=True, slots=True)
 class Word:
     """One shell word.
@@ -55,7 +93,11 @@ class Word:
     unquoted leading ``~`` and an unquoted ``{`` (brace expansion candidates). ``span`` is
     the word's start and end offset in the text of the parser that read it (None for words
     built elsewhere, such as redirection targets); for a command that is not inside a
-    substitution or heredoc body, that text is the whole command line.
+    substitution or heredoc body, that text is the whole command line. ``expansions`` lists
+    every expansion in the word, nested ones included. ``split_risk`` marks a word with an
+    unquoted expansion (bash splits its result into words). ``glob_groups`` holds the text of
+    each ``(...)`` glued to word text (a zsh glob qualifier or pattern group), with quoted parts
+    left out and each expansion shown as :data:`DYNAMIC`.
     """
 
     value: str
@@ -64,6 +106,9 @@ class Word:
     tilde: bool
     brace: bool
     span: tuple[int, int] | None = None
+    expansions: tuple[Expansion, ...] = ()
+    split_risk: bool = False
+    glob_groups: tuple[str, ...] = ()
 
     @property
     def dynamic(self) -> bool:
@@ -88,7 +133,11 @@ class SimpleCommand:
     ``terminator`` is the operator that ended the command (``;``, ``&&``, ``||``, ``|``,
     ``|&``, ``&``, ``;;``, a newline, or empty at the end of the text or before ``)``).
     ``redirects`` lists each redirection operator with its target word, in order; the file
-    descriptor number before an operator is not part of it (``2>&1`` is ``(">&", "1")``)."""
+    descriptor number before an operator is not part of it (``2>&1`` is ``(">&", "1")``).
+    ``heredocs`` holds the command's heredoc bodies; ``procsub`` marks a command inside a process
+    substitution (``<(...)``, ``>(...)``, zsh ``=(...)``). ``closes_group`` marks the last command
+    of a ``( ... )`` subshell or ``case`` statement, which then carries the group's terminator; the
+    group's redirections are copied onto each of its commands."""
 
     words: tuple[Word, ...]
     herestrings: tuple[Word, ...] = ()
@@ -99,6 +148,9 @@ class SimpleCommand:
     subshell: tuple[int, ...] = ()
     terminator: str = ""
     redirects: tuple[tuple[str, Word], ...] = ()
+    heredocs: tuple[Heredoc, ...] = ()
+    procsub: bool = False
+    closes_group: bool = False
 
 
 def _is_case_header(words: list[Word]) -> bool:
@@ -134,11 +186,20 @@ class _WordBuilder:
         self.mask: list[bool] = []
         self.tilde = False
         self.brace = False
+        self.expansions: list[Expansion] = []
+        self.split_risk = False
+        self.glob_groups: list[str] = []
 
     def add(self, text: str, *, glob: bool = False) -> None:
         for ch in text:
             self.chars.append(ch)
             self.mask.append(glob)
+
+    def expand(self, expansion: Expansion, *, quoted: bool) -> None:
+        """Record *expansion* and add the placeholder for its value."""
+        self.expansions.append(expansion)
+        self.split_risk = self.split_risk or not quoted
+        self.add(DYNAMIC)
 
     @property
     def empty(self) -> bool:
@@ -147,7 +208,10 @@ class _WordBuilder:
     def build(self, raw: str, span: tuple[int, int] | None = None) -> Word:
         value = "".join(self.chars)
         brace = self.brace and value != "{}"
-        return Word(value, raw, tuple(self.mask), self.tilde, brace, span)
+        return Word(
+            value, raw, tuple(self.mask), self.tilde, brace, span,
+            tuple(self.expansions), self.split_risk, tuple(self.glob_groups),
+        )
 
 
 @dataclass
@@ -155,6 +219,17 @@ class _PendingHeredoc:
     delimiter: str
     strip_tabs: bool
     expands: bool
+    # Index in the parser's commands of the command the heredoc belongs to, set when it is flushed.
+    owner: int | None = None
+
+
+# Reserved words that a glued `(` ends rather than extends.
+_RESERVED_BEFORE_PAREN = frozenset({
+    "for", "while", "until", "if", "elif", "select", "do", "then", "else", "time", "!",
+    "function", "repeat", "coproc",
+})
+# An assignment word up to its `=`: an array assignment `name=(...)` follows it.
+_ASSIGNMENT_PREFIX_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=$")
 
 
 class _Parser:
@@ -174,6 +249,33 @@ class _Parser:
         self._defines_function = False
         self._arithmetic_seen = False
         self._redirects: list[tuple[str, Word]] = []
+        self._procsub_depth = 0
+        # The commands of the ( ... ) subshell or case statement that just closed (start, end).
+        self._group: tuple[int, int] | None = None
+
+    # ---- line continuations ----
+
+    def _skip_cont(self, j: int) -> int:
+        """Index of the first character at or after *j* that is not part of a backslash-newline,
+        which bash removes before it reads the line (outside single quotes and comments)."""
+        while self.s.startswith("\\\n", j):
+            j += 2
+        return j
+
+    def _logical(self, i: int, n: int) -> tuple[str, list[int]]:
+        """The next *n* characters from *i* with every backslash-newline skipped, and for each
+        the index just after it."""
+        chars: list[str] = []
+        ends: list[int] = []
+        j = i
+        while len(chars) < n:
+            j = self._skip_cont(j)
+            if j >= len(self.s):
+                break
+            chars.append(self.s[j])
+            j += 1
+            ends.append(j)
+        return "".join(chars), ends
 
     # ---- command lists ----
 
@@ -185,10 +287,14 @@ class _Parser:
         # A nested list (a substitution in a word or a redirection target) must neither take
         # nor drop the redirections the enclosing command has collected so far.
         outer_redirects, self._redirects = self._redirects, []
+        outer_group, self._group = self._group, None
+        outer_flags = (self._stdin_redirected, self._has_heredoc)
         try:
             self._parse_list(stop, outer)
         finally:
             self._redirects = outer_redirects
+            self._group = outer_group
+            self._stdin_redirected, self._has_heredoc = outer_flags
 
     def _parse_list(self, stop: str | None, outer: tuple[int, ...]) -> None:
         if stop == ")":
@@ -214,22 +320,32 @@ class _Parser:
             elif c == "#":
                 while self.i < len(s) and s[self.i] != "\n":
                     self.i += 1
-            elif c in "<>" or (c == "&" and s.startswith("&>", self.i)):
+            elif c in "<>" or (c == "&" and self._logical(self.i, 2)[0] == "&>"):
                 self._redirection(words, here)
                 redirected = True
             elif c in ";&|":
+                # A backslash-newline inside an operator is removed first (`&\<newline>&` is `&&`).
                 end = self.i
-                while end < len(s) and s[end] in ";&|":
-                    end += 1
-                self._flush(words, here, s[self.i:end])
+                operator: list[str] = []
+                while True:
+                    nxt = self._skip_cont(end)
+                    if nxt >= len(s) or s[nxt] not in ";&|":
+                        break
+                    operator.append(s[nxt])
+                    end = nxt + 1
+                self._flush(words, here, "".join(operator))
                 redirected = False
-                while self.i < len(s) and s[self.i] in ";&|":
+                while True:
+                    nxt = self._skip_cont(self.i)
+                    if nxt >= len(s) or s[nxt] not in ";&|":
+                        break
+                    self.i = nxt
                     if stop == _CASE_END and s.startswith((";;", ";&"), self.i):
                         self.i += 3 if s.startswith(";;&", self.i) else 2
                         return
                     self.i += 1
-            elif c == "(" and not words and s.startswith("((", self.i):
-                self.i += 2
+            elif c == "(" and not words and self._logical(self.i, 2)[0] == "((":
+                self.i = self._logical(self.i, 2)[1][1]
                 self._arithmetic()
             elif c == "(":
                 if words and s[self.i + 1:].lstrip(" \t").startswith(")"):
@@ -237,7 +353,9 @@ class _Parser:
                 self._flush(words, here)
                 redirected = False
                 self.i += 1
+                start = len(self.commands)
                 self.parse_list(stop=")")
+                self._group = (start, len(self.commands)) if len(self.commands) > start else None
             elif c == ")":
                 self._flush(words, here)
                 redirected = False
@@ -264,7 +382,9 @@ class _Parser:
                     and _is_case_header(words)
                 ):
                     self._flush(words, here)
+                    start = len(self.commands)
                     self._case_body()
+                    self._group = (start, len(self.commands)) if len(self.commands) > start else None
         self._flush(words, here)
         if stop is not None:
             raise ShellParseError(f"unterminated {'case' if stop == _CASE_END else '('}")
@@ -322,11 +442,17 @@ class _Parser:
                 return
 
     def _flush(self, words: list[Word], here: list[Word], terminator: str = "") -> None:
+        if not (words or here or self._arithmetic_seen) and self._group is not None:
+            self._close_group(terminator)
+        self._group = None
         if words or here or self._arithmetic_seen:
+            for doc in self._pending:
+                if doc.owner is None:
+                    doc.owner = len(self.commands)
             self.commands.append(SimpleCommand(
                 tuple(words), tuple(here), self._stdin_redirected, self._has_heredoc,
                 self._defines_function, self._arithmetic_seen, self.subshell,
-                terminator, tuple(self._redirects),
+                terminator, tuple(self._redirects), procsub=self._procsub_depth > 0,
             ))
             words.clear()
             here.clear()
@@ -336,23 +462,65 @@ class _Parser:
         self._has_heredoc = False
         self._defines_function = False
 
+    def _close_group(self, terminator: str) -> None:
+        """The operator and redirections after a ``( ... )`` subshell or a ``case ... esac`` apply
+        to the whole group: the group's last command ends with that operator (so the pipe's
+        reader sees the group as its producer), and every command in the group gets the
+        redirections and stdin source."""
+        start, end = self._group  # type: ignore[misc]
+        for doc in self._pending:
+            if doc.owner is None:
+                doc.owner = end - 1
+        for k in range(start, end):
+            cmd = self.commands[k]
+            self.commands[k] = replace(
+                cmd,
+                redirects=(*cmd.redirects, *self._redirects),
+                stdin_redirected=cmd.stdin_redirected or self._stdin_redirected,
+                has_heredoc=cmd.has_heredoc or self._has_heredoc,
+            )
+        last = self.commands[end - 1]
+        if terminator:
+            self.commands[end - 1] = replace(last, terminator=terminator, closes_group=True)
+        else:
+            self.commands[end - 1] = replace(last, closes_group=True)
+
     def _redirection(self, words: list[Word], here: list[Word]) -> None:
         s = self.s
-        if s.startswith(("<(", ">("), self.i):
-            self.i += 2
-            self.parse_list(stop=")")
+        # A backslash-newline inside an operator is removed first (`<\<newline><<` is `<<<`).
+        logical, ends = self._logical(self.i, 3)
+        if logical.startswith(("<(", ">(")):
+            self.i = ends[1]
+            self._procsub_depth += 1
+            try:
+                self.parse_list(stop=")")
+            finally:
+                self._procsub_depth -= 1
             builder = _WordBuilder()
-            builder.add(DYNAMIC)
+            builder.expand(Expansion("command"), quoted=True)
             words.append(builder.build("<(...)"))
             return
         for op in ("<<<", "<<-", "<<", "&>>", "&>", ">>", ">&", "<&", ">|", "<>", ">", "<"):
-            if s.startswith(op, self.i):
-                self.i += len(op)
+            if logical.startswith(op):
+                self.i = ends[len(op) - 1]
                 break
         if op in ("<", "<&", "<>"):
             self._stdin_redirected = True
-        while self.i < len(s) and s[self.i] in " \t":
-            self.i += 1
+        while self.i < len(s) and (s[self.i] in " \t" or s.startswith("\\\n", self.i)):
+            self.i += 2 if s[self.i] == "\\" else 1
+        if op in ("<", ">") and self._logical(self.i, 2)[0] in ("<(", ">("):
+            # `cmd < <(producer)`: the target is a process substitution.
+            self.i = self._logical(self.i, 2)[1][1]
+            pending = self._redirects
+            self._procsub_depth += 1
+            try:
+                self.parse_list(stop=")")
+            finally:
+                self._procsub_depth -= 1
+            builder = _WordBuilder()
+            builder.expand(Expansion("command"), quoted=True)
+            self._redirects = [*pending, (op, builder.build("<(...)"))]
+            return
         if self.i >= len(s) or s[self.i] in _WORD_BREAK:
             return
         start = self.i
@@ -363,8 +531,9 @@ class _Parser:
         if op == "<<<":
             here.append(target_word)
         elif op in ("<<", "<<-"):
-            # bash removes quotes from the delimiter word but never expands it.
-            raw = s[start:self.i]
+            # bash removes quotes from the delimiter word but never expands it. A backslash-newline
+            # in it is removed before either.
+            raw = s[start:self.i].replace("\\\n", "")
             self._has_heredoc = True
             self._pending.append(_PendingHeredoc(
                 _quote_removed(raw), op == "<<-", expands=not any(q in raw for q in "'\"\\")
@@ -390,12 +559,18 @@ class _Parser:
                 # bash would treat everything after this point as body; a heredoc that
                 # swallows the rest of the command is how later lines get hidden.
                 raise ShellParseError(f"heredoc {doc.delimiter!r} is never terminated")
-            if doc.expands:
-                self._scan_expansions(s[body_start:body_end])
+            body = s[body_start:body_end]
+            expansions = self._scan_expansions(body) if doc.expands else ()
+            if doc.owner is not None:
+                owner = self.commands[doc.owner]
+                self.commands[doc.owner] = replace(
+                    owner, heredocs=(*owner.heredocs, Heredoc(body, doc.expands, expansions))
+                )
         self._pending = []
 
-    def _scan_expansions(self, body: str) -> None:
-        """Parse the command substitutions inside an unquoted-delimiter heredoc body."""
+    def _scan_expansions(self, body: str) -> tuple[Expansion, ...]:
+        """Parse the command substitutions inside an unquoted-delimiter heredoc body (or an
+        arithmetic body), and return the expansions it holds."""
         sub = _Parser(
             body, case_statements=self.case_statements,
             subshell=self.subshell, subshell_ids=self.subshell_ids,
@@ -412,6 +587,7 @@ class _Parser:
             else:
                 sub.i += 1
         self.commands.extend(sub.commands)
+        return tuple(builder.expansions)
 
     # ---- words ----
 
@@ -419,8 +595,14 @@ class _Parser:
         s = self.s
         b = _WordBuilder()
         at_start = True
-        while self.i < len(s) and s[self.i] not in _WORD_BREAK:
+        while self.i < len(s):
             c = s[self.i]
+            if c == "(" and not b.empty and self._glued_group_starts(b):
+                self._glob_group(b)
+                at_start = False
+                continue
+            if c in _WORD_BREAK:
+                break
             if c == "\\":
                 if self.i + 1 >= len(s):
                     self.i += 1
@@ -438,15 +620,28 @@ class _Parser:
             elif c == '"':
                 self.i += 1
                 self._double_quoted(b)
-            elif c == "$" and s.startswith("$'", self.i):
+            elif c == "$" and s[self._skip_cont(self.i + 1):].startswith("'"):
+                self.i = self._skip_cont(self.i + 1) - 1
                 self._ansi_c(b)
-            elif c == "$" and s.startswith('$"', self.i):
-                self.i += 2
+            elif c == "$" and s[self._skip_cont(self.i + 1):].startswith('"'):
+                self.i = self._skip_cont(self.i + 1) + 1
                 self._double_quoted(b)
             elif c == "$":
-                self._dollar(b)
+                self._dollar(b, quoted=False)
             elif c == "`":
-                self._backtick(b)
+                self._backtick(b, quoted=False)
+            elif c == "=" and at_start and s.startswith("=(", self.i):
+                # zsh process substitution through a temporary file.
+                self.i += 2
+                self._procsub_depth += 1
+                try:
+                    self.parse_list(stop=")")
+                finally:
+                    self._procsub_depth -= 1
+                b.expand(Expansion("command"), quoted=True)
+            elif c == DYNAMIC:
+                b.expand(Expansion("unknown"), quoted=True)
+                self.i += 1
             else:
                 if c == "~" and at_start:
                     b.tilde = True
@@ -456,6 +651,66 @@ class _Parser:
                 self.i += 1
             at_start = False
         return b
+
+    def _glued_group_starts(self, b: _WordBuilder) -> bool:
+        """True when the `(` at the cursor, glued to word text, opens a glob group: not an array
+        assignment (`name=(...)`) and not a function definition (`name ()`)."""
+        text = "".join(b.chars)
+        if _ASSIGNMENT_PREFIX_RE.match(text) or text in _RESERVED_BEFORE_PAREN:
+            # An array assignment, or a reserved word, which bash and zsh end at `(`
+            # (`for((i=0;i<3;i++))`, `while((n--))`).
+            return False
+        return not self.s[self.i + 1:].lstrip(" \t").startswith(")")
+
+    def _glob_group(self, b: _WordBuilder) -> None:
+        """Read a `(...)` glued to word text (a zsh glob qualifier or pattern group, a bash extglob
+        group) as part of the word. Its text without quoted parts, with each expansion shown as
+        DYNAMIC, is recorded in ``glob_groups``."""
+        s = self.s
+        text: list[str] = []
+        depth = 0
+        while self.i < len(s):
+            c = s[self.i]
+            if c == "(":
+                depth += 1
+                b.add(c, glob=True)
+                if depth > 1:
+                    text.append(c)
+                self.i += 1
+            elif c == ")":
+                depth -= 1
+                b.add(c, glob=True)
+                self.i += 1
+                if depth == 0:
+                    b.glob_groups.append("".join(text))
+                    return
+                text.append(c)
+            elif c == "\\" and self.i + 1 < len(s):
+                if s[self.i + 1] != "\n":
+                    b.add(s[self.i + 1])
+                self.i += 2
+            elif c == "'":
+                end = s.find("'", self.i + 1)
+                if end == -1:
+                    raise ShellParseError("unterminated single quote")
+                b.add(s[self.i + 1:end])
+                self.i = end + 1
+            elif c == '"':
+                before = len(b.expansions)
+                self.i += 1
+                self._double_quoted(b)
+                text.extend(DYNAMIC for _ in b.expansions[before:])
+            elif c == "$":
+                self._dollar(b, quoted=False)
+                text.append(DYNAMIC)
+            elif c == "`":
+                self._backtick(b, quoted=False)
+                text.append(DYNAMIC)
+            else:
+                b.add(c, glob=c in _GLOB_CHARS)
+                text.append(c)
+                self.i += 1
+        raise ShellParseError("unterminated glob group")
 
     def _double_quoted(self, b: _WordBuilder) -> None:
         s = self.s
@@ -469,9 +724,9 @@ class _Parser:
                     b.add(s[self.i + 1])
                 self.i += 2
             elif c == "$":
-                self._dollar(b)
+                self._dollar(b, quoted=True)
             elif c == "`":
-                self._backtick(b)
+                self._backtick(b, quoted=True)
             else:
                 b.add(c)
                 self.i += 1
@@ -511,32 +766,62 @@ class _Parser:
                 out.append("\\" + e)
         raise ShellParseError("unterminated $'...' quote")
 
-    def _dollar(self, b: _WordBuilder) -> None:
+    def _dollar(self, b: _WordBuilder, *, quoted: bool = True) -> None:
+        """Read the expansion at the `$` under the cursor. A backslash-newline after `$` or inside a
+        name is skipped, as bash removes it before reading the line."""
         s = self.s
-        nxt = s[self.i + 1] if self.i + 1 < len(s) else ""
-        if nxt == "(" and s.startswith("$((", self.i):
-            self.i += 3
+        j = self._skip_cont(self.i + 1)
+        nxt = s[j] if j < len(s) else ""
+        if nxt == "(" and s[self._skip_cont(j + 1):].startswith("("):
+            self.i = self._skip_cont(j + 1) + 1
             self._arithmetic()
-            b.add(DYNAMIC)
+            b.expand(Expansion("arith"), quoted=quoted)
         elif nxt == "(":
-            self.i += 2
+            self.i = j + 1
             self.parse_list(stop=")")
-            b.add(DYNAMIC)
+            b.expand(Expansion("command"), quoted=quoted)
         elif nxt == "{":
-            self.i += 2
-            self._braced_parameter()
-            b.add(DYNAMIC)
-        elif nxt.isalpha() or nxt == "_":
-            self.i += 2
-            while self.i < len(s) and (s[self.i].isalnum() or s[self.i] == "_"):
+            self.i = j + 1
+            name, ops, nested = self._braced_parameter()
+            kind = "param" if name[:1].isalpha() or (name[:1] == "_" and len(name) > 1) else (
+                "special" if name else "unknown"
+            )
+            b.expansions.extend(nested)
+            b.expand(Expansion(kind, name, ops), quoted=quoted)
+        elif nxt and nxt in _ZSH_FLAG_CHARS:
+            k = j
+            flags: list[str] = []
+            while k < len(s) and s[k] in _ZSH_FLAG_CHARS:
+                flags.append(s[k])
+                k = self._skip_cont(k + 1)
+            if k < len(s) and (s[k].isalpha() or s[k] == "_"):
+                self.i = k
+                b.expand(Expansion("param", self._read_name(), "".join(flags)), quoted=quoted)
+            else:
+                b.add("$")
                 self.i += 1
-            b.add(DYNAMIC)
+        elif nxt.isalpha() or nxt == "_":
+            self.i = j
+            name = self._read_name()
+            b.expand(Expansion("special" if name == "_" else "param", name), quoted=quoted)
         elif nxt and nxt in _PARAM_SPECIAL:
-            self.i += 2
-            b.add(DYNAMIC)
+            self.i = j + 1
+            b.expand(Expansion("special", nxt), quoted=quoted)
         else:
             b.add("$")
             self.i += 1
+
+    def _read_name(self) -> str:
+        """Read a parameter name at the cursor, skipping backslash-newlines inside it."""
+        s = self.s
+        name: list[str] = []
+        while True:
+            k = self._skip_cont(self.i)
+            if k < len(s) and (s[k].isalnum() or s[k] == "_"):
+                name.append(s[k])
+                self.i = k + 1
+            else:
+                return "".join(name)
 
     def _arithmetic(self) -> None:
         """Skip an arithmetic body after ``((`` / ``$((`` up to its ``))``; ``<<`` in it
@@ -560,15 +845,20 @@ class _Parser:
             self.i += 1
         raise ShellParseError("unterminated arithmetic")
 
-    def _braced_parameter(self) -> None:
-        """Skip a ``${...}`` body, parsing any substitutions inside it."""
+    def _braced_parameter(self) -> tuple[str, str, list[Expansion]]:
+        """Read a ``${...}`` body after ``${``, parsing any substitutions inside it. Return the
+        parameter name, its operator text (flags, prefixes and suffix operators) and the
+        expansions nested inside it."""
         s = self.s
         scratch = _WordBuilder()
+        start = self.i
         while self.i < len(s):
             c = s[self.i]
             if c == "}":
+                body = s[start:self.i].replace("\\\n", "")
                 self.i += 1
-                return
+                name, ops = _split_parameter(body)
+                return name, ops, scratch.expansions
             if c == "\\":
                 self.i += 2
             elif c == "'":
@@ -587,7 +877,7 @@ class _Parser:
                 self.i += 1
         raise ShellParseError("unterminated ${")
 
-    def _backtick(self, b: _WordBuilder) -> None:
+    def _backtick(self, b: _WordBuilder, *, quoted: bool = True) -> None:
         s = self.s
         j = self.i + 1
         inner: list[str] = []
@@ -606,7 +896,7 @@ class _Parser:
                 sub.parse_list(stop=None)
                 self.commands.extend(sub.commands)
                 self.i = j + 1
-                b.add(DYNAMIC)
+                b.expand(Expansion("command"), quoted=quoted)
                 return
             inner.append(c)
             j += 1
@@ -619,6 +909,19 @@ def _code_point(value: int) -> str:
     if value > 0x10FFFF or 0xD800 <= value <= 0xDFFF:
         return DYNAMIC
     return chr(value)
+
+
+# A braced parameter: zsh flags `(...)`, prefix operators, then the name (or a special).
+_BRACED_RE = re.compile(r"^(\([^)]*\))?([!#~=^+]*)([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!_-])?(.*)$", re.S)
+
+
+def _split_parameter(body: str) -> tuple[str, str]:
+    """The name and the operator text of a ``${...}`` body."""
+    m = _BRACED_RE.match(body)
+    if m is None:  # the pattern matches every string
+        raise ShellParseError("unreadable parameter")
+    flags, prefix, name, rest = m.group(1) or "", m.group(2), m.group(3) or "", m.group(4)
+    return name, f"{flags}{prefix}{rest}"
 
 
 def _quote_removed(raw: str) -> str:

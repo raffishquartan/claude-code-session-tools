@@ -7,11 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-22
+
+### Security
+
+- `bash-hard-deny` refuses code that a command builds or feeds itself and that the hook cannot read
+  (new rule `unreadable-code`), whatever the line mentions:
+  - a shell or interpreter reading its program from a pipe, a process substitution, `coproc` or a
+    duplicated descriptor, including `curl ... | sh` installers; a pipe from literal `echo`,
+    `printf` or a `cat` heredoc into a shell or Python is read and checked instead;
+  - a file that one command writes and another runs, sources, includes or loads in the same line
+    (scripts, Makefiles, git config and hooks, `include.path`, `core.hooksPath`, `package.json`,
+    Python modules, `LD_PRELOAD` and similar), unless every writer is literal `echo`, `printf` or a
+    `cat` heredoc, whose exact text is then checked; `cp`, `mv`, `ln`, `tee`, `dd`, `curl -o`,
+    archive extraction and any program naming the file count as writers, while `sed -i`,
+    compilers, formatters and readable Python that edits a file in place make the line opaque;
+  - a `bash -c` string, `eval`, `source`, `emulate -c`, heredoc or here-string fed to a shell,
+    `awk` program, interpreter `-e` code, `ssh` remote command, `watch` or `trap` text holding a
+    command substitution, a variable the line filled from one, `$_` or positional parameters;
+  - `xargs` handing a shell its program, or `xargs -I` fed by anything but a file lister;
+  - zsh glob qualifiers and expansion flags that run code (`*(e:...:)`, `*(+fn)`, `${(e)X}`,
+    `${~X}`, `$~X`) and bash `${X@P}`;
+  - changes to what a command name runs (`functions[...]`, `commands[...]`, `BASH_CMDS`,
+    `hash -p`, `alias x=...`, `enable`, `zmodload`);
+  - a decoder (`base64 -d`, `xxd -r`, `b64decode`, `fromhex`, ...) in an opaque line, or piped into
+    anything but a data sink.
+- `sudo`, `doas`, `su`, `pkexec`, `run0` and other privilege commands are found from parsed words
+  in every command position (behind keywords and wrappers, inside `bash -c`, substitutions, `xargs`,
+  `find -exec`, git aliases and `watch`/`ssh` text), not only at the start of a segment. Their
+  refusal names the command (`privilege:<name>`).
+- Deletes are found in more forms: `srm`, `rimraf`, `trash`, `wipe`, `gio trash`; `tar
+  --remove-files`, `rsync --delete`, `git clean` without `-n`, `rclone purge`, `diskutil erase*`
+  (unknown targets, `delete-option:<tool>`); git `-c` values, `git config` values, git options that
+  run commands and variables such as `GIT_PAGER`, `EDITOR` or `PS4` are read as commands; inline
+  `python -c` shell-outs and Node `child_process` calls to a delete are refused.
+- About 55 wrappers are unwrapped (`uv run`, `uvx`, `poetry run`, `conda run`, `mise exec`, `npx`,
+  `bundle exec`, `direnv exec`, `strace`, `arch`, zsh's `-` and `repeat`, ...); an unknown option is
+  read both as a flag and as taking a value.
+- The analysis stays linear in the length of the line, and one that passes a work budget or about
+  2 seconds is refused with `analysis-error`, so a padded line cannot outlast the hook's 5 s
+  timeout (which would let it run). `( ... )` subshells and `case ... esac` keep the pipe and
+  redirections after them; zsh `--emulate`, fish `-C`/`--init-command`, `bash --rcfile` and
+  `--init-file`, git `ext::` remotes, JXA `administratorPrivileges` and `launchctl bsexec` are
+  read; a script written in the line inherits its runner's stdin; and the rendered text of
+  `printf`/`echo`/heredoc writers is searched for deletes and `sudo`.
+- Newly refused on purpose: `curl ... | sh` installers, `git clean -fdx`, `source <(...)`,
+  `bash -c "... $(...)"`, a file copied, generated or extracted and then run in the same line
+  (extract-then-build included), and bash extglob groups that contain `e` or `+`.
+  Replaying a local history of 92,504 Bash commands refused 704 more (0.8%) and allowed none that
+  were refused before. Code built inside an interpreter's own program, code read from disk or
+  another host, and the other limits listed in the README are not defended against.
+
 ### Fixed
 
-- `bash-hard-deny` no longer refuses three kinds of command that delete nothing. The release that
-  ships this (5.3.0) sets the version. Each kind is an exact shape that the hook reads in full, and
-  in each one every word must be literal: no expansion, glob, brace, tilde or `$"`.
+- `hooks.shell_parse` reads a backslash-newline where bash removes it (after `$`, inside operators
+  such as `<\<newline><<`, in heredoc delimiters), reads a `(` glued to a word as part of it (zsh
+  glob qualifiers, extglob) rather than as a subshell, and reads zsh's `$~X`, `$=X`, `$^X` and
+  `=(...)` as expansions. A line could hide a command from the hook through each of these.
+- The script-file check resolves a relative script against the session's directory, not the hook's.
+- `bash-hard-deny` no longer refuses three kinds of command that delete nothing. Each kind is an
+  exact shape that the hook reads in full, and in each one every word must be literal: no
+  expansion, glob, brace, tilde or `$"`.
   - A read-only `awk` program in a line made only of read-only commands
     (`awk '{print $1}' notes.txt | grep -c unlink`).
   - `ssh` or `make` in a whitelisted form in a line of read-only commands, where only the runner's
@@ -28,7 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `hooks.shell_parse` records each word's position, the operator that ends each command and every
-  redirection with its target.
+  redirection with its target, and now also each word's expansions, each command's heredoc bodies
+  and whether it runs inside a process substitution.
+- The `sudo` refusal line carries a trigger (`bash-hard-deny rule: sudo (privilege:sudo)`).
 
 ## [5.2.0] - 2026-12-21
 
@@ -3083,7 +3141,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...HEAD
+[5.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.1...v5.2.0
 [5.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.0...v5.1.1
 [5.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.0.0...v5.1.0

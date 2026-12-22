@@ -310,7 +310,10 @@ def test_child_entry_with_unreachable_network_exits_quietly(tmp_path: Path) -> N
 # ---------- status command ----------
 
 def _status(tmp_path: Path, *args: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CCST_SESSIONS_DIR": str(tmp_path), **(extra_env or {})}
+    # The host's own switches (GitHub Actions sets CI) must not decide the result; a test that
+    # wants one passes it in extra_env.
+    host = {k: v for k, v in os.environ.items() if k not in ("CI", "CCST_NO_UPDATE_CHECK")}
+    env = {**host, "CCST_SESSIONS_DIR": str(tmp_path), **(extra_env or {})}
     return subprocess.run(
         [sys.executable, "-m", "cc_session_tools.cli.ccst", "update-check", "status", *args],
         env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL,
