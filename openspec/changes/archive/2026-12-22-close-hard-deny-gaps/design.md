@@ -380,7 +380,9 @@ rule. The fed-name, program-reader and write-then-execute analyses live in a new
 Decisions made while building, each to keep a measured false-refusal cost down without opening a
 channel. Measured by replaying 92,504 unique local Bash commands (counts only) through the base
 branch and this change: the first cut refused 1,223 more lines; these refinements brought it to
-463 (0.50%), with 0 lines newly allowed.
+704 (0.76%), with 0 lines newly allowed. (An earlier figure of 463 was measured before the last
+tightening below, which requires an in-place Python edit to read no other file; re-measured after
+the PR 233 review fixes.)
 
 - A copy, link, move or fetch command (`cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `curl`,
   `wget`, `tee`, `sponge`, `dd`, `scp`) writes only its destination (last operand, `-t`, `-o`,
@@ -414,12 +416,49 @@ branch and this change: the first cut refused 1,223 more lines; these refinement
   reading only matters when a delete or privilege command follows it, so the planned
   `wrapper-options` trigger was dropped.
 
-Remaining newly refused lines in the replay, by trigger: 316 `unreadable-script-write` (copies of
-`.py`/`.ts` files followed by a test run, `git show ... > x.py` then Python, unreadable Python
-writing a script then running it, extract-then-run), 42 `line-built-code`, 21
-`script-changed-in-line` with a delete mention, 18 `stdin-code` (installers piped to a shell), 13
-`dynamic-python-code` with a delete mention, 9 `glob-qualifier-code`, about 18 decoders, 7
-`command-table`, 6 `mention:sudo`, a few others.
+Remaining newly refused lines in the replay, by trigger: 566 `unreadable-script-write` (mostly
+Python heredocs that rewrite a script from other files or from paths they compute and then run it,
+copies of `.py`/`.ts` files followed by a test run, `git show ... > x.py` then Python,
+extract-then-run), 42 `line-built-code`, 19 `stdin-code` (installers piped to a shell), 14
+decoders, 13 `dynamic-python-code` and 11 `script-changed-in-line` with a delete mention, 9
+`glob-qualifier-code`, 7 `command-table`, 6 `mention:sudo`, a few others.
+
+## Code review of PR 233 (2026-12-22)
+
+Fixed, each with a red test first (`tests/test_bash_hard_deny_review8.py`):
+
+- High 1, run time: the write-then-execute check was quadratic in the line (and could stat the cwd
+  per pair), so a padded line outlasted the 5 s hook timeout, which Claude Code treats as
+  non-blocking. Tokens and writes are indexed once, `samefile` runs only for existing write
+  targets and is cached, family executions collapse to one per pattern, the pipeline producer walk
+  keeps a fixed window, and a work budget plus a 2 s deadline refuse with `analysis-error`.
+- High 2: `zsh --emulate <mode>` takes a value; fish `-C`/`--init-command`/`--command` carry code;
+  after a long option the hook does not know, a later `-c` string is read too.
+- High 3: the pipe and redirections after `)` or `esac` apply to the whole group
+  (`SimpleCommand.closes_group`); a group is never a readable producer.
+- Medium 4: a script rendered from a literal producer inherits its runner's stdin; `cmd < <(...)`
+  is a redirection whose target is the process substitution.
+- Medium 5: a reserved word ends at a glued `(` (`for((...))`, `while((...))`).
+- Medium 6: the rendered text of a literal producer joins the text the mention searches read.
+- Medium 7: `bash --rcfile`/`--init-file` files are executed paths.
+- Medium 8: the command of a git `ext::` remote is read as a command line.
+- Low: JXA `administratorPrivileges`, `launchctl bsexec <pid>`, and a test that passed through
+  the decoder rule instead of the rendered text.
+
+Declined, with the reason:
+
+- Narrowing the glob-qualifier rule to zsh qualifier position (so bash extglob groups such as
+  `cp !(node_modules) dst/` pass): which glued group is a qualifier depends on zsh options and on
+  the pattern's shape, and getting it wrong lets `*(e:...:)` through; the cost is a refusal of a
+  rarely used bash idiom with an easy rewrite (`find`, or an explicit list).
+- Exempting runs after a `cd` into a directory an archive created (`tar xzf x.tgz && cd x &&
+  ./configure`): the archive's contents are code the hook has not read, which is exactly what
+  this rule refuses; the README names extract-then-run as a refused shape with its rewrite (run
+  the extraction and the build as separate commands, after looking at what was extracted).
+
+Not done: a function body does not inherit the stdin of its call (`f() { sh; }; cat f | f`); the
+function definition already makes the line opaque, so it is refused when it mentions a delete or a
+decoder.
 
 ## Risks / Trade-offs
 

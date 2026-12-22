@@ -403,8 +403,10 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   unwrapped. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
   read and then run), `git clean -fdx` (use `git clean -n` and run the real command yourself),
   `source <(...)` and `bash -c "... $(...)"` (run the inner command in its own step), and a file
-  copied, generated or extracted and then run in the same line (split it into two commands, or
-  write the script with the Write tool). Not defended against, because a hook that reads command
+  copied, generated or extracted and then run in the same line, including extract-then-build
+  (`tar xzf x.tgz && cd x && ./configure`: run the extraction, look at what it wrote, then build
+  in a separate command), or write the script with the Write tool. An analysis that would take
+  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out. Not defended against, because a hook that reads command
   text cannot follow it: code an interpreter builds inside its own program
   (`os.system('r'+'m ...')`, Node `fs.rmSync`); code read from disk or another host (`make`,
   `ssh`, an existing script); a file written through a name held in an environment variable;

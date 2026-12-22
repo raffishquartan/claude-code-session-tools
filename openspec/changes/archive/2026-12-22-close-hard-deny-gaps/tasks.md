@@ -121,5 +121,5 @@ corpus-wide trigger test gained the new trigger vocabulary.
   import there.
 - Mutation-style check (7.1): each of 24 guards, disabled in turn by a monkeypatch, makes at least
   one new test fail.
-- History replay (92,504 unique local Bash commands, counts only): 463 newly refused (0.50%), 0
+- History replay (92,504 unique local Bash commands, counts only): 704 newly refused (0.76%), 0
   newly allowed; breakdown in design.md "Implementation notes".

@@ -44,9 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - About 55 wrappers are unwrapped (`uv run`, `uvx`, `poetry run`, `conda run`, `mise exec`, `npx`,
   `bundle exec`, `direnv exec`, `strace`, `arch`, zsh's `-` and `repeat`, ...); an unknown option is
   read both as a flag and as taking a value.
+- The analysis stays linear in the length of the line, and one that passes a work budget or about
+  2 seconds is refused with `analysis-error`, so a padded line cannot outlast the hook's 5 s
+  timeout (which would let it run). `( ... )` subshells and `case ... esac` keep the pipe and
+  redirections after them; zsh `--emulate`, fish `-C`/`--init-command`, `bash --rcfile` and
+  `--init-file`, git `ext::` remotes, JXA `administratorPrivileges` and `launchctl bsexec` are
+  read; a script written in the line inherits its runner's stdin; and the rendered text of
+  `printf`/`echo`/heredoc writers is searched for deletes and `sudo`.
 - Newly refused on purpose: `curl ... | sh` installers, `git clean -fdx`, `source <(...)`,
-  `bash -c "... $(...)"`, and a file copied, generated or extracted and then run in the same line.
-  Replaying a local history of 92,504 Bash commands refused 463 more (0.5%) and allowed none that
+  `bash -c "... $(...)"`, a file copied, generated or extracted and then run in the same line
+  (extract-then-build included), and bash extglob groups that contain `e` or `+`.
+  Replaying a local history of 92,504 Bash commands refused 704 more (0.8%) and allowed none that
   were refused before. Code built inside an interpreter's own program, code read from disk or
   another host, and the other limits listed in the README are not defended against.
 
