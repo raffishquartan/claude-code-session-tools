@@ -41,6 +41,14 @@ COVERAGE = [
     ("references/spin-off-prompts.md", "`ccmsg claim <id>`"),
     ("SKILL.md", "or the profile's handover location"),
     ("references/handover.md", "carries each into its first report"),
+    ("SKILL.md", "excluding this session's own folder"),
+    ("SKILL.md", "`CLD_SESSION_DIR`"),
+    ("references/profile.md", "`prompts/orchestration.md`"),
+    ("references/profile.md", "still reads `<fill in>`"),
+    ("references/profile.md", "counts as unanswered"),
+    ("references/profile.md", "every field still reads `<fill in>`"),
+    ("references/profile.md", "never override"),
+    ("references/default-prompt.md", "`<fill in>`"),
 ]
 
 SKILLS_DIR = SKILL_DIR.parent
@@ -69,7 +77,7 @@ def test_every_backticked_kebab_name_is_a_shipped_skill() -> None:
 def test_skill_files_exist() -> None:
     assert set(_texts()) == {
         "SKILL.md", "references/profile.md", "references/spin-off-prompts.md",
-        "references/handover.md",
+        "references/handover.md", "references/default-prompt.md",
     }
 
 
@@ -77,3 +85,37 @@ def test_front_matter_names_the_skill() -> None:
     assert (SKILL_DIR / "SKILL.md").read_text().startswith(
         "---\nname: pm-do-project-weekly-orchestration\n"
     )
+
+
+PROFILE_FIELDS = [
+    "Reading list", "Sources", "Tag pattern", "Standing rules", "Time budget", "Money budget",
+    "Concurrency cap", "Look-ahead window", "Handover location",
+]
+
+
+@pytest.mark.parametrize("field", PROFILE_FIELDS)
+def test_default_prompt_has_an_unfilled_section_per_profile_field(field: str) -> None:
+    text = (SKILL_DIR / "references" / "default-prompt.md").read_text()
+    section = text.split(f"## {field}\n", 1)[1].split("\n## ", 1)[0]
+    assert "<fill in>" in section
+
+
+def test_default_prompt_reminds_to_mirror_sources_and_communications_at_the_start() -> None:
+    text = (SKILL_DIR / "references" / "default-prompt.md").read_text()
+    section = text.split("## Sources\n", 1)[1].split("\n## ", 1)[0]
+    assert "<fill in>" in section
+    assert "At the start of every orchestration" in section
+    assert "mirror skill" in section
+    assert "data source and communication channel" in section
+    assert "before the report" in section
+    assert "pm-create-project-mirror-skill" in section
+
+
+def test_default_prompt_names_the_project_placeholder() -> None:
+    assert "<project>" in (SKILL_DIR / "references" / "default-prompt.md").read_text()
+
+
+def test_profile_table_lists_the_same_fields_as_the_default() -> None:
+    profile = (SKILL_DIR / "references" / "profile.md").read_text()
+    for field in PROFILE_FIELDS:
+        assert f"| {field} |" in profile

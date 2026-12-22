@@ -510,3 +510,31 @@ def test_ccd_hint_is_not_printed_when_validation_fails(
     assert _hint_lines(capsys.readouterr().err) == []
     assert "cmd" not in captured_launch
 
+
+
+def test_session_name_taken_needs_a_folder_and_user_messages(fake_home, tmp_path):
+    from cc_session_tools.lib.sessions import session_name_taken
+
+    proj = tmp_path / "repos" / "myproj"
+    name = "20261222-mytag"
+    assert not session_name_taken(proj, name)  # no folder
+    (proj / "cc-sessions" / name).mkdir(parents=True)
+    assert not session_name_taken(proj, name)  # folder, no transcript
+    _write_transcript(proj, name, user_typed=False)
+    assert not session_name_taken(proj, name)  # hook output only
+    _write_transcript(proj, name, user_typed=True)
+    assert session_name_taken(proj, name)
+
+
+def test_ccd_uses_the_given_clock_for_the_date_prefix(
+    fake_home, tmp_path, monkeypatch, captured_launch
+):
+    repos = tmp_path / "repos"
+    proj = repos / "myproj"
+    proj.mkdir(parents=True)
+    _set_repo_root(monkeypatch, repos)
+    monkeypatch.chdir(proj)
+
+    assert ccd.main(["mytag"], now=datetime(2020, 1, 2, 23, 59, 59)) == 0
+    assert (proj / "cc-sessions" / "20200102-mytag").is_dir()
+    assert "20200102-mytag" in captured_launch["cmd"]

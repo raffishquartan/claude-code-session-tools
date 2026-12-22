@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-22
+
+### Added
+
+- `ccp <project>` and `ccst orch <project>` start a project's weekly orchestration session: they
+  change into the project, run `ccd` there with the tag `<project>-orchestration` (numbered when
+  today's folder is taken) and a first message that points the session at `prompts/orchestration.md`
+  and the `pm-do-project-weekly-orchestration` skill. With no project, or an unknown one, they show a
+  numbered list to pick from; a unique prefix works as the argument. `ccp init <project>` writes the
+  default prompt without ever overwriting an edited file (`--force` saves a `.bak` first and refuses
+  when the project already keeps a profile in `orchestration-profile.md` or a `CLAUDE.md` line that
+  names an existing file; it keeps the old file's permissions and reports unwritable folders as an
+  error, not a traceback);
+  `ccp status` shows each project's last orchestration session (a folder whose transcript Claude Code
+  has deleted still counts; same-day numbered folders sort numerically) and prompt state; `--dry-run` runs
+  every check of a real start. A real start needs a terminal. `ccst doctor` checks that `ccp` is on
+  `PATH`. Guide: `docs/orchestration-command.md`.
+- The orchestration skill ships `references/default-prompt.md`, the fill-in default that
+  `ccp init` writes. Its Sources section reminds the session to run the mirror skill for every data
+  source and communication channel at the start of each orchestration, before the report.
+
+### Changed
+
+- `pm-do-project-weekly-orchestration` reads `prompts/orchestration.md` first as the project's
+  profile (when at least one field is filled in), treats a field still reading `<fill in>` as
+  unanswered, and says a profile never overrides the skill's own rules. The older locations
+  (`CLAUDE.md` line, `orchestration-profile.md`) still work.
+- `ccd` and `ccp` share one rule for a session folder already in use (`sessions.session_name_taken`);
+  `ccd.main` takes an optional clock for the date prefix.
+
+### Fixed
+
+- The orchestration skill no longer takes its own just-created session folder for the previous
+  orchestration (a first run reported a gap of 0 days): it excludes the folder `CLD_SESSION_DIR`
+  names.
+
 ## [5.3.0] - 2026-12-22
 
 ### Security
@@ -3141,7 +3177,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.0...HEAD
+[5.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...v5.4.0
 [5.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.1...v5.2.0
 [5.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.0...v5.1.1

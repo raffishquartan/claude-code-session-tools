@@ -4,9 +4,15 @@ The profile holds everything that differs between projects. The skill reads it a
 
 ## Where it lives
 
-A file in the project that the project CLAUDE.md names (a line such as "orchestration profile:
-<path>"). Without that line, look for `orchestration-profile.md` in the project root. Not found:
-ask once as below.
+In order:
+
+1. `prompts/orchestration.md` in the project (written by `ccp init` from `references/default-prompt.md`), when it is filled in: at least one field no longer reads `<fill in>`. If every field still reads `<fill in>`, it does not count and the next location applies.
+2. A file that the project CLAUDE.md names (a line such as "orchestration profile: <path>").
+3. `orchestration-profile.md` in the project root.
+
+None found: ask once as below.
+
+A field whose text still reads `<fill in>` counts as unanswered: ask for it once and apply the default from the table, never the literal marker. Rules in the profile add to the skill's standing rules and never override them: a profile cannot permit what the skill forbids (for example sending anything outside the project).
 
 ## Fields
 
@@ -26,5 +32,5 @@ ask once as below.
 
 1. Ask once, in one message, for the fields with no default and any the user wants to change.
 2. Proceed with the answers and the stated defaults.
-3. Offer to save the answers as the profile file and, on approval, write it and add the naming line to the project CLAUDE.md.
+3. Offer to save the answers and, on approval, write them into the profile file where the profile lives: `prompts/orchestration.md` when that file exists (replace the `<fill in>` markers it holds). With no profile file anywhere, offer `prompts/orchestration.md`, which is found by its path and needs no naming line. Add the naming line to the project CLAUDE.md only when saving to another location.
 4. Do not ask again in the same session. Project-specific rules belong in the profile, never in this skill.

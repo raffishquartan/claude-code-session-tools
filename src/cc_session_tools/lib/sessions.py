@@ -534,6 +534,16 @@ def is_empty_session(basename: str, project_dir: Path) -> bool:
     return True
 
 
+def session_name_taken(project_dir: Path, session_name: str) -> bool:
+    """True when ``cc-sessions/<session_name>`` exists under ``project_dir`` and its session has
+    user-typed messages: the one rule by which ``ccd`` refuses to start a session, shared with
+    ``ccp`` so the two cannot drift. A leftover folder with no user messages is not taken (it is
+    safe to reuse); neither is a name whose transcript cannot be found, which reads as empty."""
+    return (project_dir / "cc-sessions" / session_name).exists() and not is_empty_session(
+        session_name, project_dir
+    )
+
+
 def session_is_empty_safe(basename: str, project_dir: Path) -> bool | None:
     """Variant of is_empty_session that returns None when the JSONL cannot be
     located (so callers can distinguish 'empty' from 'unknown').
