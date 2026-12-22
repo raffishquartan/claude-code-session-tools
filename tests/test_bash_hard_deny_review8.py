@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -32,21 +31,43 @@ def _verdict(command: str, ctx: HookContext) -> tuple[str, tuple[str, ...]] | No
 
 # ---- High 1: run time stays linear, and a slow analysis fails closed ----
 
-@pytest.mark.parametrize("line", [
-    "; ".join(f"bash g{i}.sh" for i in range(2000)) + "; rm -rf /home/alice/x",
-    "; ".join(["echo ls | sh"] * 2000),
-    " | ".join(["cat"] * 3000),
-    "; ".join(f"python3 s{i}.py" for i in range(2000)),
-    "; ".join(f"echo x > f{i}.txt; bash g{i}.sh" for i in range(1000)),
-    "; ".join(f"python3 gen{i}.py > out{i}.py" for i in range(1000)),
-], ids=[
-    "scripts-then-delete", "pipes-into-sh", "cat-chain", "python-scripts", "writes-and-scripts",
-    "python-writes",
-])
-def test_long_lines_finish_quickly(line: str, ctx: HookContext) -> None:
-    start = time.monotonic()
-    check_command_detailed(line, ctx)
-    assert time.monotonic() - start < 1.0
+def _analysis_work(line: str, ctx: HookContext, monkeypatch: pytest.MonkeyPatch) -> int:
+    """The work units the analysis of *line* spends, and no analysis-error refusal."""
+    spent: list[int] = []
+    scan_whole = bash_hard_deny._scan_whole
+
+    def spy(command: str, scan_ctx: HookContext | None = None) -> bash_hard_deny._Scan:
+        scan = scan_whole(command, scan_ctx)
+        spent.append(scan.work)
+        return scan
+
+    monkeypatch.setattr(bash_hard_deny, "_scan_whole", spy)
+    denial = check_command_detailed(line, ctx)
+    assert denial is None or denial.rule != "analysis-error"
+    return spent[0]
+
+
+_LINE_BUILDERS = {
+    "scripts-then-delete": lambda n: "; ".join(f"bash g{i}.sh" for i in range(n)) + "; rm -rf /home/alice/x",
+    "pipes-into-sh": lambda n: "; ".join(["echo ls | sh"] * n),
+    "cat-chain": lambda n: " | ".join(["cat"] * n),
+    "python-scripts": lambda n: "; ".join(f"python3 s{i}.py" for i in range(n)),
+    "writes-and-scripts": lambda n: "; ".join(f"echo x > f{i}.txt; bash g{i}.sh" for i in range(n)),
+    "python-writes": lambda n: "; ".join(f"python3 gen{i}.py > out{i}.py" for i in range(n)),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_LINE_BUILDERS))
+def test_analysis_work_grows_linearly_with_the_line(
+    shape: str, ctx: HookContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Counted work, not wall-clock time: a shared CI runner can be several times slower than a
+    laptop, while a quadratic analysis multiplies the work by four when the line doubles."""
+    build = _LINE_BUILDERS[shape]
+    small = _analysis_work(build(1000), ctx, monkeypatch)
+    large = _analysis_work(build(2000), ctx, monkeypatch)
+    assert large <= 2.5 * small
+    assert large < bash_hard_deny._WORK_BUDGET // 10
 
 
 def test_work_budget_refuses_with_analysis_error(
