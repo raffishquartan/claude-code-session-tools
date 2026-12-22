@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-22
+
+### Fixed
+
+- The context-window warning no longer measures against the wrong window when ccst's model table
+  cannot know the real one: sessions with 1M context disabled (`CLAUDE_CODE_DISABLE_1M_CONTEXT=1`),
+  `[1m]` model ids, a context cap, and model ids missing from the table (such as newly released
+  models) now use the window Claude Code reports to the hook.
+- Hook input that is valid JSON but not an object, or has a non-string `transcript_path`, no longer
+  makes the context-window warning fail with a traceback; it exits silently. A non-string
+  `session_id` falls back to the transcript's file name.
+- The window label is exact for sizes that are not whole millions (`1500k`, not `1M`), and sizes
+  just under or over a million read `1M`, not `1000k`.
+
+### Changed
+
+- The context-window warning takes the window from `context_window.context_window_size` in the Stop
+  hook input (Claude Code v2.1.345 or later) when it is a plausible integer, and falls back to ccst's
+  model table otherwise. Thresholds (150k and 200k tokens) are unchanged. For a model missing from
+  the table, the message now attributes the window to Claude Code and says only the prices are
+  defaults; the "window ASSUMED" wording remains for when no usable window is reported. When the
+  transcript has no model id, the hook input's `model` names the model.
+
 ## [5.4.0] - 2026-12-22
 
 ### Added
@@ -3177,7 +3200,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.1...HEAD
+[5.4.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.0...v5.4.1
 [5.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...v5.4.0
 [5.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.1...v5.2.0
