@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shlex
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -96,22 +97,27 @@ def dotted(node: ast.expr) -> str | None:
     return None
 
 
-def _literal_command_text(node: ast.expr) -> str | None:
+def _literal_command_text(node: ast.expr, quoted: bool = False) -> str | None:
     """The text of a literal command argument: a string, a number (ignored), or a list or
-    tuple of those. None when any part is not a literal (a variable, f-string, call)."""
+    tuple of those. None when any part is not a literal (a variable, f-string, call). *quoted* writes
+    the arguments in a list as shell words; its first item stays as it is, since with ``shell=True``
+    that is a command line."""
     if isinstance(node, ast.Constant):
         return node.value if isinstance(node.value, str) else ""
     if isinstance(node, (ast.List, ast.Tuple)):
         parts = [_literal_command_text(e) for e in node.elts]
-        return None if any(p is None for p in parts) else " ".join(p for p in parts if p)
+        if any(p is None for p in parts):
+            return None
+        words = [p for p in parts if p]
+        return " ".join([*words[:1], *map(shlex.quote, words[1:])] if quoted else words)
     return None
 
 
-def shell_out_text(call: ast.Call) -> str | None:
+def shell_out_text(call: ast.Call, quoted: bool = False) -> str | None:
     """All literal command text passed to a shell-out call, or None if any command
-    argument is not a literal (then the parse cannot tell what runs)."""
+    argument is not a literal (then the parse cannot tell what runs). *quoted*: as shell words."""
     nodes = [*call.args, *(k.value for k in call.keywords if k.arg in _PY_SHELL_COMMAND_KWARGS)]
-    texts = [_literal_command_text(n) for n in nodes]
+    texts = [_literal_command_text(n, quoted) for n in nodes]
     return None if any(t is None for t in texts) else "\n".join(t for t in texts if t)
 
 
@@ -121,7 +127,7 @@ def python_git_commands(src: str) -> str:
     if parsed is None:
         return ""
     texts = (
-        shell_out_text(node) for node in parsed.nodes
+        shell_out_text(node, quoted=True) for node in parsed.nodes
         if isinstance(node, ast.Call) and parsed.names.is_one_of(node.func, PY_SHELL_CALLS)
     )
     return "\n".join(t for t in dict.fromkeys(texts) if t and re.search(r"\bgit\b", t))

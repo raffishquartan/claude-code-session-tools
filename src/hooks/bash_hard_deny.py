@@ -3490,6 +3490,16 @@ def _inline_script_has_unsafe_delete(script: str, ctx: HookContext, allowance: b
     return False
 
 
+# Longest text with its variables written out. Joining and splitting gigabytes is one call each, which
+# the analysis timer cannot interrupt.
+_MAX_WRITTEN_OUT_CHARS = 1_000_000
+
+
+def _check_written_out(chars: int) -> None:
+    if chars > _MAX_WRITTEN_OUT_CHARS:
+        raise AnalysisBudgetExceeded("too much text in the variables of one command")
+
+
 def _spelled_out(word: Word, scan: _Scan) -> str:
     """The value of *word* with each plain `$X` the hook knows written out: a variable the line sets
     once to literal text, or `$TMPDIR` when the line does not set it. Others stay DYNAMIC."""
@@ -3504,14 +3514,18 @@ def _spelled_out(word: Word, scan: _Scan) -> str:
         if e.kind == "param" and e.name == "TMPDIR" and "TMPDIR" not in scan.names.assigned:
             known = "/tmp"
         out += [known if known is not None else DYNAMIC, after]
+    _check_written_out(sum(map(len, out)))
     return "".join(out)
 
 
 def _argument_values(args: tuple[Word, ...], scan: _Scan) -> list[str]:
     """The values of *args* with known variables written out, split as bash splits an unquoted one."""
     values: list[str] = []
+    chars = 0
     for word in args:
         value = _spelled_out(word, scan)
+        chars += len(value) if word.dynamic else 0
+        _check_written_out(chars)
         values += value.split() if word.split_risk else [value]
     return values
 
