@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.8.0] - 2026-12-23
+
+### Added
+
+- `bash-hard-deny` reads `gh`, `curl` and `wget` commands word by word, so another spelling of a refused call is
+  refused too: `gh api -X "DELETE"`, `gh -R a/b release delete`, `curl -sXDELETE`, `curl --request=PUT`,
+  `wget --method=DELETE`, a method in a variable the line sets, and any of these inside `bash -c`, `xargs` or
+  another program's arguments.
+- It refuses more ways of sending data: `curl` with `--json`, `-F`, `-T`, `--data=x`, `-da=b` or `--data-ascii`, and
+  `wget` with `--post-data` or `--post-file`. `http` and `xh` with DELETE, POST, PUT or PATCH are refused.
+- It refuses `gh repo delete` and `gh release delete-asset`.
+- It refuses more ways of removing a git ref: `git update-ref` with `-d`, `--stdin` or an all-zero value,
+  `git send-pack origin :ref`, `xargs git branch` with no option of its own (`xargs git branch -d` stays allowed),
+  and git commands that inline Python runs.
+
 ## [5.7.0] - 2026-12-23
 
 ### Added

@@ -6,8 +6,8 @@ of a line, and follows the commands git is given to run.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 
 from hooks.shell_parse import Word
 
@@ -24,7 +24,7 @@ _DELETING_LONG_OPTS = ("--delete", "--mirror", "--prune")
 # with no separator between. Three separate searches, so long input stays linear.
 _SEGMENT_SEP_RE = re.compile(r"[\n;&|]")
 _GIT_WORD_RE = re.compile(r"\bgit\b", re.IGNORECASE)
-_PUSH_WORD_RE = re.compile(r"\bpush\b", re.IGNORECASE)
+_PUSH_WORD_RE = re.compile(r"\b(?:push|send-pack)\b", re.IGNORECASE)
 _DELETE_MENTION_RE = re.compile(
     r"""[ \t'"](?:--(?:m|de|pru)|-[a-np-z0-9]*d|\+?:[^ \t'"])""", re.IGNORECASE
 )
@@ -63,6 +63,13 @@ def _push_args_delete(args: tuple[Word, ...]) -> bool:
         elif word.brace and _BRACED_DELETE_REFSPEC_RE.search(value):
             return True
     return False
+
+
+def _send_pack_args_delete(args: tuple[Word, ...]) -> bool:
+    """True if these `git send-pack` arguments delete remote refs, or read refs from stdin."""
+    return _push_args_delete(args) or any(
+        len(w.value) > len("--st") and "--stdin".startswith(w.value) for w in args
+    )
 
 
 # `branch` options whose value is the next word, even when it starts with `-`.
@@ -112,9 +119,40 @@ def _branch_args_force_delete(args: tuple[Word, ...]) -> bool:
     return delete and force
 
 
+_UPDATE_REF_RE = re.compile(r"\bupdate-ref\b", re.IGNORECASE)
+_UPDATE_REF_DELETE_RE = re.compile(r"""[ \t'"](?:--s|-[A-Za-z]*d)""")
+_ZERO_ID_RE = re.compile(r"0{40}(?:0{24})?")
+
+
+def _update_ref_args_delete(args: tuple[Word, ...]) -> bool:
+    """True if these `git update-ref` arguments delete a ref: `-d`, an all-zero new value, or
+    `--stdin`, whose instructions are not read."""
+    operands: list[str] = []
+    skip = False
+    for word in args:
+        value = word.value
+        if skip:
+            skip = False
+        elif value.startswith("--"):
+            if len(value) > len("--") and "--stdin".startswith(value):
+                return True
+        elif value.startswith("-"):
+            # `m` takes the rest of the cluster, or the next word, as its value.
+            letters, reason, glued = value[1:].partition("m")
+            if "d" in letters:
+                return True
+            skip = bool(reason) and not glued
+        else:
+            operands.append(value)
+    return len(operands) > 1 and _ZERO_ID_RE.fullmatch(operands[1]) is not None
+
+
 def _mentions_force_delete(text: str) -> bool:
     for segment in _SEGMENT_SEP_RE.split(text):
         git = _GIT_WORD_RE.search(segment)
+        update = git and _UPDATE_REF_RE.search(segment, git.end())
+        if update and _UPDATE_REF_DELETE_RE.search(segment, update.end()):
+            return True
         branch = git and _BRANCH_WORD_RE.search(segment, git.end())
         if not branch:
             continue
@@ -133,14 +171,23 @@ class GitDeletion:
     subcommand: str
     args_delete: Callable[[tuple[Word, ...]], bool]
     mentioned_in: Callable[[str], bool]
-    # Arguments from xargs are unreadable and count (a refspec is itself the deletion).
+    # Arguments from xargs are unreadable and count (a refspec is itself the deletion). When False
+    # they count only for a command that shows no option of its own.
     xargs_counts: bool
     setting_re: re.Pattern[str] | None = None
+    # Lower-level subcommands that can do the same.
+    others: Mapping[str, Callable[[tuple[Word, ...]], bool]] = field(default_factory=dict)
+
+    def unread_arguments(self, args: tuple[Word, ...]) -> bool:
+        """Whether *args*, to which xargs adds more, may be a deletion for that reason."""
+        return self.xargs_counts or not any(w.value.startswith("-") for w in args)
 
 
 REMOTE_DELETE = GitDeletion(
-    "push", _push_args_delete, _mentions_remote_delete, True, _DELETING_SETTING_RE
+    "push", _push_args_delete, _mentions_remote_delete, True, _DELETING_SETTING_RE,
+    others={"send-pack": _send_pack_args_delete},
 )
 FORCE_DELETE = GitDeletion(
-    "branch", _branch_args_force_delete, _mentions_force_delete, False
+    "branch", _branch_args_force_delete, _mentions_force_delete, False,
+    others={"update-ref": _update_ref_args_delete},
 )
