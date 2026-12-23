@@ -480,10 +480,12 @@ It does not stop:
   `rsync`, `curl` or `wget` in place of `git pull`, the second form is refused. A copy made inside
   another program is missed in the same way: `tmux`, `at`, `expect`, `osascript`, `docker run`,
   inline Python (`shutil.copy`), or a command name the shell expands (`c?p`).
-- **Many deletes written in a programming language.** Inline Python using `os.remove` or
-  `shutil.rmtree` is refused. `Path(...).unlink()`, `os.rmdir`, `from shutil import rmtree` and Node's
-  `fs.rmSync` are not. A command name assembled by the program (`subprocess.run(['r' + 'm', ...])`)
-  cannot be found by reading text.
+- **Some deletes written in a programming language.** The usual delete calls are refused in Python
+  (also when imported under another name), Node, Bun, Deno, Ruby, Perl, R and Julia code given on the
+  command line. Missed are a function or command name the program assembles
+  (`subprocess.run(['r' + 'm', ...])`, `getattr(shutil, 'rm' + 'tree')`), delete calls from other
+  packages, code run by `tsx -e`, `ts-node -e` or a versioned name such as `ruby3.2`, and Ruby, Perl,
+  R or Julia script files.
 - **Work split across commands.** Each Bash call is checked alone. One call can write a script, a git
   hook or a shell start-up file that a later call sets off.
 - **A file named by an environment variable.** The hook does not know the value, so it cannot tell
@@ -500,7 +502,9 @@ It does not stop:
 
 It also refuses some harmless commands, usually because the line runs code the hook cannot read and
 mentions a delete somewhere else. Run the two parts as separate commands, or create the file with the
-Write tool.
+Write tool. Python cleanup of a path worked out at run time
+(`for p in Path('build').glob('*.o'): p.unlink()`) is refused too, as is inline Node code that only
+prints the name of a delete function.
 
 ### Missing git hooks folder
 

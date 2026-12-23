@@ -257,8 +257,8 @@ host (`make`, `ssh`, an existing script, `source` of an existing file), because 
 build it; code built inside an interpreter's own program (`subprocess.run(['r'+'m', ...])`,
 `getattr(shutil, 'rmt'+'ree')`, a substitution embedded among literal Python code), because an
 interpreter can build any string at run time and a hook that reads program text cannot follow that;
-delete calls the hook's lists do not name (`Path(...).unlink()`, `os.rmdir`, `from shutil import
-rmtree`, Node `fs.rmSync`); a file written through a name held in an environment variable; a write
+delete calls the hook's lists do not name (functions of other packages, `tsx -e` code, Ruby, Perl, R
+and Julia script files); a file written through a name held in an environment variable; a write
 through a symlink when the cwd cannot be followed; files used by another program in a later Bash
 call; programs that run shell commands read from their own input (`sqlite3`, `ed`, `psql`); GNU
 `sed`'s `e` outside the in-place case; wrappers not on the hook's list; containers with host mounts.
