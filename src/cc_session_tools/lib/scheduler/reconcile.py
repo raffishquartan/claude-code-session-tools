@@ -51,7 +51,7 @@ def reconcile_and_launch(
             continue
         js = state.ensure_registered_db(spec.job_id, now)  # per-row; closes R4
         if js.suspended:
-            continue  # auto-suspended after repeated failures; ccsched enable to resume
+            continue  # auto-suspended after repeated failures; ccsched enable, or a successful ccsched run, resumes
         if js.in_flight is not None and pid_alive(js.in_flight.pid):
             continue  # fast-path skip; not the correctness guarantee (§9.1)
 

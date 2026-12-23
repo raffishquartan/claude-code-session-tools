@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI runs the tests in parallel (`pytest-xdist`, in the `dev` extra), cancels a superseded
   pull-request run and limits how long a job may run.
 
+## [5.4.4] - 2026-12-23
+
+### Fixed
+
+- A successful `ccsched run` now resumes a suspended job, and says so. Before, the job stayed
+  suspended with a failure count of 0 and never ran again until `ccsched enable`.
+- The scheduled-jobs skill no longer documents a `ccsched run --force` flag, which does not exist.
+
 ## [5.4.3] - 2026-12-23
 
 ### Added

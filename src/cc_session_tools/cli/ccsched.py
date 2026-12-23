@@ -354,6 +354,7 @@ def _cmd_run(
     now = datetime.now(timezone.utc)
     attempt_ts = state.format_ts(now)
     state.ensure_registered_db(spec.job_id, now)
+    resumed = False
     # Manual runs always use record_manual_failure/record_success, not
     # worker.py's suspend-threshold-aware record_failure - `ccsched run` never
     # auto-suspends a job, unlike the scheduled `_run-job` path.
@@ -363,12 +364,16 @@ def _cmd_run(
     else:
         state.record_success(spec.job_id, new_success=attempt_ts, attempt_ts=attempt_ts)
         new_consecutive = 0
+        resumed = state.clear_suspended(spec.job_id)
     ledger.record(ledger.LedgerEntry(
         job_id=spec.job_id, event=capture.event, owed=1, ran=0 if capture.crashed else 1,
         exit_code=outcome.exit_code, duration_ms=outcome.duration_ms, error=capture.detail,
         consecutive_failures=new_consecutive if capture.crashed else 0,
     ))
     print(f"{'failed' if capture.crashed else 'ran'} {spec.job_id} (exit={outcome.exit_code})")
+    if resumed:
+        disabled = "" if spec.enabled else "; still disabled, 'ccsched enable' turns it on"
+        print(f"resumed {spec.job_id} (it was suspended after repeated failures{disabled})")
     return 1 if capture.crashed else 0
 
 

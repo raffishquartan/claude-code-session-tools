@@ -192,15 +192,49 @@ def test_enable_clears_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert st.load_all_state()["report"].suspended is False
 
 
-def test_run_does_not_clear_existing_suspension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _add_ok(tmp_path)
+def _suspend_report_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     sched, hooks = _dirs(tmp_path)
     monkeypatch.setenv("CC_SCHEDULER_DIR", str(sched))
     st.save_all_state({"report": st.JobState(
         registered_at="2026-01-01T00:00:00Z", last_success=None, last_attempt=None,
         consecutive_failures=10, in_flight=None, suspended=True)})
-    assert _run(["run", "report"], sched, hooks).returncode == 0  # `true` succeeds
-    assert st.load_all_state()["report"].suspended is True  # still suspended
+    return sched, hooks
+
+
+def test_successful_run_resumes_a_suspended_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _add_ok(tmp_path)
+    sched, hooks = _suspend_report_job(tmp_path, monkeypatch)
+    result = _run(["run", "report"], sched, hooks)  # `true` succeeds
+    assert result.returncode == 0
+    assert "resumed report" in result.stdout
+    assert st.load_all_state()["report"].suspended is False
+
+
+def test_failed_run_leaves_a_suspended_job_suspended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _add_ok(tmp_path)
+    sched, hooks = _suspend_report_job(tmp_path, monkeypatch)
+    assert _run(["edit", "report", "--command", "false"], sched, hooks).returncode == 0
+    result = _run(["run", "report"], sched, hooks)
+    assert result.returncode == 1
+    assert "resumed" not in result.stdout
+    assert st.load_all_state()["report"].suspended is True
+
+
+def test_resuming_a_disabled_job_says_it_is_still_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _add_ok(tmp_path)
+    sched, hooks = _suspend_report_job(tmp_path, monkeypatch)
+    assert _run(["disable", "report"], sched, hooks).returncode == 0
+    result = _run(["run", "report"], sched, hooks)
+    assert "resumed report" in result.stdout
+    assert "still disabled" in result.stdout
+
+
+def test_run_of_a_healthy_job_does_not_mention_resuming(tmp_path: Path) -> None:
+    _add_ok(tmp_path)
+    sched, hooks = _dirs(tmp_path)
+    result = _run(["run", "report"], sched, hooks)
+    assert result.returncode == 0
+    assert "resumed" not in result.stdout
 
 
 def test_remove(tmp_path: Path) -> None:
