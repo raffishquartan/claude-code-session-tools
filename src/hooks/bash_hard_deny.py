@@ -121,6 +121,9 @@ heredoc, or a Node delete - is still flagged.
      ``git push <remote> --delete <branch>`` (or ``-d``), alone or after one
      ``cd <absolute path> &&``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
+ 15. All of these again on each command another program runs from its arguments or input
+     (``tar --to-command``, sqlite3 ``.shell``; ``hooks.hard_deny_arguments``), where no
+     delete is allowed.
 
 Every refusal names its rule (one of ``RULES``) and, where useful, trigger identifiers
 (what made a command opaque, why a delete is outside the allowed folders, what a script
@@ -153,10 +156,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 from cc_session_tools.lib import telemetry_store
 from cc_session_tools.lib.telemetry_store import db_path as _telemetry_db_path
 from hooks.cache import sha256_command
+from hooks.hard_deny_arguments import (
+    GIT_VALUE_OPTS,
+    crontab_reads_stdin,
+    delete_option,
+    fd_commands,
+    finder_deletes,
+    git_subcommand,
+    hidden_commands,
+    literal_word,
+)
 from hooks.hard_deny_code import (
     DATA_SINKS,
     NameInfo,
@@ -196,6 +210,14 @@ from hooks.hard_deny_languages import (
     too_long_and_harmless,
     without_deletes,
 )
+from hooks.hard_deny_moves import (
+    detect_mv_to_tmp,
+    detect_script_move_to_tmp,
+    is_tmp_path,
+    mv_segment_violates,
+    mv_split,
+    strip_one_quote_layer,
+)
 from hooks.hard_deny_shapes import (
     AWK_NAMES,
     RUNNER_NAMES,
@@ -206,6 +228,8 @@ from hooks.hard_deny_shapes import (
 )
 from hooks.merged_branch import parse_branch_delete, refusal_reason
 from hooks.shell_names import (
+    ADDED_WRAPPER_PAIRS,
+    ADDED_WRAPPERS,
     ASSIGNMENT_RE,
     PREFIX_KEYWORDS,
     SHELL_BUILTINS,
@@ -330,159 +354,6 @@ def context_from_payload(data: dict[str, object]) -> HookContext:
         cwd=cwd if isinstance(cwd, str) and cwd.startswith("/") else None,
         shared_tmp=shared_tmp_root(),
     )
-
-
-# ---- Helpers: tmp-like path detection ----
-
-
-def _strip_one_quote_layer(p: str) -> str:
-    """Strip one leading/trailing ``"`` then one leading/trailing ``'`` — mirrors
-    the bash ``${_p#\\"}; ${_p%\\"}; ${_p#\\'}; ${_p%\\'}`` sequence."""
-    if p.startswith('"'):
-        p = p[1:]
-    if p.endswith('"'):
-        p = p[:-1]
-    if p.startswith("'"):
-        p = p[1:]
-    if p.endswith("'"):
-        p = p[:-1]
-    return p
-
-
-# Literal tmp-like bases: a path equal to the base, or a child of it, counts.
-_TMP_LITERAL_BASES = (
-    "/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp",
-    "~/.Trash", "~/tmp", "$HOME/.Trash", "$HOME/tmp",
-)
-
-
-def _is_tmp_path(raw: str) -> bool:
-    """True if *raw* is a path inside a "tmp-like" location where moving a file is
-    effectively a delete: /tmp, /var/tmp, ~/.Trash, ~/tmp, or the $HOME-expanded
-    variants."""
-    p = _strip_one_quote_layer(raw)
-    for base in _TMP_LITERAL_BASES:
-        if p == base or p.startswith(base + "/"):
-            return True
-    home = os.environ.get("HOME")
-    if home:
-        for sub in ("/.Trash", "/tmp"):
-            base = home + sub
-            if p == base or p.startswith(base + "/"):
-                return True
-    return False
-
-
-# Patterns for "contains a tmp-like path anywhere". Used on argument blobs from
-# move calls where the destination may be a string literal preceded by text we
-# did not capture (variables, function calls).
-_CONTAINS_TMP_PATTERNS = (
-    re.compile(r"/tmp([/\"' )]|$)"),
-    re.compile(r"/var/tmp([/\"' )]|$)"),
-    re.compile(r"~/\.Trash"),
-    re.compile(r"~/tmp"),
-    re.compile(r"\$HOME/\.Trash"),
-    re.compile(r"\$HOME/tmp"),
-)
-
-
-def _contains_tmp_path(s: str) -> bool:
-    return any(pat.search(s) for pat in _CONTAINS_TMP_PATTERNS)
-
-
-# ---- Helpers: delete-by-move detection ----
-
-_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-
-
-def _mv_segment_violates(seg: str) -> bool:
-    """Given a single shell-statement segment (no ; && || | inside), scan the
-    tokens for an ``mv`` invocation. Return True if an mv has a tmp-like
-    destination AND any source outside a tmp-like location."""
-    tokens = seg.split()
-    i = 0
-    # Skip leading VAR=value env-assignments (e.g. `TMPDIR=/x mv ...`).
-    while i < len(tokens) and _ENV_ASSIGN_RE.match(tokens[i]):
-        i += 1
-    # Only treat mv as a candidate if it is the command token for this segment.
-    # This avoids false positives when `mv` appears inside a quoted string
-    # (e.g. `echo "remember to mv foo to /tmp"`).
-    if i >= len(tokens) or tokens[i] != "mv":
-        return False
-    split = _mv_split(tokens[i + 1:])
-    if split is None:
-        return False
-    dest, sources = split
-    if _is_tmp_path(dest):
-        for src in sources:
-            if src and not _is_tmp_path(src):
-                return True
-    return False
-
-
-def _mv_split(args: list[str]) -> tuple[str, list[str]] | None:
-    """Split the arguments of an ``mv`` into (destination, sources), or None when
-    there is no destination. ``-t``/``--target-directory`` name the destination."""
-    operands: list[str] = []
-    dest_via_t = ""
-    j = 0
-    while j < len(args):
-        t = args[j]
-        if t in ("-t", "--target-directory"):
-            j += 1
-            if j < len(args):
-                dest_via_t = args[j]
-        elif t.startswith("--target-directory="):
-            dest_via_t = t[len("--target-directory="):]
-        elif t in ("-S", "--suffix"):
-            j += 1
-        elif not t.startswith("-"):
-            operands.append(t)
-        j += 1
-    if dest_via_t:
-        return dest_via_t, operands
-    if len(operands) >= 2:
-        return operands[-1], operands[:-1]
-    return None
-
-
-# Split on shell statement separators: && || ; | (in that precedence, but a
-# single re.split on the alternation is equivalent — each separator is a split).
-_STATEMENT_SEP_RE = re.compile(r"&&|\|\||;|\|")
-
-
-def _detect_mv_to_tmp(cmd: str) -> bool:
-    """Split *cmd* on shell statement separators and run _mv_segment_violates on
-    each segment. Return True if any segment violates."""
-    for seg in _STATEMENT_SEP_RE.split(cmd):
-        if not seg.strip():
-            continue
-        if _mv_segment_violates(seg):
-            return True
-    return False
-
-
-# ---- Helpers: detectors for other rules ----
-
-
-# Leading `\.` covers both qualified (shutil.move, fs.renameSync) and chained
-# (`require("fs").renameSync`, `Path(x).rename`) idioms. First arg of the call is
-# the source; the remainder (up to the closing paren) is the argument blob.
-_SCRIPT_MOVE_RE = re.compile(
-    r"\.(?:renameSync|rename|replace|move|copy2)\s*\(\s*"
-    r"[\"']([^\"']*)[\"']\s*,([^)]*)\)"
-)
-
-
-def _detect_script_move_to_tmp(content: str) -> bool:
-    """Scan a script/content string for Python/Node move-style calls whose
-    destination is tmp-like and whose source is outside tmp."""
-    for m in _SCRIPT_MOVE_RE.finditer(content):
-        src = m.group(1)
-        after_src = m.group(2)
-        if _contains_tmp_path(after_src) and not _is_tmp_path(src):
-            return True
-    return False
 
 
 # ---- Helpers: script-file inspection (single level of indirection) ----
@@ -788,12 +659,12 @@ def _check_script_content(
             f"BLOCKED: Script file '{file}' contains a destructive file "
             f"operation. {guidance}"
         ))
-    if _detect_mv_to_tmp(stripped):
+    if detect_mv_to_tmp(stripped):
         return Denial("script-file", (_CONTENT_DELETE_BY_MOVE,), (
             f"BLOCKED: Script file '{file}' contains a delete-by-move "
             f"(mv into tmp-like location). {guidance}"
         ))
-    if _detect_script_move_to_tmp(stripped):
+    if detect_script_move_to_tmp(stripped):
         return Denial("script-file", (_CONTENT_MOVE_CALL,), (
             f"BLOCKED: Script file '{file}' contains a delete-by-move in "
             f"a python/node call. {guidance}"
@@ -916,7 +787,7 @@ def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> D
                 continue
             # First non-flag arg — candidate script file. Strip simple quotes.
             denial = _check_script_content(
-                _strip_one_quote_layer(nxt), word, guidance, cwd
+                strip_one_quote_layer(nxt), word, guidance, cwd
             )
             if denial is not None:
                 return denial
@@ -968,9 +839,9 @@ def _scan_heredoc_body(body: str, interpreter: str = "") -> str | None:
             return "del"
     elif _HD_DEL_RM_RE.search(body) or _has_unsafe_py_delete(body, _HD_DEL_PY_RE):
         return "del"
-    if _detect_mv_to_tmp(body):
+    if detect_mv_to_tmp(body):
         return "mv-direct"
-    if _detect_script_move_to_tmp(body):
+    if detect_script_move_to_tmp(body):
         return "mv-script"
     if _GH_API_DELETE_RE.search(body) or _GH_RELEASE_DELETE_RE.search(body):
         return "gh-delete"
@@ -1130,7 +1001,8 @@ _ADMIN_PRIVILEGES_RE = re.compile(
     r"with\s+administrator\s+privileges|administratorPrivileges", re.IGNORECASE
 )
 # Programs that delete their operands, and the delete verb whose rules they follow.
-_DELETE_PROGRAMS = {"srm": "shred", "wipe": "shred", "rimraf": "rm", "trash": "rm", "trash-put": "rm"}
+_DELETE_PROGRAMS = {"srm": "shred", "wipe": "shred", "rimraf": "rm", "trash": "rm", "trash-put": "rm",
+                    "rmtrash": "rm", "safe-rm": "rm", "trash-rm": "rm"}
 _DELETE_PROGRAM_RE = re.compile(r"\b(?:" + "|".join(sorted(_DELETE_PROGRAMS)) + r")\b", re.IGNORECASE)
 # Variables whose value a program runs as a shell command.
 _COMMAND_VARIABLES = frozenset({
@@ -1334,6 +1206,8 @@ class _Scan:
     unresolvable: list[str] = field(default_factory=list)
     command_names: set[str] = field(default_factory=set)
     cwd_changed: bool = False
+    # The directory words of every `cd` and `pushd`.
+    cwd_words: list[Word] = field(default_factory=list)
     inline_scripts: list[str] = field(default_factory=list)
     mv_commands: list[tuple[Word, ...]] = field(default_factory=list)
     # The arguments of each git command, and whether xargs adds more of them from stdin.
@@ -1381,6 +1255,20 @@ class _Scan:
     # Names, in the line or a code text, that a writer could pick up unseen (_loose_names).
     loose_names: set[str] = field(default_factory=set)
     ctx:HookContext | None = None
+    # Commands behind a wrapper or `fd -x` that is read only to add refusals (_only_adding): those
+    # commands' serial ids, whether one is being read, and whether one changed the directory.
+    added_cids: set[int] = field(default_factory=set)
+    adding: bool = False
+    added_cwd_change: bool = False
+    # Command lines other programs run from their arguments or input (hard_deny_arguments).
+    hidden_commands: list[str] = field(default_factory=list)
+    # Functions the line defines, commands fed directly by a pipe, and whether a program reader is
+    # left with no program of its own (_function_runs_pipe).
+    functions: set[str] = field(default_factory=set)
+    piped_names: set[str] = field(default_factory=set)
+    reads_inherited_stdin: bool = False
+    # A command other than _TELEMETRY_DB_NAMERS names the telemetry database.
+    telemetry_db_named: bool = False
     # Analysis work done and its deadline (_spend): a slow analysis refuses, never times out.
     work: int = 0
     deadline: float = 0.0
@@ -1602,6 +1490,8 @@ def _scan_commands(
     feed: _Feed = _NO_FEED,
 ) -> None:
     """Scan a parsed line, tracking what each command's stdin is."""
+    if scan.adding:
+        scan.names = scan.names.copy()  # _only_adding puts the line's own names back
     scan.names.merge(analyse_names(commands))
     pipe_seen = feed.pipe
     producers: list[SimpleCommand] = []
@@ -1614,6 +1504,8 @@ def _scan_commands(
         else:
             producers = []
         direct = bool(producers)
+        if direct:
+            scan.piped_names.add(_head_name(cmd)[0])
         pipe_text: str | None = None
         if direct and len(producers) == 1:
             # A group's output is not one producer's text.
@@ -1844,7 +1736,7 @@ def _record_text(cmd: SimpleCommand, cid: int, scan: _Scan) -> None:
     values = [w.value for w in rest]
     if name in _NON_WRITERS or name in _HEADER_KEYWORDS:
         role = "reader"
-    elif name == "git" and _git_subcommand(rest) in _GIT_READ_SUBCOMMANDS:
+    elif name == "git" and git_subcommand(rest) in _GIT_READ_SUBCOMMANDS:
         role = "reader"
     elif name in AWK_NAMES and awk_is_read_only(rest):
         role = "reader"
@@ -1896,13 +1788,6 @@ def _copy_destinations(name: str, values: list[str]) -> list[str]:
     return operands[-1:]
 
 
-def _git_subcommand(args: tuple[Word, ...]) -> str:
-    i = 0
-    while i < len(args) and args[i].value.startswith("-"):
-        i += 2 if args[i].value in _GIT_VALUE_OPTS else 1
-    return args[i].value if i < len(args) else ""
-
-
 def _scan_simple(
     cmd: SimpleCommand, scan: _Scan, *, from_xargs: bool = False, depth: int = 0,
     feed: _Feed = _NO_FEED,
@@ -1911,6 +1796,7 @@ def _scan_simple(
     # expands variables whose values may hold command substitutions.
     if cmd.defines_function:
         scan.opacity.append(_OPAQUE_FUNCTION)
+        scan.functions.add(_head_name(cmd)[0])
     if cmd.arithmetic:
         scan.opacity.append(_OPAQUE_ARITHMETIC)
     scan.decoded_words.extend(w.value for w in (*cmd.words, *cmd.herestrings))
@@ -2145,6 +2031,7 @@ def _stdin_program(
         else:
             scan.unreadable.append(_UNREADABLE_STDIN)
         return
+    scan.reads_inherited_stdin = True
     scan.opacity.append(_OPAQUE_SHELL_STDIN if executor == "shell" else _OPAQUE_INTERP_STDIN)
 
 
@@ -2329,6 +2216,53 @@ def _wrapper_spec(name: str, rest: tuple[Word, ...]) -> tuple[WrapperSpec, int] 
     return None
 
 
+@contextmanager
+def _only_adding(scan: _Scan, cid: int) -> Iterator[None]:
+    """Read a command behind a wrapper added after the others so that it can only add refusals: a
+    directory change or an assignment in it does not reach the checks of the rest of the line, and
+    _evaluate_writes goes on treating the wrapper's words as those of an unknown command."""
+    scan.added_cids.add(cid)
+    names, cwd_changed, adding = scan.names, scan.cwd_changed, scan.adding
+    scan.adding = True
+    yield
+    scan.names, scan.adding = names, adding
+    scan.added_cwd_change = scan.added_cwd_change or scan.cwd_changed
+    scan.cwd_changed = cwd_changed
+
+
+def _scan_added_wrapper(
+    name: str, rest: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int, **kwargs: Any,
+) -> None:
+    """The command behind an ADDED_WRAPPERS wrapper, GNU `genv`, `setarch`, `fd -x`, or `yarn` and
+    `pnpm` running rimraf by name (a script called `rm` or `clean` is the project's own)."""
+    commands: list[tuple[Word, ...]] = []
+    pair = ADDED_WRAPPER_PAIRS.get((name, rest[0].value)) if rest else None
+    spec = pair or ADDED_WRAPPERS.get(name)
+    if name == "setarch" and rest:
+        # `setarch [ARCH] [options] command`: from there on it is `linux64`.
+        rest = rest if rest[0].value.startswith("-") else rest[1:]
+        spec = ADDED_WRAPPERS["linux64"]
+    if name == "genv":
+        commands = [(literal_word("env"), *rest)]
+    elif name in ("fd", "fdfind"):
+        commands = list(fd_commands(rest))
+        kwargs["find_roots"], kwargs["find_root_ok"] = (literal_word("/"),), False
+    elif name in ("yarn", "pnpm"):
+        operands = [k for k, w in enumerate(rest) if not w.value.startswith("-")]
+        if operands and rest[operands[0]].value == "run":
+            operands = operands[1:]
+        if operands and rest[operands[0]].value == "rimraf":
+            commands = [rest[operands[0]:]]
+    if spec is None and not commands:
+        return
+    with _only_adding(scan, cid):
+        if spec is not None:
+            commands = [rest[k:] for k in _wrapper_starts(rest, 1 if pair else 0, spec, scan, depth)]
+        for command in commands:
+            _spend(scan)
+            _scan_command(command, scan, depth=depth + 1, cid=cid, **kwargs)
+
+
 def _wrapper_starts(
     words: tuple[Word, ...], j: int, spec: WrapperSpec, scan: _Scan, depth: int,
 ) -> list[int]:
@@ -2393,44 +2327,13 @@ def _wrapper_starts(
     return results
 
 
-def _delete_option(name: str, args: tuple[Word, ...]) -> str | None:
-    """The tool whose option or subcommand deletes files the hook cannot list (D13)."""
-    values = [w.value for w in args]
-    if name in ("tar", "gtar", "bsdtar"):
-        for v in values:
-            option = v.split("=", 1)[0]
-            if (len(option) >= 5 and "--remove-files".startswith(option)) or (
-                len(option) >= 11 and "--recursive-unlink".startswith(option)
-            ):
-                return "tar"
-    elif name == "rsync":
-        if any(v.startswith("--del") for v in values):
-            return "rsync"
-    elif name == "git":
-        if values == ["clean", "--help"]:
-            return None  # opens the manual page
-        if _git_subcommand(args) == "clean" and not any(
-            v == "--dry-run" or re.match(r"^-[a-zA-Z]*n", v) for v in values
-        ):
-            return "git-clean"
-    elif name == "rclone":
-        first = next((v for v in values if not v.startswith("-")), "")
-        if first in ("delete", "deletefile", "purge", "rmdir", "rmdirs"):
-            return "rclone"
-    elif name == "diskutil":
-        first = next((v for v in values if not v.startswith("-")), "")
-        if first.lower().startswith(("erase", "secureerase", "zerodisk", "randomdisk")):
-            return "diskutil"
-    return None
-
-
 def _fed_by_file_listers(producers: tuple[SimpleCommand, ...]) -> bool:
     if not producers:
         return False
     for producer in producers:
         name, rest = _head_name(producer)
         if name == "git":
-            if _git_subcommand(rest) not in _GIT_LISTING:
+            if git_subcommand(rest) not in _GIT_LISTING:
                 return False
         elif name in ("grep", "egrep", "fgrep"):
             if not any(re.match(r"^-[a-zA-Z]*[lL]", w.value) for w in rest):
@@ -2512,7 +2415,7 @@ def _scan_git_values(args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: in
             )
             scan.executions.append(_Exec(os.path.join(directory, "config"), cid, "exact", "other"))
             scan.executions.append(_Exec(os.path.join(directory, "hooks"), cid, "dir", "other"))
-        i += 2 if option in _GIT_VALUE_OPTS else 1
+        i += 2 if option in GIT_VALUE_OPTS else 1
     for word in args:
         if word.value.startswith("ext::"):
             _scan_git_ext(word, scan, depth)
@@ -2631,6 +2534,11 @@ def _scan_command(
             return
         if head.value == "function":
             scan.opacity.append(_OPAQUE_FUNCTION)
+            if len(rest) > 2 and rest[1].raw == "{":
+                # `function f { sh; }`: the first command of the body is in the same words.
+                scan.functions.add(rest[0].value.lower())
+                with _only_adding(scan, cid):
+                    _scan_command(rest[2:], scan, depth=depth + 1, feed=feed, cid=cid)
             return
         if "/" in head.value:
             scan.runs_code = True  # a script or program run by path
@@ -2643,6 +2551,7 @@ def _scan_command(
             scan.unreadable.append(_UNREADABLE_TABLE)
         if name in _CWD_CHANGERS:
             scan.cwd_changed = True
+            scan.cwd_words.extend(rest[-1:])
             return
         if name in AWK_NAMES and scan.read_only_line and not from_xargs and awk_is_read_only(rest):
             return  # a read-only awk program: readable in full (hard_deny_shapes)
@@ -2660,9 +2569,9 @@ def _scan_command(
                 find_root_ok=find_root_ok,
             )
             return
-        delete_option = _delete_option(name, rest)
-        if delete_option is not None:
-            scan.unresolvable.append(f"{_DELETE_OPTION_PREFIX}{delete_option}")
+        deleting = delete_option(name, rest)
+        if deleting is not None:
+            scan.unresolvable.append(f"{_DELETE_OPTION_PREFIX}{deleting}")
         if name == "rsync" and any(
             w.value in ("--remove-source-files", "--remove-sent-files") for w in rest
         ):
@@ -2680,6 +2589,16 @@ def _scan_command(
             if program.source == "code":
                 code_text = "\n".join(w.value for w in program.words)
                 scan.language_delete = scan.language_delete or bool(delete_re.search(code_text))
+        stdin = _spelled_out_stdin(feed, herestrings)
+        scan.hidden_commands.extend(hidden_commands(name, rest, stdin))
+        if name == "osascript" and finder_deletes([*(w.value for w in rest), *stdin]):
+            scan.language_delete = True
+        if name == "crontab" and crontab_reads_stdin(
+            rest, bool(stdin or feed.pipe or feed.stdin_file is not None or stdin_redirected)
+        ):
+            scan.opacity.append(f"{_OPAQUE_RUNNER_PREFIX}crontab")
+        if name not in _TELEMETRY_DB_NAMERS and any(_TELEMETRY_DB_WORD_RE.search(w.value) for w in rest):
+            scan.telemetry_db_named = True
         if name in _SHELL_TEXT_RUNNERS:
             _scan_runner_text(name, rest, scan, depth=depth, cid=cid)
         if name in ("source", "."):
@@ -2707,6 +2626,7 @@ def _scan_command(
                 _scan_command(words[start:], scan, **kwargs)  # type: ignore[arg-type]
             i = starts[0]
             continue
+        _scan_added_wrapper(name, rest, scan, **kwargs)  # type: ignore[arg-type]
         if name == "env":
             i = _scan_env(words, i + 1, scan, depth=depth)
             if i < 0:
@@ -2748,7 +2668,7 @@ def _scan_command(
             _scan_git_values(rest, scan, depth=depth, cid=cid)
             return
         if name in ("git-push", "git-branch"):
-            scan.git_commands.append(((_literal_word(name[4:]), *rest), from_xargs))
+            scan.git_commands.append(((literal_word(name[4:]), *rest), from_xargs))
             return
         if name in ("mv", "gmv"):
             scan.mv_commands.append(rest)
@@ -2759,6 +2679,25 @@ def _scan_command(
                 find_root_ok=find_root_ok,
             )
         return
+
+
+def _spelled_out_stdin(feed: _Feed, herestrings: tuple[Word, ...]) -> list[str]:
+    """The text the line itself gives a command to read: heredocs, here-strings, a readable pipe, or
+    the words of an `echo` or `printf` whose exact output is not known (`echo '\\! ls' | psql`)."""
+    texts = [*(d.body for d in feed.heredocs), *(h.value for h in herestrings)]
+    if feed.pipe_text is not None:
+        return [*texts, feed.pipe_text]
+    for producer in feed.producers[-1:]:
+        name, rest = _head_name(producer)
+        if name in ("echo", "printf"):
+            texts.append(" ".join(w.value for w in rest).replace("\\n", "\n"))
+    return texts
+
+
+def _function_runs_pipe(scan: _Scan) -> bool:
+    """`f() { sh; }; cat x | f`: a function of the line is fed by a pipe, and a shell or interpreter
+    in the line has no program but the input it inherits."""
+    return scan.reads_inherited_stdin and bool(scan.functions & scan.piped_names)
 
 
 def _scan_env(words: tuple[Word, ...], i: int, scan: _Scan, *, depth: int) -> int:
@@ -3180,7 +3119,7 @@ def _evaluate_writes(scan: _Scan, depth: int) -> None:
                             # Readable Python that rewrites a file from that file and literals,
                             # like `sed -i`: opacity only.
                             soft = replace(text, role="soft")
-                if hits and not all(_executes_token(text, t, execution, scan) for t in hits):
+                if hits and (text.cid in scan.added_cids) or not all(_executes_token(text, t, execution, scan) for t in hits):
                     namers.append(soft)
             if not writes and not namers:
                 continue
@@ -3228,7 +3167,7 @@ def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
     ):
         roots.append(args[i])
         i += 1
-    root_words = tuple(roots) or (_literal_word("."),)
+    root_words = tuple(roots) or (literal_word("."),)
     expression = [w.value for w in args[i:]]
     follows = follows or "-follow" in expression
     mindepth_index = expression.index("-mindepth") if "-mindepth" in expression else -1
@@ -3256,10 +3195,6 @@ def _scan_find(args: tuple[Word, ...], scan: _Scan, *, depth: int) -> None:
         i += 1
     if follows and (len(scan.deletes) > deletes_before):
         scan.unresolvable.append(_UNRESOLVABLE_FOLLOWS)
-
-
-def _literal_word(text: str) -> Word:
-    return Word(text, text, (False,) * len(text), tilde=False, brace=False)
 
 
 def _record_delete(
@@ -3404,7 +3339,7 @@ def _target_in_scratchpad(word: Word, delete: _Delete, ctx: HookContext, scan: _
     roots = _scratch_roots(ctx)
     if not roots or word.dynamic or word.tilde or word.brace or word.glob_groups or not word.value:
         return False
-    cwd = None if scan.cwd_changed else ctx.cwd
+    cwd = None if scan.cwd_changed or scan.added_cwd_change else ctx.cwd
     if word.has_glob:
         return _glob_in_scratchpad(
             word, cwd, roots,
@@ -3524,6 +3459,39 @@ def _inline_script_has_unsafe_delete(script: str, ctx: HookContext, allowance: b
     return False
 
 
+def _spelled_out(word: Word, scan: _Scan) -> str:
+    """The value of *word* with each plain `$X` the hook knows written out: a variable the line sets
+    once to literal text, or `$TMPDIR` when the line does not set it. Others stay DYNAMIC."""
+    if not word.dynamic:
+        return word.value
+    parts = word.value.split(DYNAMIC)
+    if len(parts) != len(word.expansions) + 1:
+        return word.value
+    out = [parts[0]]
+    for e, after in zip(word.expansions, parts[1:]):
+        known = scan.names.literal.get(e.name) if e.kind == "param" and not e.transformed else None
+        if e.kind == "param" and e.name == "TMPDIR" and "TMPDIR" not in scan.names.assigned:
+            known = "/tmp"
+        out += [known if known is not None else DYNAMIC, after]
+    return "".join(out)
+
+
+def _mv_through_variable(args: tuple[Word, ...], scan: _Scan) -> bool:
+    """The plain tmp-like rule on the values of the variables a move names. A relative source counts as
+    temporary itself when the line goes to a temp-like directory."""
+    if not any(w.dynamic for w in args):
+        return False
+    split = mv_split([_spelled_out(w, scan) for w in args])
+    if split is None or not is_tmp_path(split[0]):
+        return False
+    from_temp = any(is_tmp_path(_spelled_out(w, scan)) for w in scan.cwd_words)
+    return any(
+        s and not is_tmp_path(s)
+        and not (from_temp and not s.startswith(("/", "~", DYNAMIC)) and ".." not in s.split("/"))
+        for s in split[1]
+    )
+
+
 def _mv_into_temp_root(args: tuple[Word, ...], ctx: HookContext, scan: _Scan) -> bool:
     """A parsed ``mv`` that is a delete-by-move: the plain tmp-like rule, plus moving
     a file from outside Claude Code's temp root into it (where the scratchpad lives).
@@ -3532,9 +3500,9 @@ def _mv_into_temp_root(args: tuple[Word, ...], ctx: HookContext, scan: _Scan) ->
     is assumed to be inside the temp root unless every source is relative too and the
     destination has no ``..``. A dynamic destination keeps the plain rule only. A
     source counts as inside only when it resolves inside; a dynamic one never does."""
-    if _mv_segment_violates("mv " + " ".join(w.raw for w in args)):
+    if mv_segment_violates("mv " + " ".join(w.raw for w in args)):
         return True
-    split = _mv_split([w.value for w in args])
+    split = mv_split([w.value for w in args])
     if split is None or ctx.temp_root is None or DYNAMIC in split[0]:
         return False
     dest_path, sources = os.path.expanduser(split[0]), split[1]
@@ -3635,6 +3603,8 @@ def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
         scan = _Scan(opacity=[_OPAQUE_UNPARSEABLE])
     except RecursionError:
         scan = _Scan(opacity=[_OPAQUE_TOO_DEEP])
+    if _function_runs_pipe(scan):
+        scan.unreadable.append(_UNREADABLE_STDIN)
     # A data heredoc next to something that runs code may be a script written and run.
     if scan.data_heredoc and scan.runs_code:
         scan.opacity.append(_OPAQUE_DATA_HEREDOC)
@@ -3764,8 +3734,9 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
                 "BLOCKED: Python code written or piped in this command contains a destructive "
                 f"file operation. {guidance}"
             ))
-    if _detect_mv_to_tmp(command) or any(
-        _mv_into_temp_root(args, ctx, scan) for args in scan.mv_commands
+    if detect_mv_to_tmp(command) or any(
+        _mv_into_temp_root(args, ctx, scan) or _mv_through_variable(args, scan)
+        for args in scan.mv_commands
     ):
         return Denial("delete-by-move", (), f"{_MV_BLOCK}. {guidance}")
     return None
@@ -3778,7 +3749,9 @@ def _refused_only_for_dynamic_word(denial: Denial) -> bool:
     return denial.rule == "delete-opaque" and denial.trigger[:-1] == (_DYNAMIC_COMMAND_WORD,)
 
 
-def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> Denial | None:
+def _check_fixed_variable(
+    command: str, ctx: HookContext, original: Denial, depth: int
+) -> Denial | None:
     """A command word held in a leading literal variable: check the line with the value written
     out, split (bash) and unsplit (zsh's default). Each rewrite must be readable in full and
     pass every rule; outside the shape, the original refusal stands."""
@@ -3788,7 +3761,7 @@ def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> D
     if rewrites is None or any(_scan_whole(text).opaque for text in rewrites):
         return original
     for text in rewrites:
-        denial = _check_line(text, ctx)
+        denial = _check_line(text, ctx, depth)
         if denial is not None:
             return denial
     return None
@@ -3796,10 +3769,6 @@ def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> D
 
 # ---- Deletions by git: local branches (rule 13) and remote refs (rule 14) ----
 
-_GIT_VALUE_OPTS = frozenset({
-    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
-    "--attr-source",
-})
 # Subcommands that change no file. _GIT_READ_SUBCOMMANDS is wider: it lists those that do not
 # write a file named in the line, and includes `stash` and `pull`.
 _GIT_INSPECT_SUBCOMMANDS = frozenset(
@@ -3957,7 +3926,7 @@ def _git_deletes(
             command = setting.partition("=")[2].lstrip("!")
             if " " in command and _detect_git_deletion(command, rule, depth + 1):
                 return True
-        i += 2 if option in _GIT_VALUE_OPTS else 1
+        i += 2 if option in GIT_VALUE_OPTS else 1
     unread_xargs = from_xargs and rule.xargs_counts
     if i >= len(args):
         return unread_xargs
@@ -4079,6 +4048,9 @@ _TELEMETRY_DB_READ_RE = re.compile(
     r"(sqlite3\s+.*telemetry\.db|"
     r"(cat|head|tail|less|more|hexdump|xxd|strings)\s+.*telemetry\.db)"
 )
+_TELEMETRY_DB_WORD_RE = re.compile(r"/telemetry\.db(?:-wal)?$")
+# Commands that name the telemetry database without reading what it holds.
+_TELEMETRY_DB_NAMERS = frozenset({"ls", "stat", "ccst", "test", "[", "echo", "du", "find", "git"})
 _FIRES_LOG_PATH = _telemetry_db_path().parent / "fires.jsonl"
 _TELEMETRY_DB_PATH = _telemetry_db_path()
 
@@ -4106,8 +4078,15 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     return _check_line(command, ctx if ctx is not None else HookContext())
 
 
-def _check_line(command: str, ctx: HookContext) -> Denial | None:
-    """Every rule applied to *command*, which may be a rewrite of the command given."""
+# How deep commands hidden in the arguments of hidden commands are followed.
+_MAX_HIDDEN_DEPTH = 5
+
+
+def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None:
+    """Every rule applied to *command*, which may be a rewrite of the command given or, at a
+    *depth*, a command another program runs."""
+    if depth > _MAX_HIDDEN_DEPTH:
+        raise AnalysisBudgetExceeded("commands hidden too deep in other commands' arguments")
     guidance = _deletion_guidance(ctx.scratchpad)
 
     # 1-3. Unreadable code, deletes, inline-script deletes and delete-by-move, in command
@@ -4116,11 +4095,11 @@ def _check_line(command: str, ctx: HookContext) -> Denial | None:
     parsed = _check_parsed_deletes(command, ctx, scan)
     if parsed is not None:
         if _refused_only_for_dynamic_word(parsed):
-            return _check_fixed_variable(command, ctx, parsed)
+            return _check_fixed_variable(command, ctx, parsed, depth)
         return parsed
 
     # 4. Delete-by-move in an inline python/node -c/-e script.
-    if _INLINE_INTERP_RE.search(command) and _detect_script_move_to_tmp(command):
+    if _INLINE_INTERP_RE.search(command) and detect_script_move_to_tmp(command):
         return Denial(
             "inline-delete-by-move", (),
             f"BLOCKED: Delete-by-move detected in inline script. {guidance}",
@@ -4243,7 +4222,7 @@ def _check_line(command: str, ctx: HookContext) -> Denial | None:
                 f"or set CCST_FIRES_ACCESS=1 in the environment. (Log lives at "
                 f"{_FIRES_LOG_PATH}.)"
             ))
-        if _TELEMETRY_DB_READ_RE.search(command):
+        if scan.telemetry_db_named or _TELEMETRY_DB_READ_RE.search(command):
             return Denial("telemetry-read", (), (
                 "BLOCKED: Direct sqlite3 reads of telemetry.db are blocked to prevent "
                 "credential/session-data exfiltration via prompt injection. Use "
@@ -4283,6 +4262,16 @@ def _check_line(command: str, ctx: HookContext) -> Denial | None:
                 "and any CI/PR referencing it - if it still needs deleting, tell the user the "
                 "exact command and branch name and ask them to run it in their own terminal."
             ))
+
+    # 15. Every rule again on each command another program runs from its arguments or input. No
+    # delete is allowed there, not even in the scratchpad: the program chooses the directory and
+    # when to run it.
+    hidden_ctx = replace(ctx, scratchpad=None, shared_tmp=None)
+    for hidden in dict.fromkeys(scan.hidden_commands):
+        _spend(scan)
+        denial = _check_line(hidden, hidden_ctx, depth + 1)
+        if denial is not None:
+            return denial
 
     return None
 

@@ -420,8 +420,11 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   `bash -c` or a git alias). `srm`, `rimraf`, `trash`, `tar --remove-files`, `rsync --delete`,
   `git clean` without `-n`, `rclone purge` and `diskutil erase*` count as deletes; git `-c` values,
   git options that run commands and variables such as `GIT_PAGER`, `EDITOR` or `PS4` are read as
-  commands; about 55 wrappers (`uv run`, `conda run`, `mise exec`, `npx`, `strace`, ...) are
-  unwrapped. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
+  commands; about 75 wrappers (`uv run`, `conda run`, `mise exec`, `npx`, `npm exec`, `strace`, ...) are
+  unwrapped. A command given to another program is checked by every rule: after `fd -x`, in options such as
+  `tar --to-command`, `rsync -e` and `sort --compress-program`, and in the shell escapes of `sqlite3`, `psql`,
+  `mysql`, `ed`, `vim`, `less`, `gdb`, `lldb` and GNU `sed`, given as an argument or as text in the same line. A
+  delete there is refused even inside the scratchpad or `/tmp`. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
   read and then run), `git clean -fdx` (use `git clean -n` and run the real command yourself),
   `source <(...)` and `bash -c "... $(...)"` (run the inner command in its own step), and a file
   copied, generated or extracted and then run in the same line, including extract-then-build
@@ -500,9 +503,13 @@ It does not stop:
   hook or a shell start-up file that a later call sets off.
 - **A file named by an environment variable.** The hook does not know the value, so it cannot tell
   that `echo hi > "$OUT"; bash "$OUT"` writes a file and then runs it.
-- **Commands run by another program.** `sqlite3`, `psql`, `ed` and `vim` can run shell commands;
-  `tar`, `rsync` and `sort` have options that do. A delete behind a wrapper the hook does not know is
-  missed.
+- **Some commands run by another program.** Shell commands in a file that `sqlite3`, `psql`, `ed`, `vim` or
+  `sed` reads, or that another command pipes to it; programs and options that are not on the hook's lists
+  (`ssh -o ProxyCommand=...`, `scp -S`, `sftp`, tar options written without a dash, as in `tar cIf`); and a
+  crontab file (`crontab jobs.txt`). In a script file the hook reads, option values and shell escapes such as
+  `.shell` are not checked. A delete behind a wrapper the hook does not know is missed.
+- **Some moves into a temp folder.** The destination is known when it is written out, held in a variable the
+  line sets once to fixed text, or `$TMPDIR`. Any other variable is not followed.
 - **Losing data without deleting a file.** Overwriting or emptying a file, `git rm`,
   `git reset --hard`, `git checkout -- .`, `git stash clear` and `git push --force` are all allowed.
 - **Deletes elsewhere.** Containers (including ones that mount your disk), clusters, databases and

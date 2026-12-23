@@ -118,7 +118,7 @@ def _is_fixed_trigger(trigger: str) -> bool:
         return True
     kind, _, name = trigger.partition(":")
     if kind == "opaque-runner":
-        return name in bash_hard_deny._OPAQUE_RUNNERS
+        return name in bash_hard_deny._OPAQUE_RUNNERS or name == "crontab"
     if kind == "mention":
         return name in bash_hard_deny._MENTION_IDS or name in (
             "other", "sudo", "doas", "admin-privileges",
@@ -128,7 +128,9 @@ def _is_fixed_trigger(trigger: str) -> bool:
     if kind == "decoder":
         return name in _DECODERS
     if kind == "delete-option":
-        return name in ("tar", "rsync", "git-clean", "rclone", "diskutil")
+        return name in (
+            "tar", "rsync", "git-clean", "rclone", "diskutil", "zip", "7z", "trash-empty",
+        )
     return False
 
 

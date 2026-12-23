@@ -261,8 +261,9 @@ interpreter can build any string at run time and a hook that reads program text 
 delete calls the hook's lists do not name (functions of other packages, `tsx -e` code, Ruby, Perl, R
 and Julia script files); a file written through a name held in an environment variable; a write
 through a symlink when the cwd cannot be followed; files used by another program in a later Bash
-call; programs that run shell commands read from their own input (`sqlite3`, `ed`, `psql`); GNU
-`sed`'s `e` outside the in-place case; wrappers not on the hook's list; containers with host mounts.
+call; shell commands that another program reads from a file or from a pipe the hook cannot read (`sqlite3`,
+`ed`, `psql`, `sed`; those spelled out in the line are checked, see `hooks/bash-hard-deny-hidden-commands`);
+wrappers, programs and options not on the hook's lists; containers with host mounts.
 `git rm`, overwriting and truncating files are outside the hook's scope.
 
 #### Scenario: Disk code stays mention-gated

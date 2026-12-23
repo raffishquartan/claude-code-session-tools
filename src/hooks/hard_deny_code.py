@@ -54,6 +54,12 @@ class NameInfo:
     # Loop variables over literal words (globs kept as patterns): name -> the words.
     loop_values: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
+    def copy(self) -> NameInfo:
+        return NameInfo(
+            set(self.fed), set(self.assigned), dict(self.literal), self.ifs_assigned,
+            dict(self.loop_values),
+        )
+
     def merge(self, other: NameInfo) -> None:
         self.fed |= other.fed
         self.assigned |= other.assigned
