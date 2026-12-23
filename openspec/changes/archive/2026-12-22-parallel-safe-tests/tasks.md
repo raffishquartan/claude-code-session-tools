@@ -1,0 +1,6 @@
+- [x] 1.1 Failing test: two cleanup scripts written in the same second get different files
+- [x] 1.2 Unique cleanup script name; update SKILL.md
+- [x] 1.3 Scratchpad fixture avoids `popen` in paths (seen failing under `-n` first)
+- [x] 1.4 Loosen the kill-timeout tests
+- [x] 1.5 Five clean parallel runs and one clean serial run
+- [x] 1.6 Changelog, version 5.4.2, `uv lock`
