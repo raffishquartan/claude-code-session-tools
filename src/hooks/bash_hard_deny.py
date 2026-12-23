@@ -3412,7 +3412,7 @@ _MAX_INLINE_TARGETS = 200
 def _allowed_scratch_paths(paths: set[str | None], ctx: HookContext) -> set[str]:
     """Those of *paths* that are absolute and inside the allowed folders. A relative one could
     follow a chdir. None of them when there are too many to look up."""
-    absolute = {p for p in paths if p is not None and p.startswith("/")}
+    absolute = {p for p in paths if p is not None and p.startswith("/") and "{}" not in p}
     if len(absolute) > _MAX_INLINE_TARGETS:
         return set()
     roots = _scratch_roots(ctx)
@@ -3577,7 +3577,9 @@ def _mv_into_temp_root(args: tuple[Word, ...], ctx: HookContext, scan: _Scan) ->
     if not _inside(os.path.realpath(dest_abs), root, or_equal=True):
         return False
     for src in sources:
-        src_abs = None if DYNAMIC in src else _absolute(os.path.expanduser(src), cwd)
+        # A source holding `find`'s `{}` is not a known path.
+        unknown = DYNAMIC in src or "{}" in src
+        src_abs = None if unknown else _absolute(os.path.expanduser(src), cwd)
         if src_abs is None or not _inside(os.path.realpath(src_abs), root, or_equal=True):
             return True
     return False
@@ -4059,13 +4061,17 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
 
     # 5. Destructive op or delete-by-move in a script file passed to an interpreter.
     # Code texts too: in the raw line a quote hides the interpreter (`bash -c 'bash x.sh'`).
+    # After a leading `cd DIR &&` a script is looked for in DIR as well, never instead: a later `cd`
+    # can lead back to the folder the line started in.
     led_to = _leading_cd(command, ctx.cwd)
-    script_cwd = led_to or (None if scan.cwd_changed else ctx.cwd)
+    followed = [led_to] if led_to else []
+    script_cwd = None if scan.cwd_changed else ctx.cwd
     code_texts = [t.text for texts in scan.code_texts.values() for t in texts]
     for text in dict.fromkeys([command, *code_texts]):
-        script = _check_script_file(text, guidance, script_cwd)
-        if script is not None:
-            return script
+        for folder in (script_cwd, *followed):
+            script = _check_script_file(text, guidance, folder)
+            if script is not None:
+                return script
     # And every script file a command of a code text names, however its interpreter is spelled
     # (`/bin/bash x.sh`, `(bash x.sh)`, `bash -o pipefail x.sh`).
     nested_cids = {
@@ -4077,9 +4083,10 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         if e.interpreted and e.kind == "exact" and e.cid in nested_cids
     )
     for file, language in dict.fromkeys(named):
-        script = _check_script_content(file, language, guidance, script_cwd)
-        if script is not None:
-            return script
+        for folder in (script_cwd, *followed):
+            script = _check_script_content(file, language, guidance, folder)
+            if script is not None:
+                return script
     # And every other file the line runs as a program: by its path, sourced, given to any
     # interpreter or read from `<`. Not one spelled from `~`: see the README.
     programs = (
@@ -4091,9 +4098,10 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         )
     )
     for file, language in dict.fromkeys(programs):
-        script = _check_script_content(file, language, guidance, led_to or ctx.cwd)
-        if script is not None:
-            return script
+        for folder in (ctx.cwd, *followed):
+            script = _check_script_content(file, language, guidance, folder)
+            if script is not None:
+                return script
 
     # 6. Destructive op or delete-by-move in a heredoc body fed to an interpreter.
     heredoc = _check_heredoc(command, guidance)

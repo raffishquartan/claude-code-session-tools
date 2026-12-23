@@ -70,3 +70,28 @@ def test_a_script_after_a_leading_cd_is_read(command: str, repo: Path) -> None:
 ])
 def test_no_directory_is_guessed_otherwise(command: str, repo: Path) -> None:
     assert _verdict(command, str(repo)) is None
+
+
+def test_following_a_cd_never_stops_the_starting_folder_being_read(repo: Path) -> None:
+    (repo / "here.py").write_text("import shutil\nshutil.rmtree('build')\n")
+    command = "cd tools && ls; cd .. && python3 here.py"
+    assert _verdict(command, str(repo)) == "script-file"
+
+
+@pytest.mark.parametrize("command", [
+    f"find {_OUTSIDE} -exec mv {{}} x \\;",
+    f"find {_OUTSIDE} -exec sh -c 'mv {{}} x' \\;",
+])
+def test_a_move_of_finds_placeholder_into_the_temp_root_is_refused(command: str) -> None:
+    ctx = HookContext(cwd=str(_SHARED), shared_tmp=_SHARED, temp_root=_SHARED)
+    assert check_command_detailed(command, ctx) is not None
+
+
+def test_inline_python_naming_finds_placeholder_is_refused() -> None:
+    command = f"find ../home -exec python3 -c 'import os; os.remove(\"{_SHARED}/{{}}\")' \\;"
+    assert _verdict(command, str(_SHARED)) is not None
+
+
+def test_a_failed_cd_does_not_stop_the_starting_folder_being_read(repo: Path) -> None:
+    (repo / "here.py").write_text("import shutil\\nshutil.rmtree('build')\\n")
+    assert _verdict("cd nowhere && ls; python3 here.py", str(repo)) == "script-file"

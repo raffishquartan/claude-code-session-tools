@@ -129,7 +129,7 @@ Every deletion and delete-by-move block message SHALL keep the deletion-list gui
 - **THEN** the message contains the deletion-list guidance and the scratchpad path pattern
 
 ### Requirement: A target holding find's placeholder is not a known path
-A delete target that holds `{}` SHALL NOT be allowed. A bare `{}` operand of a delete run by `find -exec`
+A delete target or a moved source that holds `{}` SHALL NOT be treated as a known path. A bare `{}` operand of a delete run by `find -exec`
 SHALL still stand for the start paths.
 
 #### Scenario: Placeholder inside shell code, run from /tmp
