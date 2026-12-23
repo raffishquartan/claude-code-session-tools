@@ -5,6 +5,7 @@ This module holds business logic; argparse validation stays in the CLI."""
 from __future__ import annotations
 
 import shlex
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
@@ -38,6 +39,8 @@ DeliverMode = Literal["full", "incremental"]
 # Max pending (unclaimed) messages listed by a full delivery; the rest are counted.
 PENDING_LIST_CAP = 5
 
+_ID_ATTEMPTS = 5
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -60,29 +63,37 @@ class SendRequest:
 def send(request: SendRequest) -> str:
     """Build and persist a message. Returns its id. Inputs are trusted (the
     CLI/schema validates them)."""
-    message_id = generate_id()
-    message = Message(
-        id=message_id,
-        schema=1,
-        from_project=request.from_project,
-        from_session=request.from_session,
-        from_uuid=request.from_uuid,
-        to_kind=request.to_kind,
-        to_value=request.to_value,
-        to_location=request.to_partition,
-        subject=request.subject,
-        sent_at=_now_iso(),
-        status="sent",
-        read_at=None,
-        read_by_uuid=None,
-        read_by_session=None,
-        claimed_at=None,
-        receipt_shown=False,
-        thread=request.thread,
-        attachments=list(request.attachments),
-        body=request.body,
-    )
-    repository.insert(message)
+    for attempt in range(1, _ID_ATTEMPTS + 1):
+        message_id = generate_id()
+        message = Message(
+            id=message_id,
+            schema=1,
+            from_project=request.from_project,
+            from_session=request.from_session,
+            from_uuid=request.from_uuid,
+            to_kind=request.to_kind,
+            to_value=request.to_value,
+            to_location=request.to_partition,
+            subject=request.subject,
+            sent_at=_now_iso(),
+            status="sent",
+            read_at=None,
+            read_by_uuid=None,
+            read_by_session=None,
+            claimed_at=None,
+            receipt_shown=False,
+            thread=request.thread,
+            attachments=list(request.attachments),
+            body=request.body,
+        )
+        try:
+            repository.insert(message)
+        except sqlite3.IntegrityError:
+            # Two sends in one second can draw the same id.
+            if attempt == _ID_ATTEMPTS:
+                raise
+        else:
+            break
     return message_id
 
 
