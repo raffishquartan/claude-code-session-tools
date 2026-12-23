@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from hooks import bash_hard_deny
-from hooks.bash_hard_deny import HookContext, check_command_detailed
+from hooks.bash_hard_deny import AnalysisBudgetExceeded, HookContext, check_command_detailed
 
 _CTX = HookContext(cwd="/home/alice/project-alpha", shared_tmp=bash_hard_deny.shared_tmp_root())
 _URL = "https://api.example.com/x"
@@ -50,6 +50,7 @@ def test_every_spelling_of_a_release_delete_is_refused(command: str) -> None:
     "gh repo delete", "gh repo delete a/b --yes", "gh repo delete --yes a/b", "gh repo 'delete' a/b",
     "/opt/homebrew/bin/gh repo delete a/b", "cd x && gh repo delete a/b --yes", "cat repos | xargs gh repo delete --yes",
     "sh -c 'gh repo delete a/b --yes'", "gh repo delete a/b --yes --help=false",
+    "gh repo delete a/b --help=0", "gh repo delete a/b --help=False",
 ])
 def test_a_repository_delete_is_refused(command: str) -> None:
     assert _rule(command) == "gh-repo-delete"
@@ -162,7 +163,35 @@ def test_other_git_commands_are_allowed(command: str) -> None:
     assert _rule(command) is None
 
 
+_IN_PYTHON = "python3 -c \"import subprocess as s; s.run({})\""
+
+
+@pytest.mark.parametrize("arguments", [
+    "['git','commit','-m','stop; git branch -D x is refused']", "['git','commit','-m','note: (git branch -D x)']",
+    "['git','commit','-m','don\\'t git branch -D']", "['git','log','--grep','a | git push origin --delete b']",
+])
+def test_an_argument_of_a_python_git_command_is_not_read_as_shell(arguments: str) -> None:
+    assert _rule(_IN_PYTHON.format(arguments)) is None
+
+
+@pytest.mark.parametrize("arguments", [
+    "['bash','-c','cd r && git branch -D x']", "['git branch -D x'], shell=True", "('git','-C','a b','branch','-D','x')",
+    "['git branch -D $0','x'], shell=True",
+])
+def test_a_deletion_in_a_python_list_is_still_refused(arguments: str) -> None:
+    assert _rule(_IN_PYTHON.format(arguments)) == "git-branch-force-delete"
+
+
 # ---- Time ----
+
+@pytest.mark.parametrize("uses", ["$A" * 1_000, "$A " * 1_000], ids=["one-word", "many-words"])
+@pytest.mark.parametrize("program", ["curl", "gh"])
+def test_a_variable_written_out_too_often_is_refused(program: str, uses: str) -> None:
+    """Splitting gigabytes of text is one call, which the hook's timer cannot interrupt."""
+    with pytest.raises(AnalysisBudgetExceeded):  # main() refuses this as analysis-error
+        _rule(f"A='{'ab ' * 1_000}'; {program} {uses}")
+
+
 
 _CASES = {
     "curl-options": "curl " + "-s " * 60_000 + "u; ",

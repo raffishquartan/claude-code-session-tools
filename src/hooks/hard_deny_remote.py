@@ -80,7 +80,8 @@ def _gh(values: list[str]) -> str | None:
             operands.append(value)
     if operands[:1] == ["api"]:
         return GH_API_DELETE if deletes else None
-    if options and options <= {"--help", "-h"} and "--help=false" not in values:
+    # `--help=0` and the like turn the help off.
+    if options and options <= {"--help", "-h"} and not any(v.startswith("--help=") for v in values):
         return None  # prints the usage text
     return _GH_DELETES.get((operands[0], operands[1])) if len(operands) > 1 else None
 

@@ -53,12 +53,14 @@ The options may come from the input. It is refused only when the command shows n
 
 ### D8. Python
 
-Literal git commands given to a shell-out call in inline Python are checked by the two git rules only. The words of a
-list are joined without quoting, so other rules would misread text in an argument.
+Literal git commands given to a shell-out call in inline Python are checked by the two git rules only. The arguments
+in a list are quoted, so text in a commit message is not read as shell. The first item is not: with `shell=True` it
+is a command line.
 
 ### D9. Time
 
-Reading the options is linear, and the existing 1.5 s timer covers the rest. A remote ref removal found by
+Reading the options is linear, and the existing 1.5 s timer covers the rest. Variables written out to more than
+1,000,000 characters are refused, because the timer cannot interrupt the joining and splitting of long text. A remote ref removal found by
 `git send-pack` or in Python is refused without the merged-branch query.
 
 ## Risks
