@@ -9,7 +9,7 @@ import (with or without `as`, or `*`), a plain assignment, `__import__('<module>
 (`pathlib.os.remove`). This SHALL hold for inline code (rule `inline-delete`), heredocs (rule `heredoc`),
 and code in a script file, piped in or written in the line (rule `script-file`). Code that does not parse,
 or that builds code at run time, SHALL also be searched as text. Every refusal the hook made before by text
-or by parse SHALL stand, except as stated under "Inline Python that only names a delete is allowed".
+or by parse SHALL stand.
 
 #### Scenario: Path methods and directory calls
 - **WHEN** the command is `python3 -c "from pathlib import Path; Path('/home/alice/x').unlink()"` or `python3 -c "import os; os.rmdir('/home/alice/x')"`
@@ -29,8 +29,9 @@ or by parse SHALL stand, except as stated under "Inline Python that only names a
 
 ### Requirement: Allowances cover the new spellings in inline code
 Inline Python SHALL be allowed to delete an absolute literal path that passes the scratchpad check, and a
-variable assigned in the same code from `tempfile.mkstemp`, `mkdtemp` or `NamedTemporaryFile`, in every
-spelling above except `os.removedirs`, which removes parents. A path SHALL count as literal when it is a
+variable every assignment of which in the same code is a temp file or folder the code makes
+(`tempfile.mkstemp`, `mkdtemp`, `NamedTemporaryFile`, `TemporaryDirectory`, also as `with ... as d`) or a
+literal path below one, in every spelling above except `os.removedirs`, which removes parents. A path SHALL count as literal when it is a
 string, `Path(...)`, or a `/` or `os.path.join` of literals, or a name bound exactly once in the code, to one
 of those. Inline Node, Bun and Deno code SHALL be allowed to delete an absolute literal first argument that
 passes the scratchpad check. The scratchpad allowance SHALL NOT apply when the code links, renames, moves,
@@ -42,8 +43,12 @@ heredocs SHALL have no scratchpad allowance.
 - **THEN** the command is allowed
 
 #### Scenario: Own temp folder
-- **WHEN** the command is `python3 -c "import os, tempfile; d = tempfile.mkdtemp(); os.rmdir(d)"`
+- **WHEN** the command is `python3 -c "import os, tempfile; d = tempfile.mkdtemp(); os.rmdir(d)"`, or the code makes `d = Path(tempfile.mkdtemp())` and calls `(d / 'a').unlink()`
 - **THEN** the command is allowed
+
+#### Scenario: Not only a temp folder
+- **WHEN** the inline code also assigns that name another path, or joins `..`, an absolute path or a computed part to it
+- **THEN** the command is blocked
 
 #### Scenario: Link made under another name
 - **WHEN** the inline code is `from os import symlink as s, rmdir; s('/home/alice', '<scratchpad>/a'); rmdir('<scratchpad>/a/x')`
@@ -55,10 +60,13 @@ heredocs SHALL have no scratchpad allowance.
 
 ### Requirement: JavaScript deletes are found by method name
 Inline `node -e` or `-p`, `bun -e` or `-p` and `deno eval` code SHALL be refused with rule `inline-delete` when
-it names `rmSync`, `unlinkSync` or `rmdirSync`, uses a member `rm`, `unlink` or `rmdir`, calls one of those
+it names `rmSync`, `unlinkSync` or `rmdirSync`, calls a member `rm`, `unlink` or `rmdir` of any object or
+passes on one of `fs`, reads one of these by name in brackets, calls one of those
 after importing it by name, renames one while importing it, names `Deno.remove` or `Deno.removeSync`, calls
 `delete` on `Bun.file(...)`, or runs a literal delete command through `child_process`, `Bun.spawn`, `Bun.$` or
-`Deno.Command`. A string that names one SHALL count. A script file or heredoc run by `node` SHALL be refused
+`Deno.Command`. A name inside a string or comment SHALL NOT count, unless the code can run or write text or
+the hook cannot tell where the string ends (after a regular expression, a division or a template that holds
+code); `fs.unlinkSync` and `fs.rmdirSync` SHALL count anywhere in inline code. A script file or heredoc run by `node` SHALL be refused
 when it calls one of the `Sync` functions, `rm`, `unlink` or `rmdir` on `fs`, `fsp`, `fsPromises`,
 `promises` or `require(...)`, or `Deno.remove`.
 
@@ -71,43 +79,47 @@ when it calls one of the `Sync` functions, `rm`, `unlink` or `rmdir` on `fs`, `f
 - **THEN** the command is blocked with rule `script-file`
 
 #### Scenario: Unrelated names
-- **WHEN** the command is `node -e "const o = {rm: 1}; console.log(o)"`
+- **WHEN** the command is `node -e "const o = {rm: 1}; console.log(o)"`, `node -e "console.log('call rmSync by hand')"` or `node -e 'console.log(require("./package.json").scripts.rm)'`
 - **THEN** the command is allowed
 
-### Requirement: Ruby, Perl, R and Julia delete names are delete mentions
-When a line runs `ruby`, `perl`, or `Rscript`, `R` or `julia` with inline code, the delete calls of those
-languages (`File.delete`, `Dir.delete`, `FileUtils.rm_rf`, `rmtree`, `remove_tree`, `file.remove`, `dir_delete`
-and similar) SHALL count as delete mentions. `Rscript`, `R` and `julia` SHALL be opaque runners when given
-inline code, and not otherwise. The names SHALL NOT count in other lines.
+### Requirement: Ruby, Perl, R and Julia deletes are refused
+When a line runs `ruby` or `perl`, the delete calls of those languages (`File.delete`, `Dir.delete`,
+`Pathname(...).delete`, `FileUtils.rm_rf`, `rmtree`, `remove_tree` and similar) SHALL count as delete
+mentions, and SHALL NOT count in other lines. Inline code of `Rscript`, `R` or `julia` SHALL be refused with
+rule `inline-delete` when it calls a file delete (`file.remove`, `unlink`, `dir_delete`, `rm` in Julia) or
+runs a literal delete command. `rm()` in R removes variables and SHALL NOT count.
 
 #### Scenario: Inline deletes
 - **WHEN** the command is `ruby -e "File.delete('/home/alice/x')"`, `Rscript -e "file.remove('/home/alice/x')"` or `julia -e "rm('/home/alice/x')"`
-- **THEN** the command is blocked with rule `delete-opaque`
+- **THEN** the command is blocked, with rule `delete-opaque` for Ruby and `inline-delete` for R and Julia
 
 #### Scenario: Script file beside a scratchpad delete
-- **WHEN** the command is `Rscript plot.R; rm <scratchpad>/a`
+- **WHEN** the command is `Rscript plot.R; rm <scratchpad>/a` or `Rscript -e 'rm(list=ls())'`
 - **THEN** the command is allowed
 
 #### Scenario: Same words elsewhere
 - **WHEN** the command is `source .venv/bin/activate && grep -rn file.remove src`
 - **THEN** the command is allowed
 
-### Requirement: Inline Python that only names a delete is allowed
-Inline `python -c` code whose only delete names are inside strings and comments SHALL be allowed when all of
-these hold: it parses; it imports only modules on a short list that neither run text nor write files; it uses
-no name that runs text, no private or double-underscore name and no other module reached as an attribute; it
-writes no file and runs no program; `-c` follows only flags that do not start an interactive session; the line
-is not opaque, writes no file, runs no other code, and otherwise holds only plain readers such as `head` or
-`grep`. In every other case the refusal SHALL stand.
+### Requirement: Text that names a delete in inline Python stays refused
+Inline Python that names `os.remove`, `os.unlink`, `shutil.rmtree` or another delete the text search knows
+SHALL be refused also when the name is only in a string or comment.
 
 #### Scenario: Printing a name
 - **WHEN** the command is `python3 -c "print('os.remove')"`
-- **THEN** the command is allowed
-
-#### Scenario: Text that may run
-- **WHEN** the command is `python3 -c "exec('import os; os.remove(p)')"`, `python3 -c "print('import os; os.remove(p)')" > x.py` or `python3 -c "print('os.remove')"; ./x.sh`
 - **THEN** the command is blocked
 
-#### Scenario: Node has no parser
-- **WHEN** the command is `node -e "console.log('fs.unlinkSync')"`
-- **THEN** the command is blocked
+### Requirement: The analysis ends before the hook times out
+The hook SHALL refuse a command with rule `analysis-error` when its analysis is not finished after 2.5
+seconds, whatever it is doing, because a hook that times out lets the command run. The time the
+merged-branch check waits for the network SHALL NOT count. The hook SHALL also refuse with that rule a script
+file over 10 MB, and Python code over 500,000 characters, except a script file that names no function a
+delete needs or that holds a NUL byte, which is searched as text.
+
+#### Scenario: Padded code
+- **WHEN** the command is `node -e '{a'` with 80,000 blanks inside the quotes, or inline Python with thousands of chained aliases, followed by `; sudo ls`
+- **THEN** the command is blocked, well inside the hook's timeout
+
+#### Scenario: Analysis that does not end
+- **WHEN** the analysis of a command is still running after 2.5 seconds
+- **THEN** the command is blocked with rule `analysis-error`

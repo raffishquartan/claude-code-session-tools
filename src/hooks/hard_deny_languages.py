@@ -3,6 +3,9 @@
 Python code is parsed: a delete counts whatever name an import or a plain assignment gave it
 (``from os import remove as r``). The other languages have no parser here and are matched as
 text. See spec ``hooks/bash-hard-deny-inline-deletes``.
+
+A hook that times out lets the command run, so the work here is linear in the length of the code:
+each text is parsed once, and what a name may stand for is kept as entries of a fixed list.
 """
 from __future__ import annotations
 
@@ -10,10 +13,17 @@ import ast
 import os
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from hooks.shell_parse import DYNAMIC
+
+
+class AnalysisBudgetExceeded(RuntimeError):
+    """The analysis of one command went past its work, size or time budget. main() refuses the
+    command (rule analysis-error) rather than letting the hook time out, which would let it run."""
+
 
 # ---- Python: what counts ----
 
@@ -33,21 +43,39 @@ PY_SHELL_CALLS = frozenset({
 PY_CODE_BUILDERS = frozenset({"exec", "eval", "compile", "__import__", "importlib.import_module"})
 PY_DYNAMIC_CALLS = PY_CODE_BUILDERS | {"getattr"}
 _IMPORT_CALLS = frozenset({"__import__", "importlib.import_module"})
-_TEMP_CALLS = frozenset({"tempfile.mkstemp", "tempfile.mkdtemp", "tempfile.NamedTemporaryFile"})
+_TEMP_CALLS = frozenset({
+    "tempfile.mkstemp", "tempfile.mkdtemp", "tempfile.NamedTemporaryFile",
+    "tempfile.TemporaryDirectory",
+})
 _PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path"})
-# What `from os import *` and the like bring in, as far as this module cares.
-_STAR_NAMES = PY_DELETE_DOTTED | PY_SHELL_CALLS | _TEMP_CALLS | _PATH_CLASSES
-# Only aliases of these are kept, so a long script cannot make the alias sets grow with its length.
-_KNOWN_NAMES = _STAR_NAMES | PY_DYNAMIC_CALLS
+# Calls that link, move or run something, which turn the scratchpad allowance off.
+_LINK_OR_RUN_CALLS = frozenset({
+    "os.symlink", "os.link", "os.rename", "os.renames", "os.replace", "os.chdir", "os.fchdir",
+    "os.execle", "os.execlpe", "os.posix_spawn", "shutil.move", "shutil.copytree",
+})
+# Everything a name is followed to. What a name stands for is kept only as one of these, so no
+# script can make the sets grow with its length.
+_KNOWN_NAMES = (
+    PY_DELETE_DOTTED | PY_SHELL_CALLS | PY_DYNAMIC_CALLS | _TEMP_CALLS | _PATH_CLASSES
+    | _LINK_OR_RUN_CALLS
+)
 _KNOWN_MODULES = frozenset(n.split(".")[0] for n in _KNOWN_NAMES if "." in n)
-_MAX_ALIAS_PARTS = 6
-
-
-def _worth_an_alias(name: str) -> bool:
-    parts = name.split(".")
-    return name in _KNOWN_NAMES or (
-        len(parts) <= _MAX_ALIAS_PARTS and any(p in _KNOWN_MODULES for p in parts)
-    )
+_PY_SHELL_DELETE_RE = re.compile(
+    r"(?:^|[\s/;&|(`])(?:rm|rmdir|unlink|shred)(?:\s|$)|(?:^|\s)-delete\b", re.MULTILINE
+)
+# Keyword arguments that carry the command; the others (shell, cwd, env, ...) do not.
+_PY_SHELL_COMMAND_KWARGS = frozenset({"args", "command", "cmd"})
+# The parser cannot be interrupted, so the hook's timer needs this limit beside it: the slowest
+# text this long takes about 0.4 s to parse, and the timer covers the checks after that.
+MAX_PYTHON_CHARS = 500_000
+# The own name of every function whose call can delete. Python that holds none of them cannot be
+# refused for a call, whatever its imports rename.
+_ANY_CALL_RE = re.compile(
+    r"\b(?:" + "|".join(sorted({
+        n.rpartition(".")[2]
+        for n in PY_DELETE_DOTTED | PY_DELETE_METHODS | PY_SHELL_CALLS | PY_DYNAMIC_CALLS
+    })) + r")\b"
+)
 
 
 def dotted(node: ast.expr) -> str | None:
@@ -62,65 +90,101 @@ def dotted(node: ast.expr) -> str | None:
     return None
 
 
+def _literal_command_text(node: ast.expr) -> str | None:
+    """The text of a literal command argument: a string, a number (ignored), or a list or
+    tuple of those. None when any part is not a literal (a variable, f-string, call)."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else ""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        parts = [_literal_command_text(e) for e in node.elts]
+        return None if any(p is None for p in parts) else " ".join(p for p in parts if p)
+    return None
+
+
+def shell_out_text(call: ast.Call) -> str | None:
+    """All literal command text passed to a shell-out call, or None if any command
+    argument is not a literal (then the parse cannot tell what runs)."""
+    nodes = [*call.args, *(k.value for k in call.keywords if k.arg in _PY_SHELL_COMMAND_KWARGS)]
+    texts = [_literal_command_text(n) for n in nodes]
+    return None if any(t is None for t in texts) else "\n".join(t for t in texts if t)
+
+
+def names_shell_delete(text: str) -> bool:
+    """True when literal shell-out text runs a delete verb."""
+    return _PY_SHELL_DELETE_RE.search(text) is not None
+
+
 # ---- Python: names ----
+
+
+def _known(name: str) -> str | None:
+    """The entry of the fixed list that *name* is: a function, also through another module that
+    imported it (``pathlib.os.remove``), or a module."""
+    parts = name.split(".")
+    for candidate in (name, ".".join(parts[-2:])):
+        if candidate in _KNOWN_NAMES:
+            return candidate
+    return parts[-1] if parts[-1] in _KNOWN_MODULES else None
 
 
 @dataclass(slots=True)
 class PythonNames:
     """What the names in one Python text stand for.
 
-    ``aliases``: every dotted name an import or a plain assignment may have given a name, in any
-    scope. ``bound``: how often each name is bound, in any way."""
+    ``aliases``: every known function or module an import or a plain assignment may have given a
+    name, in any scope. ``bound``: how often each name is bound, in any way."""
 
     aliases: dict[str, set[str]] = field(default_factory=dict)
     bound: Counter[str] = field(default_factory=Counter)
 
+    def add(self, name: str, meaning: str) -> None:
+        known = _known(meaning)
+        if known is not None:
+            self.aliases.setdefault(name, set()).add(known)
+
     def spellings(self, node: ast.expr) -> set[str]:
-        """Every dotted name *node* may stand for, as written and with aliases replaced."""
-        parts: list[str] = []
-        while isinstance(node, ast.Attribute):
-            parts.append(node.attr)
-            node = node.value
+        """What *node* may be, as the last one or two parts of a dotted name."""
         if isinstance(node, ast.Name):
-            heads = {node.id} | self.aliases.get(node.id, set())
-        elif (
-            isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant)
-            and isinstance(node.args[0].value, str) and self.is_one_of(node.func, _IMPORT_CALLS)
-        ):
-            heads = {node.args[0].value}
-        else:
+            return {node.id} | self.aliases.get(node.id, set())
+        if isinstance(node, ast.Call):
+            # `__import__('os')`: only a plainly named import call, so nothing here recurses.
+            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(
+                node.args[0].value, str
+            ) and not (
+                isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Call)
+            ) and self.is_one_of(node.func, _IMPORT_CALLS):
+                return {node.args[0].value.rpartition(".")[2]}
             return set()
-        return {".".join([head, *reversed(parts)]) for head in heads}
+        if not isinstance(node, ast.Attribute):
+            return set()
+        base = node.value
+        owners = {base.attr} if isinstance(base, ast.Attribute) else self.spellings(base)
+        return {f"{owner.rpartition('.')[2]}.{node.attr}" for owner in owners}
 
     def is_one_of(self, node: ast.expr, table: frozenset[str]) -> bool:
-        """True when *node* may be a function in *table*, also through another module that
-        imported it (``pathlib.os.remove``)."""
-        return any(
-            name in table or ".".join(name.split(".")[-2:]) in table
-            for name in self.spellings(node)
-        )
+        """True when *node* may be a function in *table*."""
+        return any(name in table for name in self.spellings(node))
 
 
-def python_names(tree: ast.Module) -> PythonNames:
+def _python_names(nodes: tuple[ast.AST, ...]) -> PythonNames:
     names = PythonNames()
     assigns: list[ast.Assign] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for item in node.names:
                 names.bound[(item.asname or item.name).split(".")[0]] += 1
                 if item.asname:
-                    names.aliases.setdefault(item.asname, set()).add(item.name)
+                    names.add(item.asname, item.name)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             for item in node.names:
                 if item.name == "*":
-                    for full in _STAR_NAMES:
+                    for full in _KNOWN_NAMES:
                         module, _, name = full.rpartition(".")
                         if module == node.module:
-                            names.aliases.setdefault(name, set()).add(full)
+                            names.add(name, full)
                     continue
-                bound = item.asname or item.name
-                names.bound[bound] += 1
-                names.aliases.setdefault(bound, set()).add(f"{node.module}.{item.name}")
+                names.bound[item.asname or item.name] += 1
+                names.add(item.asname or item.name, f"{node.module}.{item.name}")
         elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
             names.bound[node.id] += 1
         elif isinstance(node, ast.arg):
@@ -131,17 +195,44 @@ def python_names(tree: ast.Module) -> PythonNames:
             names.bound[node.name] += 1
         elif isinstance(node, ast.MatchMapping) and node.rest:
             names.bound[node.rest] += 1
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            names.bound.update(node.names)
-        if isinstance(node, ast.Assign):
+        elif isinstance(node, ast.Assign):
             assigns.append(node)
     for assign in sorted(assigns, key=lambda a: (a.lineno, a.col_offset)):
         if isinstance(assign.value, (ast.Name, ast.Attribute, ast.Call)):
-            given = {n for n in names.spellings(assign.value) if _worth_an_alias(n)}
+            given = names.spellings(assign.value)
             for target in assign.targets:
-                if isinstance(target, ast.Name) and given:
-                    names.aliases.setdefault(target.id, set()).update(given)
+                if isinstance(target, ast.Name):
+                    for meaning in given:
+                        names.add(target.id, meaning)
     return names
+
+
+@dataclass(frozen=True, slots=True)
+class PythonText:
+    """One parsed Python text. ``nodes`` is ``ast.walk`` order: a node before what it holds."""
+
+    tree: ast.Module
+    nodes: tuple[ast.AST, ...]
+    names: PythonNames
+
+
+def too_long_and_harmless(src: str) -> bool:
+    """True for text past the parser's limit that names no function a delete needs, such as a large
+    data file given to a script. It can be searched as text instead of refused."""
+    return len(src) > MAX_PYTHON_CHARS and _ANY_CALL_RE.search(src) is None
+
+
+@lru_cache(maxsize=8)
+def python_text(src: str) -> PythonText | None:
+    """*src* parsed, or None when it is not valid Python. Callers must not change the result."""
+    if len(src) > MAX_PYTHON_CHARS:
+        raise AnalysisBudgetExceeded("Python code too long to analyse")
+    try:
+        tree = ast.parse(src)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    nodes = tuple(ast.walk(tree))
+    return PythonText(tree, nodes, _python_names(nodes))
 
 
 # ---- Python: literal paths ----
@@ -168,35 +259,111 @@ def literal_path(node: ast.expr, names: dict[str, str] | None = None) -> str | N
     return None
 
 
-def _single_literals(tree: ast.Module, names: PythonNames) -> dict[str, str]:
+def _single_literals(text: PythonText) -> dict[str, str]:
     """Names bound exactly once in the whole text, to a literal path."""
     found: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in text.nodes:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(
             node.targets[0], ast.Name
-        ) and names.bound[node.targets[0].id] == 1:
+        ) and text.names.bound[node.targets[0].id] == 1:
             path = literal_path(node.value)
             if path is not None:
                 found[node.targets[0].id] = path
     return found
 
 
-def _temp_names(tree: ast.Module, names: PythonNames) -> set[str]:
-    """Names assigned from a tempfile call (the path is last in ``fd, path = mkstemp()``), or from
-    a part of its result (``NamedTemporaryFile().name``)."""
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Assign):
-            continue
-        value = node.value
-        while isinstance(value, (ast.Attribute, ast.Subscript, ast.BinOp)):
-            value = value.left if isinstance(value, ast.BinOp) else value.value
-        if isinstance(value, ast.Call) and names.is_one_of(value.func, _TEMP_CALLS):
+# ---- Python: temp files the code makes itself ----
+
+
+def _stays_below(node: ast.expr) -> bool:
+    """A literal path part that does not leave the folder it is joined to."""
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and (
+        not node.value.startswith("/") and ".." not in node.value.split("/")
+    )
+
+
+def _makes_temp(node: ast.expr, names: PythonNames) -> bool:
+    """A tempfile call, a part of its result (``NamedTemporaryFile().name``), or a path built on
+    it."""
+    while True:
+        if isinstance(node, ast.BinOp):
+            right = node.right
+            if isinstance(right, ast.Constant) and ".." in str(right.value) or (
+                isinstance(node.op, ast.Div) and not _stays_below(right)
+            ):
+                return False
+            node = node.left
+        elif isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        elif isinstance(node, ast.Call) and len(node.args) == 1 and names.is_one_of(
+            node.func, _PATH_CLASSES
+        ):
+            node = node.args[0]
+        else:
+            return isinstance(node, ast.Call) and names.is_one_of(node.func, _TEMP_CALLS)
+
+
+def _is_temp(node: ast.expr, temps: frozenset[str], names: PythonNames) -> bool:
+    """A name in *temps*, its ``.name``, or a path joined below it with literals."""
+    if isinstance(node, ast.Attribute) and node.attr == "name":
+        node = node.value
+    if isinstance(node, ast.Name):
+        return node.id in temps
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _stays_below(node.right) and _is_temp(node.left, temps, names)
+    if isinstance(node, ast.Call) and node.args and not node.keywords and (
+        names.is_one_of(node.func, _PATH_CLASSES) or dotted(node.func) == "os.path.join"
+    ):
+        return _is_temp(node.args[0], temps, names) and all(map(_stays_below, node.args[1:]))
+    return False
+
+
+def _bindings(text: PythonText) -> Iterator[tuple[str, ast.expr]]:
+    """Each (name, value) of a plain assignment or a ``with ... as name``. For a tuple only the last
+    name, which is the path in ``fd, path = mkstemp()``."""
+    for node in text.nodes:
+        if isinstance(node, ast.Assign):
             for target in node.targets:
                 last = target.elts[-1] if isinstance(target, ast.Tuple) and target.elts else target
                 if isinstance(last, ast.Name):
-                    found.add(last.id)
-    return found
+                    yield last.id, node.value
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if isinstance(item.optional_vars, ast.Name):
+                    yield item.optional_vars.id, item.context_expr
+
+
+def _is_shared_memory(node: ast.expr) -> bool:
+    func = node.func if isinstance(node, ast.Call) else None
+    return (isinstance(func, ast.Name) and func.id == "SharedMemory") or (
+        isinstance(func, ast.Attribute) and func.attr == "SharedMemory"
+    )
+
+
+def _temp_names(text: PythonText) -> tuple[frozenset[str], frozenset[str]]:
+    """(Names every binding of which is a temp file or folder the code makes, or a path below one;
+    names of shared memory blocks, whose ``unlink`` removes no file.) A name also given anything
+    else but None is neither."""
+    pairs = list(_bindings(text))
+    bound = text.names.bound
+
+    def always(counts: Counter[str], some: set[str]) -> frozenset[str]:
+        return frozenset(n for n in some if counts[n] == bound[n])
+
+    made: Counter[str] = Counter()
+    shared: Counter[str] = Counter()
+    some_made: set[str] = set()
+    for name, value in pairs:
+        if isinstance(value, ast.Constant) and value.value is None:
+            made[name] += 1
+        elif _makes_temp(value, text.names):
+            made[name] += 1
+            some_made.add(name)
+        elif _is_shared_memory(value):
+            shared[name] += 1
+    temps = always(made, some_made)
+    below = Counter(n for n, value in pairs if _is_temp(value, temps, text.names))
+    return temps | always(below, set(below)), always(shared, set(shared))
 
 
 # ---- Python: deletes ----
@@ -216,10 +383,12 @@ class PythonDelete:
 
 @dataclass(frozen=True, slots=True)
 class PythonDeletes:
-    """``deletes`` of one Python text; ``readable`` is False when it also builds code at run time;
-    ``calls`` holds the resolved name of every call, one per line, each followed by ``(``."""
+    """``deletes`` of one Python text; ``shells`` when it shells out to a literal delete command;
+    ``readable`` is False when it also builds code at run time; ``calls`` holds what every call may
+    be, one per line, each followed by ``(``."""
 
     deletes: tuple[PythonDelete, ...]
+    shells: bool
     readable: bool
     calls: str
 
@@ -235,52 +404,53 @@ def without_deletes(src: str, deletes: Iterable[PythonDelete]) -> str:
     which the parser counts differently."""
     if "\r" in src or "\f" in src:
         return src
-    lines = [line.encode() for line in src.split("\n")]
+    lines = [bytearray(line.encode()) for line in src.split("\n")]
     for delete in deletes:
         first, start, last, end = delete.span
         for k in range(first - 1, last):
             a = start if k == first - 1 else 0
             b = end if k == last - 1 else len(lines[k])
-            lines[k] = lines[k][:a] + b" " * (b - a) + lines[k][b:]
+            lines[k][a:b] = b" " * (b - a)
     return b"\n".join(lines).decode(errors="replace")
 
 
+@lru_cache(maxsize=8)
 def python_deletes(src: str) -> PythonDeletes | None:
     """The deletes in Python *src*, or None when it does not parse.
 
     A delete function counts when it is called and when it is only passed on or renamed
     (``map(os.remove, xs)``), because then its target is not known. Values the shell fills in are
     read as an unknown name."""
-    src = src.replace(DYNAMIC, "SHELL_VALUE")
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError, RecursionError):
+    text = python_text(src.replace(DYNAMIC, "SHELL_VALUE"))
+    if text is None:
         return None
-    names = python_names(tree)
-    literals = _single_literals(tree, names)
-    temps = _temp_names(tree, names)
+    names = text.names
+    literals = _single_literals(text)
+    temps, shared = _temp_names(text)
     deletes: list[PythonDelete] = []
     calls: set[str] = set()
+    shells = False
     readable = True
     called: set[int] = set()
 
     def target_of(node: ast.expr, whole: ast.expr) -> PythonDelete:
-        temp = isinstance(node, ast.Name) and node.id in temps
         path = literal_path(node, literals)
-        written = {
-            n.value for n in ast.walk(whole)
+        if path is None:
+            return PythonDelete(_span(whole), temp=_is_temp(node, temps, names))
+        written = {path, *(
+            n.value for n in ast.walk(node)
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith("/")
-        }
-        if path is not None:
-            written.add(path)
-        return PythonDelete(_span(whole), path, temp, frozenset(written))
+        )}
+        return PythonDelete(_span(whole), path, written=frozenset(written))
 
-    # ast.walk visits a call before the function it names, so `called` is filled in time.
-    for node in ast.walk(tree):
+    # A call comes before the function it names, so `called` is filled in time.
+    for node in text.nodes:
         if isinstance(node, ast.Call):
             func = node.func
-            calls.update(f"{name}(" for name in names.spellings(func))
+            calls.update(names.spellings(func))
             readable = readable and not names.is_one_of(func, PY_DYNAMIC_CALLS)
+            if names.is_one_of(func, PY_SHELL_CALLS):
+                shells = shells or names_shell_delete(shell_out_text(node) or "")
             on_class = isinstance(func, ast.Attribute) and names.is_one_of(func.value, _PATH_CLASSES)
             if names.is_one_of(func, PY_DELETE_DOTTED) or (
                 on_class and isinstance(func, ast.Attribute) and func.attr in PY_DELETE_METHODS
@@ -294,101 +464,39 @@ def python_deletes(src: str) -> PythonDeletes | None:
                     deletes.append(PythonDelete(_span(node)))
             elif isinstance(func, ast.Attribute) and func.attr in PY_DELETE_METHODS:
                 called.add(id(func))
-                receiver = func.value
-                if isinstance(receiver, ast.Call) and len(receiver.args) == 1 and names.is_one_of(
-                    receiver.func, _PATH_CLASSES
-                ) and isinstance(receiver.args[0], ast.Name) and receiver.args[0].id in temps:
-                    receiver = receiver.args[0]
-                deletes.append(target_of(receiver, node))
+                if not (isinstance(func.value, ast.Name) and func.value.id in shared):
+                    deletes.append(target_of(func.value, node))
         elif isinstance(node, (ast.Attribute, ast.Name)) and id(node) not in called and isinstance(
             node.ctx, ast.Load
         ):
-            if names.is_one_of(node, PY_DELETE_DOTTED):
-                deletes.append(PythonDelete(_span(node)))
-            elif isinstance(node, ast.Attribute) and node.attr in PY_DELETE_METHODS and (
-                names.is_one_of(node.value, _PATH_CLASSES)
+            if names.is_one_of(node, PY_DELETE_DOTTED) or (
+                isinstance(node, ast.Attribute) and node.attr in PY_DELETE_METHODS
+                and names.is_one_of(node.value, _PATH_CLASSES)
             ):
                 deletes.append(PythonDelete(_span(node)))
-    return PythonDeletes(tuple(deletes), readable, "\n".join(sorted(calls)))
-
-
-# ---- Python: code that only names a delete ----
-
-# Modules whose functions neither run text nor write files.
-_INERT_MODULES = frozenset({
-    "sys", "re", "json", "ast", "textwrap", "pathlib", "string", "collections", "itertools",
-    "difflib", "datetime", "math", "typing",
-})
-_ACTIVE_NAMES = frozenset({
-    "exec", "eval", "compile", "getattr", "setattr", "globals", "vars", "locals", "breakpoint",
-    "help",
-})
-# Reached as an attribute (`pathlib.os`, `sys.modules`).
-_ACTIVE_MODULES = frozenset({"modules", "os", "builtins", "subprocess", "importlib"})
-
-
-def python_only_names_deletes(
-    src: str, mention: re.Pattern[str], writes: Callable[[str], set[str] | None]
-) -> bool:
-    """True when Python *src* has matches of *mention* only inside strings and comments, and
-    nothing in it can run a string or put one in a file.
-
-    Narrow on purpose: only modules in _INERT_MODULES, no name that runs text, no private or
-    double-underscore name, no `sys.modules`, and no file written (*writes*)."""
-    found = python_deletes(src)
-    if DYNAMIC in src or found is None or found.deletes or not found.readable:
-        return False
-    tree = ast.parse(src)
-    names = python_names(tree)
-    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            if any(a.name.split(".")[0] not in _INERT_MODULES for a in node.names):
-                return False
-        elif isinstance(node, ast.ImportFrom):
-            if node.level or node.module not in _INERT_MODULES or any(
-                a.name == "*" or a.name.startswith("_") or a.name in _ACTIVE_MODULES
-                for a in node.names
-            ):
-                return False
-        elif isinstance(node, ast.Name):
-            if node.id in _ACTIVE_NAMES or node.id.startswith("__") or (
-                node.id == "open" and id(node) not in called
-            ):
-                return False
-        elif isinstance(node, ast.Attribute) and (
-            node.attr.startswith("_") or node.attr in _ACTIVE_MODULES
-        ):
-            return False
-        if isinstance(node, (ast.Attribute, ast.Name)) and names.is_one_of(node, PY_SHELL_CALLS):
-            return False
-    if writes(src) != set():
-        return False
-    try:
-        return not mention.search(_without_text(src, tree))
-    except ValueError:
-        return False  # an f-string this Python version cannot write back
-
-
-def _without_text(src: str, tree: ast.Module) -> str:
-    """*src* rebuilt from its parse with every string constant emptied; comments are not in it."""
-
-    class Blank(ast.NodeTransformer):
-        def visit_Constant(self, node: ast.Constant) -> ast.Constant:
-            return ast.Constant("") if isinstance(node.value, (str, bytes)) else node
-
-    return ast.unparse(Blank().visit(tree))
+    return PythonDeletes(
+        tuple(deletes), shells, readable, "".join(f"{name}(\n" for name in sorted(calls))
+    )
 
 
 # ---- Node, Bun and Deno ----
 
 _NODE_VERBS = r"(?:rm|unlink|rmdir)"
+_NODE_SYNC = r"(?:rmSync|unlinkSync|rmdirSync)"
+_NODE_FS = (
+    r"(?:\b(?:fs|fsp|fsPromises|promises)"
+    r"|\brequire\(\s*[\"'`](?:node:)?fs(?:/promises)?[\"'`]\s*\))"
+)
 # A group of plain names: `{rmSync, rm} =` or `{rmSync, rm} from`.
-_NODE_IMPORT_RE = re.compile(r"\{\s*\w+(?:\s*,\s*\w+)*\s*,?\s*\}\s*(?==|from\b)")
+_NODE_IMPORT_RE = re.compile(
+    r"\{\s*\w+(?:\s*,\s*\w+)*\s*(?:,\s*)?\}\s*(?==|from\b)"
+)
 _NODE_DELETE_RE = re.compile(
-    r"\b(?:rmSync|unlinkSync|rmdirSync)\b"
-    rf"|\.\s*{_NODE_VERBS}\b"
-    rf"|\[\s*[\"'`]{_NODE_VERBS}[\"'`]\s*\]"
+    rf"\b{_NODE_SYNC}\b"
+    # A member of any object when called, and of `fs` also when only passed on.
+    rf"|\.\s*{_NODE_VERBS}(?=\s*(?:\?\.\s*)?\()"
+    rf"|{_NODE_FS}\s*\.\s*{_NODE_VERBS}\b"
+    rf"|\[\s*[\"'`](?:{_NODE_VERBS}|{_NODE_SYNC})[\"'`]\s*\]"
     rf"|[{{,]\s*{_NODE_VERBS}\s*(?::|as\b)[^{{}}]{{0,400}}\}}\s*(?:=|from\b)"
     r"|\bDeno\s*\.\s*remove(?:Sync)?\b"
     r"|\bBun\s*\.\s*file\([^()]*\)\s*\.\s*delete\b"
@@ -399,17 +507,73 @@ _NODE_VERB_RE = re.compile(rf"\b{_NODE_VERBS}\b")
 _NODE_LITERAL_ARG_RE = re.compile(
     r"\s*\(\s*(?P<q>[\"'`])(?P<path>[^\"'`$\\\n\x00]*)(?P=q)\s*(?=[,)])"
 )
-# Call-shaped only: a script file may name a delete in a comment or a string.
-NODE_DELETE_CALL_RE = re.compile(
-    r"\b(?:rmSync|unlinkSync|rmdirSync)\s*\("
-    rf"|(?:\b(?:fs|fsp|fsPromises|promises)|\brequire\([^()]*\))\s*\.\s*{_NODE_VERBS}\s*\("
+_NODE_FILE_DELETE_RE = re.compile(
+    rf"\b{_NODE_SYNC}\s*\(|{_NODE_FS}\s*\.\s*{_NODE_VERBS}\s*\("
     r"|\bDeno\s*\.\s*remove(?:Sync)?\s*\("
 )
-# child_process, Deno.Command and Bun.spawn with a literal command starting with a delete verb.
+# child_process, Deno.Command and Bun.spawn with a literal command starting with a delete verb. The
+# folder part is bounded by the longest path a system accepts.
 NODE_SHELL_DELETE_RE = re.compile(
-    r"\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|Command)\s*\(\s*\[?\s*[\'\"`]\s*"
-    r"(?:/\S*/)?(?:rm|rmdir|unlink|shred)\b"
+    r"\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|Command)\s*\(\s*(?:\[\s*)?"
+    r"[\'\"`]\s*(?:/\S{0,4096}/)?(?:rm|rmdir|unlink|shred)\b"
 )
+# Code that runs a string, or writes one where it may run: then a delete named in a string counts.
+_NODE_RUNS_TEXT_RE = re.compile(
+    r"\b(?:eval|Function|runIn\w{0,20}Context|Script|compileFunction|_compile|vm|child_process"
+    r"|spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|Command|Worker|constructor"
+    r"|writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|writeSync|write)\b|data:"
+)
+# Where a string or comment starts, or something this scan does not follow: a division or regular
+# expression, or an HTML-like comment.
+_JS_TEXT_START_RE = re.compile(
+    r"(?P<line>//|\A\#!)|(?P<block>/\*)|(?P<quote>[\"'`])|/|<!--|-->"
+)
+_JS_LINE_END_RE = re.compile(r"[\n\r\u2028\u2029]|\Z")
+_JS_STRING_END_RE = {
+    "'": re.compile(r"(?:[^'\\\n\r]|\\[^\r])*'"),
+    '"': re.compile(r'(?:[^"\\\n\r]|\\[^\r])*"'),
+    "`": re.compile(r"(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`"),
+}
+
+
+def _js_text_spans(code: str) -> Iterator[tuple[int, int]]:
+    """The strings and comments of JavaScript, first to last. The scan ends at the first thing it
+    does not follow (a `/` that starts no comment, a template that holds code, a string with no
+    end), so all that comes after counts as code and nothing that runs is taken for text."""
+    pos = 0
+    while (start := _JS_TEXT_START_RE.search(code, pos)) is not None:
+        if start.group("line"):
+            line_end = _JS_LINE_END_RE.search(code, start.end())
+            assert line_end is not None  # the pattern matches the end of the text
+            pos = line_end.start()
+        elif start.group("block"):
+            pos = code.find("*/", start.end()) + 2
+            if pos < 2:
+                return
+        elif quote := start.group("quote"):
+            string_end = _JS_STRING_END_RE[quote].match(code, start.end())
+            if string_end is None:
+                return
+            pos = string_end.end()
+        else:
+            return
+        yield start.start(), pos
+
+
+def _outside_text(code: str, matches: Iterable[re.Match[str]]) -> Iterator[re.Match[str]]:
+    """The *matches*, in order, that do not start inside a string or comment of *code*. All of them
+    when the code runs strings."""
+    ordered = list(matches)
+    if not ordered or _NODE_RUNS_TEXT_RE.search(code):
+        yield from ordered
+        return
+    spans = _js_text_spans(code)
+    span = next(spans, None)
+    for match in ordered:
+        while span is not None and span[1] <= match.start():
+            span = next(spans, None)
+        if span is None or match.start() < span[0]:
+            yield match
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,26 +584,41 @@ class NodeDelete:
 
 
 def node_deletes(code: str) -> Iterator[NodeDelete]:
-    """The deletes in inline JavaScript, found by method name. A string that only names one
-    counts too: there is no parser here."""
+    """The deletes in inline JavaScript, found by method name."""
     imported = any(_NODE_VERB_RE.search(m.group(0)) for m in _NODE_IMPORT_RE.finditer(code))
     code = _NODE_IMPORT_RE.sub("", code)
     patterns = (_NODE_DELETE_RE, _NODE_BARE_CALL_RE) if imported else (_NODE_DELETE_RE,)
     for pattern in patterns:
-        for match in pattern.finditer(code):
+        for match in _outside_text(code, pattern.finditer(code)):
             literal = _NODE_LITERAL_ARG_RE.match(code, match.end())
             yield NodeDelete(literal.group("path") if literal else None)
 
 
+def node_file_deletes(text: str) -> bool:
+    """True when a JavaScript file or heredoc calls a delete. Narrower than inline: only the ``Sync``
+    functions and members of something named like ``fs``."""
+    return next(_outside_text(text, _NODE_FILE_DELETE_RE.finditer(text)), None) is not None
+
+
 # ---- Ruby, Perl, R, Julia ----
 
-# Runner names as the hook lower-cases them, and the name whose options they take.
-CODE_OPTION_LANGUAGES = {"rscript": "Rscript", "r": "R", "julia": "julia"}
-# Delete calls whose names hold no word the general mention search knows. Searched only beside a
-# runner that has them, because `file.remove` is an ordinary method name elsewhere.
+# Delete calls of Ruby and Perl whose names hold no word the general mention search knows. Searched
+# only beside those programs, because the names are ordinary elsewhere.
 LANGUAGE_DELETE_RE = re.compile(
-    r"\b(?:File|Dir|Pathname)\b[^\n;]{0,200}\.(?:delete|rmtree)\b"
-    r"|\brm_(?:rf|r|f)\b|\bremove_(?:tree|dir|file|entry|entry_secure)\b|\brmtree\b|\bsafe_unlink\b"
-    r"|\bfile\.remove\b|\b(?:file|dir|link)_delete\b"
+    r"\b(?:File|Dir|Pathname)\s*\.\s*delete\b"
+    r"|\bPathname(?:\s*\.\s*new)?\s*\([^()\n]{0,200}\)\s*\.\s*(?:delete|rmtree)\b"
+    r"|\brm_(?:rf|r|f)\b(?!/)|\bremove_(?:tree|dir|file|entry|entry_secure)\b|\brmtree\b|\bsafe_unlink\b"
 )
-LANGUAGE_RUNNERS = frozenset({"ruby", "perl", *CODE_OPTION_LANGUAGES})
+LANGUAGE_RUNNERS = frozenset({"ruby", "perl"})
+# R and Julia, by the runner's name in lower case: the name whose options it takes, and its deletes.
+# In R, `rm()` removes variables, not files.
+_SHELL_DELETE = r"[\"'`]\s*(?:/\S{0,4096}/)?(?:rm|rmdir|unlink|shred)\b"
+_R_DELETE_RE = re.compile(
+    r"\bunlink\s*\(|\bfile\.remove\b|\b(?:file|dir|link)_delete\b"
+    rf"|\bsystem2?\s*\(\s*{_SHELL_DELETE}"
+)
+_JULIA_DELETE_RE = re.compile(rf"\brm\s*\(|\brun\s*\(\s*{_SHELL_DELETE}")
+CODE_OPTION_LANGUAGES = {
+    "rscript": ("Rscript", _R_DELETE_RE), "r": ("R", _R_DELETE_RE),
+    "julia": ("julia", _JULIA_DELETE_RE),
+}
