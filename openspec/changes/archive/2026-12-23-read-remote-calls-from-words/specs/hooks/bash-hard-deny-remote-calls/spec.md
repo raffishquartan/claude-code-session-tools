@@ -1,0 +1,52 @@
+## ADDED Requirements
+
+### Requirement: GitHub deletes are found however they are written
+The hook SHALL refuse, in every command position it reads, `gh api` with the method DELETE (rule `gh-api-delete`),
+`gh release delete`, `rm` and `delete-asset` (rule `gh-release-delete`) and `gh repo delete` (rule `gh-repo-delete`),
+with quoting, option clusters, `=` values and `-R` or `--repo` in any place.
+
+#### Scenario: Spellings of a delete
+- **WHEN** the command is `gh api -X "DELETE" repos/a/b`, `gh api repos/a/b -iXDELETE`, `gh -R a/b release delete v1` or `M=DELETE; gh api -X $M x`
+- **THEN** the command is blocked
+
+#### Scenario: Repository and release asset
+- **WHEN** the command is `gh repo delete a/b --yes` or `gh release delete-asset v1 x.zip`
+- **THEN** the command is blocked
+
+#### Scenario: Other gh commands
+- **WHEN** the command is `gh api repos/a/b`, `gh api -X POST repos/a/b/issues -f title=x`, `gh repo view a/b`, `gh repo delete --help` or `gh pr create --title 'gh repo delete'`
+- **THEN** the command is allowed
+
+### Requirement: Requests that change data are found however they are written
+The hook SHALL refuse with rule `curl-mutation` a `curl`, `wget`, `http` or `xh` command whose method is written as
+DELETE, POST, PUT or PATCH, and with rule `curl-data` a `curl` command that sends data (`-d`, `--data` and its
+variants, `--json`, `-F`, `--form`, `--form-string`, `-T`, `--upload-file`) or a `wget` command with `--post-data` or
+`--post-file`. Data sent with `curl -G` in a form the raw-text check does not match SHALL NOT count.
+
+#### Scenario: Method spellings
+- **WHEN** the command is `curl -sXDELETE URL`, `curl --request=PUT URL`, `wget --method=DELETE URL` or `http DELETE URL`
+- **THEN** the command is blocked with rule `curl-mutation`
+
+#### Scenario: Data spellings
+- **WHEN** the command is `curl --json '{}' URL`, `curl -sF a=b URL`, `curl -T f URL`, `curl -da=b URL` or `wget --post-data=x URL`
+- **THEN** the command is blocked with rule `curl-data`
+
+#### Scenario: Reads
+- **WHEN** the command is `curl -fsSL -o f URL`, `curl -X GET URL`, `curl -H 'X-Mode: DELETE' URL`, `curl -G --data-urlencode=q=x URL`, `wget -qO- URL` or `http GET URL`
+- **THEN** the command is allowed
+
+### Requirement: The raw-text checks stay
+A command the earlier patterns over the raw text refuse SHALL stay refused, whether or not the hook can parse it.
+
+#### Scenario: Data in a query
+- **WHEN** the command is `curl -G -d q=x URL`
+- **THEN** the command is still blocked
+
+### Requirement: The limits of these rules are documented
+The hook's README section SHALL say that these are not found: `gh` actions other than those above; a method held in a
+variable the line does not set to fixed text; `http` and `xh` requests that are a POST only because they send data;
+options in a file or setting (`curl -K`, `wget -e`, a `gh` alias).
+
+#### Scenario: Unknown method
+- **WHEN** the command is `curl -X "$METHOD" URL`
+- **THEN** the command is allowed

@@ -106,16 +106,18 @@ else - an attribute access, a variable from elsewhere, the pathlib form in a fil
 heredoc, or a Node delete - is still flagged.
 
   7. ``gh api ... DELETE``.
-  8. ``gh release delete`` / ``gh release rm``.
+  8. ``gh release delete`` / ``gh release rm`` / ``gh release delete-asset``, and ``gh repo delete``.
   9. curl/wget with a destructive HTTP method (-X DELETE/POST/PUT/PATCH,
-     --request ...) or curl with an implicit-POST ``--data`` flag.
+     --request, --method ...) or an option that sends data (``--data``, ``--json``, ``-F``, ``-T``,
+     ``--post-data``). 7 to 9 are read from parsed words (``hooks.hard_deny_remote``) and from the text.
  10. ``sudo`` and other privilege commands (``doas``, ``su``, ``pkexec``, ``run0``, ...) in any
      parsed command position, behind keywords and wrappers, plus a raw-text pattern.
  11. ``opentabs tool call plugin_mark_reviewed`` (self-approval prevention).
  12. Direct reads of the telemetry log (fires.jsonl* or sqlite3 telemetry.db).
  13. ``git branch`` force-delete: ``-D``, or ``-d``/``--delete`` combined with
      ``-f``/``--force`` (any order, including combined short flags like ``-Df``).
-     Plain ``git branch -d`` (merge-checked, refuses on unmerged work) is unaffected.
+     Plain ``git branch -d`` (merge-checked, refuses on unmerged work) is unaffected. Also
+     ``git update-ref -d`` and ``--stdin``.
  14. ``git push`` branch deletion: ``--delete``/``-d``, or the ``:<branch>`` empty-refspec
      form (e.g. ``git push origin :old-branch``). Exception: exactly
      ``git push <remote> --delete <branch>`` (or ``-d``), alone or after one
@@ -151,7 +153,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -189,6 +191,15 @@ from hooks.hard_deny_code import (
     reader_program,
     word_is_line_fed,
 )
+from hooks.hard_deny_git import (
+    FORCE_DELETE,
+    GIT_COMMAND_OPTS,
+    GIT_RUNNER_SUBCOMMANDS,
+    GLUED_OPTION_RE,
+    REMOTE_DELETE,
+    SHORT_COMMAND_OPTS,
+    GitDeletion,
+)
 from hooks.hard_deny_languages import (
     CODE_OPTION_LANGUAGES,
     LANGUAGE_DELETE_RE,
@@ -206,6 +217,7 @@ from hooks.hard_deny_languages import (
     node_deletes,
     node_file_deletes,
     python_deletes,
+    python_git_commands,
     python_text,
     shell_out_text,
     start_command,
@@ -219,6 +231,15 @@ from hooks.hard_deny_moves import (
     mv_segment_violates,
     mv_split,
     strip_one_quote_layer,
+)
+from hooks.hard_deny_remote import (
+    CURL_DATA,
+    CURL_MUTATION,
+    GH_API_DELETE,
+    GH_RELEASE_DELETE,
+    GH_REPO_DELETE,
+    REMOTE_PROGRAMS,
+    remote_call,
 )
 from hooks.hard_deny_shapes import (
     AWK_NAMES,
@@ -1271,6 +1292,8 @@ class _Scan:
     reads_inherited_stdin: bool = False
     # A command that could show its content names the telemetry database.
     telemetry_db_named: bool = False
+    # The rules that refuse the gh, curl, wget, http and xh commands found (hard_deny_remote).
+    remote_calls: set[str] = field(default_factory=set)
     # Analysis work done and its deadline (_spend): a slow analysis refuses, never times out.
     work: int = 0
     deadline: float = 0.0
@@ -1306,8 +1329,8 @@ _OPAQUE_DELETE_MENTION_RE = re.compile(
 
 RULES = frozenset({
     "delete-opaque", "delete-outside-allowed", "inline-delete", "delete-by-move",
-    "inline-delete-by-move", "script-file", "heredoc", "gh-api-delete", "gh-release-delete",
-    "curl-mutation", "curl-data", "sudo", "opentabs-self-approval", "telemetry-read",
+    "inline-delete-by-move", "script-file", "heredoc", GH_API_DELETE, GH_RELEASE_DELETE,
+    GH_REPO_DELETE, CURL_MUTATION, CURL_DATA, "sudo", "opentabs-self-approval", "telemetry-read",
     "git-branch-force-delete", "git-push-delete", "unreadable-code", "analysis-error",
 })
 
@@ -2595,6 +2618,10 @@ def _scan_command(
                 scan.language_delete = scan.language_delete or bool(delete_re.search(code_text))
         stdin = _spelled_out_stdin(feed, herestrings)
         scan.hidden_commands.extend(hidden_commands(name, rest, stdin))
+        if name in REMOTE_PROGRAMS:
+            call = remote_call(name, _argument_values(rest, scan))
+            if call is not None:
+                scan.remote_calls.add(call)
         if name == "osascript" and finder_deletes([*(w.value for w in rest), *stdin]):
             scan.language_delete = True
         if name == "crontab" and crontab_reads_stdin(
@@ -2671,7 +2698,7 @@ def _scan_command(
             scan.git_commands.append((rest, from_xargs))
             _scan_git_values(rest, scan, depth=depth, cid=cid)
             return
-        if name in ("git-push", "git-branch"):
+        if name in ("git-push", "git-branch", "git-send-pack", "git-update-ref"):
             scan.git_commands.append(((literal_word(name[4:]), *rest), from_xargs))
             return
         if name in ("mv", "gmv"):
@@ -3463,6 +3490,16 @@ def _inline_script_has_unsafe_delete(script: str, ctx: HookContext, allowance: b
     return False
 
 
+# Longest text with its variables written out. Joining and splitting gigabytes is one call each, which
+# the analysis timer cannot interrupt.
+_MAX_WRITTEN_OUT_CHARS = 1_000_000
+
+
+def _check_written_out(chars: int) -> None:
+    if chars > _MAX_WRITTEN_OUT_CHARS:
+        raise AnalysisBudgetExceeded("too much text in the variables of one command")
+
+
 def _spelled_out(word: Word, scan: _Scan) -> str:
     """The value of *word* with each plain `$X` the hook knows written out: a variable the line sets
     once to literal text, or `$TMPDIR` when the line does not set it. Others stay DYNAMIC."""
@@ -3477,7 +3514,20 @@ def _spelled_out(word: Word, scan: _Scan) -> str:
         if e.kind == "param" and e.name == "TMPDIR" and "TMPDIR" not in scan.names.assigned:
             known = "/tmp"
         out += [known if known is not None else DYNAMIC, after]
+    _check_written_out(sum(map(len, out)))
     return "".join(out)
+
+
+def _argument_values(args: tuple[Word, ...], scan: _Scan) -> list[str]:
+    """The values of *args* with known variables written out, split as bash splits an unquoted one."""
+    values: list[str] = []
+    chars = 0
+    for word in args:
+        value = _spelled_out(word, scan)
+        chars += len(value) if word.dynamic else 0
+        _check_written_out(chars)
+        values += value.split() if word.split_risk else [value]
+    return values
 
 
 def _mv_through_variable(args: tuple[Word, ...], scan: _Scan) -> bool:
@@ -3780,143 +3830,10 @@ _GIT_INSPECT_SUBCOMMANDS = frozenset(
 )
 # `--output`, `--ext-diff` and `--open-files-in-pager`, also abbreviated, and `-O` in a cluster.
 _GIT_WRITE_OR_RUN_OPT_RE = re.compile(r"--(ou|ext(?!ended)|op)|-[A-Za-z]*O")
-# Subcommands that run a command given to them as arguments.
-_GIT_RUNNER_SUBCOMMANDS = frozenset(
-    {"submodule", "rebase", "bisect", "difftool", "filter-branch", "for-each-repo"}
-)
-# `-c` settings that make a push with no telling arguments delete.
-_DELETING_SETTING_RE = re.compile(
-    r"remote\..+\.(push=\+?:.|(mirror|prune)(=(true|yes|on|1))?$)", re.IGNORECASE
-)
-_DELETING_LONG_OPTS = ("--delete", "--mirror", "--prune")
-# For commands the hook cannot read: `git`, then `push`, then a deleting option or refspec,
-# with no separator between. Three separate searches, so long input stays linear.
-_SEGMENT_SEP_RE = re.compile(r"[\n;&|]")
-_GIT_WORD_RE = re.compile(r"\bgit\b", re.IGNORECASE)
-_PUSH_WORD_RE = re.compile(r"\bpush\b", re.IGNORECASE)
-_DELETE_MENTION_RE = re.compile(
-    r"""[ \t'"](?:--(?:m|de|pru)|-[a-np-z0-9]*d|\+?:[^ \t'"])""", re.IGNORECASE
-)
-# `rebase --exec=`/`-ix`, `difftool --extcmd=`: the option glued in front of a command.
-_GLUED_OPTION_RE = re.compile(r"^(--[a-z-]+=|-[A-Za-z]*?x)")
-_BRACED_DELETE_REFSPEC_RE = re.compile(r"[{,]\+?:")
-
-
-def _mentions_remote_delete(text: str) -> bool:
-    for segment in _SEGMENT_SEP_RE.split(text):
-        git = _GIT_WORD_RE.search(segment)
-        push = git and _PUSH_WORD_RE.search(segment, git.end())
-        if push and _DELETE_MENTION_RE.search(segment, push.end()):
-            return True
-    return False
-
-
-def _push_args_delete(args: tuple[Word, ...]) -> bool:
-    """True if these `git push` arguments delete remote refs: a delete, mirror or prune
-    option in any spelling git accepts, or a refspec with nothing to push."""
-    for word in args:
-        value = word.value
-        if value.startswith("--"):
-            name = value.split("=", 1)[0]
-            # `--m` is already unique for --mirror.
-            if len(name) >= 3 and any(o.startswith(name) for o in _DELETING_LONG_OPTS):
-                return True
-        elif value.startswith("-"):
-            # `o` takes the rest of the cluster as its value.
-            if "d" in value[1:].split("o", 1)[0]:
-                return True
-        elif value.startswith(":") and len(value) > 1:
-            return True
-        elif value.startswith("+:") and len(value) > 2:
-            return True
-        elif word.brace and _BRACED_DELETE_REFSPEC_RE.search(value):
-            return True
-    return False
-
-
-# `branch` options whose value is the next word, even when it starts with `-`.
-_BRANCH_VALUE_OPTS = frozenset({"--sort", "--format", "-u", "--set-upstream-to"})
-# For unreadable commands. Case matters here: `-d` alone is merge-checked.
-_BRANCH_WORD_RE = re.compile(r"\bbranch\b", re.IGNORECASE)
-_UPPER_D_RE = re.compile(r"""[ \t'"]-[A-Za-z]*D""")
-_DELETE_FLAG_RE = re.compile(r"""[ \t'"](?:--d|-[A-Za-z]*d)""")
-_FORCE_FLAG_RE = re.compile(r"""[ \t'"](?:--forc|-[A-Za-z]*f)""")
-# Short options whose value git runs as a command, per subcommand.
-_SHORT_COMMAND_OPTS = {"clone": "-u", "ls-remote": "-u", "grep": "-O"}
-# Long options of any subcommand whose value git runs as a command.
-_GIT_COMMAND_OPTS = frozenset(
-    {"--upload-pack", "--receive-pack", "--exec", "--to-cmd", "--cc-cmd"}
-)
-
-
-def _branch_args_force_delete(args: tuple[Word, ...]) -> bool:
-    """True if these `git branch` arguments delete without the merge check: `-D`, or a delete
-    and a force option in any spelling git accepts."""
-    delete = force = skip = False
-    # Each alternative of a brace word is its own argument.
-    values = [
-        value
-        for word in args
-        for value in (re.split(r"[{},]", word.value) if word.brace else [word.value])
-    ]
-    for value in values:
-        if skip:
-            skip = False
-        elif value == "--":
-            break
-        elif value in _BRANCH_VALUE_OPTS:
-            skip = True
-        elif value.startswith("--"):
-            name = value.split("=", 1)[0]
-            delete |= len(name) >= 3 and "--delete".startswith(name)
-            # Shorter prefixes of --force also match --format.
-            force |= len(name) >= len("--forc") and "--force".startswith(name)
-        elif value.startswith("-"):
-            # `u` takes the rest of the cluster as its value.
-            letters = value[1:].split("u", 1)[0]
-            if "D" in letters:
-                return True
-            delete |= "d" in letters
-            force |= "f" in letters
-    return delete and force
-
-
-def _mentions_force_delete(text: str) -> bool:
-    for segment in _SEGMENT_SEP_RE.split(text):
-        git = _GIT_WORD_RE.search(segment)
-        branch = git and _BRANCH_WORD_RE.search(segment, git.end())
-        if not branch:
-            continue
-        end = branch.end()
-        if _UPPER_D_RE.search(segment, end) or (
-            _DELETE_FLAG_RE.search(segment, end) and _FORCE_FLAG_RE.search(segment, end)
-        ):
-            return True
-    return False
-
-
-@dataclass(frozen=True)
-class _GitDeletion:
-    """What one delete rule looks for in the git commands of a command line."""
-
-    subcommand: str
-    args_delete: Callable[[tuple[Word, ...]], bool]
-    mentioned_in: Callable[[str], bool]
-    # Arguments from xargs are unreadable and count (a refspec is itself the deletion).
-    xargs_counts: bool
-    setting_re: re.Pattern[str] | None = None
-
-
-_REMOTE_DELETE = _GitDeletion(
-    "push", _push_args_delete, _mentions_remote_delete, True, _DELETING_SETTING_RE
-)
-_FORCE_DELETE = _GitDeletion(
-    "branch", _branch_args_force_delete, _mentions_force_delete, False
-)
 
 
 def _git_deletes(
-    args: tuple[Word, ...], rule: _GitDeletion, depth: int, from_xargs: bool
+    args: tuple[Word, ...], rule: GitDeletion, depth: int, from_xargs: bool
 ) -> bool:
     """True if `git *args` does what *rule* looks for, directly or through a command it is
     given to run."""
@@ -3937,21 +3854,26 @@ def _git_deletes(
     subcommand, rest = args[i], args[i + 1:]
     if _runs_a_command_option(subcommand.value, rest, rule, depth):
         return True
-    if subcommand.dynamic or subcommand.value == rule.subcommand:
+    if subcommand.dynamic:
         return unread_xargs or deleting_setting or rule.args_delete(rest)
-    if subcommand.value in _GIT_RUNNER_SUBCOMMANDS:
+    unread_xargs = from_xargs and rule.unread_arguments(rest)
+    if subcommand.value == rule.subcommand:
+        return unread_xargs or deleting_setting or rule.args_delete(rest)
+    if subcommand.value in rule.others:
+        return unread_xargs or rule.others[subcommand.value](rest)
+    if subcommand.value in GIT_RUNNER_SUBCOMMANDS:
         return _runs_a_deletion(rest, rule, depth)
     return False
 
 
 def _runs_a_command_option(
-    subcommand: str, args: tuple[Word, ...], rule: _GitDeletion, depth: int
+    subcommand: str, args: tuple[Word, ...], rule: GitDeletion, depth: int
 ) -> bool:
     """True if an option value that git runs, or a `config` shell alias, deletes."""
-    long_options = _GIT_COMMAND_OPTS | (
+    long_options = GIT_COMMAND_OPTS | (
         {"--open-files-in-pager"} if subcommand == "grep" else set()
     )
-    short_option = _SHORT_COMMAND_OPTS.get(subcommand)
+    short_option = SHORT_COMMAND_OPTS.get(subcommand)
     for k, word in enumerate(args):
         name, eq, command = word.value.partition("=")
         if subcommand == "config" and word.value.startswith("!"):
@@ -3968,20 +3890,21 @@ def _runs_a_command_option(
     return False
 
 
-def _runs_a_deletion(args: tuple[Word, ...], rule: _GitDeletion, depth: int) -> bool:
+def _runs_a_deletion(args: tuple[Word, ...], rule: GitDeletion, depth: int) -> bool:
     """True if a command handed to a git subcommand, as words or as one quoted string,
     does what *rule* looks for."""
     for k, word in enumerate(args):
-        if word.value == rule.subcommand and rule.args_delete(args[k + 1:]):
+        args_delete = rule.args_delete if word.value == rule.subcommand else rule.others.get(word.value)
+        if args_delete is not None and args_delete(args[k + 1:]):
             return True
         if any(c in word.value for c in " \t\n"):
-            text = _GLUED_OPTION_RE.sub("", word.value)
+            text = GLUED_OPTION_RE.sub("", word.value)
             if _detect_git_deletion(text, rule, depth + 1):
                 return True
     return False
 
 
-def _detect_git_deletion(command: str, rule: _GitDeletion, depth: int = 0) -> bool:
+def _detect_git_deletion(command: str, rule: GitDeletion, depth: int = 0) -> bool:
     """True if any command position in *command* does what *rule* looks for, or the command
     cannot be read and its text mentions doing so."""
     if depth > _MAX_NESTING:
@@ -3991,17 +3914,20 @@ def _detect_git_deletion(command: str, rule: _GitDeletion, depth: int = 0) -> bo
     unreadable = scan.opaque or (scan.runs_code and "<<" in command)
     if unreadable and rule.mentioned_in("\n".join([command, *scan.decoded_words])):
         return True
-    return any(
-        _git_deletes(args, rule, depth, from_xargs) for args, from_xargs in scan.git_commands
+    if any(_git_deletes(args, rule, depth, from_xargs) for args, from_xargs in scan.git_commands):
+        return True
+    from_python = "\n".join(
+        filter(None, (python_git_commands(code) for code in (*scan.python_code, *scan.python_files)))
     )
+    return bool(from_python) and _detect_git_deletion(from_python, rule, depth + 1)
 
 
 def _detect_remote_delete(command: str) -> bool:
-    return _detect_git_deletion(command, _REMOTE_DELETE)
+    return _detect_git_deletion(command, REMOTE_DELETE)
 
 
 def _detect_git_branch_force_delete(command: str) -> bool:
-    return _detect_git_deletion(command, _FORCE_DELETE)
+    return _detect_git_deletion(command, FORCE_DELETE)
 
 
 # ---- Top-level command patterns ----
@@ -4149,24 +4075,27 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         return heredoc
 
     # 7. gh api with DELETE method.
-    if _GH_API_DELETE_RE.search(command):
+    if GH_API_DELETE in scan.remote_calls or _GH_API_DELETE_RE.search(command):
         return Denial("gh-api-delete", (), "BLOCKED: gh api with DELETE method. Use a dedicated MCP tool or ask the user for explicit approval.")
 
-    # 8. gh release delete / gh release rm.
-    if _GH_RELEASE_DELETE_RE.search(command):
+    # 8. gh release delete / gh release rm / gh release delete-asset, gh repo delete.
+    if GH_RELEASE_DELETE in scan.remote_calls or _GH_RELEASE_DELETE_RE.search(command):
         return Denial("gh-release-delete", (), "BLOCKED: gh release delete must be done by the user in their own terminal.")
+    if GH_REPO_DELETE in scan.remote_calls:
+        return Denial("gh-repo-delete", (), "BLOCKED: gh repo delete must be done by the user in their own terminal.")
 
     # 9a. curl/wget with a destructive HTTP method.
-    if _CURL_METHOD_RE.search(command):
+    if CURL_MUTATION in scan.remote_calls or _CURL_METHOD_RE.search(command):
         return Denial("curl-mutation", (), (
             "BLOCKED: curl/wget with destructive HTTP method (POST/PUT/DELETE/PATCH). "
             "Use a dedicated MCP tool or ask the user for explicit approval."
         ))
 
-    # 9b. curl with implicit POST (--data flags).
-    if _CURL_DATA_RE.search(command):
+    # 9b. curl or wget with an option that sends data (an implicit POST or PUT).
+    if CURL_DATA in scan.remote_calls or _CURL_DATA_RE.search(command):
         return Denial("curl-data", (), (
-            "BLOCKED: curl with --data (implicit POST). Use a dedicated MCP tool or "
+            "BLOCKED: curl with --data (implicit POST), or another curl or wget option that sends "
+            "data (--json, -F, -T, --post-data). Use a dedicated MCP tool or "
             "ask the user for explicit approval."
         ))
 
@@ -4236,7 +4165,8 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
     if _detect_git_branch_force_delete(command):
         return Denial("git-branch-force-delete", (), (
             "BLOCKED: git branch force-delete (-D, or -d/--delete combined with "
-            "-f/--force). If this branch's work already landed (e.g. a squash-merged "
+            "-f/--force), or another command that can remove a local ref without a merge check "
+            "(git update-ref -d or --stdin, or git branch with all its options from xargs). If this branch's work already landed (e.g. a squash-merged "
             "PR), tell the user the exact command and branch name and ask them to run "
             "it themselves in their own terminal. Plain 'git branch -d <name>' (refuses "
             "on anything not actually merged) is not blocked."

@@ -29,7 +29,7 @@ NOT change the refusal or its exit code.
 ### Requirement: Each rule has a fixed verdict name
 The verdict SHALL be one of: `delete-opaque`, `delete-outside-allowed`, `inline-delete`,
 `delete-by-move`, `inline-delete-by-move`, `script-file`, `heredoc`, `gh-api-delete`,
-`gh-release-delete`, `curl-mutation`, `curl-data`, `sudo`, `opentabs-self-approval`,
+`gh-release-delete`, `gh-repo-delete`, `curl-mutation`, `curl-data`, `sudo`, `opentabs-self-approval`,
 `telemetry-read`, `git-branch-force-delete`, `git-push-delete`, `unreadable-code`,
 `analysis-error`.
 
