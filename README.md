@@ -350,7 +350,7 @@ ccsched sweep          # reconcile, run anything due, surface results (also auto
 - **Cadences**: `every:<duration>` (for example `every:6h`, `every:2w`), `daily@HH:MM`,
   `weekly:<day>@HH:MM`, `monthly:<day>@HH:MM`, and `monthly:<weekday>#<n>@HH:MM`.
 - **Safe by default**: a job that fails repeatedly auto-suspends instead of failing silently
-  forever, and `ccsched add --success-exit-codes` lets a job declare which exit codes mean
+  forever (`ccsched enable`, or a successful `ccsched run`, resumes it), and `ccsched add --success-exit-codes` lets a job declare which exit codes mean
   "ran fine".
 - **Notifications**: set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to also get a Telegram
   push for every job outcome, including when no session is open.
