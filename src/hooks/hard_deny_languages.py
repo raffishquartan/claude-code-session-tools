@@ -115,6 +115,18 @@ def shell_out_text(call: ast.Call) -> str | None:
     return None if any(t is None for t in texts) else "\n".join(t for t in texts if t)
 
 
+def python_git_commands(src: str) -> str:
+    """The literal git commands *src* gives to a shell-out call, one a line."""
+    parsed = python_text(src) if re.search(r"\bgit\b", src) else None
+    if parsed is None:
+        return ""
+    texts = (
+        shell_out_text(node) for node in parsed.nodes
+        if isinstance(node, ast.Call) and parsed.names.is_one_of(node.func, PY_SHELL_CALLS)
+    )
+    return "\n".join(t for t in dict.fromkeys(texts) if t and re.search(r"\bgit\b", t))
+
+
 def names_shell_delete(text: str) -> bool:
     """True when literal shell-out text runs a delete verb."""
     return _PY_SHELL_DELETE_RE.search(text) is not None

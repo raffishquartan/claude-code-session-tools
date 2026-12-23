@@ -373,7 +373,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
 - **`bash-hard-deny`** - every shell command passes a deny list first, with no bypass:
   deletes (`rm` and friends, including inside inline scripts), delete-by-move into temp or
   trash locations, force-deleting git branches, deleting remote branches, `gh api` with
-  DELETE, `gh release delete`, mutating `curl` calls, `sudo`, and similar. A remote branch may be deleted in one case: the command
+  DELETE, `gh release delete` and `delete-asset`, `gh repo delete`, `curl`, `wget`, `http` and `xh` calls that
+  change or send data, `sudo`, and similar. A remote branch may be deleted in one case: the command
   is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own or after one
   `cd <absolute path> &&`, and `gh` (which
   must be installed and signed in) shows that the branch on that github.com repository has a
@@ -381,7 +382,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   has no open pull request from or into it, and the repository is not a fork. If any of that
   cannot be checked, the command is blocked and the message says why. A long-lived branch
   (`develop`, a release branch) that was just merged passes too, so protect it on GitHub.
-  A force delete of a local branch is found the same way. A remote deletion is found however the push is spelled or nested. A push fed by `xargs` is always blocked. It is not found when git
+  A force delete of a local branch is found the same way, and so are `git update-ref -d` and `--stdin`. A remote deletion is found however the push is spelled or nested. A push fed by `xargs` is always blocked. It is not found when git
   is told to delete indirectly: an alias, a `mirror` or `prune` setting in the git config, a
   refspec or flag held wholly in a variable, a script, or `gh` and the GitHub API. Everything else is
   auto-approved so routine compound commands do not stall on prompts. Commands are parsed, so a delete verb that only appears
@@ -513,9 +514,15 @@ It does not stop:
 - **Losing data without deleting a file.** Overwriting or emptying a file, `git rm`,
   `git reset --hard`, `git checkout -- .`, `git stash clear` and `git push --force` are all allowed.
 - **Deletes elsewhere.** Containers (including ones that mount your disk), clusters, databases and
-  cloud storage. For `gh`, only `gh api` with DELETE and `gh release delete` are refused.
-- **Some ways of sending data with `curl` and `wget`**, such as `--json`, `-F` and `-T`.
-- **Git deletes set up elsewhere**, through an alias, a git setting, or a branch name in a variable.
+  cloud storage. For `gh`, only `gh api` with DELETE, `gh release delete`, `gh release delete-asset` and
+  `gh repo delete` are refused. `gh issue`, `label`, `cache`, `run` and `secret delete`,
+  `gh pr merge --delete-branch`, and `gh api` with POST, PUT or a GraphQL mutation are allowed.
+- **Some requests that change data.** A method in a variable the line does not set to fixed text
+  (`curl -X "$METHOD"`), an `http` or `xh` request that is a POST only because it sends data
+  (`http example.com a=b`), options in a file or setting (`curl -K`, `wget -e`, a `gh` alias), and requests made
+  by other programs or by code.
+- **Git deletes set up elsewhere**, through an alias, a git setting, or a branch name in a variable, and a force
+  option that reaches `xargs git branch -d` from its input.
 
 It also refuses some harmless commands, usually because the line runs code the hook cannot read and
 mentions a delete somewhere else. Run the two parts as separate commands, or create the file with the
