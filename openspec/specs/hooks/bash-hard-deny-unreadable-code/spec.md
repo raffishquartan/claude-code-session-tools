@@ -18,6 +18,15 @@ destination; Python code from the line writes only the files its parsed write ca
 they can all be named), or when it extracts an archive. A computed write target with a line-built
 value, and an archive extractor, write every path that an operand or program path names.
 
+A shell, `eval`, `ssh`, `watch`, `trap`, `su` or `flock` does not write a path because its code
+text names it, when the hook has parsed that text in full and every occurrence of the name among
+the command's words is, in that text, in a command that runs the path or in `chmod`, `test` or `[`
+with no pipe, substitution or output file. This SHALL NOT apply when the line holds a copy, move,
+link or fetch command, or when, outside the code texts, the name is in an assignment, a loop or output
+that is piped, substituted or written to a file, or matches an argument with an expansion, glob or
+brace. Each command in the code text is still checked as a
+writer in its own right, and so is every other command in the line.
+
 A readable producer is `echo` with literal arguments, no backslash and no option but `-n`;
 `printf` with literal arguments whose format holds no `%` or backslash other than `%s`, `%%`, `\n`
 and `\t`; or `cat`/`tee` reading only a heredoc or here-string with no line-built expansion. The
@@ -46,6 +55,18 @@ other executor makes the line opaque (`script-written-in-line`), and the rendere
 #### Scenario: Existing script, harmless neighbours
 - **WHEN** `existing.sh` exists and the command is `bash existing.sh`, `chmod +x existing.sh && ./existing.sh`, `uv run pytest -k test_unlink > log.txt` or `python3 gen.py > out.json`
 - **THEN** the command is allowed
+
+#### Scenario: Runner that only runs a script
+- **WHEN** the command is `bash -c './x.sh'`, `eval './x.sh'`, `ssh host-alpha ./deploy.sh`, `watch ./x.sh`, `trap ./x.sh EXIT` or `bash -c 'chmod +x x.sh && ./x.sh'`
+- **THEN** the command is allowed
+
+#### Scenario: Downloaded or copied, then run through a runner
+- **WHEN** the command is `curl -o s.sh https://example.com/s.sh; ssh host-alpha ./s.sh`, `cp a s.sh; watch ./s.sh`, `cp a s.sh; bash -c ./s.sh`, `scp s.sh host-alpha:; ssh host-alpha ./s.sh`, `cp x/s.sh dir/; bash -c dir/s.sh` or `bash -c 'curl -o s.sh https://example.com/s.sh; bash s.sh'`
+- **THEN** the command is blocked with trigger `unreadable-script-write`
+
+#### Scenario: Runner whose code text names the script elsewhere
+- **WHEN** the command is `bash -c 'X=s.sh; cp a $X; ./s.sh'`, `bash -c './s.sh; cp a $0' s.sh`, `F=s.sh; gen $F; bash -c ./s.sh` or `git config core.hooksPath /srv/hooks`
+- **THEN** the command is blocked with trigger `unreadable-script-write`
 
 ### Requirement: What executes a written path
 For the write-then-execute rule, a path is executed when it is: the script operand of a shell,
@@ -230,10 +251,11 @@ itself SHALL NOT count as a delete mention.
 The hook's README section, this specification and the change design SHALL state that these stay
 allowed unless the line mentions a delete or a decoder, and why: code read from disk or a remote
 host (`make`, `ssh`, an existing script, `source` of an existing file), because the line does not
-build it; code built inside an interpreter's own program (`os.system('r'+'m ...')`,
-`getattr(shutil, 'rmt'+'ree')`, a substitution embedded among literal Python code, Node
-`fs.rmSync`), because an interpreter can build any string at run time and a hook that reads program
-text cannot follow that; a file written through a name held in an environment variable; a write
+build it; code built inside an interpreter's own program (`subprocess.run(['r'+'m', ...])`,
+`getattr(shutil, 'rmt'+'ree')`, a substitution embedded among literal Python code), because an
+interpreter can build any string at run time and a hook that reads program text cannot follow that;
+delete calls the hook's lists do not name (`Path(...).unlink()`, `os.rmdir`, `from shutil import
+rmtree`, Node `fs.rmSync`); a file written through a name held in an environment variable; a write
 through a symlink when the cwd cannot be followed; files used by another program in a later Bash
 call; programs that run shell commands read from their own input (`sqlite3`, `ed`, `psql`); GNU
 `sed`'s `e` outside the in-place case; wrappers not on the hook's list; containers with host mounts.

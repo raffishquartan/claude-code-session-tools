@@ -83,9 +83,9 @@ The hook SHALL treat `/private/tmp` and `/private/var/tmp` as tmp-like destinati
 - **THEN** the command is allowed
 
 ### Requirement: Opaque commands block on any delete mention
-When a command runs code the hook cannot read - a command word that is dynamic, a glob or a brace expansion; a dynamic `-c`, `eval` or inline-script argument; a shell reading its commands from a redirect or with no input source; `source`/`.`, `trap`, `ssh`, `su`, `watch`, `script`, `flock`, `parallel`, `awk`, `perl`, `make`, `let`, `[[`; arithmetic; a function definition; a heredoc written as data in the same command as something that runs code; any construct listed under "Further constructs are opaque" in `hooks/bash-hard-deny-unreadable-code`; or text the parser cannot read - the hook SHALL NOT apply the scratchpad allowance and SHALL block the command whenever its text, raw or quote-decoded, mentions a delete verb, a `find` delete action, `xargs` or an inline-script delete call. The exact shapes in `hooks/bash-hard-deny-readable-shapes` are the only exceptions: a fixed command variable, which is checked as if written out; a read-only `awk`, which is not opaque; and an out-of-process runner in a read-only line, whose delete-mention search covers only its own words. Refusals for code the line builds or feeds, and for a decoder in an opaque line, are made first, by rule `unreadable-code`.
+When a command runs code the hook cannot read - a command word that is dynamic, a glob (the command `[` is `test`, not a glob, unless an argument holds a quoted `$(` or backtick) or a brace expansion; a dynamic `-c`, `eval` or inline-script argument; a shell reading its commands from a redirect or with no input source; `source`/`.`, `trap`, `ssh`, `su`, `watch`, `script`, `flock`, `parallel`, `awk`, `perl`, `make`, `let`, `[[`; arithmetic; a function definition; a heredoc written as data in the same command as something that runs code; any construct listed under "Further constructs are opaque" in `hooks/bash-hard-deny-unreadable-code`; or text the parser cannot read - the hook SHALL NOT apply the scratchpad allowance and SHALL block the command whenever its text, raw or quote-decoded, mentions a delete verb, a `find` delete action, `xargs` or an inline-script delete call. The exact shapes in `hooks/bash-hard-deny-readable-shapes` are the only exceptions: a fixed command variable, which is checked as if written out; a read-only `awk`, which is not opaque; and an out-of-process runner in a read-only line, whose delete-mention search covers only its own words. Refusals for code the line builds or feeds, and for a decoder in an opaque line, are made first, by rule `unreadable-code`.
 
-The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifiers, each kind of construct that made the command opaque, in the order found: `dynamic-command-word`, `dynamic-shell-string`, `dynamic-here-string`, `shell-reads-stdin`, `interpreter-reads-stdin`, `dynamic-eval`, `dynamic-inline-script`, `dynamic-python-code`, `script-written-in-line`, `script-changed-in-line`, `xargs-supplies-code`, `git-config-include`, `opaque-runner:<runner>` (the runner's name as the hook lists it), `arithmetic`, `function-definition`, `data-heredoc-next-to-code`, `nesting-too-deep` or `unparseable`. It SHALL then name the matched delete word as `mention:<word>`, using one fixed identifier per kind of match.
+The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifiers, each kind of construct that made the command opaque, in the order found: `dynamic-command-word`, `dynamic-shell-string`, `dynamic-here-string`, `shell-reads-stdin`, `interpreter-reads-stdin`, `dynamic-eval`, `dynamic-inline-script`, `dynamic-python-code`, `script-written-in-line`, `script-changed-in-line`, `xargs-supplies-code`, `git-config-include`, `opaque-runner:<runner>` (the runner's name as the hook lists it), `arithmetic`, `function-definition`, `data-heredoc-next-to-code`, `nesting-too-deep` or `unparseable`. It SHALL then name the matched delete word as `mention:<word>`, using one fixed identifier per kind of match. When `data-heredoc-next-to-code` is among the triggers, the message SHALL say that the heredoc text may be the cause and that the file can be created with the Write tool or the code run in a separate command.
 
 #### Scenario: Heredoc fed to a shell through a substitution
 - **WHEN** the command is `bash -c "$(cat <<'EOF'` followed by a line `rm -rf /home/alice/project`, `EOF` and `)"`
@@ -106,6 +106,16 @@ The refusal SHALL use rule `delete-opaque` and SHALL name, as trigger identifier
 #### Scenario: Trigger names the construct
 - **WHEN** the command `awk -f prog.awk notes.txt | grep -c unlink` is blocked
 - **THEN** the rule is `delete-opaque` and the triggers are `opaque-runner:awk` and `mention:unlink`
+
+#### Scenario: Single and double brackets
+- **WHEN** the command is `[ -f x ] && grep -c rm x`
+- **THEN** the command is allowed
+- **WHEN** the command is `[[ -f x ]] && grep -c rm x` or `[ -v 'a[$(rm x)]' ]`
+- **THEN** the command is blocked
+
+#### Scenario: Heredoc text that names a delete next to code
+- **WHEN** the command writes text naming a delete into `t.py` with `cat > t.py <<'EOF'` and then runs `python3 other.py`
+- **THEN** the command is blocked, and the message names the Write tool and a separate command as the ways to do it
 
 ### Requirement: Analysis errors block
 Any error while the hook analyses a command SHALL block the command with a message saying it could not be analysed, because a hook that crashes is treated as non-blocking and the command would run unchecked. The analysis SHALL grow linearly with the length of the line, and SHALL stop with rule `analysis-error` when it passes a fixed work budget or about 2 seconds, well inside the hook's 5-second timeout, because a hook that times out is also treated as non-blocking.
@@ -149,7 +159,8 @@ abbreviation), `rsync` with any option starting `--del`, and `git clean` without
 (`delete-option:rclone`) and `diskutil` with an `erase` verb (`delete-option:diskutil`).
 `rsync --remove-source-files` and `--remove-sent-files` SHALL be checked as a move of
 the sources to the destination by the delete-by-move rule. These names do not join the delete
-words searched in opaque lines.
+words searched in opaque lines. `rm`, `trash` and `git clean` with `--help` as the only argument
+SHALL NOT count as a delete.
 
 #### Scenario: Delete programs
 - **WHEN** the command is `srm -rf dir`, `npx rimraf dir`, `trash file.txt` or `gio trash file.txt`
@@ -166,6 +177,12 @@ words searched in opaque lines.
 #### Scenario: Delete program inside the scratchpad
 - **WHEN** the command is `rimraf <scratchpad>/build`
 - **THEN** the command is allowed
+
+#### Scenario: Asking for help
+- **WHEN** the command is `rm --help`, `trash --help` or `git clean --help`
+- **THEN** the command is allowed
+- **WHEN** the command is `rm --help x`, `rm -- --help` or `ls | xargs rm --help`
+- **THEN** the command is blocked
 
 ### Requirement: Code held in options and environment values is read as a command line
 The hook SHALL check as a command line, with every rule: the value of each `git -c key=value`
