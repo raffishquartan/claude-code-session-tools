@@ -38,7 +38,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "mypy>=1.10", "pandas-stubs"]
+dev = ["pytest>=7", "pytest-xdist>=3", "mypy>=1.10", "pandas-stubs"]
 
 [project.urls]
 Homepage = "https://github.com/raffishquartan/claude-code-session-tools"

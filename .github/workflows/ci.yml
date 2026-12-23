@@ -10,10 +10,17 @@ on:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
+# A newer run for a pull request cancels the older one. Everything else (main, manual runs, title or
+# body edits, which run no jobs) gets its own group, so it neither cancels nor is cancelled.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -36,11 +43,12 @@ jobs:
         run: uv run mypy src
 
       - name: Run tests
-        run: uv run pytest -q
+        run: uv run pytest -q -n auto
 
   install-check:
     if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
