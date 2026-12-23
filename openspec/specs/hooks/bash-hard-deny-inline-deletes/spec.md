@@ -115,11 +115,12 @@ SHALL be refused also when the name is only in a string or comment.
 - **THEN** the command is blocked
 
 ### Requirement: The analysis ends before the hook times out
-The hook SHALL refuse a command with rule `analysis-error` when its analysis is not finished after 2
+The hook SHALL refuse a command with rule `analysis-error` when its analysis is not finished after 1.5
 seconds, whatever it is doing, because a hook that times out lets the command run. The hook's process SHALL
 end as soon as a refusal is printed and logged. The time the
 merged-branch check waits for the network SHALL NOT count. The hook SHALL also refuse with that rule a script
-file over 10 MB, and Python code over 200,000 characters, or over 400,000 in one command, except a script file that names no function a
+file over 10 MB, and Python code over 200,000 characters, or over 300,000 in one command, or whose f-strings make
+the number of `{` times the length exceed 2,000,000,000 in one command, except a script file that names no function a
 delete needs or that holds a NUL byte, which is searched as text.
 
 #### Scenario: Padded code
@@ -127,5 +128,5 @@ delete needs or that holds a NUL byte, which is searched as text.
 - **THEN** the command is blocked, well inside the hook's timeout
 
 #### Scenario: Analysis that does not end
-- **WHEN** the analysis of a command is still running after 2 seconds
+- **WHEN** the analysis of a command is still running after 1.5 seconds
 - **THEN** the command is blocked with rule `analysis-error`

@@ -3478,7 +3478,7 @@ _TIME_BUDGET_SECONDS = 2.0
 
 # The whole analysis of one command, enforced by main() with a timer: it also stops a slow regular
 # expression or loop that no budget counts.
-_ANALYSIS_SECONDS = 2.0
+_ANALYSIS_SECONDS = 1.5
 # Python drops an exception raised inside a destructor, so the timer fires again after this long.
 _ANALYSIS_REPEAT_SECONDS = 0.5
 
