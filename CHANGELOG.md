@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.4.5] - 2026-12-23
+
+### Fixed
+
+- `bash-hard-deny` no longer refuses these harmless commands:
+  - a script named inside `bash -c`, `eval`, `ssh`, `watch`, `trap` or `flock -c`, such as
+    `bash -c './x.sh'` or `ssh host ./deploy.sh` (refused since 5.3.0). It is still refused when the
+    line also copies, fetches or extracts files with a tool the hook knows, or runs `xargs` or
+    `parallel`, or may write the script some other visible way. `su -c` is still refused, as `sudo`
+    is. A script file run this way is checked for deletes, as `bash x.sh` is;
+  - a plain `[ ... ]` in a line that mentions a delete, such as `[ -f x ] && grep -c rm x`. Forms
+    that can run code held in a value (`-v`, arithmetic on a variable, `"$@"`, `"${a[$X]}"`) are
+    still refused there;
+  - an inline Python or Node delete of a literal scratchpad path that contains a word such as `popen`;
+  - a scratchpad delete beside `git status`, `log`, `diff` or another plain inspection command;
+  - `rm --help`, `trash --help` and `git clean --help`.
+- The refusal for heredoc text that names a delete, beside other code, says what to do instead.
+- README lists what `bash-hard-deny` does not stop, and corrects two errors: which `gh` calls are
+  refused, and which delete spellings in Python and Node are missed.
+
 ### Changed
 
 - CI runs the tests in parallel (`pytest-xdist`, in the `dev` extra), cancels a superseded
@@ -146,7 +166,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `printf`/`echo`/heredoc writers is searched for deletes and `sudo`.
 - Newly refused on purpose: `curl ... | sh` installers, `git clean -fdx`, `source <(...)`,
   `bash -c "... $(...)"`, a file copied, generated or extracted and then run in the same line
-  (extract-then-build included), and bash extglob groups that contain `e` or `+`.
+  (extract-then-build included), and bash extglob groups that contain `e` or `+`
+  (except a leading `!(...)`, which is read as a subshell).
   Replaying a local history of 92,504 Bash commands refused 704 more (0.8%) and allowed none that
   were refused before. Code built inside an interpreter's own program, code read from disk or
   another host, and the other limits listed in the README are not defended against.

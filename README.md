@@ -372,8 +372,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
 
 - **`bash-hard-deny`** - every shell command passes a deny list first, with no bypass:
   deletes (`rm` and friends, including inside inline scripts), delete-by-move into temp or
-  trash locations, force-deleting git branches, deleting remote branches, mutating `gh` and
-  `curl` calls, `sudo`, and similar. A remote branch may be deleted in one case: the command
+  trash locations, force-deleting git branches, deleting remote branches, `gh api` with
+  DELETE, `gh release delete`, mutating `curl` calls, `sudo`, and similar. A remote branch may be deleted in one case: the command
   is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own or after one
   `cd <absolute path> &&`, and `gh` (which
   must be installed and signed in) shows that the branch on that github.com repository has a
@@ -427,13 +427,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   copied, generated or extracted and then run in the same line, including extract-then-build
   (`tar xzf x.tgz && cd x && ./configure`: run the extraction, look at what it wrote, then build
   in a separate command), or write the script with the Write tool. An analysis that would take
-  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out. Not defended against, because a hook that reads command
-  text cannot follow it: code an interpreter builds inside its own program
-  (`os.system('r'+'m ...')`, Node `fs.rmSync`); code read from disk or another host (`make`,
-  `ssh`, an existing script); a file written through a name held in an environment variable;
-  files one Bash call writes for a later call (shell start-up files, git hooks); programs that
-  run shell commands from their own input (`sqlite3`, `ed`, `psql`); wrappers not on the list;
-  containers with host mounts. `git rm` and overwriting files are outside its scope.
+  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out. See
+  [What `bash-hard-deny` does not stop](#what-bash-hard-deny-does-not-stop) for its limits.
   Every refusal ends with a line naming the rule that fired and what triggered it, and is
   logged to telemetry (rule, command hash and trigger identifiers, never the command text):
   `ccst telemetry query --hook bash-hard-deny --decision deny --detail` lists recent refusals
@@ -462,6 +457,50 @@ ccst hooks install               # dry run
 ccst hooks install --apply       # merge CCST's hooks into ~/.claude/settings.json
 ccst hooks uninstall --apply     # remove only CCST's entries; yours are never touched
 ```
+
+### What `bash-hard-deny` does not stop
+
+The hook reads the text of each Bash command before it runs. It is a guard against mistakes, not a
+sandbox. A command that is allowed has not been proved safe. Keep backups, and use a container or a
+separate account for work you do not trust.
+
+It does not stop:
+
+- **Code it cannot see.** What a Makefile, an npm script, a program or another host does. When you
+  run `bash x.sh` or `python3 x.py`, the hook looks in that one file for common deletes. It does not
+  look in files run as `./x.sh`, with `source`, or through `uv run`, in scripts that the file runs, or
+  in a file named by a relative path after a directory change (`cd build && bash x.sh`). Outside
+  `bash -c`, `ssh` and similar, it also misses the file when the command is spelled another way
+  (`/bin/bash x.sh`, `(bash x.sh)`, `bash ~/x.sh`, `bash -o pipefail x.sh`, `bash < x.sh`).
+- **A script fetched by a tool it does not know as a copier, then run in the same command.**
+  `git pull`, `git checkout`, `git clone`, `gh release download`, `aws s3 sync`, `rclone copy`,
+  `docker cp`, `sftp` and `aria2c` can bring in a script, and `sort -o`, `uniq`, `xxd -r`,
+  `git show --output` and `yq -i` can write one. `git pull; ./x.sh` is allowed, and so is
+  `git pull; bash -c ./x.sh`, also with `ssh`, `eval`, `watch`, `trap` or `flock`. With `cp`, `scp`,
+  `rsync`, `curl` or `wget` in place of `git pull`, the second form is refused. A copy made inside
+  another program is missed in the same way: `tmux`, `at`, `expect`, `osascript`, `docker run`,
+  inline Python (`shutil.copy`), or a command name the shell expands (`c?p`).
+- **Many deletes written in a programming language.** Inline Python using `os.remove` or
+  `shutil.rmtree` is refused. `Path(...).unlink()`, `os.rmdir`, `from shutil import rmtree` and Node's
+  `fs.rmSync` are not. A command name assembled by the program (`subprocess.run(['r' + 'm', ...])`)
+  cannot be found by reading text.
+- **Work split across commands.** Each Bash call is checked alone. One call can write a script, a git
+  hook or a shell start-up file that a later call sets off.
+- **A file named by an environment variable.** The hook does not know the value, so it cannot tell
+  that `echo hi > "$OUT"; bash "$OUT"` writes a file and then runs it.
+- **Commands run by another program.** `sqlite3`, `psql`, `ed` and `vim` can run shell commands;
+  `tar`, `rsync` and `sort` have options that do. A delete behind a wrapper the hook does not know is
+  missed.
+- **Losing data without deleting a file.** Overwriting or emptying a file, `git rm`,
+  `git reset --hard`, `git checkout -- .`, `git stash clear` and `git push --force` are all allowed.
+- **Deletes elsewhere.** Containers (including ones that mount your disk), clusters, databases and
+  cloud storage. For `gh`, only `gh api` with DELETE and `gh release delete` are refused.
+- **Some ways of sending data with `curl` and `wget`**, such as `--json`, `-F` and `-T`.
+- **Git deletes set up elsewhere**, through an alias, a git setting, or a branch name in a variable.
+
+It also refuses some harmless commands, usually because the line runs code the hook cannot read and
+mentions a delete somewhere else. Run the two parts as separate commands, or create the file with the
+Write tool.
 
 ### Missing git hooks folder
 
