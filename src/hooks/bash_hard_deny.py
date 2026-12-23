@@ -192,6 +192,7 @@ from hooks.hard_deny_languages import (
     python_deletes,
     python_text,
     shell_out_text,
+    start_command,
     too_long_and_harmless,
     without_deletes,
 )
@@ -3477,7 +3478,7 @@ _TIME_BUDGET_SECONDS = 2.0
 
 # The whole analysis of one command, enforced by main() with a timer: it also stops a slow regular
 # expression or loop that no budget counts.
-_ANALYSIS_SECONDS = 2.5
+_ANALYSIS_SECONDS = 2.0
 # Python drops an exception raised inside a destructor, so the timer fires again after this long.
 _ANALYSIS_REPEAT_SECONDS = 0.5
 
@@ -3695,7 +3696,7 @@ def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> D
     if rewrites is None or any(_scan_whole(text).opaque for text in rewrites):
         return original
     for text in rewrites:
-        denial = check_command_detailed(text, ctx)
+        denial = _check_line(text, ctx)
         if denial is not None:
             return denial
     return None
@@ -4009,7 +4010,12 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
 
 def check_command_detailed(command: str, ctx: HookContext | None = None) -> Denial | None:
     """The refusal for *command* (rule, trigger identifiers, prose), or None to allow."""
-    ctx = ctx if ctx is not None else HookContext()
+    start_command()
+    return _check_line(command, ctx if ctx is not None else HookContext())
+
+
+def _check_line(command: str, ctx: HookContext) -> Denial | None:
+    """Every rule applied to *command*, which may be a rewrite of the command given."""
     guidance = _deletion_guidance(ctx.scratchpad)
 
     # 1-3. Unreadable code, deletes, inline-script deletes and delete-by-move, in command
@@ -4179,6 +4185,12 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
 _LOG_WAIT_SECONDS = 1.0
 
 
+def _exit_now(code: int) -> None:
+    """End the process without freeing what the analysis built, which can take seconds. The harness
+    waits for the exit, and a refusal that comes too late does not count."""
+    os._exit(code)
+
+
 def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
     """Write one telemetry row for *denial*: the rule, the command's hash and the trigger
     identifiers, never the command text. Runs after the refusal is printed, and no error
@@ -4227,6 +4239,9 @@ def main(argv: list[str] | None = None) -> int:
         with _analysis_timer():
             denial = check_command_detailed(command, context_from_payload(data))
     except Exception as exc:  # noqa: BLE001 - a crashing hook would let the command run
+        if hasattr(signal, "setitimer"):
+            # Still running if the alarm came as the timer was being switched off.
+            signal.setitimer(signal.ITIMER_REAL, 0)
         denial = Denial(
             "analysis-error",
             # The class name only: the exception text may quote the command.
@@ -4248,6 +4263,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         writer.start()
         writer.join(_LOG_WAIT_SECONDS)
+        sys.stderr.flush()
+        _exit_now(2)
         return 2
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the

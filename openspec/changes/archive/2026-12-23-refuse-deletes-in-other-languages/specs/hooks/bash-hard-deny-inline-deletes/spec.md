@@ -62,13 +62,13 @@ heredocs SHALL have no scratchpad allowance.
 Inline `node -e` or `-p`, `bun -e` or `-p` and `deno eval` code SHALL be refused with rule `inline-delete` when
 it names `rmSync`, `unlinkSync` or `rmdirSync`, calls a member `rm`, `unlink` or `rmdir` of any object or
 passes on one of `fs`, reads one of these by name in brackets, calls one of those
-after importing it by name, renames one while importing it, names `Deno.remove` or `Deno.removeSync`, calls
+after importing it by name or passes it on, renames one while importing it, names `Deno.remove` or `Deno.removeSync`, calls
 `delete` on `Bun.file(...)`, or runs a literal delete command through `child_process`, `Bun.spawn`, `Bun.$` or
 `Deno.Command`. A name inside a string or comment SHALL NOT count, unless the code can run or write text or
 the hook cannot tell where the string ends (after a regular expression, a division or a template that holds
 code); `fs.unlinkSync` and `fs.rmdirSync` SHALL count anywhere in inline code. A script file or heredoc run by `node` SHALL be refused
-when it calls one of the `Sync` functions, `rm`, `unlink` or `rmdir` on `fs`, `fsp`, `fsPromises`,
-`promises` or `require(...)`, or `Deno.remove`.
+when it names one of the `Sync` functions outside an import, calls `rm`, `unlink` or `rmdir` on `fs`, `fsp`, `fsPromises`,
+`promises` or `require(...)`, uses one imported by name from `fs`, or calls `Deno.remove`.
 
 #### Scenario: Node spellings
 - **WHEN** the inline code is `require('fs').rmSync('/home/alice/x')`, `fs.promises.rm('/home/alice/x')` or `const {rm} = require('fs/promises'); rm('/home/alice/x')`
@@ -110,10 +110,11 @@ SHALL be refused also when the name is only in a string or comment.
 - **THEN** the command is blocked
 
 ### Requirement: The analysis ends before the hook times out
-The hook SHALL refuse a command with rule `analysis-error` when its analysis is not finished after 2.5
-seconds, whatever it is doing, because a hook that times out lets the command run. The time the
+The hook SHALL refuse a command with rule `analysis-error` when its analysis is not finished after 2
+seconds, whatever it is doing, because a hook that times out lets the command run. The hook's process SHALL
+end as soon as a refusal is printed and logged. The time the
 merged-branch check waits for the network SHALL NOT count. The hook SHALL also refuse with that rule a script
-file over 10 MB, and Python code over 500,000 characters, except a script file that names no function a
+file over 10 MB, and Python code over 200,000 characters, or over 400,000 in one command, except a script file that names no function a
 delete needs or that holds a NUL byte, which is searched as text.
 
 #### Scenario: Padded code
@@ -121,5 +122,5 @@ delete needs or that holds a NUL byte, which is searched as text.
 - **THEN** the command is blocked, well inside the hook's timeout
 
 #### Scenario: Analysis that does not end
-- **WHEN** the analysis of a command is still running after 2.5 seconds
+- **WHEN** the analysis of a command is still running after 2 seconds
 - **THEN** the command is blocked with rule `analysis-error`

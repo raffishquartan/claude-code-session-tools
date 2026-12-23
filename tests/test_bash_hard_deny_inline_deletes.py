@@ -6,6 +6,8 @@ import io
 import json
 import re
 import signal
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +16,7 @@ import pytest
 
 from hooks import bash_hard_deny
 from hooks.bash_hard_deny import HookContext, check_command_detailed
+from hooks.hard_deny_languages import MAX_PYTHON_CHARS
 
 _CTX = HookContext(cwd="/home/alice/project-alpha")
 
@@ -284,6 +287,50 @@ def test_node_script_file_delete_is_refused(code: str, tmp_path: Path) -> None:
     assert _rule(f"bash -c 'node {script}'") == "script-file"
 
 
+_IMPORTED = {
+    "map": 'const {unlink} = require("fs/promises"); Promise.all(files.map(unlink))',
+    "map-import": "import {unlink} from 'node:fs/promises'; await Promise.all(files.map(unlink))",
+    "sync": 'const {rmSync} = require("fs"); files.forEach(rmSync)',
+    "called": 'const {rm} = require("fs/promises"); rm("/home/alice/x")',
+    "renamed": 'const {rm: r} = require("fs/promises"); r("/home/alice/x")',
+}
+
+
+@pytest.mark.parametrize("code", _IMPORTED.values(), ids=_IMPORTED.keys())
+def test_an_imported_node_delete_is_refused_called_or_passed_on(code: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.mjs"
+    script.write_text(code, encoding="utf-8")
+    assert _rule(f"node {script}") == "script-file"
+    assert _rule(f"node <<'EOF'\n{code}\nEOF") == "heredoc"
+    assert _rule(f"node -e '{code.replace(chr(39), chr(34))}'") == "inline-delete"
+
+
+@pytest.mark.parametrize("code", [
+    'const {rmSync, readFileSync} = require("fs"); console.log(readFileSync("a"))',
+    'const {rm} = require("shelljs-like"); console.log(1)',
+])
+def test_a_node_script_that_only_imports_a_delete_is_allowed(code: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.js"
+    script.write_text(code, encoding="utf-8")
+    assert _rule(f"node {script}") is None
+
+
+_OUTSIDE_TEMP = [
+    "from shutil import rmtree\nfrom pathlib import Path\nimport tempfile\np = Path(tempfile.mkdtemp()).parent\nrmtree(p)",
+    "import os, tempfile\np = tempfile.mkdtemp()[:4]\nos.rmdir(p)",
+    "import os, tempfile\np = tempfile.mkdtemp() + x\nos.rmdir(p)",
+]
+
+
+@pytest.mark.parametrize("code", _OUTSIDE_TEMP)
+def test_a_path_above_the_temp_folder_is_not_its_own(code: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.py"
+    script.write_text(code, encoding="utf-8")
+    assert _rule(f"python3 {script}") == "script-file"
+    assert _rule(f"python3 - <<'EOF'\n{code}\nEOF") == "heredoc"
+    assert _rule(f"python3 -c '{code}'") == "inline-delete"
+
+
 @pytest.mark.parametrize("code", [
     "x = `a${\"`\"}`; fs.rmSync(p); y = \"b\"",
     "<!-- `\nfs.rmSync(p)\n<!-- `",
@@ -449,8 +496,8 @@ _ALIAS_LINES = "".join(f"x=a{i}.os\n" for i in range(4000)) + "".join(
     (f"python3 -c '{_ALIAS_LINES}'; rm -rf /home/alice/x", "delete-outside-allowed"),
     ("node -e '{a" + " " * 80000 + "'; git push origin --delete b", "git-push-delete"),
     ("node -e '{a" + " " * 80000 + "'; sudo ls", "sudo"),
-    ("python3 -c '" + "import os\n" + 'os.rmdir("/tmp/a")\n' * 12000 + "'", "inline-delete"),
-    ("python3 -c 'import os\n" + "".join(f'os.rmdir("/tmp/a{i}")\n' for i in range(12000)) + "'",
+    ("python3 -c '" + "import os\n" + 'os.rmdir("/tmp/a")\n' * 8000 + "'", "inline-delete"),
+    ("python3 -c 'import os\n" + "".join(f'os.rmdir("/tmp/a{i}")\n' for i in range(8000)) + "'",
      "inline-delete"),
     ("python3 -c 'import os\na" + ".b" * 2500 + "'; sudo ls", "sudo"),
     ("python3 -c 'a" + ".unlink()" * 900 + "'", "inline-delete"),
@@ -477,7 +524,7 @@ def test_padded_code_is_analysed_in_time(command: str, rule: str | None) -> None
     ("import os\nx0 = os\n" + "".join(f"x{i + 1} = x{i}\n" for i in range(8000)) + "x8000.rmdir(p)\n",
      "script-file"),
     ("import os\nx = os\n" + "x = x.next\n" * 8000 + "os.rmdir(p)\n", "script-file"),
-    ("a = f(b.c, d[1], e + 2)\n" * 16000, None),
+    ("a = f(b.c, d[1], e + 2)\n" * 8000, None),
     ("a = f(b.c, d[1], e + 2)\n" * 80000, None),  # too long to parse, and names no delete
     ("import os\0" + "a = f(b.c, d[1], e + 2)\n" * 80000, None),  # a binary, not Python
 ])
@@ -537,3 +584,51 @@ def test_the_merged_branch_check_keeps_its_own_time_limit(monkeypatch: pytest.Mo
     monkeypatch.setattr(bash_hard_deny, "_ANALYSIS_SECONDS", 0.3)
     monkeypatch.setattr(bash_hard_deny, "refusal_reason", lambda _d, _c: time.sleep(0.5))
     assert _run_main("git push origin --delete old-branch", monkeypatch) == 0
+
+
+# ---- The whole process: the harness waits for its exit, not for the message ----
+
+# The hook is killed at 5 s. The rest is room for a slower or busy machine.
+_PROCESS_SECONDS = 4.0
+
+
+def _texts(unit: str, count: int, size: int, before: str = "", after: str = "") -> list[str]:
+    """*count* different Python texts just under *size* characters."""
+    return [f"b{i}\n{before}{unit * ((size - 20) // len(unit))}{after}" for i in range(count)]
+
+
+def _process_cases(size: int) -> dict[str, list[str]]:
+    fstring = _texts("{a}", 5, size, 'f"', '"')
+    return {
+        "statements-and-fstring": [*_texts("a\n", 2, size), fstring[0]],
+        "one-and-fstring": [*_texts("a\n", 1, size), fstring[0]],
+        "fstrings": fstring,
+        "three-statements": _texts("a\n", 3, size),
+        "five-statements": _texts("a\n", 5, size),
+        "three-calls": _texts("a()\n", 3, size),
+        "five-calls": _texts("a()\n", 5, size),
+    }
+
+
+@pytest.mark.parametrize("inline", [False, True], ids=["files", "inline"])
+@pytest.mark.parametrize("size", [499_000, MAX_PYTHON_CHARS], ids=["reviewed-size", "at-the-limit"])
+@pytest.mark.parametrize("case", _process_cases(100).keys())
+def test_the_hook_process_ends_in_time(case: str, size: int, inline: bool, tmp_path: Path) -> None:
+    commands = []
+    for i, text in enumerate(_process_cases(size)[case]):
+        if inline:
+            commands.append(f"python3 -c '{text}'")
+        else:
+            (tmp_path / f"x{i}.py").write_text(text, encoding="utf-8")
+            commands.append(f"python3 x{i}.py")
+    command = "; ".join([*commands, "sudo ls"])
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    start = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-m", "cc_session_tools.cli.ccst", "hooks", "run", "bash-hard-deny"],
+        input=json.dumps(payload), capture_output=True, text=True, timeout=60,
+    )
+    took = time.monotonic() - start
+    assert done.returncode == 2
+    assert "bash-hard-deny rule: " in done.stderr
+    assert took < _PROCESS_SECONDS
