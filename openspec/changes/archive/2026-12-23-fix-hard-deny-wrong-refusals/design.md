@@ -19,18 +19,29 @@ and `xargs sh -c` running a named script, which stay refused.
 Every parsed code text is stored with the runner that was given it, with its commands indexed by the
 names in their words. The runner is not a writer of a name when all of these hold:
 
-- it is a shell, `eval`, `ssh`, `watch`, `trap`, `su` or `flock`;
+- it is a shell, `eval`, `ssh`, `watch`, `trap`, `su` or `flock` (`su` stays refused by the privilege
+  rule);
 - the code text parsed, and is part of the runner's own words (text from a pipe is not);
 - every occurrence of the name in the runner's words is matched by one in the commands of a single
   code text, and each of those commands runs the script, only marks or tests it (`chmod`, `test`, `[`,
   with no pipe, substitution or output file), or is itself a runner for which all of this holds;
-- the line holds no copy, move, link or fetch command (`cp`, `scp`, `rsync`, `curl`, ...), because the
-  name it writes may not be spelled out (`cp x/s.sh dir/`, `rsync -a dir/ host:`);
-- outside the code texts, the name is not in an assignment, a loop, or output that is piped,
-  substituted or written to a file, and matches no argument with an expansion, glob or brace.
+- the line runs, in any position, no copy, move, link, fetch or extraction command the hook knows
+  (`cp`, `scp`, `rsync`, `curl`, `tar`, ...) and no `xargs` or `parallel`, because the name written may
+  not be spelled out (`cp x/s.sh dir/`, `find d -exec cp {} . \;`);
+- in the line and the code texts, the name is not in an assignment, a loop, or output that is piped,
+  substituted or written to a file, and matches no redirection target, or argument of a command that is
+  not a known reader, with an expansion, glob or brace. A value that cannot be known matches any name.
+
+Script files named in a code text are read as those named in the line are, because the raw-text check
+misses an interpreter behind a quote (`bash -c 'bash x.sh'`).
 
 The last two came from review of the first version, which allowed `scp s.sh host:; ssh host ./s.sh`.
-They leave some harmless lines refused (`cp a b; bash -c ./x.sh`), as before the change.
+Later review added names built inside a code text, redirection globs, and copies run by another
+command. They leave some harmless lines refused (`cp a b; bash -c ./x.sh`), as before the change.
+
+Accepted: `git pull`, `gh release download` and other tools the hook does not know as copiers. The line
+without the runner was always allowed, so refusing only the runner form protects little. The README
+says so.
 
 Occurrences are counted, not just looked up, because a name may also reach a writer through a
 variable: in `bash -c 'X=s.sh; cp a $X; ./s.sh'` one of the two occurrences is in an assignment, so
@@ -43,8 +54,10 @@ reach a writer through a variable are not, so refusals would be lost. Rejected: 
 
 ### D2. `[`
 
-The word `[` alone is not a glob. It stays opaque when an argument holds a quoted `$(` or backtick,
-because `[ -v 'a[$(...)]' ]` in bash, and arithmetic tests in zsh, can run it.
+The word `[` alone is not a glob. `-v` in bash, and arithmetic tests in zsh, can run a substitution held
+in a value, so only forms that evaluate nothing are read as `test`: one word, a string or file test, a
+string comparison, and arithmetic on integers, `$?` and `$#`. An unquoted expansion could add an
+operator, so it keeps the word opaque. The word `test` is unchanged: it was always allowed.
 
 ### D3. Words in a scratchpad path
 
