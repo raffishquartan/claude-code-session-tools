@@ -1,7 +1,7 @@
 # dev/ci-run-efficiency Specification
 
 ## Purpose
-TBD - created by archiving change ci-parallel-tests. Update Purpose after archive.
+How CI keeps run time short and stops runs that are no longer wanted or are hung.
 
 ## Requirements
 
