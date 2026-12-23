@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -22,6 +23,18 @@ def _hard_deny_returns_instead_of_exiting(monkeypatch):
     """bash-hard-deny ends its process as soon as a refusal is printed and logged. In-process tests
     read main()'s return value instead; tests that start the hook as a process see the real exit."""
     monkeypatch.setattr("hooks.bash_hard_deny._exit_now", lambda _code: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_other_claude_processes(monkeypatch, tmp_path_factory):
+    """The occupancy check runs `pgrep -x claude` and counts a process it cannot inspect as
+    occupying the project. Other tests run stand-ins named `claude`, which exit at any moment, so
+    every test gets a `pgrep` that finds nothing. Tests of the check put their own first on PATH."""
+    bin_dir = tmp_path_factory.mktemp("no-claude-bin")
+    pgrep = bin_dir / "pgrep"
+    pgrep.write_text("#!/bin/sh\nexit 1\n")
+    pgrep.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
 @pytest.fixture(autouse=True)

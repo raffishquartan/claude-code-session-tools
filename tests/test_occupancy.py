@@ -200,3 +200,8 @@ def test_comm_of_reads_the_real_proc_comm_file_on_linux():
     comm = occupancy._comm_of(os.getpid())
     assert comm
     assert "/" not in comm
+
+
+def test_the_suite_sees_no_other_claude_processes() -> None:
+    """A real or stand-in `claude` elsewhere on the machine must not make a test project look busy."""
+    assert occupancy._claude_pids() == []
