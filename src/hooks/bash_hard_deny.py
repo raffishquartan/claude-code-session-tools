@@ -3370,6 +3370,10 @@ def _target_in_scratchpad(word: Word, delete: _Delete, ctx: HookContext, scan: _
     roots = _scratch_roots(ctx)
     if not roots or word.dynamic or word.tilde or word.brace or word.glob_groups or not word.value:
         return False
+    # `find -exec` fills `{}` in with each match, also inside the code it hands a shell, so a word
+    # holding it names no known path. A bare `{}` operand is replaced by the start paths earlier.
+    if "{}" in word.value:
+        return False
     cwd = None if scan.cwd_changed or scan.added_cwd_change else ctx.cwd
     if word.has_glob:
         return _glob_in_scratchpad(
@@ -4009,6 +4013,27 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
 _MAX_HIDDEN_DEPTH = 5
 
 
+# `cd DIR &&` at the start of a line, DIR written literally: what follows runs in DIR.
+_LEADING_CD_RE = re.compile(
+    r"""\s*cd[ \t]+(?:"(?P<double>[^"$`\\]*)"|'(?P<single>[^']*)'"""
+    r"""|(?P<bare>[^\s"'$`\\;&|<>()*?\[\]{}-][^\s"'$`\\;&|<>()*?\[\]{}]*))[ \t]*&&"""
+)
+
+
+def _leading_cd(command: str, cwd: str | None) -> str | None:
+    """The directory the line's leading `cd DIR &&` commands lead to, or None without one."""
+    led_to, position = None, 0
+    while (match := _LEADING_CD_RE.match(command, position)) is not None:
+        spelled = match["double"] if match["double"] is not None else match["single"]
+        if spelled is None:
+            spelled = os.path.expanduser(match["bare"])
+        step = _absolute(spelled, led_to or cwd)
+        if step is None:
+            break
+        led_to, position = step, match.end()
+    return led_to
+
+
 def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None:
     """Every rule applied to *command*, which may be a rewrite of the command given or, at a
     *depth*, a command another program runs."""
@@ -4034,7 +4059,8 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
 
     # 5. Destructive op or delete-by-move in a script file passed to an interpreter.
     # Code texts too: in the raw line a quote hides the interpreter (`bash -c 'bash x.sh'`).
-    script_cwd = None if scan.cwd_changed else ctx.cwd
+    led_to = _leading_cd(command, ctx.cwd)
+    script_cwd = led_to or (None if scan.cwd_changed else ctx.cwd)
     code_texts = [t.text for texts in scan.code_texts.values() for t in texts]
     for text in dict.fromkeys([command, *code_texts]):
         script = _check_script_file(text, guidance, script_cwd)
@@ -4065,7 +4091,7 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         )
     )
     for file, language in dict.fromkeys(programs):
-        script = _check_script_content(file, language, guidance, ctx.cwd)
+        script = _check_script_content(file, language, guidance, led_to or ctx.cwd)
         if script is not None:
             return script
 

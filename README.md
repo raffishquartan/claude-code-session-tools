@@ -477,8 +477,8 @@ It does not stop:
   command runs a script file (`bash x.sh`, `./x.sh`, `source x.sh`, `uv run x.py`, `bash < x.sh`), the
   hook looks in that one file for common deletes. It does not look:
   - in scripts that the file runs, or files run with `tsx`, `bun` or `deno`;
-  - in a file named by a relative path in another folder after a directory change
-    (`cd build && ./x.sh`), or through a variable (`"$DIR/x.sh"`);
+  - in a file named by a relative path in another folder after a directory change, unless the line starts
+    with `cd <folder> &&` (`ls; cd build; ./x.sh` is not followed), or through a variable (`"$DIR/x.sh"`);
   - in a file spelled from the home folder (`python3 ~/x.py`), unless it is inside `bash -c`, `ssh` or
     similar. Personal and skill scripts are run this way, and some of them delete by design.
 - **Some deletes in a shell script.** A delete whose every target starts with a variable
