@@ -30,10 +30,14 @@ names in their words. The runner is not a writer of a name when all of these hol
   not be spelled out (`cp x/s.sh dir/`, `find d -exec cp {} . \;`);
 - in the line and the code texts, the name is not in an assignment, a loop, or output that is piped,
   substituted or written to a file, and matches no redirection target, or argument of a command that is
-  not a known reader, with an expansion, glob or brace. A value that cannot be known matches any name.
+  not a known reader, with an expansion, glob or brace. A value that cannot be known, or a brace list,
+  matches any name.
 
 Script files named in a code text are read as those named in the line are, because the raw-text check
-misses an interpreter behind a quote (`bash -c 'bash x.sh'`).
+misses an interpreter behind a quote (`bash -c 'bash x.sh'`). The parsed commands of a code text are
+used too, since the raw check reads only a bare interpreter name and an unadorned path. They are not
+used outside a code text: `/bin/bash x.sh` was always allowed there, and refusing it would newly
+refuse harmless commands (five in the local history).
 
 The last two came from review of the first version, which allowed `scp s.sh host:; ssh host ./s.sh`.
 Later review added names built inside a code text, redirection globs, and copies run by another
@@ -57,7 +61,8 @@ reach a writer through a variable are not, so refusals would be lost. Rejected: 
 The word `[` alone is not a glob. `-v` in bash, and arithmetic tests in zsh, can run a substitution held
 in a value, so only forms that evaluate nothing are read as `test`: one word, a string or file test, a
 string comparison, and arithmetic on integers, `$?` and `$#`. An unquoted expansion could add an
-operator, so it keeps the word opaque. The word `test` is unchanged: it was always allowed.
+operator, so it keeps the word opaque. So does a quoted one that gives several words (`"$@"`,
+`"${a[@]}"`) or evaluates a value (`"${a[$X]}"`, `"${a:X}"`, `"${!X}"`, `"$[X]"`). The word `test` is unchanged: it was always allowed.
 
 ### D3. Words in a scratchpad path
 

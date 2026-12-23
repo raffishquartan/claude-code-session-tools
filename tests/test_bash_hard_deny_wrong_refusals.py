@@ -147,6 +147,12 @@ def test_code_text_that_only_runs_a_script_is_allowed(command: str) -> None:
     "git config alias.x '!./s.sh'; ./s.sh",
     # A separate program that names the script.
     "gen s.sh; bash -c ./s.sh",
+    # A brace list spells the name in parts.
+    "gen s.{sh,py}; bash -c ./s.sh",
+    "gen s{.sh,}; bash -c ./s.sh",
+    "gen x{/s.,}sh; bash -c ./s.sh",
+    "openssl enc -d -in x -out {s,}.sh; bash -c ./s.sh",
+    "gen > {s,}.sh; bash -c ./s.sh",
 ])
 def test_a_script_the_line_may_write_stays_refused(command: str) -> None:
     assert _verdict(command) == ("unreadable-code", ("unreadable-script-write",))
@@ -182,6 +188,53 @@ def test_a_script_file_named_in_code_text_is_looked_at(tmp_path: Path, runner: s
     assert _verdict(runner.format("bash good.sh"), ctx) is None
 
 
+@pytest.mark.parametrize("runner", [
+    "bash -c '{}'", "ssh host-alpha '{}'", "eval '{}'",
+])
+@pytest.mark.parametrize("code", [
+    "/bin/bash {d}/bad.sh", "(bash {d}/bad.sh)", "bash {d}/bad.sh>/dev/null", "bash ~/bad.sh",
+    "bash -o pipefail {d}/bad.sh", "python3 -W ignore {d}/bad.py", "/usr/bin/python3 {d}/bad.py",
+    "/usr/bin/env bash bad.sh", "bash ./bad.sh",
+    "bash --rcfile {d}/bad.sh -i", "/usr/bin/perl {d}/bad.sh",
+])
+def test_a_script_file_is_looked_at_however_the_command_is_spelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner: str, code: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
+    (tmp_path / "bad.py").write_text("import os\nos.remove('/home/alice/x')\n")
+    (tmp_path / "good.sh").write_text("echo hi\n")
+    (tmp_path / "good.py").write_text("print('hi')\n")
+    ctx = HookContext(cwd=str(tmp_path))
+    command = runner.format(code.format(d=tmp_path))
+    assert _verdict(command, ctx) == ("script-file", ("delete",))
+    assert _verdict(command.replace("bad.", "good."), ctx) is None
+
+
+@pytest.mark.parametrize("command", ["bash < bad.sh", "python3 -u<bad.py"])
+def test_a_script_on_the_stdin_of_a_command_in_code_text_stays_refused(command: str) -> None:
+    assert _verdict(f"bash -c '{command}'") is not None
+
+
+def test_other_spellings_outside_code_text_are_a_documented_limit(tmp_path: Path) -> None:
+    # README, "What bash-hard-deny does not stop".
+    (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
+    ctx = HookContext(cwd=str(tmp_path))
+    assert _verdict("bash bad.sh", ctx) == ("script-file", ("delete",))
+    assert _verdict("/bin/bash bad.sh", ctx) is None
+
+
+@pytest.mark.parametrize("command", ["./bad.sh", "source ./bad.sh", ". ./bad.sh"])
+def test_scripts_run_by_path_or_sourced_are_a_documented_limit(
+    tmp_path: Path, command: str
+) -> None:
+    # README, "What bash-hard-deny does not stop".
+    (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
+    ctx = HookContext(cwd=str(tmp_path))
+    assert _verdict(command, ctx) is None
+    assert _verdict(f"bash -c '{command}'", ctx) is None
+
+
 def test_many_scripts_in_one_code_text_stay_within_the_analysis_budget() -> None:
     assert _verdict("bash -c '" + "; ".join(f"./s{i}.sh" for i in range(1500)) + "'") is None
 
@@ -192,6 +245,10 @@ def test_many_scripts_in_one_code_text_stay_within_the_analysis_budget() -> None
     "[ -f x ] && grep -c rm x",
     "if [ -n \"$X\" ]; then echo rm; fi",
     "[ ! -f x ] || git log --grep=unlink",
+    "[ -n \"${X:-}\" ] && grep -c rm x",
+    "[ \"${X:-no}\" = \"${1}\" ] && grep -c rm x",
+    "[ -z \"$(git status --short)\" ] && grep -c rm x",
+    "[ \"$*\" = \"/srv/$X/y\" ] && grep -c rm x",
     "[ -f \"$X\" ] && grep -c rm x",
     "[ \"$X\" = \"$Y\" ] && echo rm",
     "[ \"$X\" ] && echo rm",
@@ -220,6 +277,23 @@ def test_single_bracket_is_read_like_test(command: str) -> None:
     "set -- 'a[$(rm x)]' -eq; [ \"$1\" \"$2\" 0 ]",
     "set -- 'a[$(rm x)]'; [ ! -v \"$1\" ]",
     "set -- 'a[$(rm x)]'; [ -f x -a -v \"$1\" ]",
+    # One word that expands to several, or an expansion that evaluates a value itself.
+    "set -- -v 'a[$(rm x)]'; [ \"$@\" ]",
+    "set -- -v 'a[$(rm x)]'; [ ! \"$@\" ]",
+    "set -- -v 'a[$(rm x)]'; [ \"${@:1}\" ]",
+    "set -- 'a[$(rm x)]'; [ -n \"$@\" ]",
+    "a=(-v 'b[$(rm x)]'); [ \"${a[@]}\" ]",
+    "a=(-v 'b[$(rm x)]'); [ \"$=a\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a[$X]}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"$a[$X]\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a:$X}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a:X}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${!X}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a:-${b:X}}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a:-$((X))}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"${a:-$[X]}\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"$[X]\" ]",
+    "read X <<< 'b[$(rm x)]'; [ \"$((X))\" ]",
     "[ -f x ] { rm y }",
     "[ -f x ] && rm /home/alice/x",
     "[a-z]m -rf x",

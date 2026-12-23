@@ -787,6 +787,45 @@ def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bo
     return _has_unsafe_py_delete(text, regex) if regex.search(text) else True
 
 
+def _check_script_content(
+    file: str, is_python: bool, guidance: str, cwd: str | None
+) -> Denial | None:
+    """Return a refusal if the readable script *file* holds a destructive op or a delete-by-move
+    outside its comment lines. Otherwise None."""
+    # A relative script resolves against the shell's directory, not the hook's own.
+    p = Path(file) if os.path.isabs(file) or cwd is None else Path(cwd) / file
+    if not (p.is_file() and os.access(p, os.R_OK)):
+        return None
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    stripped = _strip_comment_lines(text)
+    py = _python_delete_calls(text) if is_python else None
+    if py is not None:
+        destructive = _py_unsafe(py, stripped, _FILE_PY_DEL_RE)
+    else:
+        destructive = bool(
+            _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
+        )
+    if destructive:
+        return Denial("script-file", (_CONTENT_DELETE,), (
+            f"BLOCKED: Script file '{file}' contains a destructive file "
+            f"operation. {guidance}"
+        ))
+    if _detect_mv_to_tmp(stripped):
+        return Denial("script-file", (_CONTENT_DELETE_BY_MOVE,), (
+            f"BLOCKED: Script file '{file}' contains a delete-by-move "
+            f"(mv into tmp-like location). {guidance}"
+        ))
+    if _detect_script_move_to_tmp(stripped):
+        return Denial("script-file", (_CONTENT_MOVE_CALL,), (
+            f"BLOCKED: Script file '{file}' contains a delete-by-move in "
+            f"a python/node call. {guidance}"
+        ))
+    return None
+
+
 def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> Denial | None:
     """Return a refusal if *command* invokes an interpreter on a readable
     script file whose (comment-stripped) contents contain a destructive op or a
@@ -812,37 +851,11 @@ def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> D
                 j += 1
                 continue
             # First non-flag arg — candidate script file. Strip simple quotes.
-            file = _strip_one_quote_layer(nxt)
-            # A relative script resolves against the shell's directory, not the hook's own.
-            p = Path(file) if os.path.isabs(file) or cwd is None else Path(cwd) / file
-            if p.is_file() and os.access(p, os.R_OK):
-                try:
-                    text = p.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    text = ""
-                stripped = _strip_comment_lines(text)
-                py = _python_delete_calls(text) if word.startswith("python") else None
-                if py is not None:
-                    destructive = _py_unsafe(py, stripped, _FILE_PY_DEL_RE)
-                else:
-                    destructive = bool(
-                        _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
-                    )
-                if destructive:
-                    return Denial("script-file", (_CONTENT_DELETE,), (
-                        f"BLOCKED: Script file '{file}' contains a destructive file "
-                        f"operation. {guidance}"
-                    ))
-                if _detect_mv_to_tmp(stripped):
-                    return Denial("script-file", (_CONTENT_DELETE_BY_MOVE,), (
-                        f"BLOCKED: Script file '{file}' contains a delete-by-move "
-                        f"(mv into tmp-like location). {guidance}"
-                    ))
-                if _detect_script_move_to_tmp(stripped):
-                    return Denial("script-file", (_CONTENT_MOVE_CALL,), (
-                        f"BLOCKED: Script file '{file}' contains a delete-by-move in "
-                        f"a python/node call. {guidance}"
-                    ))
+            denial = _check_script_content(
+                _strip_one_quote_layer(nxt), word.startswith("python"), guidance, cwd
+            )
+            if denial is not None:
+                return denial
             break
     return None
 
@@ -1132,6 +1145,8 @@ _NAME_CARRIERS = frozenset({
     "export", "set", "local", "declare", "typeset", "readonly", "read", "printf", "find", "gfind",
     "fd",
 })
+# The operators of `${X}` and of `${X:-word}` or `${X:+word}` with a literal word.
+_PLAIN_OPS_RE = re.compile(r"(?::?[-+][\w./ -]*)?")
 _LOOSE_SPLIT_RE = re.compile(r"[\s'\"=:,;()<>|&{}]+")
 _SSH_VALUE_OPTS = frozenset("bcDEeFIiJLlmOopQRSWw")
 
@@ -1197,6 +1212,8 @@ class _Exec:
     executor: str
     # The executing command's stdin, which a script it runs inherits.
     feed: _Feed | None = None
+    # A script file named to an interpreter (not sourced, nor run by its path).
+    interpreted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1868,8 +1885,8 @@ def _loose_names(cmd: SimpleCommand) -> Iterator[str]:
     """Names (or name patterns) *cmd* mentions where another command could pick them up, or where
     its recorded text loses them: assignments, loop words, output that is piped, substituted or
     written to a file, and arguments of a possible writer, or redirection targets, with an
-    expansion, glob or brace (a value that cannot be known matches any name). A runner's own arguments
-    are left out: the commands of its code text are read instead."""
+    expansion, glob or brace (a value that cannot be known, or a brace list, matches any name). A
+    runner's own arguments are left out: the commands of its code text are read instead."""
     head = _head(cmd.words)
     name, _rest = _unwrapped(*_head_name(cmd))
     words = [w for w in cmd.words[:head] if _ASSIGNMENT_RE.match(w.value)]
@@ -1890,24 +1907,38 @@ def _loose_names(cmd: SimpleCommand) -> Iterator[str]:
     for text in (*texts, *(t for w in words for t in (w.raw, w.value.replace(DYNAMIC, "*")))):
         for token in _LOOSE_SPLIT_RE.split(text):
             yield os.path.basename(token).casefold()
+    if any(w.brace for w in words):
+        yield "*"  # a brace list can spell a name in parts (`s.{sh,py}`)
+
+
+def _is_one_plain_word(word: Word) -> bool:
+    """True when *word* stays one word and evaluates no value: a literal, or an expansion of one
+    variable, with at most a literal default, or of a command (whose own text is scanned). `$@`,
+    subscripts, offsets, indirection and `$[...]` do not count."""
+    if word.split_risk or word.has_glob or word.brace or "$" in word.value or "`" in word.value:
+        return False
+    if f"{DYNAMIC}[" in word.value:  # zsh reads `$a[...]` as a subscript
+        return False
+    return all(
+        e.kind == "command"
+        or (e.kind in ("param", "special") and e.name != "@" and _PLAIN_OPS_RE.fullmatch(e.ops))
+        for e in word.expansions
+    )
 
 
 def _is_test_bracket(words: tuple[Word, ...]) -> bool:
     """True for the command `[`, which is `test` and not a glob, in a form that runs no code. `-v`
     and arithmetic tests can run a substitution held in a value (`a[$(...)]`), so only these forms
     count: one word; a string or file test of one word; a string comparison; and an arithmetic test
-    of integers, `$?` and `$#`. No unquoted expansion or glob, which could add an operator."""
+    of integers, `$?` and `$#`. Any other word must be plain (`_is_one_plain_word`), so that no
+    expansion adds an operator."""
     if words[0].raw != "[" or words[-1].value != "]":
         return False
     args = words[1:-1]
     if args and args[0].value == "!":
         args = args[1:]
-    if any(code in w.value for w in args for code in ("$(", "`", "${")):
-        return False
     counts = [w.raw.strip('"') in ("$?", "$#") for w in args]
-    if any(
-        w.has_glob or w.brace or (w.split_risk and not count) for w, count in zip(args, counts)
-    ):
+    if not all(count or _is_one_plain_word(w) for w, count in zip(args, counts)):
         return False
     values = [w.value for w in args]
     if len(args) == 3 and values[1] in _ARITHMETIC_TESTS:
@@ -1972,6 +2003,7 @@ def _operand_patterns(word: Word, scan: _Scan) -> list[str]:
 def _exec_operand(
     word: Word, scan: _Scan, cid: int, executor: str, *, from_xargs: bool = False,
     find_roots: tuple[Word, ...] | None = None, feed: _Feed | None = None,
+    interpreted: bool = False,
 ) -> None:
     """Record *word*, a script operand, as a path the line executes."""
     if from_xargs or (find_roots is not None and "{}" in word.value):
@@ -1980,7 +2012,7 @@ def _exec_operand(
         for pattern in _operand_patterns(word, scan):
             scan.executions.append(_Exec(pattern, cid, "pattern", executor, feed))
     else:
-        scan.executions.append(_Exec(word.value, cid, "exact", executor, feed))
+        scan.executions.append(_Exec(word.value, cid, "exact", executor, feed, interpreted))
 
 
 def _note_family(name: str, cid: int, scan: _Scan) -> None:
@@ -2085,7 +2117,8 @@ def _scan_reader(
             scan.unreadable.append(_UNREADABLE_LINE_BUILT)
         else:
             _exec_operand(
-                word, scan, cid, executor, from_xargs=from_xargs, find_roots=find_roots, feed=feed
+                word, scan, cid, executor, from_xargs=from_xargs, find_roots=find_roots, feed=feed,
+                interpreted=True,
             )
     elif program.source == "stdin":
         _stdin_program(executor, scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
@@ -2692,10 +2725,11 @@ def _scan_shell(
             i += 1
             break
         if v in _SHELL_START_FILE_OPTS and i + 1 < len(args):
-            _exec_operand(args[i + 1], scan, cid, "shell", feed=feed)  # a start-up file it runs
+            # A start-up file it runs.
+            _exec_operand(args[i + 1], scan, cid, "shell", feed=feed, interpreted=True)
         elif v.startswith(tuple(f"{o}=" for o in _SHELL_START_FILE_OPTS)):
             path = v.split("=", 1)[1]
-            scan.executions.append(_Exec(path, cid, "exact", "shell", feed))
+            scan.executions.append(_Exec(path, cid, "exact", "shell", feed, interpreted=True))
             i += 1
             continue
         if v in _SHELL_VALUE_OPTS:
@@ -2772,7 +2806,8 @@ def _scan_shell(
             _stdin_program("shell", scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
         else:
             _exec_operand(
-                operand, scan, cid, "shell", from_xargs=from_xargs, find_roots=find_roots, feed=feed
+                operand, scan, cid, "shell", from_xargs=from_xargs, find_roots=find_roots, feed=feed,
+                interpreted=True,
             )
     elif not herestrings and not has_heredoc:
         _stdin_program("shell", scan, feed, (), from_xargs=from_xargs, depth=depth)
@@ -3890,6 +3925,20 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     code_texts = [t.text for texts in scan.code_texts.values() for t in texts]
     for text in dict.fromkeys([command, *code_texts]):
         script = _check_script_file(text, guidance, script_cwd)
+        if script is not None:
+            return script
+    # And every script file a command of a code text names, however its interpreter is spelled
+    # (`/bin/bash x.sh`, `(bash x.sh)`, `bash -o pipefail x.sh`).
+    nested_cids = {
+        nested.cid for texts in scan.code_texts.values() for t in texts
+        for commands in t.by_token.values() for nested in commands
+    }
+    named = (
+        (os.path.expanduser(e.path), e.executor == "python") for e in scan.executions
+        if e.interpreted and e.kind == "exact" and e.cid in nested_cids
+    )
+    for file, is_python in dict.fromkeys(named):
+        script = _check_script_content(file, is_python, guidance, script_cwd)
         if script is not None:
             return script
 

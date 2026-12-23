@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `parallel`, or may write the script some other visible way. `su -c` is still refused, as `sudo`
     is. A script file run this way is checked for deletes, as `bash x.sh` is;
   - a plain `[ ... ]` in a line that mentions a delete, such as `[ -f x ] && grep -c rm x`. Forms
-    that can run code held in a value (`-v`, arithmetic on a variable) are still refused there;
+    that can run code held in a value (`-v`, arithmetic on a variable, `"$@"`, `"${a[$X]}"`) are
+    still refused there;
   - an inline Python or Node delete of a literal scratchpad path that contains a word such as `popen`;
   - a scratchpad delete beside `git status`, `log`, `diff` or another plain inspection command;
   - `rm --help`, `trash --help` and `git clean --help`.
