@@ -16,8 +16,12 @@ _EXCLUDE = re.compile(
 )
 
 
+def _workflow() -> dict:
+    return yaml.safe_load(_CI.read_text(encoding="utf-8"))
+
+
 def _matrix() -> dict:
-    return yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"]["test"]["strategy"]["matrix"]
+    return _workflow()["jobs"]["test"]["strategy"]["matrix"]
 
 
 def _numeric(version: str) -> tuple[int, ...]:
@@ -44,3 +48,24 @@ def test_the_matrix_tests_every_python_the_package_declares() -> None:
     ]
     assert _matrix()["python-version"] == declared
     assert "3.14" in declared
+
+
+def test_tests_run_in_parallel() -> None:
+    runs = [step.get("run", "") for step in _workflow()["jobs"]["test"]["steps"]]
+    assert "uv run pytest -q -n auto" in runs
+    dev = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["project"]["optional-dependencies"]["dev"]
+    assert any(dependency.startswith("pytest-xdist") for dependency in dev)
+
+
+def test_only_runs_that_run_jobs_for_one_pull_request_share_a_concurrency_group() -> None:
+    # Everything else (main, manual runs, title or body edits) gets its own run id as its group.
+    assert _workflow()["concurrency"] == {
+        "group": "ci-${{ github.event_name == 'pull_request' && (github.event.action != 'edited' "
+        "|| github.event.changes.base != null) && github.event.pull_request.number || github.run_id }}",
+        "cancel-in-progress": True,
+    }
+
+
+def test_every_job_has_a_time_limit() -> None:
+    limits = {name: job.get("timeout-minutes") for name, job in _workflow()["jobs"].items()}
+    assert limits == {"test": 15, "install-check": 5}
