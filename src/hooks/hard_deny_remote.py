@@ -64,18 +64,29 @@ UNPARSEABLE_DELETE_MESSAGE = (
 # ---- GraphQL ----
 
 _MUTATION_RE = re.compile(r"\bmutation\b")
-# What can name a delete without calling one: comments, argument strings, the operation's name.
+# What can name a delete without calling one: strings, comments, the operation's name. An unclosed
+# block string runs to the end, which keeps long input linear.
+_COMMENT_OR_NAME = r"#[^\n]*|(?<=\bmutation)\s+\w+"
 _GRAPHQL_NOISE_RE = re.compile(
-    r'''"""(?:(?!""").)*"""|:\s*\\?"(?:\\[^"]|[^"\\\n])*\\?"|#[^\n]*|(?<=\bmutation)\s+\w+''',
+    r'''"""(?:\\"""|(?!""").)*(?:"""|\Z)|"(?:\\.|[^"\\\n])*"|''' + _COMMENT_OR_NAME, re.DOTALL
+)
+# The same for a query still in its shell source: quotes may be the shell's, so only one where
+# GraphQL has a value opens a string, and quotes may be escaped.
+_SOURCE_NOISE_RE = re.compile(
+    r'''[:\[,]\s*(?:(?:\\?"){3}(?:(?!(?:\\?"){3}).)*(?:(?:\\?"){3}|\Z)|\\?"(?:\\[^"]|[^"\\\n])*\\?")|'''
+    + _COMMENT_OR_NAME,
     re.DOTALL,
 )
+# An argument of `gh api` that gives the query, and a query that is the command's own input.
+_QUERY_ARGUMENT_RE = re.compile(r"(?:-[A-Za-z]*[fF]=?|--(?:raw-)?field=)?query=")
+_CAT_INPUT_RE = re.compile(r"\$\(\s*cat\s*-?\s*\)")
 _DELETE_FIELD_RE = re.compile(r"(?<![\w$])delete\w*\s*\(")
 
 
-def _graphql_deletes(document: str) -> bool:
+def _graphql_deletes(document: str, noise_re: re.Pattern[str] = _GRAPHQL_NOISE_RE) -> bool:
     """True if a GraphQL *document* holds a mutation and calls a field whose name starts `delete`."""
     return _MUTATION_RE.search(document) is not None and (
-        _DELETE_FIELD_RE.search(_GRAPHQL_NOISE_RE.sub(" ", document)) is not None
+        _DELETE_FIELD_RE.search(noise_re.sub(" ", document)) is not None
     )
 
 
@@ -123,17 +134,18 @@ def _changes(method: str) -> bool:
     return method.strip().upper() in _CHANGING_METHODS
 
 
-def _gh(values: list[str], texts: list[str]) -> str | None:
+def _gh(values: list[str], stdin: list[str], expanded: list[tuple[str, str]]) -> str | None:
     operands: list[str] = []
     documents: list[str] = []
     options: set[str] = set()
-    deletes = False
+    deletes = body_from_stdin = False
     for name, value in _options(values, _GH_VALUE_LETTERS, _GH_VALUE_OPTIONS):
         if name:
             options.add(name)
             field, eq, document = value.removeprefix("=").partition("=")
             if field == "query" and eq:
                 documents.append(document)
+            body_from_stdin = body_from_stdin or (name == "--input" and value == "-")
             deletes = deletes or (
                 name in ("-X", "--method") and value.removeprefix("=").strip().upper() == "DELETE"
             )
@@ -142,8 +154,15 @@ def _gh(values: list[str], texts: list[str]) -> str | None:
     if operands[:1] == ["api"]:
         if deletes:
             return GH_API_DELETE
-        if any(o.rsplit("/", 1)[-1] == "graphql" for o in operands[1:]) and any(
-            map(_graphql_deletes, [*documents, *map(_graphql_input, texts)])
+        if all(o.rsplit("/", 1)[-1] != "graphql" for o in operands[1:]):
+            return None
+        sources = [raw for value, raw in expanded if _QUERY_ARGUMENT_RE.match(value)]
+        if "@-" in documents or any(map(_CAT_INPUT_RE.search, sources)):
+            documents += stdin
+        if body_from_stdin:
+            documents += map(_graphql_input, stdin)
+        if any(map(_graphql_deletes, documents)) or any(
+            _graphql_deletes(source, _SOURCE_NOISE_RE) for source in sources
         ):
             return GH_GRAPHQL_DELETE
         return None
@@ -189,11 +208,14 @@ def _httpie(values: list[str]) -> str | None:
     return CURL_MUTATION if any(not n and _changes(v) for n, v in _options(values, "")) else None
 
 
-def remote_call(name: str, values: list[str], texts: list[str]) -> str | None:
-    """The rule that refuses the program *name* with the arguments *values*, or None. *texts* are what
-    the line spells out of its input, and the source of its arguments that hold an expansion."""
+def remote_call(
+    name: str, values: list[str], stdin: list[str], expanded: list[tuple[str, str]]
+) -> str | None:
+    """The rule that refuses the program *name* with the arguments *values*, or None. *stdin* is what
+    the line spells out of its input, *expanded* the value and source of each argument that holds an
+    expansion."""
     if name == "gh":
-        return _gh(values, texts)
+        return _gh(values, stdin, expanded)
     if name == "curl":
         return _curl(values)
     return _wget(values) if name in _WGET_NAMES else _httpie(values)

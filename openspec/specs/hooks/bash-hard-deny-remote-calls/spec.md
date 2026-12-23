@@ -76,6 +76,10 @@ it out (a `query` field, input, or text in a substitution), is a mutation that c
 - **WHEN** the command is `gh api graphql -f query='mutation { deleteRef(input: {refId: "R"}) { clientMutationId } }'`
 - **THEN** the command is blocked with rule `gh-graphql-delete`
 
+#### Scenario: Delete named in a string or another field
+- **WHEN** the query only adds a comment, and `deleteRef(x)` is in a string, a block string or the text of another `-f` or `-F` field
+- **THEN** the command is allowed
+
 #### Scenario: Other mutation
 - **WHEN** the query is `mutation deleteOld($id: ID!) { closeIssue(input: {issueId: $id}) { clientMutationId } }`
 - **THEN** the command is allowed

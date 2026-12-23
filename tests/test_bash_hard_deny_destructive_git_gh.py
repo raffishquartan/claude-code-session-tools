@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -87,6 +88,64 @@ def test_a_graphql_delete_is_refused(command: str) -> None:
 ])
 def test_other_gh_commands_are_allowed(command: str) -> None:
     assert _rule(command) is None
+
+
+_COMMENT = "addComment(input: {subjectId: \"x\", body: BODY}) {x}"
+_DELETE = "deleteRef(input: {refId: \"R\"}) {x}"
+
+
+def _query(document: str) -> str:
+    return f"gh api graphql -f query='mutation {{ {document} }}'"
+
+
+def _heredoc_query(document: str) -> str:
+    return f"gh api graphql -f query=\"$(cat <<'EOF'\nmutation {{ {document} }}\nEOF\n)\""
+
+
+@pytest.mark.parametrize("wrap", [_query, _heredoc_query])
+@pytest.mark.parametrize("document", [
+    _COMMENT.replace("BODY", '"""calls deleteRef(x)"""'), _COMMENT.replace("BODY", '"""a "quoted" deleteRef(x)\nand # more"""'),
+    'addLabels(input: {names: ["a", "deleteRef(x)"]}) {x}', 'addLabels(input: {names: ["deleteRef(x)"]}) {x}',
+    "closeIssue(input: {}) {x} # deleteRef(x)",
+])
+def test_a_delete_named_in_a_graphql_string_is_allowed(document: str, wrap: Callable[[str], str]) -> None:
+    assert _rule(wrap(document)) is None
+
+
+@pytest.mark.parametrize("wrap", [_query, _heredoc_query])
+@pytest.mark.parametrize("document", [
+    f"{_COMMENT} {_DELETE}".replace("BODY", '"""see #1"""'), f"{_COMMENT} {_DELETE}".replace("BODY", '""'),
+    f"{_COMMENT} {_DELETE}".replace("BODY", '"see #1"'), f"{_COMMENT} {_DELETE}".replace("BODY", '"""say "hi" #1"""'),
+    f'closeIssue(input: {{ids: ["b # c"]}}) {{x}} {_DELETE}', f'closeIssue(input: {{ids: ["a", "b # c"]}}) {{x}} {_DELETE}',
+])
+def test_a_delete_after_a_graphql_string_is_refused(document: str, wrap: Callable[[str], str]) -> None:
+    assert _rule(wrap(document)) == "gh-graphql-delete"
+
+
+_ADD = "gh api graphql -f query='mutation($b: String!) { addComment(input: {body: $b}) {x} }'"
+_TEXT = "The mutation check now sees deleteRef(x)"
+
+
+@pytest.mark.parametrize("command", [
+    f"{_ADD} -f b=\"$(cat <<'EOF'\n{_TEXT}\nEOF\n)\"", f"{_ADD} --raw-field b=\"$(cat <<'EOF'\n{_TEXT}\nEOF\n)\"",
+    f"{_ADD} -F b=@- <<'EOF'\n{_TEXT}\nEOF", f"echo '{_TEXT}' | {_ADD} -F b=@-", f"{_ADD} -f b='{_TEXT}'",
+    f"{_ADD} -f subquery=\"$(printf '%s' '{_TEXT}')\"",
+])
+def test_the_text_of_another_graphql_field_is_not_the_query(command: str) -> None:
+    assert _rule(command) is None
+
+
+@pytest.mark.parametrize("command", [
+    f"gh api graphql -fquery=\"$(cat <<'EOF'\nmutation {{ {_DELETE} }}\nEOF\n)\"",
+    f"gh api graphql -f \"query=$(cat <<'EOF'\nmutation {{ {_DELETE} }}\nEOF\n)\"",
+    f"gh api graphql --raw-field=query=\"$(cat <<'EOF'\nmutation {{ {_DELETE} }}\nEOF\n)\"",
+    "gh api graphql -f query=\"$(echo \"mutation { deleteRef(input: {}) {x} }\")\"",
+    f"gh api graphql -f query=\"$(cat)\" <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    f"gh api graphql --field query=@- -f b=c <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    "gh api graphql --input=- <<'EOF'\n{\"query\": \"mutation { deleteRef(input: {}) {x} }\"}\nEOF",
+])
+def test_the_query_is_read_wherever_it_is_spelled_out(command: str) -> None:
+    assert _rule(command) == "gh-graphql-delete"
 
 
 # ---- Forced pushes ----
@@ -215,6 +274,7 @@ def test_a_mention_in_a_command_it_cannot_read_counts(command: str, rule: GitDel
     ("gh issue delete 1", "gh issue close"), ("git push -f", "--force-with-lease"),
     ("gh api graphql -f query='mutation{deleteRef(input:{}){x}}'", "ask them to run it"),
     ("git worktree remove -f x", "without --force"), ("git stash clear", "git stash drop"),
+    ("git worktree remove --force /tmp/x && git pull", "in a command of its own"),
 ])
 def test_each_refusal_says_what_to_do_instead(command: str, advice: str) -> None:
     denial = check_command_detailed(command, _CTX)
@@ -240,6 +300,9 @@ _CASES = {
     "option-mentions": "make x; echo '" + "git -a b -c d " * 9_000 + "'; ",
     "graphql": "gh api graphql -f query='mutation {" + "a: b(c: \"deleteX(\") " * 7_000 + "}'; ",
     "graphql-quotes": "gh api graphql -f query='mutation {" + "\"\"\" : " * 20_000 + "}'; ",
+    "graphql-escaped-blocks": "gh api graphql -f query='mutation {" + "\\\"\"\" " * 20_000 + "}'; ",
+    "graphql-source": "gh api graphql -f query=\"$(cat <<'EOF'\nmutation {" + ": \"\"\" [\" " * 15_000 + "}\nEOF\n)\"; ",
+    "graphql-source-escapes": "gh api graphql -f query=\"$(cat <<'EOF'\nmutation {" + ":\\\"\\\"\\\\\" " * 12_000 + "}\nEOF\n)\"; ",
     "graphql-calls": "".join(f"gh api graphql -f query=\"mutation$X {i}\"; " for i in range(4_000)),
 }
 

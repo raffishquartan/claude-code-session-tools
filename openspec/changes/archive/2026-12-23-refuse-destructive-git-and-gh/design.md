@@ -10,7 +10,9 @@
 - **A `+` refspec counts even beside `--force-with-lease`**, because git then forces that ref regardless.
 - **`--dry-run` does not exempt a forced push**, as it does not exempt a remote branch deletion.
 - **GraphQL text is read, not parsed.** Comments, argument strings and the operation's name are removed, then a
-  field `delete...(` in a text holding `mutation` counts. The query is taken from `query=` fields, spelled-out
-  input and the source of a substitution (`"$(cat <<'EOF' ...)"`). Files are not opened.
+  field `delete...(` in a text holding `mutation` counts. The query is taken from the `query` field, also the
+  source of a substitution in it (`"$(cat <<'EOF' ...)"`), and from spelled-out input when `--input -` or
+  `query=@-` reads it. Other fields are not the query. Files are not opened.
 - **A mention in a line the hook cannot read** counts only when the subcommand directly follows git and its
-  options, so a commit message about forced pushes does not.
+  options. A commit message that talks about pushes and force does not count; one that writes out
+  `git push --force` does, as it already did for `git branch -D`. Splitting the line avoids it.

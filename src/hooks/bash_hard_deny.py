@@ -2642,8 +2642,8 @@ def _scan_command(
         stdin = _spelled_out_stdin(feed, herestrings)
         scan.hidden_commands.extend(hidden_commands(name, rest, stdin))
         if name in REMOTE_PROGRAMS:
-            sources = [w.raw for w in rest if w.dynamic] if name == "gh" else []
-            call = remote_call(name, _argument_values(rest, scan), [*stdin, *sources])
+            expanded = [(w.value, w.raw) for w in rest if w.dynamic]
+            call = remote_call(name, _argument_values(rest, scan), stdin, expanded)
             if call is not None:
                 scan.remote_calls.add(call)
         if name == "osascript" and finder_deletes([*(w.value for w in rest), *stdin]):

@@ -206,8 +206,9 @@ def git_keeps_paths(args: tuple[Word, ...]) -> bool:
 
 
 def _spelled(subcommand: str) -> re.Pattern[str]:
-    """Matches git with at most a few options, then *subcommand*, as a command or a list of words. A
-    commit message that only talks about the subcommand does not match."""
+    """Matches git with at most a few options, then *subcommand*, as a command or a list of words. Text
+    that writes the command out matches too, such as a commit message; text that names only the
+    subcommand does not."""
     gap = r"""[ \t'",]+"""
     return re.compile(
         rf"\bgit(?:-|{gap}(?:-[^\s'\",]+{gap}(?:[^\s'\",-][^\s'\",]*{gap})?){{0,4}})(?:{subcommand})\b",
@@ -378,7 +379,7 @@ WORKTREE_MESSAGE = (
     "git worktree remove <path> without --force: it refuses only when the worktree is locked or holds such "
     "files or submodules. If it refuses, commit what matters, or list the files and ask the user to run "
     "the command in their own terminal. A worktree inside this session's scratchpad or /tmp may be "
-    "removed with --force when its absolute path is written out."
+    "removed with --force in a command of its own, with its absolute path written out."
 )
 STASH_CLEAR_MESSAGE = (
     "BLOCKED: git stash clear deletes every stash of the repository, including ones made outside this "
