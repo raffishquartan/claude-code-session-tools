@@ -469,12 +469,19 @@ separate account for work you do not trust.
 
 It does not stop:
 
-- **Code it cannot see.** What a Makefile, an npm script, a program or another host does. When you
-  run `bash x.sh` or `python3 x.py`, the hook looks in that one file for common deletes. It does not
-  look in files run as `./x.sh`, with `source`, or through `uv run`, in scripts that the file runs, or
-  in a file named by a relative path after a directory change (`cd build && bash x.sh`). Outside
-  `bash -c`, `ssh` and similar, it also misses the file when the command is spelled another way
-  (`/bin/bash x.sh`, `(bash x.sh)`, `bash ~/x.sh`, `bash -o pipefail x.sh`, `bash < x.sh`).
+- **Code it cannot see.** What a Makefile, an npm script, a program or another host does. When a
+  command runs a script file (`bash x.sh`, `./x.sh`, `source x.sh`, `uv run x.py`, `bash < x.sh`), the
+  hook looks in that one file for common deletes. It does not look:
+  - in scripts that the file runs, or files run with `tsx`, `bun` or `deno`;
+  - in a file named by a relative path in another folder after a directory change
+    (`cd build && ./x.sh`), or through a variable (`"$DIR/x.sh"`);
+  - in a file spelled from the home folder (`python3 ~/x.py`), unless it is inside `bash -c`, `ssh` or
+    similar. Personal and skill scripts are run this way, and some of them delete by design.
+- **Some deletes in a shell script.** A delete whose every target starts with a variable
+  (`trap 'rm -f "$tmp"' EXIT`) is missed unless it starts a line or follows `;`, `&` or `|`, because most
+  of these remove the script's own temp file. It counts when the variable is `$HOME` or `$PWD`, a loop
+  variable, or set once to fixed text. In a script the hook cannot parse, only deletes in those positions
+  are found.
 - **A script fetched by a tool it does not know as a copier, then run in the same command.**
   `git pull`, `git checkout`, `git clone`, `gh release download`, `aws s3 sync`, `rclone copy`,
   `docker cp`, `sftp` and `aria2c` can bring in a script, and `sort -o`, `uniq`, `xxd -r`,

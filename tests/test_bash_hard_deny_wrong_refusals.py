@@ -216,23 +216,19 @@ def test_a_script_on_the_stdin_of_a_command_in_code_text_stays_refused(command: 
     assert _verdict(f"bash -c '{command}'") is not None
 
 
-def test_other_spellings_outside_code_text_are_a_documented_limit(tmp_path: Path) -> None:
-    # README, "What bash-hard-deny does not stop".
+def test_other_spellings_outside_code_text_are_looked_at_too(tmp_path: Path) -> None:
     (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
     ctx = HookContext(cwd=str(tmp_path))
     assert _verdict("bash bad.sh", ctx) == ("script-file", ("delete",))
-    assert _verdict("/bin/bash bad.sh", ctx) is None
+    assert _verdict("/bin/bash bad.sh", ctx) == ("script-file", ("delete",))
 
 
 @pytest.mark.parametrize("command", ["./bad.sh", "source ./bad.sh", ". ./bad.sh"])
-def test_scripts_run_by_path_or_sourced_are_a_documented_limit(
-    tmp_path: Path, command: str
-) -> None:
-    # README, "What bash-hard-deny does not stop".
+def test_scripts_run_by_path_or_sourced_are_looked_at(tmp_path: Path, command: str) -> None:
     (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
     ctx = HookContext(cwd=str(tmp_path))
-    assert _verdict(command, ctx) is None
-    assert _verdict(f"bash -c '{command}'", ctx) is None
+    assert _verdict(command, ctx) == ("script-file", ("delete",))
+    assert _verdict(f"bash -c '{command}'", ctx) == ("script-file", ("delete",))
 
 
 def test_many_scripts_in_one_code_text_stay_within_the_analysis_budget() -> None:
