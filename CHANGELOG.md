@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.8.2] - 2026-12-23
+
+### Fixed
+
+- `bash-hard-deny` refuses a delete whose target holds `find`'s `{}` inside other text, such as
+  `find <folder> -exec sh -c 'rm {}' \;`, which was allowed from a working directory under `/tmp`. The same applies to `mv` and to paths in
+  inline Python.
+- A script run after `cd <folder> &&` at the start of a command is now read from that folder.
+
 ## [5.8.1] - 2026-12-23
 
 ### Fixed
