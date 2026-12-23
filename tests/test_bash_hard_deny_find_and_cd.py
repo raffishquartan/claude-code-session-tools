@@ -87,11 +87,25 @@ def test_a_move_of_finds_placeholder_into_the_temp_root_is_refused(command: str)
     assert check_command_detailed(command, ctx) is not None
 
 
+@pytest.mark.parametrize("command", [
+    f"cd {_SHARED} && find {_OUTSIDE} -exec mv {{}} x \\;",
+    f"find {_OUTSIDE} -exec sh -c 'cd {_SHARED} && mv {{}} x' \\;",
+])
+def test_a_move_of_finds_placeholder_after_a_cd_is_refused(command: str) -> None:
+    ctx = HookContext(cwd=_OUTSIDE, shared_tmp=_SHARED, temp_root=_SHARED)
+    assert check_command_detailed(command, ctx) is not None
+
+
 def test_inline_python_naming_finds_placeholder_is_refused() -> None:
     command = f"find ../home -exec python3 -c 'import os; os.remove(\"{_SHARED}/{{}}\")' \\;"
     assert _verdict(command, str(_SHARED)) is not None
 
 
 def test_a_failed_cd_does_not_stop_the_starting_folder_being_read(repo: Path) -> None:
-    (repo / "here.py").write_text("import shutil\\nshutil.rmtree('build')\\n")
+    (repo / "here.py").write_text("import shutil\nshutil.rmtree('build')\n")
     assert _verdict("cd nowhere && ls; python3 here.py", str(repo)) == "script-file"
+
+
+def test_an_unknown_cd_still_reads_the_starting_folder(repo: Path) -> None:
+    (repo / "here.py").write_text("import shutil\nshutil.rmtree('build')\n")
+    assert _verdict("cd $DIR && python3 here.py", str(repo)) == "script-file"

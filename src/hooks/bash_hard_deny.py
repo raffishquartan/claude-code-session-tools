@@ -3571,7 +3571,8 @@ def _mv_into_temp_root(args: tuple[Word, ...], ctx: HookContext, scan: _Scan) ->
         if not scan.cwd_changed:
             return False  # the payload gave no cwd: keep the plain tmp-like rule
         sources_relative = all(
-            not src.startswith(("/", "~")) and DYNAMIC not in src for src in sources
+            not src.startswith(("/", "~")) and DYNAMIC not in src and "{}" not in src
+            for src in sources
         )
         return not (sources_relative and ".." not in dest_path.split("/"))
     if not _inside(os.path.realpath(dest_abs), root, or_equal=True):
