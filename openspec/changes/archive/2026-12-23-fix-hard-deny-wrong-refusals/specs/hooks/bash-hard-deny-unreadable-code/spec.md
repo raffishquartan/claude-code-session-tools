@@ -19,8 +19,9 @@ with no pipe, substitution or output file. This SHALL NOT apply when the line ru
 position, a copy, move, link, fetch or extraction command the hook knows, `xargs` or `parallel`; or
 when, in the line or a code text, the name is in an assignment, a loop or output that is piped,
 substituted or written to a file, or matches a redirection target, or an argument of a command that
-is not a known reader, holding an expansion, glob or brace. A script file that a code text passes to
-an interpreter SHALL be checked as one named in the line itself is. Each command in the code text is still checked as a
+is not a known reader, holding an expansion, glob or brace (a brace list matches any name). A script
+file that a code text passes to an interpreter by a literal path SHALL be checked for deletes, however
+the interpreter is spelled (`/bin/bash x.sh`, `(bash x.sh)`, `bash -o pipefail x.sh`). Each command in the code text is still checked as a
 writer in its own right, and so is every other command in the line.
 
 A readable producer is `echo` with literal arguments, no backslash and no option but `-n`;
