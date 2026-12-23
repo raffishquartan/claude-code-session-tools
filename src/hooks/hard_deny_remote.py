@@ -6,11 +6,17 @@ difference. ``bash_hard_deny`` finds the commands, and also keeps its older patt
 """
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Iterator
 
 GH_API_DELETE = "gh-api-delete"
 GH_RELEASE_DELETE = "gh-release-delete"
 GH_REPO_DELETE = "gh-repo-delete"
+GH_SECRET_DELETE = "gh-secret-delete"
+GH_VARIABLE_DELETE = "gh-variable-delete"
+GH_ISSUE_DELETE = "gh-issue-delete"
+GH_GRAPHQL_DELETE = "gh-graphql-delete"
 CURL_MUTATION = "curl-mutation"
 CURL_DATA = "curl-data"
 
@@ -29,7 +35,58 @@ _GH_DELETES = {
     ("release", "rm"): GH_RELEASE_DELETE,
     ("release", "delete-asset"): GH_RELEASE_DELETE,
     ("repo", "delete"): GH_REPO_DELETE,
+    ("secret", "delete"): GH_SECRET_DELETE,
+    ("secret", "remove"): GH_SECRET_DELETE,
+    ("variable", "delete"): GH_VARIABLE_DELETE,
+    ("variable", "remove"): GH_VARIABLE_DELETE,
+    ("issue", "delete"): GH_ISSUE_DELETE,
 }
+# For text the hook does not read as commands.
+GH_DELETE_RE = re.compile(
+    r"\bgh\s+(?:(?:secret|variable)\s+(?:delete|remove)|(?:issue|repo)\s+delete)\b"
+)
+
+_ASK_THE_USER = "tell the user the exact command and ask them to run it in their own terminal."
+USER_DELETE_MESSAGES = {
+    rule: f"BLOCKED: {why} If it is still needed, {_ASK_THE_USER}"
+    for rule, why in {
+        GH_SECRET_DELETE: "gh secret delete removes a value that cannot be read back.",
+        GH_VARIABLE_DELETE: "gh variable delete removes a setting that workflows may read.",
+        GH_ISSUE_DELETE: "gh issue delete cannot be undone. Use gh issue close to end an issue.",
+        GH_GRAPHQL_DELETE: "This gh api graphql call runs a mutation that deletes.",
+    }.items()
+}
+UNPARSEABLE_DELETE_MESSAGE = (
+    "BLOCKED: The command cannot be parsed and mentions a gh delete. Fix its quoting. If it is meant to "
+    f"delete, {_ASK_THE_USER}"
+)
+
+# ---- GraphQL ----
+
+_MUTATION_RE = re.compile(r"\bmutation\b")
+# What can name a delete without calling one: comments, argument strings, the operation's name.
+_GRAPHQL_NOISE_RE = re.compile(
+    r'''"""(?:(?!""").)*"""|:\s*\\?"(?:\\[^"]|[^"\\\n])*\\?"|#[^\n]*|(?<=\bmutation)\s+\w+''',
+    re.DOTALL,
+)
+_DELETE_FIELD_RE = re.compile(r"(?<![\w$])delete\w*\s*\(")
+
+
+def _graphql_deletes(document: str) -> bool:
+    """True if a GraphQL *document* holds a mutation and calls a field whose name starts `delete`."""
+    return _MUTATION_RE.search(document) is not None and (
+        _DELETE_FIELD_RE.search(_GRAPHQL_NOISE_RE.sub(" ", document)) is not None
+    )
+
+
+def _graphql_input(text: str) -> str:
+    """The query in a request body given to `gh api graphql --input`, or *text* itself."""
+    try:
+        body = json.loads(text)
+    except (ValueError, RecursionError):
+        return text
+    query = body.get("query") if isinstance(body, dict) else None
+    return query if isinstance(query, str) else ""
 
 
 def _options(
@@ -66,20 +123,30 @@ def _changes(method: str) -> bool:
     return method.strip().upper() in _CHANGING_METHODS
 
 
-def _gh(values: list[str]) -> str | None:
+def _gh(values: list[str], texts: list[str]) -> str | None:
     operands: list[str] = []
+    documents: list[str] = []
     options: set[str] = set()
     deletes = False
     for name, value in _options(values, _GH_VALUE_LETTERS, _GH_VALUE_OPTIONS):
         if name:
             options.add(name)
+            field, eq, document = value.removeprefix("=").partition("=")
+            if field == "query" and eq:
+                documents.append(document)
             deletes = deletes or (
                 name in ("-X", "--method") and value.removeprefix("=").strip().upper() == "DELETE"
             )
         else:
             operands.append(value)
     if operands[:1] == ["api"]:
-        return GH_API_DELETE if deletes else None
+        if deletes:
+            return GH_API_DELETE
+        if any(o.rsplit("/", 1)[-1] == "graphql" for o in operands[1:]) and any(
+            map(_graphql_deletes, [*documents, *map(_graphql_input, texts)])
+        ):
+            return GH_GRAPHQL_DELETE
+        return None
     # `--help=0` and the like turn the help off.
     if options and options <= {"--help", "-h"} and not any(v.startswith("--help=") for v in values):
         return None  # prints the usage text
@@ -122,10 +189,11 @@ def _httpie(values: list[str]) -> str | None:
     return CURL_MUTATION if any(not n and _changes(v) for n, v in _options(values, "")) else None
 
 
-def remote_call(name: str, values: list[str]) -> str | None:
-    """The rule that refuses the program *name* with the arguments *values*, or None."""
+def remote_call(name: str, values: list[str], texts: list[str]) -> str | None:
+    """The rule that refuses the program *name* with the arguments *values*, or None. *texts* are what
+    the line spells out of its input, and the source of its arguments that hold an expansion."""
     if name == "gh":
-        return _gh(values)
+        return _gh(values, texts)
     if name == "curl":
         return _curl(values)
     return _wget(values) if name in _WGET_NAMES else _httpie(values)

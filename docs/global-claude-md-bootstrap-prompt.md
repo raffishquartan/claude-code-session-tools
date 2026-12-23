@@ -171,7 +171,8 @@ confirm, remove, or add to the list:
 
 **Proposed defaults:**
 1. Pushing commits to a remote repository (`git push`)
-2. Force-pushing to any branch (`git push --force` / `git push -f`)
+2. Force-pushing to any branch (`git push --force-with-lease`; `bash-hard-deny` already refuses plain
+   `git push --force` / `git push -f`)
 3. Merging or landing a pull request
 4. Deleting a local or remote branch (`git branch -D`, `git push origin --delete`)
 5. Financial transactions or purchases (grocery orders, PayPal, Stripe, etc.)

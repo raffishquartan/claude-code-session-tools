@@ -63,8 +63,8 @@ def test_a_repository_delete_is_refused(command: str) -> None:
     "gh release view v1", "gh release create delete", "gh release download v1 -p delete", "gh pr create --title 'gh repo delete'",
     "gh issue create -b 'gh repo delete a/b'", "echo gh repo delete a/b", "grep -rn 'gh repo delete' docs",
     "git commit -m 'refuse gh repo delete'", "cat > notes.md <<'EOF'\ngh repo delete a/b\nEOF",
-    # The user has not decided about these.
-    "gh issue delete 1", "gh label delete x", "gh cache delete 1", "gh run delete 1", "gh secret delete X",
+    # Left allowed on purpose.
+    "gh label delete x", "gh cache delete 1", "gh run delete 1",
     "gh pr merge 1 --squash --delete-branch",
 ])
 def test_other_gh_commands_are_allowed(command: str) -> None:

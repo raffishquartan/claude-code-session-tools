@@ -1,4 +1,5 @@
-"""Which git arguments remove refs, for bash-hard-deny.
+"""Which git arguments remove refs, overwrite remote history, or discard worktrees and stashes, for
+bash-hard-deny.
 
 Tables and checks over the words or text of one git command. ``bash_hard_deny`` finds the git commands
 of a line, and follows the commands git is given to run.
@@ -9,6 +10,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from hooks.hard_deny_arguments import git_subcommand
 from hooks.shell_parse import Word
 
 # Subcommands that run a command given to them as arguments.
@@ -164,9 +166,148 @@ def _mentions_force_delete(text: str) -> bool:
     return False
 
 
+# ---- What git leaves alone ----
+
+# Subcommands that change no file. _GIT_READ_SUBCOMMANDS in bash_hard_deny is wider: it lists those
+# that do not write a file named in the line, and includes `stash` and `pull`.
+_GIT_INSPECT_SUBCOMMANDS = frozenset(
+    {"status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "grep"}
+)
+# `--output`, `--ext-diff` and `--open-files-in-pager`, also abbreviated, and `-O` in a cluster.
+_GIT_WRITE_OR_RUN_OPT_RE = re.compile(r"--(ou|ext(?!ended)|op)|-[A-Za-z]*O")
+
+
+def git_only_inspects(args: tuple[Word, ...]) -> bool:
+    """True for a git command with a _GIT_INSPECT_SUBCOMMANDS subcommand, no setting, output file,
+    external diff or pager option, and every word spelled out."""
+    if any(w.dynamic or w.has_glob or w.brace for w in args):
+        return False
+    values = [w.value for w in args]
+    i = 0
+    while i < len(values) and values[i] in ("-C", "--no-pager"):
+        i += 2 if values[i] == "-C" else 1
+    return i < len(values) and values[i] in _GIT_INSPECT_SUBCOMMANDS and not any(
+        _GIT_WRITE_OR_RUN_OPT_RE.match(v) for v in values[i + 1:]
+    )
+
+
+# Besides inspection, subcommands that move or link no path outside a worktree they create.
+# `worktree move` is not one of them.
+_GIT_PATH_KEEPERS = frozenset({"add", "branch", "commit", "fetch", "push", "tag", "worktree"})
+
+
+def git_keeps_paths(args: tuple[Word, ...]) -> bool:
+    return git_only_inspects(args) or (
+        git_subcommand(args) in _GIT_PATH_KEEPERS and all(w.value != "move" for w in args)
+    )
+
+
+# ---- Mentions in commands the hook cannot read ----
+
+
+def _spelled(subcommand: str) -> re.Pattern[str]:
+    """Matches git with at most a few options, then *subcommand*, as a command or a list of words. A
+    commit message that only talks about the subcommand does not match."""
+    gap = r"""[ \t'",]+"""
+    return re.compile(
+        rf"\bgit(?:-|{gap}(?:-[^\s'\",]+{gap}(?:[^\s'\",-][^\s'\",]*{gap})?){{0,4}})(?:{subcommand})\b",
+        re.IGNORECASE,
+    )
+
+
+def _mentions(text: str, command_re: re.Pattern[str], argument_re: re.Pattern[str]) -> bool:
+    return any(
+        argument_re.search(segment, command.end())
+        for segment in _SEGMENT_SEP_RE.split(text)
+        if (command := command_re.search(segment)) is not None
+    )
+
+
+# ---- Forced pushes ----
+
+_PUSH_COMMAND_RE = _spelled("push|send-pack")
+
+# `push` and `send-pack` options whose value is the next word.
+_PUSH_VALUE_OPTS = frozenset({"-o", "--push-option", "--repo", "--receive-pack", "--exec"})
+_FORCING_SETTING_RE = re.compile(r"remote\..+\.push=\+", re.IGNORECASE)
+_BRACED_FORCE_REFSPEC_RE = re.compile(r"[{,]\+")
+_FORCE_PUSH_MENTION_RE = re.compile(
+    r"""[ \t'"](?:--force(?![\w-])|-[a-np-z0-9]*f[a-z0-9]*(?![\w-])|\+[\w$"'/{])"""
+)
+
+
+def _push_args_force(args: tuple[Word, ...]) -> bool:
+    """True if these `git push` arguments overwrite remote history without a lease: `--force`, `-f`
+    in any cluster, or a `+` refspec, which overrides `--force-with-lease`. Git rejects a shortened
+    `--force` as ambiguous."""
+    skip = options_done = False
+    for word in args:
+        value = word.value
+        if skip:
+            skip = False
+        elif not options_done and value == "--":
+            options_done = True
+        elif not options_done and value.startswith("-"):
+            skip = value in _PUSH_VALUE_OPTS
+            # `o` takes the rest of the cluster as its value.
+            if value == "--force" or (
+                not value.startswith("--") and "f" in value[1:].split("o", 1)[0]
+            ):
+                return True
+        elif value.startswith("+") and len(value) > 1:
+            return True
+        elif word.brace and _BRACED_FORCE_REFSPEC_RE.search(value):
+            return True
+    return False
+
+
+def _mentions_force_push(text: str) -> bool:
+    return _mentions(text, _PUSH_COMMAND_RE, _FORCE_PUSH_MENTION_RE)
+
+
+# ---- Stashes and worktrees ----
+
+_STASH_CLEAR_RE = _spelled(r"""stash[ \t'",]+clear""")
+_WORKTREE_REMOVE_RE = _spelled(r"""worktree[ \t'",]+remove""")
+_FORCED_REMOVE_RE = re.compile(r"""[ \t'"]--?f""")
+
+
+def _stash_args_clear(args: tuple[Word, ...]) -> bool:
+    return bool(args) and args[0].value == "clear"
+
+
+def _mentions_stash_clear(text: str) -> bool:
+    return _STASH_CLEAR_RE.search(text) is not None
+
+
+def _mentions_forced_worktree_removal(text: str) -> bool:
+    return _mentions(text, _WORKTREE_REMOVE_RE, _FORCED_REMOVE_RE)
+
+
+def _forced_worktree_removal(args: tuple[Word, ...]) -> list[Word] | None:
+    """The worktrees that `git worktree *args` removes with their uncommitted work, or None when it
+    is not a forced removal."""
+    if not args or args[0].value != "remove":
+        return None
+    forced = options_done = False
+    targets: list[Word] = []
+    for word in args[1:]:
+        value = word.value
+        if not options_done and value == "--":
+            options_done = True
+        elif not options_done and value.startswith("--"):
+            # git accepts any start of `--force`, the only long option here.
+            forced |= "--force".startswith(value)
+        elif not options_done and value.startswith("-"):
+            forced |= "f" in value
+        else:
+            targets.append(word)
+    return targets if forced else None
+
+
 @dataclass(frozen=True)
 class GitDeletion:
-    """What one delete rule looks for in the git commands of a command line."""
+    """What one rule looks for in the git commands of a command line."""
 
     subcommand: str
     args_delete: Callable[[tuple[Word, ...]], bool]
@@ -177,9 +318,13 @@ class GitDeletion:
     setting_re: re.Pattern[str] | None = None
     # Lower-level subcommands that can do the same.
     others: Mapping[str, Callable[[tuple[Word, ...]], bool]] = field(default_factory=dict)
+    # Decides about arguments from xargs in place of `xargs_counts`, once the subcommand is known.
+    xargs_completes: Callable[[tuple[Word, ...]], bool] | None = None
 
     def unread_arguments(self, args: tuple[Word, ...]) -> bool:
         """Whether *args*, to which xargs adds more, may be a deletion for that reason."""
+        if self.xargs_completes is not None:
+            return self.xargs_completes(args)
         return self.xargs_counts or not any(w.value.startswith("-") for w in args)
 
 
@@ -190,4 +335,53 @@ REMOTE_DELETE = GitDeletion(
 FORCE_DELETE = GitDeletion(
     "branch", _branch_args_force_delete, _mentions_force_delete, False,
     others={"update-ref": _update_ref_args_delete},
+)
+# Arguments from xargs are left to REMOTE_DELETE, which refuses them all.
+FORCE_PUSH = GitDeletion(
+    "push", _push_args_force, _mentions_force_push, False, _FORCING_SETTING_RE,
+    others={"send-pack": _push_args_force}, xargs_completes=lambda _args: False,
+)
+STASH_CLEAR = GitDeletion(
+    "stash", _stash_args_clear, _mentions_stash_clear, False, xargs_completes=lambda args: not args,
+)
+
+
+def forced_worktree_remove(may_delete: Callable[[Word], bool]) -> GitDeletion:
+    """The rule for `git worktree remove --force`, which may remove what *may_delete* accepts."""
+
+    def removes(args: tuple[Word, ...]) -> bool:
+        targets = _forced_worktree_removal(args)
+        return targets is not None and not (targets and all(map(may_delete, targets)))
+
+    return GitDeletion(
+        "worktree", removes, _mentions_forced_worktree_removal, False,
+        xargs_completes=lambda args: not args or _forced_worktree_removal(args) is not None,
+    )
+
+
+FORCE_DELETE_MESSAGE = (
+    "BLOCKED: git branch force-delete (-D, or -d/--delete combined with "
+    "-f/--force), or another command that can remove a local ref without a merge check "
+    "(git update-ref -d or --stdin, or git branch with all its options from xargs). If this branch's work already landed (e.g. a squash-merged "
+    "PR), tell the user the exact command and branch name and ask them to run "
+    "it themselves in their own terminal. Plain 'git branch -d <name>' (refuses "
+    "on anything not actually merged) is not blocked."
+)
+FORCE_PUSH_MESSAGE = (
+    "BLOCKED: git push --force (-f, or a '+' refspec) can overwrite commits on the remote that nobody "
+    "here has seen. Run git fetch, check what the remote branch holds, then use git push "
+    "--force-with-lease with no '+' in the refspec. If a plain force is really needed, tell the user "
+    "the exact command and ask them to run it in their own terminal."
+)
+WORKTREE_MESSAGE = (
+    "BLOCKED: git worktree remove --force deletes the worktree's uncommitted and untracked files. Run "
+    "git worktree remove <path> without --force: it refuses only when the worktree is locked or holds such "
+    "files or submodules. If it refuses, commit what matters, or list the files and ask the user to run "
+    "the command in their own terminal. A worktree inside this session's scratchpad or /tmp may be "
+    "removed with --force when its absolute path is written out."
+)
+STASH_CLEAR_MESSAGE = (
+    "BLOCKED: git stash clear deletes every stash of the repository, including ones made outside this "
+    "session. Run git stash list, then git stash drop 'stash@{N}' for a stash this session made, or ask "
+    "the user to run it in their own terminal."
 )

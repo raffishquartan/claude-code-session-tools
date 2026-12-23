@@ -29,9 +29,10 @@ NOT change the refusal or its exit code.
 ### Requirement: Each rule has a fixed verdict name
 The verdict SHALL be one of: `delete-opaque`, `delete-outside-allowed`, `inline-delete`,
 `delete-by-move`, `inline-delete-by-move`, `script-file`, `heredoc`, `gh-api-delete`,
-`gh-release-delete`, `gh-repo-delete`, `curl-mutation`, `curl-data`, `sudo`, `opentabs-self-approval`,
-`telemetry-read`, `git-branch-force-delete`, `git-push-delete`, `unreadable-code`,
-`analysis-error`.
+`gh-release-delete`, `gh-repo-delete`, `gh-secret-delete`, `gh-variable-delete`, `gh-issue-delete`,
+`gh-graphql-delete`, `curl-mutation`, `curl-data`, `sudo`, `opentabs-self-approval`, `telemetry-read`,
+`git-branch-force-delete`, `git-push-delete`, `git-push-force`, `git-worktree-force-remove`, `git-stash-clear`,
+`unreadable-code`, `analysis-error`.
 
 #### Scenario: Every refusal has a listed verdict
 - **WHEN** any command is blocked
