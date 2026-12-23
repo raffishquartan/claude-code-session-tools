@@ -170,6 +170,8 @@ from hooks.hard_deny_arguments import (
     git_subcommand,
     hidden_commands,
     literal_word,
+    nix_run_command,
+    reads_telemetry_db,
 )
 from hooks.hard_deny_code import (
     DATA_SINKS,
@@ -1267,7 +1269,7 @@ class _Scan:
     functions: set[str] = field(default_factory=set)
     piped_names: set[str] = field(default_factory=set)
     reads_inherited_stdin: bool = False
-    # A command other than _TELEMETRY_DB_NAMERS names the telemetry database.
+    # A command that could show its content names the telemetry database.
     telemetry_db_named: bool = False
     # Analysis work done and its deadline (_spend): a slow analysis refuses, never times out.
     work: int = 0
@@ -2233,7 +2235,7 @@ def _only_adding(scan: _Scan, cid: int) -> Iterator[None]:
 def _scan_added_wrapper(
     name: str, rest: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int, **kwargs: Any,
 ) -> None:
-    """The command behind an ADDED_WRAPPERS wrapper, GNU `genv`, `setarch`, `fd -x`, or `yarn` and
+    """The command behind an ADDED_WRAPPERS wrapper, GNU `genv`, `setarch`, `fd -x`, `nix run`, or `yarn` and
     `pnpm` running rimraf by name (a script called `rm` or `clean` is the project's own)."""
     commands: list[tuple[Word, ...]] = []
     pair = ADDED_WRAPPER_PAIRS.get((name, rest[0].value)) if rest else None
@@ -2247,6 +2249,8 @@ def _scan_added_wrapper(
     elif name in ("fd", "fdfind"):
         commands = list(fd_commands(rest))
         kwargs["find_roots"], kwargs["find_root_ok"] = (literal_word("/"),), False
+    elif name == "nix" and rest and rest[0].value == "run":
+        commands = [c for c in (nix_run_command(rest),) if c]
     elif name in ("yarn", "pnpm"):
         operands = [k for k, w in enumerate(rest) if not w.value.startswith("-")]
         if operands and rest[operands[0]].value == "run":
@@ -2597,7 +2601,7 @@ def _scan_command(
             rest, bool(stdin or feed.pipe or feed.stdin_file is not None or stdin_redirected)
         ):
             scan.opacity.append(f"{_OPAQUE_RUNNER_PREFIX}crontab")
-        if name not in _TELEMETRY_DB_NAMERS and any(_TELEMETRY_DB_WORD_RE.search(w.value) for w in rest):
+        if name not in WRAPPERS and name not in ADDED_WRAPPERS and reads_telemetry_db(name, rest):
             scan.telemetry_db_named = True
         if name in _SHELL_TEXT_RUNNERS:
             _scan_runner_text(name, rest, scan, depth=depth, cid=cid)
@@ -4048,9 +4052,6 @@ _TELEMETRY_DB_READ_RE = re.compile(
     r"(sqlite3\s+.*telemetry\.db|"
     r"(cat|head|tail|less|more|hexdump|xxd|strings)\s+.*telemetry\.db)"
 )
-_TELEMETRY_DB_WORD_RE = re.compile(r"/telemetry\.db(?:-wal)?$")
-# Commands that name the telemetry database without reading what it holds.
-_TELEMETRY_DB_NAMERS = frozenset({"ls", "stat", "ccst", "test", "[", "echo", "du", "find", "git"})
 _FIRES_LOG_PATH = _telemetry_db_path().parent / "fires.jsonl"
 _TELEMETRY_DB_PATH = _telemetry_db_path()
 
@@ -4245,8 +4246,12 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
     # request.
     if _detect_remote_delete(command):
         delete = parse_branch_delete(command)
-        if delete is None:
-            reason: str | None = (
+        if depth:
+            # Another program runs it, in a directory of its own choosing. Each query also takes
+            # seconds, and a line can hold many such commands.
+            reason: str | None = "It is run by another program, so its pull request cannot be checked."
+        elif delete is None:
+            reason = (
                 "Only 'git push <remote> --delete <branch>', run on its own or after "
                 "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
                 "pull request."

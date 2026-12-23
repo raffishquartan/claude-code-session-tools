@@ -424,7 +424,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   unwrapped. A command given to another program is checked by every rule: after `fd -x`, in options such as
   `tar --to-command`, `rsync -e` and `sort --compress-program`, and in the shell escapes of `sqlite3`, `psql`,
   `mysql`, `ed`, `vim`, `less`, `gdb`, `lldb` and GNU `sed`, given as an argument or as text in the same line. A
-  delete there is refused even inside the scratchpad or `/tmp`. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
+  delete there is refused even inside the scratchpad or `/tmp`, and so is any deletion of a remote branch. Newly refused on purpose: `curl ... | sh` installers (run them yourself, or download,
   read and then run), `git clean -fdx` (use `git clean -n` and run the real command yourself),
   `source <(...)` and `bash -c "... $(...)"` (run the inner command in its own step), and a file
   copied, generated or extracted and then run in the same line, including extract-then-build

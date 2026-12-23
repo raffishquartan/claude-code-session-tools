@@ -179,7 +179,7 @@ def hidden_commands(name: str, args: tuple[Word, ...], stdin: list[str]) -> Iter
             yield text.replace(DYNAMIC, "_")
 
 
-# ---- fd, crontab, Finder ----
+# ---- fd, nix run, crontab, Finder ----
 
 _FD_EXEC_RE = re.compile(r"^(?:--exec(?:-batch)?(?:=(?P<long>.*))?|-[HIusiFaLlpgq01]*[xX](?P<short>.*))$", re.DOTALL)
 _FD_PLACEHOLDER_RE = re.compile(r"\{(?:/|//|\.|/\.)?\}")
@@ -218,6 +218,20 @@ def fd_commands(args: tuple[Word, ...]) -> Iterator[tuple[Word, ...]]:
             yield tuple(words) if placed else (*words, literal_word("{}"))
 
 
+def nix_run_command(args: tuple[Word, ...]) -> tuple[Word, ...]:
+    """What `nix run FLAKE#PACKAGE -- ARGS` runs, taking the program to be named like the package. The
+    first argument of coreutils is itself the program. Empty when no package or `--` is written."""
+    values = [w.value for w in args]
+    if "--" not in values:
+        return ()
+    end = values.index("--")
+    package = next((v.split("#", 1)[1] for v in values[1:end] if "#" in v), "")
+    program = package.split("^", 1)[0].rsplit(".", 1)[-1]
+    if program == "coreutils":
+        return args[end + 1:]
+    return (literal_word(program), *args[end + 1:]) if program else ()
+
+
 def crontab_reads_stdin(args: tuple[Word, ...], has_input: bool) -> bool:
     """True when ``crontab`` installs a table from its input or from a process substitution."""
     i = 0
@@ -242,7 +256,60 @@ def finder_deletes(texts: list[str]) -> bool:
     )
 
 
+# ---- The telemetry database ----
+
+_TELEMETRY_DB_WORD_RE = re.compile(r"/telemetry\.db(?:-wal)?$")
+# Commands that show no content of the files they name.
+_TELEMETRY_DB_NAMERS = frozenset({
+    "ls", "gls", "eza", "stat", "ccst", "test", "[", "echo", "printf", "du", "find", "git", "realpath",
+    "readlink", "basename", "dirname", "file", "wc", "lsof", "chmod", "export",
+})
+_SEARCHERS = frozenset({"grep", "egrep", "fgrep", "ggrep", "zgrep", "rg"})
+
+
+def _searched_words(args: tuple[Word, ...]) -> Iterator[str]:
+    """The words of a `grep` or `rg` without its pattern: the value of `-e`, else the first operand.
+    Any option that may give the pattern leaves every operand in."""
+    values = [w.value for w in args]
+    given = any(re.match(r"-[A-Za-z0-9]*[ef]|--reg|--fi(?!x)", v) for v in values)
+    is_pattern = False
+    for value in values:
+        if is_pattern:
+            is_pattern = False
+        elif value.startswith("-"):
+            is_pattern = value == "--regexp" or re.fullmatch(r"-[A-Za-z0-9]*e", value) is not None
+            yield value
+        elif given:
+            yield value
+        else:
+            given = True
+
+
+def reads_telemetry_db(name: str, args: tuple[Word, ...]) -> bool:
+    """True when *name* is given the path of a telemetry database and could show what it holds."""
+    if name in _TELEMETRY_DB_NAMERS:
+        return False
+    words = _searched_words(args) if name in _SEARCHERS else (w.value for w in args)
+    return any(_TELEMETRY_DB_WORD_RE.search(word) for word in words)
+
+
 # ---- Options and subcommands that delete ----
+
+# `-m` in a cluster of zip letters that take no value: `-s` is the split size unless one of these
+# letters follows it, and what follows `-P` is a password.
+_ZIP_MOVE_RE = re.compile(r"-(?:[A-NQ-Zac-hj-loqruvwyz0-9]|s[bcdfopuUv])*m")
+# rclone's `-n` alone or among short options that take no value.
+_RCLONE_DRY_RUN_RE = re.compile(r"-[vqPciuIMLlx]*n[vqPciuIMLlx]*|--dry-run(?:=(?:1|t|T|true|True|TRUE))?")
+_RCLONE_REAL_RUN_RE = re.compile(r"(?:-[A-Za-z]*n|--dry-run)=(?!(?:1|t|T|true|True|TRUE)$)")
+
+
+def _rclone_only_shows(values: list[str]) -> bool:
+    options = values[:values.index("--")] if "--" in values else values
+    return "--help" in options or (
+        any(_RCLONE_DRY_RUN_RE.fullmatch(v) for v in options)
+        and not any(_RCLONE_REAL_RUN_RE.match(v) for v in options)
+    )
+
 
 GIT_VALUE_OPTS = frozenset({
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix",
@@ -278,17 +345,16 @@ def delete_option(name: str, args: tuple[Word, ...]) -> str | None:
         ):
             return "git-clean"
     elif name == "zip":
-        # `m` in a cluster of the letters that take no value.
-        if any(v == "--move" or re.match(r"^-[A-Zac-hj-lo-su-wyz0-9]*m", v) for v in values):
+        if any(v == "--move" or _ZIP_MOVE_RE.match(v) for v in values):
             return "zip"
     elif name in ("7z", "7za", "7zz", "7zr"):
         if "-sdel" in values:
             return "7z"
     elif name == "trash-empty":
-        return None if "--help" in values else "trash-empty"
+        return None if "--help" in values or "--dry-run" in values else "trash-empty"
     elif name == "rclone":
         first = next((v for v in values if not v.startswith("-")), "")
-        if first in ("move", "moveto", "sync") and not any(v in ("-n", "--dry-run") for v in values):
+        if first in ("move", "moveto", "sync") and not _rclone_only_shows(values):
             return "rclone"
         if first in ("delete", "deletefile", "purge", "rmdir", "rmdirs"):
             return "rclone"
