@@ -25,6 +25,7 @@ NOT_SKILLS with a reason.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -43,18 +44,25 @@ _LIST_AFTER_SKILL = re.compile(
     rf"\bskills?\b[:(\s]+({_NAME}(?:,?\s+(?:and\s+|or\s+)?{_NAME})*)", re.IGNORECASE
 )
 
-# Skills that exist outside this package and were once named by a shipped skill. A regression
-# layer: these names fail wherever they appear, whatever the surrounding words.
-OUTSIDE_SKILLS = {
-    "resolve-onedrive-conflicts",
-    "open-browser-tab",
-    "openspec-apply-change",
-    "mirror-project-correspondence-records",
-    "mirror-project-dictum-records",
-    "triage-untagged-project-dictum-records",
-    "mirror-project-messaging-app-records",
-    "notify-user",
-}
+# Skills that exist outside this package. A regression layer: these names fail wherever they
+# appear, whatever the surrounding words. Only public names belong here; names private to one
+# user's setup go in a local file, one per line, outside the repository.
+PUBLIC_OUTSIDE_SKILLS = {"openspec-apply-change"}
+_LOCAL_NAMES_VAR = "CCST_OUTSIDE_SKILLS_FILE"
+
+
+def local_outside_skills() -> set[str]:
+    """Names from the local file. Only the default file is optional."""
+    named = os.environ.get(_LOCAL_NAMES_VAR)
+    path = Path(named) if named else Path.home() / ".config" / "ccst" / "outside-skills"
+    if not named and not path.exists():
+        return set()
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return {line for line in lines if line and not line.startswith("#")}
+
+
+OUTSIDE_SKILLS = PUBLIC_OUTSIDE_SKILLS | local_outside_skills()
+
 
 # Command-line tools and other kebab-case names that appear next to the word "skill" without
 # being skills. Each entry needs a reason; a new entry is a reviewed change.
@@ -94,9 +102,9 @@ def skill_references(text: str) -> set[str]:
     return found
 
 
-def outside_names(text: str, shipped: set[str]) -> set[str]:
+def outside_names(text: str, shipped: set[str], denied: set[str] = OUTSIDE_SKILLS) -> set[str]:
     """Skill names the text uses that the package does not ship (and that are not known non-skills)."""
-    named = skill_references(text) | {name for name in OUTSIDE_SKILLS if name in text}
+    named = skill_references(text) | {name for name in denied if name in text}
     return named - shipped - set(NOT_SKILLS)
 
 
@@ -118,7 +126,7 @@ def _skill_text_files() -> list[Path]:
 
 class TestCollector:
     def test_slash_form(self):
-        assert skill_references("Run /resolve-onedrive-conflicts first.") == {"resolve-onedrive-conflicts"}
+        assert skill_references("Run /tidy-mail-folders first.") == {"tidy-mail-folders"}
 
     @pytest.mark.parametrize("after", [".", ":", ". Then stop."])
     def test_slash_form_before_punctuation(self, after):
@@ -129,23 +137,23 @@ class TestCollector:
         assert skill_references(f"Read {path} first") == set()
 
     def test_backticked_name_on_a_line_about_skills(self):
-        assert skill_references("The `mirror-project-dictum-records` skill reads calls.") == {
-            "mirror-project-dictum-records"
+        assert skill_references("The `mirror-project-alpha-records` skill reads calls.") == {
+            "mirror-project-alpha-records"
         }
 
     def test_backticked_name_in_a_paragraph_without_the_word_skill_is_ignored(self):
         assert skill_references("Run `claude-code-usage` now.") == set()
 
     def test_wrapped_line_still_counts(self):
-        text = "Open the page via the `open-browser-tab`\nskill and read it."
-        assert skill_references(text) == {"open-browser-tab"}
+        text = "Open the page via the `open-web-page`\nskill and read it."
+        assert skill_references(text) == {"open-web-page"}
 
     def test_names_in_another_paragraph_are_not_pulled_in(self):
         assert skill_references("A skill is a folder.\n\nRun `claude-code-usage` now.") == set()
 
     def test_bare_name_before_skill(self):
-        assert skill_references("archive via mirror-project-correspondence-records skill") == {
-            "mirror-project-correspondence-records"
+        assert skill_references("archive via mirror-project-bravo-records skill") == {
+            "mirror-project-bravo-records"
         }
 
     def test_placeholder_pattern_is_not_a_name(self):
@@ -161,15 +169,32 @@ class TestCollector:
 
 class TestOutsideNames:
     def test_denylisted_name_is_caught_with_no_skill_word_nearby(self):
-        assert outside_names("per `resolve-onedrive-conflicts`; never run rm.", set()) == {
-            "resolve-onedrive-conflicts"
-        }
+        text = "per `tidy-mail-folders`; keep the files."
+        assert outside_names(text, set(), {"tidy-mail-folders"}) == {"tidy-mail-folders"}
 
     def test_shipped_name_passes(self):
         assert outside_names("Use /pm-create-project-mirror-skill.", {"pm-create-project-mirror-skill"}) == set()
 
     def test_listed_non_skill_passes(self):
         assert outside_names("The `claude-code-usage` skill-like tool, a skill `bash-hard-deny`.", set()) == set()
+
+
+class TestLocalNames:
+    def test_names_are_read_without_comments_and_blank_lines(self, tmp_path, monkeypatch):
+        path = tmp_path / "names"
+        path.write_text("# mine\n\ntidy-mail-folders\n  open-web-page  \n", encoding="utf-8")
+        monkeypatch.setenv(_LOCAL_NAMES_VAR, str(path))
+        assert local_outside_skills() == {"tidy-mail-folders", "open-web-page"}
+
+    def test_a_missing_default_file_gives_no_names(self, tmp_path, monkeypatch):
+        monkeypatch.delenv(_LOCAL_NAMES_VAR, raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        assert local_outside_skills() == set()
+
+    def test_a_missing_named_file_is_an_error(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(_LOCAL_NAMES_VAR, str(tmp_path / "absent"))
+        with pytest.raises(FileNotFoundError):
+            local_outside_skills()
 
 
 def test_shipped_skills_are_found():

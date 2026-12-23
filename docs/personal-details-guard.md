@@ -73,6 +73,16 @@ git rm -q --cached guard-test.md
 
 Check: the commit fails and nothing was committed. Then delete `guard-test.md`.
 
+## Private skill names
+
+`tests/test_shipped_skill_references.py` fails a shipped skill that names a skill from outside the
+package. Names private to one setup are listed, one per line, in `~/.config/ccst/outside-skills`
+(or the file named by `CCST_OUTSIDE_SKILLS_FILE`), outside the repository. Without the file, only
+the form-based checks and the public names apply.
+
+Check: add a name a shipped skill does contain to the file, run that test, see it fail, then take
+the name out again.
+
 ## What each hook checks
 
 | Hook | Checks | Does not check |
