@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.8.1] - 2026-12-23
+
+### Fixed
+
+- Sending a message no longer fails when another message sent in the same second drew the same id.
+
 ## [5.8.0] - 2026-12-23
 
 ### Added

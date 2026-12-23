@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -452,3 +453,29 @@ def test_full_deliver_caps_unhandled_list(
     service.deliver(_ctx(), mode="full")  # auto-reads all
     digest = service.deliver(_ctx(), mode="full")
     assert "+3 more" in digest
+
+
+def _ids(monkeypatch: pytest.MonkeyPatch, *ids: str) -> None:
+    drawn = iter(ids)
+    monkeypatch.setattr(service, "generate_id", lambda: next(drawn))
+
+
+def test_send_draws_a_new_id_when_the_first_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
+    _ids(monkeypatch, "20260101T000000Z-aaaa", "20260101T000000Z-aaaa", "20260101T000000Z-bbbb")
+    service.send(_sender())
+    second = service.send(_sender())
+    assert second == "20260101T000000Z-bbbb"
+    assert service.find_by_id(second) is not None
+
+
+def test_send_gives_up_after_five_taken_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
+    _ids(monkeypatch, *["20260101T000000Z-aaaa"] * 6)
+    service.send(_sender())
+    with pytest.raises(sqlite3.IntegrityError):
+        service.send(_sender())
