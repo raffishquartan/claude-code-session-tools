@@ -427,9 +427,10 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   copied, generated or extracted and then run in the same line, including extract-then-build
   (`tar xzf x.tgz && cd x && ./configure`: run the extraction, look at what it wrote, then build
   in a separate command), or write the script with the Write tool. An analysis that would take
-  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out, and so is a
+  longer than about 1.5 seconds is refused (`analysis-error`) rather than left to time out, and so is a
   script file over 10 MB, or Python over 200,000 characters
-  (400,000 for all the Python in one command) that names a function a delete could use. See
+  (300,000 for all the Python in one command), or with very many f-string fields, that names a function a
+  delete could use. See
   [What `bash-hard-deny` does not stop](#what-bash-hard-deny-does-not-stop) for its limits.
   Every refusal ends with a line naming the rule that fired and what triggered it, and is
   logged to telemetry (rule, command hash and trigger identifiers, never the command text):

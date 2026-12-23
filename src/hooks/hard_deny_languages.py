@@ -66,10 +66,14 @@ _PY_SHELL_DELETE_RE = re.compile(
 # Keyword arguments that carry the command; the others (shell, cwd, env, ...) do not.
 _PY_SHELL_COMMAND_KWARGS = frozenset({"args", "command", "cmd"})
 # The parser cannot be interrupted, so the hook's timer needs these limits beside it: of one text,
-# and of all the texts parsed for one command. The slowest text found, one f-string of `{a}` parts,
-# takes time that grows with the square of its length: about 0.6 s at this limit, 3.5 s at 500,000.
+# and of all the texts parsed for one command. Parsing takes at most about 1 microsecond a character,
+# except in a text with f-strings, where each `{` costs a pass over the text: at most about 0.1 s for
+# each 1e9 of (number of `{`) x (length), measured on Python 3.11 to 3.14. That product has its own
+# limit.
 MAX_PYTHON_CHARS = 200_000
-MAX_PYTHON_CHARS_PER_COMMAND = 400_000
+MAX_PYTHON_CHARS_PER_COMMAND = 300_000
+MAX_FSTRING_WORK_PER_COMMAND = 2_000_000_000
+_FSTRING_RE = re.compile(r"[ft]r?[\"']|r[ft][\"']", re.IGNORECASE)
 # The own name of every function whose call can delete. Python that holds none of them cannot be
 # refused for a call, whatever its imports rename.
 _ANY_CALL_RE = re.compile(
@@ -218,19 +222,28 @@ class PythonText:
     names: PythonNames
 
 
+def _fstring_work(src: str) -> int:
+    """(Number of `{`) x (length in bytes) of a text that may hold an f-string, else 0."""
+    if _FSTRING_RE.search(src) is None:
+        return 0
+    return src.count("{") * len(src.encode(errors="replace"))
+
+
 def too_long_and_harmless(src: str) -> bool:
-    """True for text past the parser's limit that names no function a delete needs, such as a large
+    """True for text past the parser's limits that names no function a delete needs, such as a large
     data file given to a script. It can be searched as text instead of refused."""
-    return len(src) > MAX_PYTHON_CHARS and _ANY_CALL_RE.search(src) is None
+    return (
+        len(src) > MAX_PYTHON_CHARS or _fstring_work(src) > MAX_FSTRING_WORK_PER_COMMAND
+    ) and _ANY_CALL_RE.search(src) is None
 
 
-# Characters parsed so far for the current command.
-_parsed_chars: Counter[str] = Counter()
+# Characters and f-string work parsed so far for the current command.
+_parsed: Counter[str] = Counter()
 
 
 def start_command() -> None:
     """Forget the texts of the command analysed before."""
-    _parsed_chars.clear()
+    _parsed.clear()
     python_text.cache_clear()
     python_deletes.cache_clear()
 
@@ -238,8 +251,12 @@ def start_command() -> None:
 @lru_cache(maxsize=8)
 def python_text(src: str) -> PythonText | None:
     """*src* parsed, or None when it is not valid Python. Callers must not change the result."""
-    _parsed_chars["python"] += len(src)
-    if len(src) > MAX_PYTHON_CHARS or _parsed_chars["python"] > MAX_PYTHON_CHARS_PER_COMMAND:
+    _parsed["chars"] += len(src)
+    _parsed["fstrings"] += _fstring_work(src)
+    if (
+        len(src) > MAX_PYTHON_CHARS or _parsed["chars"] > MAX_PYTHON_CHARS_PER_COMMAND
+        or _parsed["fstrings"] > MAX_FSTRING_WORK_PER_COMMAND
+    ):
         raise AnalysisBudgetExceeded("too much Python code to analyse")
     try:
         tree = ast.parse(src)

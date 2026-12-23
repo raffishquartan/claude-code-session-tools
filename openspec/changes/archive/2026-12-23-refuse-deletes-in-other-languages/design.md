@@ -49,10 +49,11 @@ Script files are matched on the call only, on an `fs`-like receiver, so other `.
 
 The hook is killed after 5 seconds and the command then runs, so slow analysis is a way through. Budgets
 count known loops, but not a slow regular expression or a loop nobody thought of. `main()` therefore sets an
-interval timer that raises the budget error after 2 seconds, wherever the analysis is; it repeats and is
+interval timer that raises the budget error after 1.5 seconds, wherever the analysis is; it repeats and is
 remembered, because Python drops an exception raised inside a destructor. The parser cannot be interrupted,
-so Python over 200,000 characters, or 400,000 in one command, is refused before parsing: the parser takes
-time that grows with the square of an f-string's length, 0.6 s at the first limit. After a refusal is printed
+so Python over 200,000 characters, or 300,000 in one command, is refused before parsing. In a text with
+f-strings each `{` costs the parser a pass over the text, so the number of `{` times the length has a limit of
+its own (at most about 0.2 s of parsing on Python 3.11, the slowest); ordinary long scripts stay far below it. After a refusal is printed
 and logged the process ends at once, because freeing the parsed code can take seconds and the harness waits for
 the exit. A script file past that limit that names no
 function a delete needs (a large data file, for example) is searched as text instead. The merged-branch check

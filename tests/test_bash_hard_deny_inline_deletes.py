@@ -586,6 +586,35 @@ def test_the_merged_branch_check_keeps_its_own_time_limit(monkeypatch: pytest.Mo
     assert _run_main("git push origin --delete old-branch", monkeypatch) == 0
 
 
+def test_an_fstring_that_is_slow_to_parse_is_refused() -> None:
+    for code in ('f"' + "{a}" * 60_000 + '"', "f'{a}'\n" * 28_000, 'rF"' + "{a}" * 60_000 + '"'):
+        with pytest.raises(bash_hard_deny.AnalysisBudgetExceeded):
+            check_command_detailed(f"python3 -c '{code.replace(chr(39), chr(34))}'", _CTX)
+
+
+def test_the_fstring_limit_counts_every_text_of_a_command() -> None:
+    codes = [f'b{i}\nf"' + "{a}" * 20_000 + '"' for i in range(3)]
+    assert _rule(f"python3 -c '{codes[0]}'") is None
+    with pytest.raises(bash_hard_deny.AnalysisBudgetExceeded):
+        check_command_detailed("; ".join(f"python3 -c '{c}'" for c in codes), _CTX)
+
+
+@pytest.mark.parametrize("line", [
+    'x = {"a": 1, "b": 2, "c": [3, 4, 5]}\n',  # many braces, no f-string
+    'print(f"total {count} of the files in the list were read")\n',
+])
+def test_a_long_ordinary_script_is_still_analysed(line: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.py"
+    script.write_text(line * (190_000 // len(line)) + "run = 1\n", encoding="utf-8")
+    assert _rule(f"python3 {script}") is None
+
+
+def test_a_large_data_file_of_braces_is_searched_as_text(tmp_path: Path) -> None:
+    data = tmp_path / "x.txt"
+    data.write_text('f"' + "{a}" * 60_000 + '"', encoding="utf-8")
+    assert _rule(f"python3 - {data} <<'EOF'\nprint(1)\nEOF") is None
+
+
 # ---- The whole process: the harness waits for its exit, not for the message ----
 
 # The hook is killed at 5 s. The rest is room for a slower or busy machine.
@@ -603,6 +632,9 @@ def _process_cases(size: int) -> dict[str, list[str]]:
         "statements-and-fstring": [*_texts("a\n", 2, size), fstring[0]],
         "one-and-fstring": [*_texts("a\n", 1, size), fstring[0]],
         "fstrings": fstring,
+        "longest-fstring-and-statements": [
+            *_texts("{a}", 1, 75_000, 'f"', '"'), *_texts("a\n", 1, size),
+        ],
         "three-statements": _texts("a\n", 3, size),
         "five-statements": _texts("a\n", 5, size),
         "three-calls": _texts("a()\n", 3, size),
