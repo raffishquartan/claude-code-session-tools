@@ -523,7 +523,8 @@ It does not stop:
   `gh api graphql` mutation with a field whose name starts `delete`. `gh label`, `cache` and `run delete`,
   `gh pr merge --delete-branch`, `gh api` with POST or PUT and other GraphQL mutations are allowed. A
   mutation in a file (`-F query=@delete.graphql`, `--input body.json`) or in a variable the line does not set
-  is not read.
+  to fixed text is not read, nor is one that reaches `gh` through `<(...)`, `xargs`, or a group or loop fed by
+  a heredoc. In a query written in a `$(...)` substitution, escaped quotes inside a string can be misread.
 - **Some requests that change data.** A method in a variable the line does not set to fixed text
   (`curl -X "$METHOD"`), an `http` or `xh` request that is a POST only because it sends data
   (`http example.com a=b`), options in a file or setting (`curl -K`, `wget -e`, a `gh` alias), and requests made

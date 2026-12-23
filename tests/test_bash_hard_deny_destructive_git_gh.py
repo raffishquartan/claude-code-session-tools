@@ -143,6 +143,15 @@ def test_the_text_of_another_graphql_field_is_not_the_query(command: str) -> Non
     f"gh api graphql -f query=\"$(cat)\" <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
     f"gh api graphql --field query=@- -f b=c <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
     "gh api graphql --input=- <<'EOF'\n{\"query\": \"mutation { deleteRef(input: {}) {x} }\"}\nEOF",
+    f"gh api graphql -F query=@/dev/stdin <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    f"echo 'mutation {{ deleteRef(input: {{}}) {{x}} }}' | gh api graphql -F query=@/dev/fd/0",
+    f"gh api graphql -f query=\"$(cat /dev/stdin)\" <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    f"gh api graphql -f query=\"$(</dev/stdin)\" <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    f"gh api graphql -f query=\"`cat`\" <<'EOF'\nmutation {{ {_DELETE} }}\nEOF",
+    "gh api graphql --input /dev/stdin <<'EOF'\n{\"query\": \"mutation { deleteRef(input: {}) {x} }\"}\nEOF",
+    "gh api graphql --input /dev/fd/0 <<'EOF'\n{\"query\": \"mutation { deleteRef(input: {}) {x} }\"}\nEOF",
+    "echo \"{\\\"query\\\": \\\"mutation { deleteRef(input: {refId: \\\\\\\"$ID\\\\\\\"}) {x} }\\\"}\" | gh api graphql --input -",
+    "gh api graphql --input - <<EOF\n{\"query\": \"mutation(\\$id: ID!) { deleteRef(input: {refId: \\$id}) {x} }\"}\nEOF",
 ])
 def test_the_query_is_read_wherever_it_is_spelled_out(command: str) -> None:
     assert _rule(command) == "gh-graphql-delete"

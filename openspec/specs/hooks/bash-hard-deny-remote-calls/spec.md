@@ -61,7 +61,7 @@ A command the earlier patterns over the raw text refuse SHALL stay refused, whet
 ### Requirement: The limits of these rules are documented
 The hook's README section SHALL say that these are not found: `gh` actions other than those above; a method held in a
 variable the line does not set to fixed text; `http` and `xh` requests that are a POST only because they send data;
-options in a file or setting (`curl -K`, `wget -e`, a `gh` alias); a GraphQL document in a file or in a variable the line does not set.
+options in a file or setting (`curl -K`, `wget -e`, a `gh` alias); a GraphQL document in a file or in a variable the line does not set to fixed text.
 
 #### Scenario: Unknown method
 - **WHEN** the command is `curl -X "$METHOD" URL`

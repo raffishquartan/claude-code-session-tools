@@ -77,9 +77,9 @@ _SOURCE_NOISE_RE = re.compile(
     + _COMMENT_OR_NAME,
     re.DOTALL,
 )
-# An argument of `gh api` that gives the query, and a query that is the command's own input.
+# An argument of `gh api` that gives the query, and one that takes the command's own input.
 _QUERY_ARGUMENT_RE = re.compile(r"(?:-[A-Za-z]*[fF]=?|--(?:raw-)?field=)?query=")
-_CAT_INPUT_RE = re.compile(r"\$\(\s*cat\s*-?\s*\)")
+_TAKES_INPUT_RE = re.compile(r"=@(?:-|/dev/stdin|/dev/fd/0)(?![\w/])|\$\(\s*cat(?:\s+-)?\s*(?:\)|<<)")
 _DELETE_FIELD_RE = re.compile(r"(?<![\w$])delete\w*\s*\(")
 
 
@@ -91,9 +91,10 @@ def _graphql_deletes(document: str, noise_re: re.Pattern[str] = _GRAPHQL_NOISE_R
 
 
 def _graphql_input(text: str) -> str:
-    """The query in a request body given to `gh api graphql --input`, or *text* itself."""
+    """The query in *text* if it is a JSON request body, else *text* itself. An expansion the body
+    holds, or an escaped `$` of a heredoc, does not stop it being read."""
     try:
-        body = json.loads(text)
+        body = json.loads(text.replace("\\$", "$"), strict=False)
     except (ValueError, RecursionError):
         return text
     query = body.get("query") if isinstance(body, dict) else None
@@ -137,15 +138,17 @@ def _changes(method: str) -> bool:
 def _gh(values: list[str], stdin: list[str], expanded: list[tuple[str, str]]) -> str | None:
     operands: list[str] = []
     documents: list[str] = []
+    others: list[str] = []  # values that are not the query
     options: set[str] = set()
-    deletes = body_from_stdin = False
+    deletes = False
     for name, value in _options(values, _GH_VALUE_LETTERS, _GH_VALUE_OPTIONS):
         if name:
             options.add(name)
             field, eq, document = value.removeprefix("=").partition("=")
             if field == "query" and eq:
                 documents.append(document)
-            body_from_stdin = body_from_stdin or (name == "--input" and value == "-")
+            else:
+                others.append(value)
             deletes = deletes or (
                 name in ("-X", "--method") and value.removeprefix("=").strip().upper() == "DELETE"
             )
@@ -157,9 +160,9 @@ def _gh(values: list[str], stdin: list[str], expanded: list[tuple[str, str]]) ->
         if all(o.rsplit("/", 1)[-1] != "graphql" for o in operands[1:]):
             return None
         sources = [raw for value, raw in expanded if _QUERY_ARGUMENT_RE.match(value)]
-        if "@-" in documents or any(map(_CAT_INPUT_RE.search, sources)):
-            documents += stdin
-        if body_from_stdin:
+        # The input is the query, or a body holding it, unless another field takes it.
+        others += (raw for value, raw in expanded if not _QUERY_ARGUMENT_RE.match(value))
+        if not any(map(_TAKES_INPUT_RE.search, others)):
             documents += map(_graphql_input, stdin)
         if any(map(_graphql_deletes, documents)) or any(
             _graphql_deletes(source, _SOURCE_NOISE_RE) for source in sources
