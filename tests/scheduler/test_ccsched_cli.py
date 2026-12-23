@@ -220,6 +220,15 @@ def test_failed_run_leaves_a_suspended_job_suspended(tmp_path: Path, monkeypatch
     assert st.load_all_state()["report"].suspended is True
 
 
+def test_resuming_a_disabled_job_says_it_is_still_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _add_ok(tmp_path)
+    sched, hooks = _suspend_report_job(tmp_path, monkeypatch)
+    assert _run(["disable", "report"], sched, hooks).returncode == 0
+    result = _run(["run", "report"], sched, hooks)
+    assert "resumed report" in result.stdout
+    assert "still disabled" in result.stdout
+
+
 def test_run_of_a_healthy_job_does_not_mention_resuming(tmp_path: Path) -> None:
     _add_ok(tmp_path)
     sched, hooks = _dirs(tmp_path)

@@ -168,17 +168,18 @@ def clear_in_flight(job_id: str) -> None:
         conn.close()
 
 
-def clear_suspended(job_id: str) -> None:
-    """Clear one job's suspended flag. No-op if the job has no state yet."""
+def clear_suspended(job_id: str) -> bool:
+    """Clear one job's suspended flag. True if it was set."""
     conn = store.connect()
     try:
-        conn.execute(
-            "UPDATE job_state SET suspended=0, updated_at=? WHERE job_id=?",
+        cur = conn.execute(
+            "UPDATE job_state SET suspended=0, updated_at=? WHERE job_id=? AND suspended=1",
             (_now_iso(), job_id),
         )
         conn.commit()
     finally:
         conn.close()
+    return cur.rowcount > 0
 
 
 def record_success(job_id: str, *, new_success: str, attempt_ts: str) -> None:
