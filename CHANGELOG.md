@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.7.0] - 2026-12-23
+
+### Added
+
+- `bash-hard-deny` finds commands hidden in another command's arguments or input, and applies every rule to
+  them:
+  - behind more wrappers: `npm exec`, `nix shell -c`, `nix run --`, `tox exec --`, `setarch`, `linux64`,
+    `prlimit`, `nsenter`, `systemd-inhibit`, `cgexec`, `rlwrap`, `lockf`, `envdir`, `toybox`, GNU `genv`,
+    `gnohup`, `gstdbuf` and `gtime`, and `rimraf` run by name through `yarn` or `pnpm`;
+  - after `fd -x` and `fd -X`;
+  - in options that run a command: `tar --to-command`, `--checkpoint-action=exec=` and `-I`, `rsync -e`,
+    `man -P`, `sort --compress-program`, `split --filter`, `less +!`, `zip -TT`, `rg --pre`;
+  - in shell escapes of `sqlite3`, `psql`, `mysql`, `ed`, `vim`, `gdb`, `lldb` and GNU `sed`, in arguments,
+    heredocs, here-strings and text from `echo` or `printf`.
+- It refuses more tools that delete: `zip -m`, `7z -sdel`, `rclone move` and `rclone sync` (allowed with
+  `--dry-run`), `rmtrash`, `safe-rm`, `trash-rm`, `trash-empty`, and AppleScript that tells Finder to delete.
+- It refuses a move into a temp folder named through a variable (`D=/tmp; mv f $D`, `mv f "$TMPDIR"`), as it
+  did when the folder was written out.
+- It refuses a crontab given in the command that names a delete, a function that runs what is piped to it
+  (`f() { sh; }; cat x | f`), and reads of the telemetry database by any command given its path.
+
 ## [5.6.0] - 2026-12-23
 
 ### Added
