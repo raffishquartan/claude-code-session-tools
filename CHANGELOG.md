@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.9.0] - 2026-12-23
+
+### Added
+
+- `bash-hard-deny` refuses `gh secret delete`, `gh variable delete` (and `remove`), `gh issue delete`, and
+  `gh api graphql` mutations with a field whose name starts `delete`.
+- It refuses `git push` with `--force`, `-f` or a `+` refspec. `--force-with-lease` alone stays allowed.
+- It refuses `git worktree remove --force`, unless the worktree's absolute path is inside the session's
+  scratchpad or `/tmp`, and `git stash clear`.
+
 ## [5.8.2] - 2026-12-23
 
 ### Fixed

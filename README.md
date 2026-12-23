@@ -373,7 +373,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
 - **`bash-hard-deny`** - every shell command passes a deny list first, with no bypass:
   deletes (`rm` and friends, including inside inline scripts), delete-by-move into temp or
   trash locations, force-deleting git branches, deleting remote branches, `gh api` with
-  DELETE, `gh release delete` and `delete-asset`, `gh repo delete`, `curl`, `wget`, `http` and `xh` calls that
+  DELETE, `gh release delete` and `delete-asset`, `gh repo`, `secret`, `variable` and `issue delete`, GraphQL
+  mutations that delete, `git push --force`, `git worktree remove --force`, `git stash clear`, `curl`, `wget`, `http` and `xh` calls that
   change or send data, `sudo`, and similar. A remote branch may be deleted in one case: the command
   is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own or after one
   `cd <absolute path> &&`, and `gh` (which
@@ -512,11 +513,18 @@ It does not stop:
 - **Some moves into a temp folder.** The destination is known when it is written out, held in a variable the
   line sets once to fixed text, or `$TMPDIR`. Any other variable is not followed.
 - **Losing data without deleting a file.** Overwriting or emptying a file, `git rm`,
-  `git reset --hard`, `git checkout -- .`, `git stash clear` and `git push --force` are all allowed.
+  `git reset --hard`, `git checkout -- .`, `git restore .`, `git stash drop` and
+  `git push --force-with-lease` are all allowed. Refused: `git push` with `--force`, `-f` or a `+` refspec;
+  `git stash clear`; and `git worktree remove --force`, unless the worktree's absolute path, written out, is
+  inside the scratchpad or `/tmp`. The same `--force` in a variable (`git push $OPTS`) is not seen.
 - **Deletes elsewhere.** Containers (including ones that mount your disk), clusters, databases and
-  cloud storage. For `gh`, only `gh api` with DELETE, `gh release delete`, `gh release delete-asset` and
-  `gh repo delete` are refused. `gh issue`, `label`, `cache`, `run` and `secret delete`,
-  `gh pr merge --delete-branch`, and `gh api` with POST, PUT or a GraphQL mutation are allowed.
+  cloud storage. For `gh`, only these are refused: `gh api` with DELETE, `gh release delete` and
+  `delete-asset`, `gh repo delete`, `gh secret delete`, `gh variable delete`, `gh issue delete`, and a
+  `gh api graphql` mutation with a field whose name starts `delete`. `gh label`, `cache` and `run delete`,
+  `gh pr merge --delete-branch`, `gh api` with POST or PUT and other GraphQL mutations are allowed. A
+  mutation in a file (`-F query=@delete.graphql`, `--input body.json`) or in a variable the line does not set
+  to fixed text is not read, nor is one that reaches `gh` through `<(...)`, `xargs`, or a group or loop fed by
+  a heredoc. In a query written in a `$(...)` substitution, escaped quotes inside a string can be misread.
 - **Some requests that change data.** A method in a variable the line does not set to fixed text
   (`curl -X "$METHOD"`), an `http` or `xh` request that is a POST only because it sends data
   (`http example.com a=b`), options in a file or setting (`curl -K`, `wget -e`, a `gh` alias), and requests made

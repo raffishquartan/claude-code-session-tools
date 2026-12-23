@@ -106,7 +106,9 @@ else - an attribute access, a variable from elsewhere, the pathlib form in a fil
 heredoc, or a Node delete - is still flagged.
 
   7. ``gh api ... DELETE``.
-  8. ``gh release delete`` / ``gh release rm`` / ``gh release delete-asset``, and ``gh repo delete``.
+  8. ``gh release delete`` / ``gh release rm`` / ``gh release delete-asset``, ``gh repo delete``,
+     ``gh secret delete`` and ``gh variable delete`` (or ``remove``), ``gh issue delete``, and
+     ``gh api graphql`` with a mutation field whose name starts ``delete``.
   9. curl/wget with a destructive HTTP method (-X DELETE/POST/PUT/PATCH,
      --request, --method ...) or an option that sends data (``--data``, ``--json``, ``-F``, ``-T``,
      ``--post-data``). 7 to 9 are read from parsed words (``hooks.hard_deny_remote``) and from the text.
@@ -123,6 +125,9 @@ heredoc, or a Node delete - is still flagged.
      ``git push <remote> --delete <branch>`` (or ``-d``), alone or after one
      ``cd <absolute path> &&``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
+     Also (14b) ``git push`` with ``--force``, ``-f`` or a ``+`` refspec (``--force-with-lease``
+     alone is allowed), (14c) ``git worktree remove --force`` unless the worktree's absolute path is
+     inside the scratchpad or /tmp, and (14d) ``git stash clear``.
  15. All of these again on each command another program runs from its arguments or input
      (``tar --to-command``, sqlite3 ``.shell``; ``hooks.hard_deny_arguments``), where no
      delete is allowed.
@@ -193,12 +198,21 @@ from hooks.hard_deny_code import (
 )
 from hooks.hard_deny_git import (
     FORCE_DELETE,
+    FORCE_DELETE_MESSAGE,
+    FORCE_PUSH,
+    FORCE_PUSH_MESSAGE,
     GIT_COMMAND_OPTS,
     GIT_RUNNER_SUBCOMMANDS,
     GLUED_OPTION_RE,
     REMOTE_DELETE,
     SHORT_COMMAND_OPTS,
+    STASH_CLEAR,
+    STASH_CLEAR_MESSAGE,
+    WORKTREE_MESSAGE,
     GitDeletion,
+    forced_worktree_remove,
+    git_keeps_paths,
+    git_only_inspects,
 )
 from hooks.hard_deny_languages import (
     CODE_OPTION_LANGUAGES,
@@ -236,9 +250,16 @@ from hooks.hard_deny_remote import (
     CURL_DATA,
     CURL_MUTATION,
     GH_API_DELETE,
+    GH_DELETE_RE,
+    GH_GRAPHQL_DELETE,
+    GH_ISSUE_DELETE,
     GH_RELEASE_DELETE,
     GH_REPO_DELETE,
+    GH_SECRET_DELETE,
+    GH_VARIABLE_DELETE,
     REMOTE_PROGRAMS,
+    UNPARSEABLE_DELETE_MESSAGE,
+    USER_DELETE_MESSAGES,
     remote_call,
 )
 from hooks.hard_deny_shapes import (
@@ -866,7 +887,7 @@ def _scan_heredoc_body(body: str, interpreter: str = "") -> str | None:
         return "mv-direct"
     if detect_script_move_to_tmp(body):
         return "mv-script"
-    if _GH_API_DELETE_RE.search(body) or _GH_RELEASE_DELETE_RE.search(body):
+    if any(r.search(body) for r in (_GH_API_DELETE_RE, _GH_RELEASE_DELETE_RE, GH_DELETE_RE)):
         return "gh-delete"
     if _HD_CURL_DELETE_RE.search(body):
         return "curl-delete"
@@ -952,9 +973,9 @@ _HEREDOC_MESSAGES: dict[str, str] = {
         "a python/node call."
     ),
     "gh-delete": (
-        "BLOCKED: Heredoc body fed to an interpreter contains a gh api DELETE or "
-        "gh release delete call. Use a dedicated MCP tool or ask the user for "
-        "explicit approval."
+        "BLOCKED: Heredoc body fed to an interpreter contains a gh api DELETE call or "
+        "a gh delete (release, repo, secret, variable or issue). Use a dedicated MCP tool or "
+        "ask the user for explicit approval."
     ),
     "curl-delete": (
         "BLOCKED: Heredoc body fed to an interpreter contains a curl/wget DELETE "
@@ -1330,8 +1351,10 @@ _OPAQUE_DELETE_MENTION_RE = re.compile(
 RULES = frozenset({
     "delete-opaque", "delete-outside-allowed", "inline-delete", "delete-by-move",
     "inline-delete-by-move", "script-file", "heredoc", GH_API_DELETE, GH_RELEASE_DELETE,
-    GH_REPO_DELETE, CURL_MUTATION, CURL_DATA, "sudo", "opentabs-self-approval", "telemetry-read",
-    "git-branch-force-delete", "git-push-delete", "unreadable-code", "analysis-error",
+    GH_REPO_DELETE, GH_SECRET_DELETE, GH_VARIABLE_DELETE, GH_ISSUE_DELETE, GH_GRAPHQL_DELETE,
+    CURL_MUTATION, CURL_DATA, "sudo", "opentabs-self-approval", "telemetry-read",
+    "git-branch-force-delete", "git-push-delete", "git-push-force", "git-worktree-force-remove",
+    "git-stash-clear", "unreadable-code", "analysis-error",
 })
 
 # Why a command is opaque.
@@ -2619,7 +2642,8 @@ def _scan_command(
         stdin = _spelled_out_stdin(feed, herestrings)
         scan.hidden_commands.extend(hidden_commands(name, rest, stdin))
         if name in REMOTE_PROGRAMS:
-            call = remote_call(name, _argument_values(rest, scan))
+            expanded = [(w.value, w.raw) for w in rest if w.dynamic]
+            call = remote_call(name, _argument_values(rest, scan), stdin, expanded)
             if call is not None:
                 scan.remote_calls.add(call)
         if name == "osascript" and finder_deletes([*(w.value for w in rest), *stdin]):
@@ -2698,7 +2722,9 @@ def _scan_command(
             scan.git_commands.append((rest, from_xargs))
             _scan_git_values(rest, scan, depth=depth, cid=cid)
             return
-        if name in ("git-push", "git-branch", "git-send-pack", "git-update-ref"):
+        if name in (
+            "git-push", "git-branch", "git-send-pack", "git-update-ref", "git-stash", "git-worktree",
+        ):
             scan.git_commands.append(((literal_word(name[4:]), *rest), from_xargs))
             return
         if name in ("mv", "gmv"):
@@ -3677,23 +3703,9 @@ def _links_or_moves(scan: _Scan) -> bool:
     names = scan.command_names & _LINK_OR_MOVE_COMMANDS
     if names == {"git"}:
         return any(
-            from_xargs or not _git_only_inspects(args) for args, from_xargs in scan.git_commands
+            from_xargs or not git_only_inspects(args) for args, from_xargs in scan.git_commands
         )
     return bool(names)
-
-
-def _git_only_inspects(args: tuple[Word, ...]) -> bool:
-    """True for a git command with a _GIT_INSPECT_SUBCOMMANDS subcommand, no setting, output file,
-    external diff or pager option, and every word spelled out."""
-    if any(w.dynamic or w.has_glob or w.brace for w in args):
-        return False
-    values = [w.value for w in args]
-    i = 0
-    while i < len(values) and values[i] in ("-C", "--no-pager"):
-        i += 2 if values[i] == "-C" else 1
-    return i < len(values) and values[i] in _GIT_INSPECT_SUBCOMMANDS and not any(
-        _GIT_WRITE_OR_RUN_OPT_RE.match(v) for v in values[i + 1:]
-    )
 
 
 def _outside_trigger(scan: _Scan, ctx: HookContext) -> str:
@@ -3828,16 +3840,7 @@ def _check_fixed_variable(
     return None
 
 
-# ---- Deletions by git: local branches (rule 13) and remote refs (rule 14) ----
-
-# Subcommands that change no file. _GIT_READ_SUBCOMMANDS is wider: it lists those that do not
-# write a file named in the line, and includes `stash` and `pull`.
-_GIT_INSPECT_SUBCOMMANDS = frozenset(
-    {"status", "log", "diff", "show", "rev-parse", "ls-files", "blame", "grep"}
-)
-# `--output`, `--ext-diff` and `--open-files-in-pager`, also abbreviated, and `-O` in a cluster.
-_GIT_WRITE_OR_RUN_OPT_RE = re.compile(r"--(ou|ext(?!ended)|op)|-[A-Za-z]*O")
-
+# ---- Git: branches, remote refs, forced pushes, worktrees and stashes (rules 13 and 14) ----
 
 def _git_deletes(
     args: tuple[Word, ...], rule: GitDeletion, depth: int, from_xargs: bool
@@ -3911,12 +3914,14 @@ def _runs_a_deletion(args: tuple[Word, ...], rule: GitDeletion, depth: int) -> b
     return False
 
 
-def _detect_git_deletion(command: str, rule: GitDeletion, depth: int = 0) -> bool:
+def _detect_git_deletion(
+    command: str, rule: GitDeletion, depth: int = 0, scan: _Scan | None = None
+) -> bool:
     """True if any command position in *command* does what *rule* looks for, or the command
-    cannot be read and its text mentions doing so."""
+    cannot be read and its text mentions doing so. *scan*: the scan of *command*, if made already."""
     if depth > _MAX_NESTING:
         return True
-    scan = _scan_whole(command)
+    scan = scan or _scan_whole(command)
     # A heredoc body is not scanned, and next to something that runs code it may be a script.
     unreadable = scan.opaque or (scan.runs_code and "<<" in command)
     if unreadable and rule.mentioned_in("\n".join([command, *scan.decoded_words])):
@@ -3929,12 +3934,17 @@ def _detect_git_deletion(command: str, rule: GitDeletion, depth: int = 0) -> boo
     return bool(from_python) and _detect_git_deletion(from_python, rule, depth + 1)
 
 
-def _detect_remote_delete(command: str) -> bool:
-    return _detect_git_deletion(command, REMOTE_DELETE)
-
-
-def _detect_git_branch_force_delete(command: str) -> bool:
-    return _detect_git_deletion(command, FORCE_DELETE)
+def _worktree_is_temporary(word: Word, ctx: HookContext, scan: _Scan) -> bool:
+    """True if the worktree *word* names is inside the scratchpad or the shared /tmp, under the rules
+    for any other delete. Only an absolute path counts: git also takes the last part of a worktree's
+    path, wherever that worktree is."""
+    return (
+        word.value.startswith("/")
+        and not scan.opaque
+        and not scan.command_names & (_LINK_OR_MOVE_COMMANDS - {"git"})
+        and all(not from_xargs and git_keeps_paths(args) for args, from_xargs in scan.git_commands)
+        and _target_in_scratchpad(word, _Delete((word,), allow_missing=True), ctx, scan)
+    )
 
 
 # ---- Top-level command patterns ----
@@ -4118,6 +4128,11 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         return Denial("gh-release-delete", (), "BLOCKED: gh release delete must be done by the user in their own terminal.")
     if GH_REPO_DELETE in scan.remote_calls:
         return Denial("gh-repo-delete", (), "BLOCKED: gh repo delete must be done by the user in their own terminal.")
+    for rule, message in USER_DELETE_MESSAGES.items():
+        if rule in scan.remote_calls:
+            return Denial(rule, (), message)
+    if _OPAQUE_UNPARSEABLE in scan.opacity and GH_DELETE_RE.search(command):
+        return Denial("gh-api-delete", (_OPAQUE_UNPARSEABLE,), UNPARSEABLE_DELETE_MESSAGE)
 
     # 9a. curl/wget with a destructive HTTP method.
     if CURL_MUTATION in scan.remote_calls or _CURL_METHOD_RE.search(command):
@@ -4197,19 +4212,13 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
             ))
 
     # 13. git branch force-delete (-D, or -d/--delete + -f/--force).
-    if _detect_git_branch_force_delete(command):
-        return Denial("git-branch-force-delete", (), (
-            "BLOCKED: git branch force-delete (-D, or -d/--delete combined with "
-            "-f/--force), or another command that can remove a local ref without a merge check "
-            "(git update-ref -d or --stdin, or git branch with all its options from xargs). If this branch's work already landed (e.g. a squash-merged "
-            "PR), tell the user the exact command and branch name and ask them to run "
-            "it themselves in their own terminal. Plain 'git branch -d <name>' (refuses "
-            "on anything not actually merged) is not blocked."
-        ))
+    git_scan = _scan_whole(command)
+    if _detect_git_deletion(command, FORCE_DELETE, scan=git_scan):
+        return Denial("git-branch-force-delete", (), FORCE_DELETE_MESSAGE)
 
     # 14. Removal of remote refs by git push, except the verified branch of a merged pull
     # request.
-    if _detect_remote_delete(command):
+    if _detect_git_deletion(command, REMOTE_DELETE, scan=git_scan):
         delete = parse_branch_delete(command)
         if depth:
             # Another program runs it, in a directory of its own choosing. Each query also takes
@@ -4232,6 +4241,16 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
                 "and any CI/PR referencing it - if it still needs deleting, tell the user the "
                 "exact command and branch name and ask them to run it in their own terminal."
             ))
+
+    # 14b-d. Forced pushes, forced worktree removals outside the scratchpad and /tmp, stash clears.
+    worktrees = forced_worktree_remove(lambda word: _worktree_is_temporary(word, ctx, scan))
+    for name, git_rule, message in (
+        ("git-push-force", FORCE_PUSH, FORCE_PUSH_MESSAGE),
+        ("git-worktree-force-remove", worktrees, WORKTREE_MESSAGE),
+        ("git-stash-clear", STASH_CLEAR, STASH_CLEAR_MESSAGE),
+    ):
+        if _detect_git_deletion(command, git_rule, scan=git_scan):
+            return Denial(name, (), message)
 
     # 15. Every rule again on each command another program runs from its arguments or input. No
     # delete is allowed there, not even in the scratchpad: the program chooses the directory and

@@ -1461,17 +1461,17 @@ def test_blocks_every_spelling_of_a_remote_deletion(
 ])
 def test_detects_a_deletion_in_a_command_it_cannot_read(command: str) -> None:
     # An earlier rule also blocks these, so ask rule 14's detector itself.
-    from hooks.bash_hard_deny import _detect_remote_delete
+    from hooks.bash_hard_deny import REMOTE_DELETE, _detect_git_deletion
 
-    assert _detect_remote_delete(command)
+    assert _detect_git_deletion(command, REMOTE_DELETE)
 
 
 def test_long_unreadable_commands_stay_well_inside_the_hook_timeout() -> None:
     # A hook killed by its timeout does not block, so the text match must be linear.
-    from hooks.bash_hard_deny import _detect_remote_delete
+    from hooks.bash_hard_deny import REMOTE_DELETE, _detect_git_deletion
 
     start = time.monotonic()
-    assert not _detect_remote_delete("ssh host '" + "git push " * 4000 + "'")
+    assert not _detect_git_deletion("ssh host '" + "git push " * 4000 + "'", REMOTE_DELETE)
     assert time.monotonic() - start < 2
 
 
@@ -1550,9 +1550,9 @@ def test_blocks_every_spelling_of_a_force_delete(
     "bash <<EOF\ngit branch -d -f x\nEOF",
 ])
 def test_detects_a_force_delete_in_a_command_it_cannot_read(command: str) -> None:
-    from hooks.bash_hard_deny import _detect_git_branch_force_delete
+    from hooks.bash_hard_deny import FORCE_DELETE, _detect_git_deletion
 
-    assert _detect_git_branch_force_delete(command)
+    assert _detect_git_deletion(command, FORCE_DELETE)
 
 
 @pytest.mark.parametrize("command", [
