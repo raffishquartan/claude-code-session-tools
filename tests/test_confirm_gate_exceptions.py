@@ -122,7 +122,6 @@ def test_empty_array_is_valid_and_has_no_rules() -> None:
             "\"field_equals_env\" must be a non-empty object",
         ),
         ("[" * 100_000, "not valid JSON"),
-        ("[" * 100_000 + "]" * 100_000, "not valid JSON"),
     ],
 )
 def test_invalid_values_yield_no_rules_and_an_error(raw: str, fragment: str) -> None:
@@ -130,6 +129,14 @@ def test_invalid_values_yield_no_rules_and_an_error(raw: str, fragment: str) -> 
     assert parsed.rules == ()
     assert parsed.error is not None
     assert fragment in parsed.error
+
+
+def test_deeply_nested_json_yields_no_rules_and_an_error() -> None:
+    # Which check refuses it depends on the interpreter: some give up parsing, some (3.14 on
+    # Linux) parse it and reject the entry.
+    parsed = parse_exceptions("[" * 100_000 + "]" * 100_000)
+    assert parsed.rules == ()
+    assert parsed.error is not None
 
 
 def test_one_bad_entry_disables_every_rule() -> None:
