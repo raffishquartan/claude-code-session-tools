@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.6.0] - 2026-12-23
+
+### Added
+
+- `bash-hard-deny` looks for deletes in the script file a command runs however it is run: `./x.sh`,
+  `source x.sh`, `/bin/bash x.sh`, `(bash x.sh)`, `bash -o pipefail x.sh`, `bash < x.sh`,
+  `python3.12 x.py` and `uv run x.py`, as it did for `bash x.sh` and `python3 x.py`. The first line of a
+  file run by its path decides which language it is read as. A file spelled from `~` is not read.
+- In shell scripts it finds deletes anywhere, not only at the start of a line or after `;`, `&` or `|`:
+  indented, after `then`, as `/bin/rm`, after `sudo`, with `find -delete` or `xargs`, and inside `$(...)`
+  or `trap`. In these new places a delete whose every target is held in a variable is still missed.
+- A shell script over 200,000 characters that names a delete is refused (`analysis-error`).
+
 ## [5.5.0] - 2026-12-23
 
 ### Added

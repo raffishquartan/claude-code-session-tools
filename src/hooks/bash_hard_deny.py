@@ -500,6 +500,7 @@ _FILE_PY_DEL_RE = re.compile(
 _COMMENT_LINE_RE = re.compile(r"^\s*#")
 # A script file longer than this is refused unread.
 _MAX_SCRIPT_BYTES = 10_000_000
+_JAVASCRIPT_RUNNERS = frozenset({"node", "nodejs", "bun", "deno", "tsx", "ts-node"})
 _NODE_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 
 
@@ -747,11 +748,17 @@ def _check_script_content(
     file: str, language: str, guidance: str, cwd: str | None
 ) -> Denial | None:
     """Return a refusal if the readable script *file* holds a destructive op or a delete-by-move
-    outside its comment lines. Otherwise None. *language* is the interpreter's name."""
+    outside its comment lines. Otherwise None. *language* is the interpreter's name, "shell", or
+    "path" for a file run by its own path."""
     # A relative script resolves against the shell's directory, not the hook's own.
     p = Path(file) if os.path.isabs(file) or cwd is None else Path(cwd) / file
     if not (p.is_file() and os.access(p, os.R_OK)):
         return None
+    if language == "path":
+        found = _program_language(p)
+        if found is None:
+            return None
+        language = found
     try:
         if p.stat().st_size > _MAX_SCRIPT_BYTES:
             raise AnalysisBudgetExceeded("script file too long to analyse")
@@ -774,6 +781,8 @@ def _check_script_content(
         destructive = bool(
             _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
         )
+    if not destructive and (language == "shell" or language in _SHELLS):
+        destructive = _shell_file_deletes(text)
     if destructive:
         return Denial("script-file", (_CONTENT_DELETE,), (
             f"BLOCKED: Script file '{file}' contains a destructive file "
@@ -790,6 +799,88 @@ def _check_script_content(
             f"a python/node call. {guidance}"
         ))
     return None
+
+
+def _program_language(file: Path) -> str | None:
+    """What runs *file* when it is started by its path: the interpreter its first line names, else
+    the one its suffix suggests, else a shell. None for a binary."""
+    try:
+        with file.open("rb") as handle:
+            first = handle.read(4096).split(b"\n", 1)[0]
+    except OSError:
+        return None
+    # A shell refuses a file with a NUL byte in its first line; a later one does not stop it.
+    if first.startswith(b"#!"):
+        names = [os.path.basename(w) for w in first[2:].decode(errors="replace").split()]
+        for name in names:
+            if _PYTHON_NAME_RE.match(name) or name == "uv":
+                return "python"
+            if name in _JAVASCRIPT_RUNNERS:
+                return "node"
+            if name in _SHELLS:
+                return "shell"
+    elif b"\0" in first:
+        return None
+    if file.suffix == ".py":
+        return "python"
+    if file.suffix in _NODE_SUFFIXES:
+        return "node"
+    return "other" if first.startswith(b"#!") else "shell"
+
+
+# A longer shell script is not parsed: it is refused when it names a delete. The parser takes about
+# 0.7 s at this limit.
+_MAX_SHELL_CHARS = 200_000
+_SHELL_QUOTING_RE = re.compile(r"[\\'\"]")
+_SUDO_ARG_OPTS = frozenset({"-u", "-g", "-p", "-C", "-h", "-U", "-T", "-r", "-t", "-D", "-R"})
+# Variables whose value is known well enough: a delete below one of them is not the script's own
+# temp file.
+_KNOWN_FOLDER_VARIABLES = frozenset({"HOME", "PWD", "OLDPWD"})
+
+
+def _is_held_in_variable(target: Word, names: NameInfo) -> bool:
+    """True for a delete target that starts with a variable whose value the script does not spell
+    out (`"$tmp"`, `$dir/x`), most often a temp file of its own."""
+    if not target.value.startswith(DYNAMIC):
+        return False
+    if not target.expansions:
+        return True
+    first = target.expansions[0]
+    return first.kind == "unknown" or (
+        first.kind == "param" and first.name not in _KNOWN_FOLDER_VARIABLES
+        and first.name not in names.literal and first.name not in names.loop_values
+    )
+
+
+# Cached: the raw words and the parsed command can both name the same file.
+@lru_cache(maxsize=8)
+def _shell_file_deletes(text: str) -> bool:
+    """True when a command anywhere in a shell script deletes (after `then`, as `/bin/rm`, with
+    `find -delete` or `xargs`, inside `$(...)`), unless every target is held in a variable.
+    Always used beside the text pattern, so it can only add refusals; a script that does not parse
+    has the pattern only."""
+    if "\0" in text.split("\n", 1)[0]:
+        return False  # a binary, which a shell refuses to run
+    text = text.replace("\0", "")  # as a shell does
+    if len(text) > _MAX_SHELL_CHARS:
+        plain = _SHELL_QUOTING_RE.sub("", text)
+        if _OPAQUE_DELETE_MENTION_RE.search(plain) or _DELETE_PROGRAM_RE.search(plain):
+            raise AnalysisBudgetExceeded("shell script too long to analyse")
+        return False
+    scan = _Scan(deadline=time.monotonic() + _TIME_BUDGET_SECONDS)
+    try:
+        commands = split_commands(text)
+        _scan_commands(commands, scan)
+        for cmd in commands:
+            # The scan stops at sudo, because a line that runs it is refused for that.
+            name, rest = _head_name(cmd)
+            if name in ("sudo", "doas"):
+                _scan_command(rest[_skip_options(rest, 0, _SUDO_ARG_OPTS):], scan)
+    except (ShellParseError, RecursionError):
+        return False
+    return any(reason != _DYNAMIC_COMMAND_WORD for reason in scan.unresolvable) or any(
+        not _is_held_in_variable(target, scan.names) for d in scan.deletes for target in d.targets
+    )
 
 
 def _script_language(execution: _Exec) -> str:
@@ -1040,6 +1131,7 @@ _ADMIN_PRIVILEGES_RE = re.compile(
 )
 # Programs that delete their operands, and the delete verb whose rules they follow.
 _DELETE_PROGRAMS = {"srm": "shred", "wipe": "shred", "rimraf": "rm", "trash": "rm", "trash-put": "rm"}
+_DELETE_PROGRAM_RE = re.compile(r"\b(?:" + "|".join(sorted(_DELETE_PROGRAMS)) + r")\b", re.IGNORECASE)
 # Variables whose value a program runs as a shell command.
 _COMMAND_VARIABLES = frozenset({
     "GIT_PAGER", "PAGER", "MANPAGER", "GIT_EDITOR", "EDITOR", "VISUAL", "GIT_SEQUENCE_EDITOR",
@@ -4054,6 +4146,20 @@ def _check_line(command: str, ctx: HookContext) -> Denial | None:
     )
     for file, language in dict.fromkeys(named):
         script = _check_script_content(file, language, guidance, script_cwd)
+        if script is not None:
+            return script
+    # And every other file the line runs as a program: by its path, sourced, given to any
+    # interpreter or read from `<`. Not one spelled from `~`: see the README.
+    programs = (
+        (e.path, _script_language(e)) for e in scan.executions
+        if not e.path.startswith("~") and (
+            (e.kind == "exact" and (e.interpreted or e.feed is not None))
+            # `uv run x.py` takes the file from the current directory.
+            or (e.kind == "name" and e.path.endswith(".py"))
+        )
+    )
+    for file, language in dict.fromkeys(programs):
+        script = _check_script_content(file, language, guidance, ctx.cwd)
         if script is not None:
             return script
 
