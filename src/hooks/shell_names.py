@@ -342,7 +342,6 @@ ADDED_WRAPPER_PAIRS: dict[tuple[str, str], WrapperSpec] = {
     ("npm", "exec"): _NPM_EXEC,
     ("npm", "x"): _NPM_EXEC,
     ("nix", "shell"): WrapperSpec(command_opts=_f("-c", "--command")),
-    ("nix", "run"): WrapperSpec(command_opts=_f("--")),
     ("tox", "exec"): WrapperSpec(command_opts=_f("--")),
     ("tox", "e"): WrapperSpec(command_opts=_f("--")),
 }

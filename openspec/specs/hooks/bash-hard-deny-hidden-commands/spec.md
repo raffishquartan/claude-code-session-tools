@@ -6,13 +6,20 @@ Defines where the `bash-hard-deny` PreToolUse hook looks for a command that anot
 ## Requirements
 
 ### Requirement: Commands behind added wrappers are read and only add refusals
-The hook SHALL check the command run by `npm exec` and `npm x` (also `-c TEXT`), `nix shell -c`, `nix run --`,
+The hook SHALL check the command run by `npm exec` and `npm x` (also `-c TEXT`), `nix shell -c`,
+`nix run FLAKE#PACKAGE -- ARGS` (as the program named like the package),
 `tox exec --`, `setarch`, `linux32`, `linux64`, `prlimit`, `nsenter`, `systemd-inhibit`, `cgexec`, `rlwrap`,
 `lockf`, `envdir`, `toybox`, `genv`, `gnohup`, `gstdbuf` and `gtime`, and `rimraf` run by name through `yarn` or
 `pnpm`. Reading one of them SHALL NOT allow any line that was refused while it was an unknown program.
 
 #### Scenario: Delete behind a wrapper
 - **WHEN** the command is `npm exec -- rimraf dist`, `gtime -v rm x`, `nsenter -t 1 -m rm x`, `setarch x86_64 -R rm x` or `pnpm rimraf dist`
+- **THEN** the command is blocked
+
+#### Scenario: Arguments of a nix package
+- **WHEN** the command is `nix run nixpkgs#ripgrep -- rm src`
+- **THEN** the command is allowed
+- **WHEN** the command is `nix run nixpkgs#bash -- -c 'rm x'`
 - **THEN** the command is blocked
 
 #### Scenario: Package manager commands
@@ -53,6 +60,15 @@ or `/tmp`. Commands nested more than five levels deep SHALL be refused.
 - **WHEN** the command is `rsync -e 'ssh -p 22' a b:`, `tar -I zstd -cf a.tar.zst d` or `man -P cat rm`
 - **THEN** the command is allowed
 
+### Requirement: A hidden remote branch deletion is refused without a query
+The hook SHALL refuse the deletion of a remote branch by a command that another program runs, without querying
+GitHub: the other program chooses the directory, and the queries of several such commands would outlast the hook's
+timeout.
+
+#### Scenario: Remote branch
+- **WHEN** the command is `tar -C /srv/other -xf a.tar --to-command='git push origin --delete b1'`
+- **THEN** the command is blocked with rule `git-push-delete` and GitHub is not queried
+
 ### Requirement: Shell escapes spelled out in the line are checked by every rule
 The hook SHALL apply every rule, with no scratchpad or `/tmp` allowance, to the commands in shell escapes of
 `sqlite3`, `psql`, `mysql`, `ed`, `vim` and its variants, `gdb`, `lldb` and `sed` (`e`, and `s///e`), when the text is
@@ -68,13 +84,19 @@ an argument, a heredoc, a here-string, or comes from an `echo` or `printf` piped
 
 ### Requirement: More tools that delete are refused
 The hook SHALL refuse with rule `delete-outside-allowed`: `zip -m` or `--move`, `7z -sdel`, `rclone move`, `moveto`
-or `sync` without `-n` or `--dry-run`, and `trash-empty`. `rmtrash`, `safe-rm` and `trash-rm` SHALL be treated like
+or `sync` without `-n` (also in a cluster), `--dry-run` or `--help`, and `trash-empty` without `--dry-run` or `--help`. `rmtrash`, `safe-rm` and `trash-rm` SHALL be treated like
 `rm`. AppleScript or JXA in the line that addresses Finder and deletes or uses its trash SHALL be refused with rule
 `inline-delete`.
 
 #### Scenario: Tools that delete their input
 - **WHEN** the command is `zip -rm a.zip d`, `7z a -sdel a.7z f` or `rclone sync a b:`
 - **THEN** the command is blocked with rule `delete-outside-allowed`
+
+#### Scenario: Previews and split archives
+- **WHEN** the command is `rclone sync a b: -vn`, `rclone sync --help`, `trash-empty --dry-run` or `zip -s100m -r a.zip d`
+- **THEN** the command is allowed
+- **WHEN** the command is `rclone sync --dry-run=false a b:`
+- **THEN** the command is blocked
 
 #### Scenario: Finder
 - **WHEN** the command is `osascript -e 'tell application "Finder" to delete POSIX file "/home/alice/x"'`
@@ -109,11 +131,13 @@ refused with rule `unreadable-code` and trigger `stdin-code`.
 - **THEN** the command is blocked with trigger `stdin-code`
 
 ### Requirement: The telemetry database is protected from every reader
-A command given a path with a folder in it whose base name is `telemetry.db` SHALL be refused with rule `telemetry-read`, unless it is
-`ls`, `stat`, `ccst`, `test`, `[`, `echo`, `du`, `find` or `git`, or `CCST_FIRES_ACCESS=1` is set.
+A command given a path with a folder in it whose base name is `telemetry.db` SHALL be refused with rule
+`telemetry-read`, unless `CCST_FIRES_ACCESS=1` is set or it is `ls`, `gls`, `eza`, `stat`, `ccst`, `test`, `[`, `echo`,
+`printf`, `du`, `find`, `git`, `realpath`, `readlink`, `basename`, `dirname`, `file`, `wc`, `lsof`, `chmod` or `export`. A
+wrapper is judged by the command it runs, and the pattern given to `grep` or `rg` is not a path.
 
 #### Scenario: Copy
 - **WHEN** the command is `cp ~/.local/share/claude/telemetry.db x`
 - **THEN** the command is blocked with rule `telemetry-read`
-- **WHEN** the command is `ls -l ~/.local/share/claude/telemetry.db`
+- **WHEN** the command is `ls -l ~/.local/share/claude/telemetry.db`, `time ls /x/telemetry.db` or `grep -rn '/telemetry.db' src`
 - **THEN** the command is allowed

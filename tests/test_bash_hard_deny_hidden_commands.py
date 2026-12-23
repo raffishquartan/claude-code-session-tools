@@ -31,7 +31,8 @@ _WRAPPED = [
     "genv rm -rf x", "genv A=1 rm x", "genv -S 'rm x'", "gnohup rm x &", "gstdbuf -oL rm x",
     "gstdbuf -o L rm x", "gtime -v rm x", "gtime -f %e rm x", "toybox rm x",
     "nix shell nixpkgs#coreutils -c rm x", "nix shell nixpkgs#coreutils --command rm x",
-    "nix run nixpkgs#coreutils -- rm x", "tox exec -e py312 -- rm x", "tox e -- rm x",
+    "nix run nixpkgs#coreutils -- rm x", "nix run nixpkgs#rimraf -- dist", "nix run nixpkgs#bash -- -c 'rm x'",
+    "nix run --impure 'nixpkgs#legacyPackages.x.bash^out' -- -c 'rm x'", "tox exec -e py312 -- rm x", "tox e -- rm x",
     "setarch x86_64 rm x", "setarch x86_64 -R rm x", "setarch -R rm x", "linux64 rm x", "linux32 -R rm x",
     "prlimit --nofile=10 rm x", "prlimit --nofile 10 rm x", "nsenter -t 1 -m rm x",
     "nsenter --target 1 --mount -- rm x", "systemd-inhibit --what=idle rm x",
@@ -65,6 +66,7 @@ def test_a_directory_change_behind_a_wrapper_leaves_no_temp_allowance() -> None:
 @pytest.mark.parametrize("command", [
     "npm exec -- eslint .", "npm run build", "npm rm lodash", "npm exec tsc -- --noEmit",
     "yarn rm lodash", "pnpm rm lodash", "yarn add rimraf", "pnpm add -D rimraf", "yarn why rimraf",
+    "nix run nixpkgs#ripgrep -- rm src", "nix run nixpkgs#tldr -- rm", "nix run . -- rm", "nix run -- rm",
     "nix run nixpkgs#hello", "nix shell nixpkgs#jq -c jq . a.json", "tox -e py312", "tox run -- -k rm",
     "genv", "genv A=1 ls", "gtime -v make", "setarch x86_64 make", "prlimit", "prlimit --pid 1",
     "gtime rm /tmp/hdr-hidden-a", "rlwrap sqlite3 a.db",
@@ -191,7 +193,10 @@ def test_other_moves_through_a_variable_are_allowed(command: str) -> None:
 # ---- Tools that delete ----
 
 @pytest.mark.parametrize("command", [
-    "zip -m a.zip f", "zip -rm a.zip d", "zip --move a.zip f", "7z a -sdel a.7z f", "7zz a a.7z f -sdel",
+    "zip -m a.zip f", "zip -9qrm a.zip d", "zip -sfm a.zip f", "zip -rsdm a.zip d", "zip -s 100m -m a.zip d",
+    "zip -rm a.zip d", "zip --move a.zip f", "7z a -sdel a.7z f", "7zz a a.7z f -sdel",
+    "rclone sync --dry-run=false a b:", "rclone sync -n --dry-run=false a b:", "rclone sync -n -n=false a b:",
+    "rclone sync -fn a b:", "rclone sync -- a -n", "rclone sync -v a b:", "trash-empty -f",
     "rclone move a b:", "rclone moveto a b:", "rmtrash f", "safe-rm -rf d", "trash-empty", "trash-empty 30",
     "osascript -e 'tell application \"Finder\" to delete POSIX file \"/home/alice/x\"'",
     "osascript <<'EOF'\ntell application \"Finder\"\nempty trash\nend tell\nEOF",
@@ -203,6 +208,9 @@ def test_a_tool_that_deletes_is_refused(command: str) -> None:
 
 
 @pytest.mark.parametrize("command", [
+    "zip -s100m -r a.zip d", "zip -rs100m a.zip d", "zip -Pmy-word a.zip f", "rclone sync -nv a b:",
+    "rclone sync a b: -vn", "rclone sync --dry-run=true a b:", "rclone sync --help", "rclone move --help",
+    "trash-empty --dry-run", "trash-empty --dry-run 30",
     "zip -r a.zip my-dir -x '*.m'", "zip -9 a.zip -- m", "7z a a.7z f", "rclone copy a b:", "rclone ls b:",
     "rclone move --dry-run a b:", "rclone sync -n a b:", "trash-list", "trash-empty --help",
     "osascript -e 'tell application \"Finder\" to activate'",
@@ -250,6 +258,9 @@ def test_other_functions_are_allowed(command: str) -> None:
 @pytest.mark.parametrize("command", [
     "cp ~/.local/share/claude/telemetry.db x", "base64 /x/telemetry.db", "grep -a deny /x/telemetry.db",
     "sqlite3 '/x/telemetry.db' .dump", "timeout 5 dd if=/x/telemetry.db of=y", "cp /x/telemetry.db-wal y",
+    "time cat /x/telemetry.db", "gtime -v cp /x/telemetry.db y", "xargs -a /x/telemetry.db echo",
+    "grep -e deny /x/telemetry.db", "grep -f words /x/telemetry.db", "grep -rfwords /x/telemetry.db",
+    "grep --file=words /x/telemetry.db", "rg --regexp=a /x/telemetry.db", "grep -c x y /x/telemetry.db",
 ])
 def test_any_read_of_the_telemetry_database_is_refused(command: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CCST_FIRES_ACCESS", raising=False)
@@ -260,10 +271,32 @@ def test_any_read_of_the_telemetry_database_is_refused(command: str, monkeypatch
 
 @pytest.mark.parametrize("command", [
     "ls -l /x/telemetry.db", "stat /x/telemetry.db", "test -f /x/telemetry.db", "git add docs/telemetry.db.md",
-    "grep -rn telemetry.db src",
+    "grep -rn telemetry.db src", "time ls /x/telemetry.db", "command ls /x/telemetry.db", "gtime ls /x/telemetry.db",
+    "grep -rn '/telemetry.db' src", "rg 'claude/telemetry.db' README.md", "grep -rne /telemetry.db src",
+    "grep --regexp /telemetry.db src", "realpath /x/telemetry.db", "basename /x/telemetry.db", "wc -c /x/telemetry.db",
+    "export DB=/x/telemetry.db", "chmod 600 /x/telemetry.db", "printf '%s' /x/telemetry.db",
 ])
 def test_naming_the_telemetry_database_is_allowed(command: str) -> None:
     assert _rule(command) is None
+
+
+# ---- Remote branch deletes ----
+
+@pytest.mark.parametrize("command", [
+    "tar -C /srv/other -xf a.tar --to-command='git push origin --delete b1'",
+    "sqlite3 z.db '.shell git push origin --delete b1'",
+])
+def test_a_hidden_remote_delete_is_refused_without_asking_github(
+    command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other program picks the directory, so the pull request found could belong to another
+    repository; and each query takes seconds."""
+    asked: list[object] = []
+    monkeypatch.setattr(bash_hard_deny, "refusal_reason", lambda delete, _cwd: asked.append(delete))
+    assert _rule("git push origin --delete b1") is None
+    assert len(asked) == 1
+    assert _rule(command) == "git-push-delete"
+    assert len(asked) == 1
 
 
 # ---- Time ----
