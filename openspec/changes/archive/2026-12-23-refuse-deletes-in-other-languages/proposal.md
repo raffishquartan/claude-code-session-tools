@@ -2,7 +2,7 @@
 
 `bash-hard-deny` knows four Python delete spellings and two Node ones in inline code. The everyday others
 (`Path(...).unlink()`, `os.rmdir`, `from shutil import rmtree`, `fs.rmSync`) pass, and an agent can write
-them by accident. It also refuses inline Python that only prints the name of a delete function.
+them by accident.
 
 ## What Changes
 
@@ -11,11 +11,11 @@ them by accident. It also refuses inline Python that only prints the name of a d
   `os.rmdir` and `os.removedirs`.
 - Node deletes are found by method name in inline code, heredocs and script files, with the Bun and Deno
   forms in `bun -e` and `deno eval`.
-- Ruby, Perl, R and Julia delete names count as delete mentions beside those programs. `Rscript -e`,
-  `R -e` and `julia -e` become opaque runners.
+- Ruby and Perl delete names count as delete mentions beside those programs. Deletes in `Rscript -e`,
+  `R -e` and `julia -e` code are refused.
 - The scratchpad and temp-file allowances for inline code cover the new Python spellings; the scratchpad
   one covers the new Node spellings.
-- Inline Python that only names a delete in a string or comment is allowed when nothing could run it.
+- A timer and size limits refuse a command whose analysis would outlast the hook's timeout.
 - Minor release 5.5.0.
 
 ## Capabilities

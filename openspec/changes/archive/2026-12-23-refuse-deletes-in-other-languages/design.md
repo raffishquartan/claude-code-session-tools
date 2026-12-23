@@ -5,8 +5,7 @@ hides a call. Inline code is matched against a short text pattern. Node has only
 
 ## Goals / Non-Goals
 
-Goals: refuse the ordinary spellings; refuse everything refused today, except Python that only names a
-delete.
+Goals: refuse the ordinary spellings; refuse everything refused today; finish inside the hook's timeout.
 
 Non-goals: names a program builds at run time; script files run any way but the ones already read; Ruby,
 Perl, R and Julia script files; `tsx -e`.
@@ -16,7 +15,7 @@ Perl, R and Julia script files; `tsx -e`.
 ### D1. The new checks are added to the old ones
 
 Each place keeps its text or parse check and is also refused when the new one finds a delete, so a mistake
-in the new code cannot allow what was refused. The one place that loosens is D5.
+in the new code cannot allow what was refused. Nothing loosens.
 
 ### D2. Python names
 
@@ -24,7 +23,8 @@ One pass collects what each name may stand for: imports, star imports of the kno
 assignments of a name, an attribute or `__import__('os')`. Scope is ignored, so a name used for two things
 counts as both. A module reached through another (`pathlib.os`) is matched on the last two parts. A delete
 function that is only mentioned as a value (`map(os.remove, xs)`) is a delete with an unknown target.
-Aliases are kept only for the modules that matter, so the work stays linear in the length of the script.
+What a name stands for is kept only as an entry of the fixed list of known functions and modules, so the
+sets cannot grow with the script and the work stays linear. Each text is parsed once and the result shared.
 
 Code that builds code at run time is also searched as text, less the deletes already approved.
 
@@ -39,26 +39,36 @@ to remove parents. Files and heredocs keep having no scratchpad allowance.
 ### D4. Node, Bun and Deno
 
 There is no parser, so methods are matched by name on any receiver, and plain names when a destructuring or
-import brings them in. A string that names one is refused. The scratchpad allowance needs a complete
+import brings them in. A name inside a string or comment does not count, but only while a simple scan can
+follow the text: it gives up at the first regular expression, division or template with code, and when the
+code can run or write text, and then every name counts. The scratchpad allowance needs a complete
 literal first argument. `cp` turns it off as well as links and moves, because a copied tree can hold links.
-Script files are matched on the call only, on an `fs`-like receiver, so comments and other `.rm(` methods
-do not count.
+Script files are matched on the call only, on an `fs`-like receiver, so other `.rm(` methods do not count.
 
-### D5. Python that only names a delete
+### D5. Time
 
-Allowed only when the matches are all inside strings and comments; the code imports nothing outside a short
-list of modules that run no text, uses no `exec`-like, private or double-underscore name and writes no file;
-and the line is one such command beside plain readers, with no file written and no other program.
-`python3 -i` is excluded because it reads a program from stdin afterwards. Anything else keeps the refusal.
+The hook is killed after 5 seconds and the command then runs, so slow analysis is a way through. Budgets
+count known loops, but not a slow regular expression or a loop nobody thought of. `main()` therefore sets an
+interval timer that raises the budget error after 2.5 seconds, wherever the analysis is; it repeats and is
+remembered, because Python drops an exception raised inside a destructor. The parser cannot be interrupted,
+so Python over 500,000 characters is refused before parsing. A script file past that limit that names no
+function a delete needs (a large data file, for example) is searched as text instead. The merged-branch check
+pauses the timer: it has time limits of its own.
+
+An exemption for inline Python that only prints a delete name was tried and dropped. Text can reach an
+interpreter in more ways than a list can hold.
 
 ### D6. Other languages
 
 `ruby` and `perl` were already opaque; only the names were missing. They are searched only beside those
-programs, because `file.remove` is an ordinary method elsewhere. `Rscript`, `R` and `julia` are opaque only
-when given code, so `Rscript plot.R; rm <scratchpad>/a` stays allowed.
+programs, because `file.remove` is an ordinary method elsewhere. R and Julia code is searched directly for its
+own delete calls: making the runners opaque would refuse `rm(list=ls())`, which removes variables, and
+`Rscript -e '...' && rm <scratchpad>/a`.
 
 ## Risks
 
 Inline cleanup of a computed path (`for p in Path('build').glob('*.o'): p.unlink()`) is newly refused, as it
 already was in heredocs. A Node build script that clears its output folder is newly refused when run as
 `node build.js`, as `bash build.sh` already is. Neither occurs in the replayed history; see tasks.
+Inline Python that calls `unlink` on a shared memory block is allowed only when the code creates the block
+under a plain name. A system without interval timers (Windows) has the size limits only.

@@ -2,7 +2,12 @@
 refuse-deletes-in-other-languages). Every string is only analysed, never run."""
 from __future__ import annotations
 
+import io
+import json
+import re
+import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -118,6 +123,11 @@ def test_other_inline_python_deletes_are_refused(command: str) -> None:
     "import os, tempfile; d = tempfile.mkdtemp(); os.rmdir(d)",
     "from tempfile import mkstemp; from os import remove; fd, p = mkstemp(); remove(p)",
     "import tempfile; from pathlib import Path; fd, p = tempfile.mkstemp(); Path(p).unlink()",
+    "import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()); (d / 'a').unlink()",
+    "import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()); p = d / 'a'; p.unlink()",
+    "import tempfile; from pathlib import Path; f = tempfile.NamedTemporaryFile(); Path(f.name).unlink()",
+    "import tempfile, os\nfrom pathlib import Path\nwith tempfile.TemporaryDirectory() as d:\n (Path(d) / 'a').unlink()",
+    "import tempfile, os\nwith tempfile.TemporaryDirectory() as d:\n os.rmdir(os.path.join(d, 'a'))",
 ])
 def test_inline_python_scratch_deletes_stay_allowed(code: str, pad: HookContext) -> None:
     assert _rule(f'python3 -c "{code}"'.replace("{P}", str(pad.scratchpad)), pad) is None
@@ -133,6 +143,12 @@ def test_inline_python_scratch_deletes_stay_allowed(code: str, pad: HookContext)
     "ln -s /home/alice {P}/a; python3 -c \"from pathlib import Path; Path('{P}/a/x').unlink()\"",
     "python3 -c \"import os; os.removedirs('{P}/a/b')\"",
     "python3 -c \"import sys; getattr(sys, 'x', 0); from pathlib import Path; Path('{P}/a').unlink(); exec('q.unlink()')\"",
+    # Not, or not only, a temp folder the code made.
+    "python3 -c \"import tempfile; from pathlib import Path; d = tempfile.mkdtemp(); d = '/home/alice'; Path(d).rmdir()\"",
+    "python3 -c \"import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()); (d / '../x').unlink()\"",
+    "python3 -c \"import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()); (d / '/home/alice/x').unlink()\"",
+    "python3 -c \"import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()) / '/home/alice'; d.rmdir()\"",
+    "python3 -c \"import tempfile; from pathlib import Path; d = Path(tempfile.mkdtemp()); (d / x).unlink()\"",
     # The name is bound twice, or is a parameter: its value is not known.
     "python3 -c \"from pathlib import Path; p = Path('{P}/a'); p = Path('/home/alice/x'); p.unlink()\"",
     "python3 -c \"from pathlib import Path; p = Path('{P}/a'); (lambda p: p.unlink())(Path('/home/alice/x'))\"",
@@ -149,26 +165,28 @@ def test_inline_python_scratch_escapes_are_refused(command: str, pad: HookContex
     "import os as o; print(o.getcwd())",
     "from pathlib import Path; print(Path('/home/alice/x').read_text())",
     "print('Path(x).unlink()')",
+    "from multiprocessing import shared_memory; s = shared_memory.SharedMemory(create=True, size=9); s.unlink()",
 ])
 def test_harmless_inline_python_is_allowed(code: str) -> None:
     assert _rule(f'python3 -c "{code}"') is None
 
 
-# ---- Inline Python that only names a delete ----
+# ---- Text that names a delete ----
 
 @pytest.mark.parametrize("command", [
+    # Harmless, but text can run in more ways than a list can name, so naming one is enough.
     "python3 -c \"print('os.remove')\"",
     "python3 -c \"print('shutil.rmtree is a function')\" | head -3",
-    "python3 -c \"import sys; print(sys.stdin.read().count('os.unlink'))\"",
-    "cd /home/alice && python3 -c \"import re; print(re.findall('os.remove', open('x.py').read()))\"",
     "python3 -c \"print(1)  # os.remove\"",
-])
-def test_inline_python_that_only_names_a_delete_is_allowed(command: str) -> None:
-    assert _rule(command) is None
-
-
-@pytest.mark.parametrize("command", [
-    # The text can run.
+    # The text runs, or is written where something else runs it.
+    "python3 -c 'import typing\nclass A:\n x: \"[os.remove(1) for os in [__import__(1)]]\"\ntyping.get_type_hints(A)'",
+    "python3 -c 'import string, pathlib\nstring.Formatter().get_field(\"0.os.remove\", (pathlib,), {})[0](\"/home/alice/x\")'",
+    "python3 -c 'import pathlib\nmatch pathlib:\n case object(os=o): o.remove(\"/home/alice/x\")\nprint(\"os.remove\")'",
+    "uv $(python3 -c 'print(\"run python -c [os.remove(1)for(os)in[x]]\")')",
+    "python3 -c 'print(\"import os; os.remove(1)\")' | sort -o .git/hooks/post-commit",
+    "python3 -c 'print(\"import os; os.remove(1)\")' | uniq - sitecustomize.py",
+    "python3 -c 'print(\"import os; os.remove(1)\")' > \"$HOME/x.py\"",
+    "python3 -c 'open(*[\"x.py\",\"w\"]).write(\"import os; os.remove(1)\")'",
     "python3 -c \"exec('import os; os.remove(p)')\"",
     "python3 -c \"e = exec; e('import os; os.remove(p)')\"",
     "python3 -c \"__builtins__.exec('import os; os.remove(p)')\"",
@@ -197,7 +215,7 @@ def test_inline_python_that_only_names_a_delete_is_allowed(command: str) -> None
     "python3 x.py os.remove",
     "echo python3 -c \"print('os.remove')\"",
 ])
-def test_text_that_may_run_stays_refused(command: str) -> None:
+def test_text_that_names_a_delete_stays_refused(command: str) -> None:
     assert _rule(command) is not None
 
 
@@ -220,6 +238,15 @@ _NODE_DELETES = [
     "require('fs')['rmSync']('/home/alice/x')",
     "require('fs')['rm']('/home/alice/x', () => {})",
     "require('child_process').spawnSync('rm', ['/home/alice/x'])",
+    "eval('require(1).rmSync(2)')",
+    "const s = 'it'; require('fs').rmSync('/home/alice/x'); const t = 'is'",
+    "x.match(/'/); require('fs').rmSync('/home/alice/x'); y = 'a'",
+    "x.match(/[/']/); require('fs').rmSync('/home/alice/x'); y = 'a'",
+    "x = 'http://a'; require('fs').rmSync('/home/alice/x')",
+    "if (x) /'/.test(y); require('fs').rmSync('/home/alice/x'); z = 'a'",
+    "// note\u2028require('fs').rmSync('/home/alice/x')",
+    "// note\rrequire('fs').rmSync('/home/alice/x')",
+    "require('fs').writeFileSync('x.js', 'fs.rmSync(1)')",
 ]
 
 
@@ -258,6 +285,36 @@ def test_node_script_file_delete_is_refused(code: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("code", [
+    "x = `a${\"`\"}`; fs.rmSync(p); y = \"b\"",
+    "<!-- `\nfs.rmSync(p)\n<!-- `",
+    "y = '\\\\'; fs.rmSync(p); z = 'a'",
+])
+def test_text_in_a_node_script_does_not_hide_a_delete(code: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.js"
+    script.write_text(code, encoding="utf-8")
+    assert _rule(f"node {script}") == "script-file"
+
+
+@pytest.mark.parametrize("command", [
+    "node -e 'console.log(\"require(1).rmSync(2)\")' | node",
+    "node -e 'console.log(\"require(1).rmSync(2)\")' > x.js; node x.js",
+])
+def test_node_text_that_another_node_runs_is_refused(command: str) -> None:
+    assert _rule(command) is not None
+
+
+@pytest.mark.parametrize("code", [
+    "console.log('call fs.rmSync() by hand')",
+    "// fs.rmSync(p)\n/* fs.rmSync(p) */\nconsole.log(1)",
+    "api.rm('x')",
+])
+def test_node_script_file_that_only_names_a_delete_is_allowed(code: str, tmp_path: Path) -> None:
+    script = tmp_path / "x.js"
+    script.write_text(code, encoding="utf-8")
+    assert _rule(f"node {script}") is None
+
+
+@pytest.mark.parametrize("code", [
     "require('fs').rmSync('{P}/a', {recursive: true})",
     "require('fs').rmSync('{P}/a')",
     "const {rmSync} = require('fs'); rmSync('{P}/a')",
@@ -287,6 +344,9 @@ def test_inline_node_scratch_escapes_are_refused(code: str, pad: HookContext) ->
     "node -e \"const s = new Set([1]); s.delete(1)\"",
     "node -e \"const o = {rm: 1}; console.log(o)\"",
     "node -p \"process.platform\"",
+    "node -e 'console.log(require(\"fs\").readFileSync(\"a.js\",\"utf8\").includes(\"rmSync\"))'",
+    "node -e 'console.log(require(\"./package.json\").scripts.rm)'",
+    "node -e 'let n = 1; // not fs.rmSync()\nconsole.log(n)'",
     "deno eval \"console.log(Deno.cwd())\"",
     "bun -e \"console.log(await Bun.file('x').text())\"",
 ])
@@ -301,23 +361,36 @@ def test_harmless_inline_node_is_allowed(command: str) -> None:
     "ruby -rfileutils -e \"FileUtils.rm_rf('/home/alice/x')\"",
     "ruby -rfileutils -e \"FileUtils.remove_entry_secure('/home/alice/x')\"",
     "ruby -e \"Dir.delete('/home/alice/x')\"",
+    "ruby -rpathname -e \"Pathname.new('/home/alice/x').delete\"",
     "perl -MFile::Path -e \"remove_tree('/home/alice/x')\"",
     "perl -MFile::Path=rmtree -e \"rmtree('/home/alice/x')\"",
+])
+def test_ruby_and_perl_deletes_are_refused(command: str) -> None:
+    assert _rule(command) == "delete-opaque"
+
+
+@pytest.mark.parametrize("command", [
     "Rscript -e \"file.remove('/home/alice/x')\"",
     "Rscript -e \"unlink('/home/alice/x', recursive = TRUE)\"",
     "Rscript --vanilla -e \"fs::dir_delete('/home/alice/x')\"",
+    "Rscript -e \"system('rm -rf /home/alice/x')\"",
     "R -e \"file.remove('/home/alice/x')\"",
     "julia -e \"rm('/home/alice/x')\"",
+    "julia -e 'run(`rm /home/alice/x`)'",
     "julia --eval=\"rm('/home/alice/x')\"",
 ])
-def test_other_language_delete_is_refused(command: str) -> None:
-    assert _rule(command) == "delete-opaque"
+def test_r_and_julia_deletes_are_refused(command: str) -> None:
+    assert _rule(command) == "inline-delete"
 
 
 @pytest.mark.parametrize("command", [
     "ruby -e \"puts File.read('x')\"",
     "perl -ne 'print if /x/' notes.txt",
     "Rscript -e \"print(1 + 1)\"",
+    "Rscript -e 'rm(list=ls()); print(1)'",
+    "perl -ne 'print if /rm_r/' a.txt",
+    "ruby -e 'puts File.read(\"a.txt\").delete(\"x\")'",
+    "ruby -e 'puts Dir[\"*\"].map { |f| f.delete(\"-\") }'",
     "julia -e \"println(1)\"",
     "julia script.jl",
     # The new names count only beside the languages that have them.
@@ -330,25 +403,137 @@ def test_harmless_other_language_lines_are_allowed(command: str) -> None:
 
 def test_rscript_file_keeps_the_scratchpad_allowance(pad: HookContext) -> None:
     assert _rule(f"Rscript plot.R; rm {pad.scratchpad}/a", pad) is None
+    assert _rule(f"Rscript -e 'print(1)' && rm {pad.scratchpad}/a", pad) is None
+
+
+# ---- Refusals the older checks make must survive an import the new ones resolve ----
+
+_ALIASED = """import tempfile, shutil
+from importlib import import_module
+m = import_module("json")
+d = tempfile.mkdtemp()
+d = "/home/alice/x"
+shutil.rmtree (d)
+"""
+
+
+def test_an_aliased_import_does_not_hide_a_delete(tmp_path: Path) -> None:
+    script = tmp_path / "alias.py"
+    script.write_text(_ALIASED, encoding="utf-8")
+    assert _rule(f"python3 {script}") == "script-file"
+    assert _rule(f"python3 - <<'EOF'\n{_ALIASED}EOF") == "heredoc"
+    # The same without the reassignment: an unusual spelling is still refused in a file.
+    script.write_text(_ALIASED.replace('d = "/home/alice/x"\n', ""), encoding="utf-8")
+    assert _rule(f"python3 {script}") == "script-file"
 
 
 # ---- Cost: a hook that times out lets the command run ----
 
-@pytest.mark.parametrize("body", [
-    "import os\n" + "os.rmdir(p)\n" * 8000,
-    "import os\nx0 = os\n" + "".join(f"x{i + 1} = x{i}\n" for i in range(8000)) + "x8000.rmdir(p)\n",
-    "import os\nx = os\n" + "x = x.next\n" * 8000 + "os.rmdir(p)\n",
+# The hook's own timeout is 5 s; these take well under a second on an idle machine.
+_LIMIT_SECONDS = 2.5
+
+
+def _timed_rule(command: str) -> str | None:
+    start = time.monotonic()
+    rule = _rule(command)
+    assert time.monotonic() - start < _LIMIT_SECONDS
+    return rule
+
+
+_ALIAS_LINES = "".join(f"x=a{i}.os\n" for i in range(4000)) + "".join(
+    f"y=x.b{i}\n" for i in range(4000)
+)
+
+
+@pytest.mark.parametrize(("command", "rule"), [
+    (f"python3 -c '{_ALIAS_LINES}'; rm -rf /home/alice/x", "delete-outside-allowed"),
+    ("node -e '{a" + " " * 80000 + "'; git push origin --delete b", "git-push-delete"),
+    ("node -e '{a" + " " * 80000 + "'; sudo ls", "sudo"),
+    ("python3 -c '" + "import os\n" + 'os.rmdir("/tmp/a")\n' * 12000 + "'", "inline-delete"),
+    ("python3 -c 'import os\n" + "".join(f'os.rmdir("/tmp/a{i}")\n' for i in range(12000)) + "'",
+     "inline-delete"),
+    ("python3 -c 'import os\na" + ".b" * 2500 + "'; sudo ls", "sudo"),
+    ("python3 -c 'a" + ".unlink()" * 900 + "'", "inline-delete"),
+    ("python3 -c 'getattr(a, b)\n" + "os.rmdir(p);" * 8000 + "'", "inline-delete"),
+    ("node -e 'spawn(" + " " * 80000 + "'; sudo ls", "sudo"),
+    ("node -e '" + "{rm," * 20000 + "'", None),
+    ("node -e '" + ",rm:" * 20000 + "'", None),
+    ("node -e 'fs.rmSync(p) " + "/*" * 40000 + "'", "inline-delete"),
+    ("node -e 'fs.rmSync(p) " + '\\"' * 40000 + "'", "inline-delete"),
+    ("node -e 'fs.rmSync(p) " + "=/[" * 27000 + "'", "inline-delete"),
+    ("node -e 'fs.rmSync(p) " + "`${" * 27000 + "'", "inline-delete"),
+    ("ruby -e '" + "Pathname(" * 10000 + "'; sudo ls", "sudo"),
+], ids=[
+    "aliases", "js-blanks-push", "js-blanks-sudo", "many-targets", "distinct-targets", "attributes", "chained-calls",
+    "blanked-deletes", "spawn-blanks", "js-groups", "js-renames", "js-comments", "js-quotes", "js-regex",
+    "js-templates", "ruby",
 ])
-def test_a_long_python_script_is_analysed_in_time(body: str, tmp_path: Path) -> None:
+def test_padded_code_is_analysed_in_time(command: str, rule: str | None) -> None:
+    assert _timed_rule(command) == rule
+
+
+@pytest.mark.parametrize(("body", "rule"), [
+    ("import os\n" + "os.rmdir(p)\n" * 8000, "script-file"),
+    ("import os\nx0 = os\n" + "".join(f"x{i + 1} = x{i}\n" for i in range(8000)) + "x8000.rmdir(p)\n",
+     "script-file"),
+    ("import os\nx = os\n" + "x = x.next\n" * 8000 + "os.rmdir(p)\n", "script-file"),
+    ("a = f(b.c, d[1], e + 2)\n" * 16000, None),
+    ("a = f(b.c, d[1], e + 2)\n" * 80000, None),  # too long to parse, and names no delete
+    ("import os\0" + "a = f(b.c, d[1], e + 2)\n" * 80000, None),  # a binary, not Python
+])
+def test_a_long_python_script_is_analysed_in_time(body: str, rule: str | None, tmp_path: Path) -> None:
+    script = tmp_path / "x.py"
+    script.write_text(body, encoding="utf-8")
+    assert _timed_rule(f"python3 {script}") == rule
+
+
+def _run_main(command: str, monkeypatch: pytest.MonkeyPatch) -> int:
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/home/alice"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    return bash_hard_deny.main()
+
+
+@pytest.mark.parametrize("body", [
+    "a = f(b.c, d[1], e + 2)\n" * 80000 + "from os import remove as r\nr(p)\n",  # too long to parse
+    "# " + "x" * 11_000_000,  # a longer file than the hook reads
+])
+def test_a_script_past_the_size_limit_is_refused_in_time(
+    body: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     script = tmp_path / "x.py"
     script.write_text(body, encoding="utf-8")
     start = time.monotonic()
-    assert _rule(f"python3 {script}") == "script-file"
-    assert time.monotonic() - start < 3
+    assert _run_main(f"python3 {script}", monkeypatch) == 2
+    assert time.monotonic() - start < _LIMIT_SECONDS + 1
+    assert "analysis-error" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("code", [",rm:" * 20000, "{rm," * 20000, "$" * 80000])
-def test_long_inline_javascript_is_analysed_in_time(code: str) -> None:
-    start = time.monotonic()
-    _rule(f"node -e '{code}'")
-    assert time.monotonic() - start < 3
+def _swallow_the_alarm() -> None:
+    try:
+        time.sleep(0.4)
+    except bash_hard_deny.AnalysisBudgetExceeded:
+        pass
+
+
+@pytest.mark.parametrize("slow", [
+    lambda _c, _x: re.search(r"(a+)+$", "a" * 60 + "b"),  # inside the regular expression engine
+    lambda _c, _x: [None for _ in iter(int, 1)],  # a loop no budget counts
+    lambda _c, _x: _swallow_the_alarm(),  # the exception is lost, then the analysis ends
+], ids=["regex", "loop", "swallowed"])
+def test_an_analysis_that_never_ends_is_refused(
+    slow: Callable[[str, HookContext], object], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(bash_hard_deny, "_ANALYSIS_SECONDS", 0.2)
+    monkeypatch.setattr(bash_hard_deny, "check_command_detailed", slow)
+    before = signal.getsignal(signal.SIGALRM)
+    assert _run_main("ls", monkeypatch) == 2
+    assert "analysis-error" in capsys.readouterr().err
+    assert signal.getsignal(signal.SIGALRM) is before
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_the_merged_branch_check_keeps_its_own_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bash_hard_deny, "_ANALYSIS_SECONDS", 0.3)
+    monkeypatch.setattr(bash_hard_deny, "refusal_reason", lambda _d, _c: time.sleep(0.5))
+    assert _run_main("git push origin --delete old-branch", monkeypatch) == 0

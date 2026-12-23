@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `bash-hard-deny` no longer refuses inline Python that only names a delete in a string or comment, such
-  as `python3 -c "print('os.remove')"`, when nothing in the code or the line could run that text.
+- `bash-hard-deny` refuses a command (`analysis-error`) whenever its analysis passes 2.5 seconds, whatever
+  the cause. A hook that times out lets the command run, and long code could make it do so. A script file
+  over 10 MB, and Python over 500,000 characters that names a function a delete could use, are refused too.
 
 ## [5.4.5] - 2026-12-23
 

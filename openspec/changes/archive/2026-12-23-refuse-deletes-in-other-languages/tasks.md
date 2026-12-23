@@ -1,13 +1,13 @@
 ## 1. Tests first
 
 - [x] 1.1 `tests/test_bash_hard_deny_inline_deletes.py`: each new refusal fails before the change; each
-  allowance and each hostile neighbour of D5 already has its final outcome, except the D5 cases themselves
+  allowance already has its final outcome; padded code of each kind is timed
 
 ## 2. Implementation
 
 - [x] 2.1 `hard_deny_languages.py`: Python names and deletes (D2, D3), Node (D4), other languages (D6)
 - [x] 2.2 Wire them into inline code, heredocs, piped code and script files beside the old checks (D1)
-- [x] 2.3 Python that only names a delete (D5)
+- [x] 2.3 Timer and size limits (D5)
 - [x] 2.4 Analysis time stays linear for long scripts and long inline code
 
 ## 3. Verification

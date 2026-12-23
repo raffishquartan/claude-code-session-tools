@@ -427,7 +427,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   copied, generated or extracted and then run in the same line, including extract-then-build
   (`tar xzf x.tgz && cd x && ./configure`: run the extraction, look at what it wrote, then build
   in a separate command), or write the script with the Write tool. An analysis that would take
-  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out. See
+  longer than about 2 seconds is refused (`analysis-error`) rather than left to time out, and so is a
+  script file over 10 MB, or Python over 500,000 characters that names a function a delete could use. See
   [What `bash-hard-deny` does not stop](#what-bash-hard-deny-does-not-stop) for its limits.
   Every refusal ends with a line naming the rule that fired and what triggered it, and is
   logged to telemetry (rule, command hash and trigger identifiers, never the command text):
@@ -503,8 +504,9 @@ It does not stop:
 It also refuses some harmless commands, usually because the line runs code the hook cannot read and
 mentions a delete somewhere else. Run the two parts as separate commands, or create the file with the
 Write tool. Python cleanup of a path worked out at run time
-(`for p in Path('build').glob('*.o'): p.unlink()`) is refused too, as is inline Node code that only
-prints the name of a delete function.
+(`for p in Path('build').glob('*.o'): p.unlink()`) is refused too, as is inline Python that only prints
+the name of a delete function (`python3 -c "print('os.remove')"`): text can be run in too many ways for the
+hook to rule them out. To search for such a name, use `grep`.
 
 ### Missing git hooks folder
 
