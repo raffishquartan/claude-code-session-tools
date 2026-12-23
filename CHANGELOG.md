@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Part of `bash-hard-deny` moved into two new modules; its behaviour is unchanged.
 - A model id with no price of its own is now priced as the newest of these in its family.
 
 ### Fixed
