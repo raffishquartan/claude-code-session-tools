@@ -6,14 +6,14 @@ back to the cache), and for the window only as a fallback: the hook prefers the
 window Claude Code reports in its hook input and uses `context_window` here only
 when that is missing or implausible.
 
-Context windows as of 2026-09-29: Fable 5 / Mythos 5 / Opus 5 / Opus 4.6-4.8 /
-Sonnet 5 / Sonnet 5.5 / Opus 5.5 / Fable 5.1 / Mythos 5.1 / Sonnet 4.6 all 1,000,000 tokens
-(the default, not a beta long-context mode); Haiku 4.5 stays at 200,000.
+Context windows as of 2026-12-23: every listed model has 1,000,000 tokens (the default, not
+a beta long-context mode) except Haiku 4.5, which has 200,000.
 Prices are each model's published first-party cache-read ("cache hits and
 refreshes") and cache-write (5-minute and 1-hour) rates per million tokens, from
-https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-09-29).
-They are not a fixed fraction of the input price: Fable 5.1 and Mythos 5.1 read at 0.025x
-and Opus 5.5 at 0.05x, every other model here at 0.1x.
+https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-23).
+They are not a fixed fraction of the input price: the Fable and Mythos 5.1 and 5.2 models read at
+0.025x, Opus and Sonnet 5.5 and 5.6 at 0.05x, every other model here at 0.1x. Haiku 5.5 is priced
+by prompt length; the prices here are those over 100,000 tokens, which a warning is always past.
 
 Re-check this table whenever a new model ships. A model not matched by any
 case (`is_known` is False) falls through to the default window and prices
@@ -36,13 +36,16 @@ _WINDOW_1M = {
     "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6",
     "claude-sonnet-5", "claude-sonnet-4-6",
     "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-1", "claude-mythos-5-1",
+    "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2", "claude-mythos-5-2", "claude-haiku-5-5",
 }
 _CACHE_READ_PRICE = {
     "claude-fable-5-1": 0.25, "claude-mythos-5-1": 0.25, "claude-fable-5": 1.00, "claude-mythos-5": 1.00,
     "claude-opus-5-5": 0.20,
     "claude-opus-5": 0.50, "claude-opus-4-8": 0.50, "claude-opus-4-7": 0.50, "claude-opus-4-6": 0.50,
-    "claude-sonnet-5-5": 0.20, "claude-sonnet-5": 0.20, "claude-sonnet-4-6": 0.30,
+    "claude-sonnet-5-5": 0.10, "claude-sonnet-5": 0.20, "claude-sonnet-4-6": 0.30,
     "claude-haiku-4-5": 0.10,
+    "claude-sonnet-5-6": 0.10, "claude-opus-5-6": 0.20, "claude-fable-5-2": 0.20, "claude-mythos-5-2": 0.20,
+    "claude-haiku-5-5": 0.05,
 }
 # (5-minute write, 1-hour write) per MTok.
 _CACHE_WRITE_PRICE = {
@@ -54,6 +57,9 @@ _CACHE_WRITE_PRICE = {
     "claude-sonnet-5-5": (2.50, 4.00), "claude-sonnet-5": (2.50, 4.00),
     "claude-sonnet-4-6": (3.75, 6.00),
     "claude-haiku-4-5": (1.25, 2.00),
+    "claude-sonnet-5-6": (2.50, 4.00), "claude-opus-5-6": (5.00, 8.00),
+    "claude-fable-5-2": (10.00, 16.00), "claude-mythos-5-2": (10.00, 16.00),
+    "claude-haiku-5-5": (0.625, 1.00),
 }
 _NAME = {
     "claude-fable-5": "Fable 5", "claude-mythos-5": "Mythos 5",
@@ -63,6 +69,8 @@ _NAME = {
     "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5",
     "claude-fable-5-1": "Fable 5.1", "claude-mythos-5-1": "Mythos 5.1",
     "claude-haiku-4-5": "Haiku 4.5",
+    "claude-sonnet-5-6": "Sonnet 5.6", "claude-opus-5-6": "Opus 5.6",
+    "claude-fable-5-2": "Fable 5.2", "claude-mythos-5-2": "Mythos 5.2", "claude-haiku-5-5": "Haiku 5.5",
 }
 _DEFAULT_WINDOW = 200_000
 _DEFAULT_CACHE_READ_PRICE = 0.50

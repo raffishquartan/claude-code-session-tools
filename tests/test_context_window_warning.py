@@ -77,7 +77,7 @@ def test_cost_is_tokens_times_cache_read_price():
 
 @pytest.mark.parametrize(
     ("model_id", "tokens", "cost"),
-    [("claude-fable-5-1", 400_000, "0.10"), ("claude-sonnet-5-5", 500_000, "0.10")],
+    [("claude-fable-5-1", 400_000, "0.10"), ("claude-sonnet-5-5", 500_000, "0.05")],
 )
 def test_cost_uses_the_models_published_cache_read_price(model_id, tokens, cost):
     price = cww.model_info.cache_read_price_per_mtok(model_id)
@@ -205,8 +205,9 @@ def test_override_end_to_end_via_real_store(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(
     ("model_id", "name", "cost"),
     [
-        # 266k tokens x published cache-read price ($0.20, $0.20, $0.25 per MTok)
-        ("claude-sonnet-5-5", "Sonnet 5.5", "0.05"),
+        # 266k tokens x published cache-read price ($0.10, $0.20, $0.25 per MTok)
+        ("claude-sonnet-5-5", "Sonnet 5.5", "0.02"),
+        ("claude-sonnet-5-6", "Sonnet 5.6", "0.02"),
         ("claude-opus-5-5", "Opus 5.5", "0.05"),
         ("claude-fable-5-1", "Fable 5.1", "0.06"),
     ],
@@ -463,7 +464,7 @@ def test_main_shows_expiry_and_uncached_cost(tmp_path, monkeypatch, capsys, life
     reason = json.loads(out.out)["reason"]
     expiry = _local_hhmm(ts + datetime.timedelta(hours=1 if lifetime == "1h" else 0, minutes=0 if lifetime == "1h" else 5))
     assert f"cached till {expiry})" in reason
-    assert "~$0.10/turn cache reads" in reason
+    assert "~$0.05/turn cache reads" in reason
     assert ("~$2.00/turn uncached" if lifetime == "1h" else "~$1.25/turn uncached") in reason
 
 
@@ -597,10 +598,10 @@ def _assert_reported_form(reason: str) -> tuple[str, str]:
 
 
 def test_unknown_model_with_reported_window_states_only_prices_as_assumed(tmp_path, monkeypatch, capsys):
-    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-haiku-5-5", extra=_reported(1_000_000))
+    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-haiku-9", extra=_reported(1_000_000))
     instruction, visible = _assert_reported_form(json.loads(out.out)["reason"])
     for text in (instruction, visible):
-        assert "`claude-haiku-5-5`" in text
+        assert "`claude-haiku-9`" in text
         assert "16%" in text
         assert "1M-token window" in text
     assert "assumes the default $0.50/MTok cache-read price" in visible
@@ -625,7 +626,7 @@ def test_unknown_model_with_unusable_reported_window_keeps_assumed_wording(tmp_p
 
 
 def test_unknown_model_with_reported_window_states_default_write_price(tmp_path, monkeypatch, capsys):
-    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-haiku-5-5", tokens=200_000,
+    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-haiku-9", tokens=200_000,
                           extra=_reported(1_000_000), write_1h=True)
     reason = json.loads(out.out)["reason"]
     assert "cached till" in reason
@@ -645,10 +646,10 @@ def test_payload_model_names_a_transcript_entry_with_no_model(tmp_path, monkeypa
 
 
 def test_payload_model_does_not_override_the_transcript_model(tmp_path, monkeypatch, capsys):
-    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-sonnet-5-5", extra={"model": "claude-haiku-5-5"})
+    _, out = _payload_run(tmp_path, monkeypatch, capsys, model="claude-sonnet-5-5", extra={"model": "claude-haiku-9"})
     reason = json.loads(out.out)["reason"]
     assert "Sonnet 5.5" in reason
-    assert "claude-haiku-5-5" not in reason
+    assert "claude-haiku-9" not in reason
 
 
 @pytest.mark.parametrize("payload_model", [42, {"id": "claude-opus-4-6"}, ""])
@@ -726,7 +727,7 @@ def test_one_m_suffix_is_stripped_only_when_it_is_the_very_end(raw, stripped):
 def test_payload_shaped_like_claude_codes_stop_input(tmp_path, monkeypatch, capsys):
     """Every key of a real Stop hook input captured on Claude Code 2.1.355, with invented values."""
     p = tmp_path / "00000000-0000-4000-8000-000000000001.jsonl"
-    _write_transcript(p, [{"type": "assistant", "message": {"model": "claude-haiku-5-5",
+    _write_transcript(p, [{"type": "assistant", "message": {"model": "claude-haiku-9",
         "usage": {"input_tokens": 1000, "cache_creation_input_tokens": 9000, "cache_read_input_tokens": 240_000}}}])
     monkeypatch.setattr(cww, "_is_overridden", lambda session_id: False)
     payload = {
@@ -741,7 +742,7 @@ def test_payload_shaped_like_claude_codes_stop_input(tmp_path, monkeypatch, caps
         "last_assistant_message": "Done.",
         "background_tasks": [],
         "session_crons": [],
-        "model": "claude-haiku-5-5",
+        "model": "claude-haiku-9",
         "context_window": {"context_window_size": 1_000_000},
     }
     rc, out = _run_main(monkeypatch, capsys, payload)

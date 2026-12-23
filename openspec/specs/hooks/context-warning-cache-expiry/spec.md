@@ -43,7 +43,7 @@ The cost clause SHALL give both prices: `~$<warm>/turn cache reads, ~$<cold>/tur
 
 #### Scenario: Sonnet 5.5, one-hour cache
 - **WHEN** the context is 500,000 tokens, the model is `claude-sonnet-5-5` and the lifetime is one hour
-- **THEN** the clause reads `~$0.10/turn cache reads, ~$2.00/turn uncached`
+- **THEN** the clause reads `~$0.05/turn cache reads, ~$2.00/turn uncached`
 
 #### Scenario: Five-minute lifetime uses the five-minute write price
 - **WHEN** the context is 500,000 tokens, the model is `claude-sonnet-5-5` and the lifetime is five minutes
