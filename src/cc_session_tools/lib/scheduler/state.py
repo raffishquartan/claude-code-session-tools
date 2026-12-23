@@ -169,17 +169,21 @@ def clear_in_flight(job_id: str) -> None:
 
 
 def clear_suspended(job_id: str) -> bool:
-    """Clear one job's suspended flag. True if it was set."""
+    """Clear one job's suspended flag. True if it was set. No-op if the job has no state yet.
+    BEGIN IMMEDIATE, so a worker cannot suspend the job between the read and the write."""
     conn = store.connect()
+    conn.isolation_level = None  # manual transaction control
     try:
-        cur = conn.execute(
-            "UPDATE job_state SET suspended=0, updated_at=? WHERE job_id=? AND suspended=1",
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT suspended FROM job_state WHERE job_id=?", (job_id,)).fetchone()
+        conn.execute(
+            "UPDATE job_state SET suspended=0, updated_at=? WHERE job_id=?",
             (_now_iso(), job_id),
         )
-        conn.commit()
+        conn.execute("COMMIT")
     finally:
         conn.close()
-    return cur.rowcount > 0
+    return row is not None and bool(row["suspended"])
 
 
 def record_success(job_id: str, *, new_success: str, attempt_ts: str) -> None:
