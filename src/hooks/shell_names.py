@@ -153,6 +153,11 @@ _UV_RUN = WrapperSpec(
     ),
     cwd_opts=_f("--directory", "--project"),
 )
+_NPM_EXEC = WrapperSpec(
+    value_opts=_f("-p", "--package", "-w", "--workspace"),
+    flags=_f("-y", "--yes", "--no", "-q", "--quiet", "-s", "--silent", "-ws", "--workspaces"),
+    text_opts=_f("-c", "--call"),
+)
 _PACKAGE_RUN = WrapperSpec(flags=_f("-q", "--quiet", "-v", "--verbose", "-vv", "-vvv", "-n",
                                     "--no-interaction", "--no-ansi", "--ansi"))
 _CONDA_RUN = WrapperSpec(
@@ -300,4 +305,43 @@ WRAPPER_PAIRS: dict[tuple[str, str], WrapperSpec] = {
     ("doppler", "run"): WrapperSpec(value_opts=_f("-p", "-c", "--project", "--config")),
     ("launchctl", "asuser"): WrapperSpec(positional=1),
     ("launchctl", "bsexec"): WrapperSpec(positional=1),
+}
+
+# Wrappers read only to add refusals (bash_hard_deny._scan_added_wrapper): the command behind one is
+# checked, but the line's other checks still see the wrapper as an unknown command.
+_LINUX_ARCH = WrapperSpec(flags=_f("-R", "-B", "-F", "-I", "-L", "-S", "-T", "-X", "-Z", "-3", "-v"))
+ADDED_WRAPPERS: dict[str, WrapperSpec] = {
+    "gnohup": WRAPPERS["nohup"],
+    "gstdbuf": WRAPPERS["stdbuf"],
+    "gtime": WrapperSpec(value_opts=_f("-o", "--output", "-f", "--format"),
+                         flags=_f("-v", "-a", "-p", "-q", "--verbose", "--append", "--portability")),
+    "toybox": WrapperSpec(),
+    "linux32": _LINUX_ARCH,
+    "linux64": _LINUX_ARCH,
+    "prlimit": WrapperSpec(value_opts=_f("-p", "--pid", "-o", "--output")),
+    "nsenter": WrapperSpec(
+        value_opts=_f("-t", "--target", "-S", "--setuid", "-G", "--setgid"),
+        flags=_f("-a", "--all", "-m", "--mount", "-u", "--uts", "-i", "--ipc", "-n", "--net", "-p",
+                 "--pid", "-C", "--cgroup", "-U", "--user", "-T", "--time", "-F", "--no-fork", "-r",
+                 "--root", "-w", "--wd", "-Z", "-e", "--env", "--preserve-credentials"),
+        cwd_opts=_f("-r", "--root", "-w", "--wd"),
+    ),
+    "systemd-inhibit": WrapperSpec(value_opts=_f("--what", "--who", "--why", "--mode"),
+                                   flags=_f("--list", "--no-pager", "--no-legend")),
+    "cgexec": WrapperSpec(value_opts=_f("-g"), flags=_f("--sticky")),
+    "rlwrap": WrapperSpec(
+        value_opts=_f("-b", "-C", "-D", "-f", "-g", "-H", "-l", "-M", "-O", "-P", "-q", "-s", "-S",
+                      "-t", "-w", "-z"),
+        flags=_f("-a", "-A", "-c", "-e", "-E", "-i", "-I", "-m", "-n", "-N", "-o", "-p", "-r", "-R",
+                 "-U", "-W", "-X"),
+    ),
+    "lockf": WrapperSpec(positional=1, value_opts=_f("-t"), flags=_f("-k", "-n", "-p", "-s", "-w")),
+    "envdir": WrapperSpec(positional=1),
+}
+ADDED_WRAPPER_PAIRS: dict[tuple[str, str], WrapperSpec] = {
+    ("npm", "exec"): _NPM_EXEC,
+    ("npm", "x"): _NPM_EXEC,
+    ("nix", "shell"): WrapperSpec(command_opts=_f("-c", "--command")),
+    ("tox", "exec"): WrapperSpec(command_opts=_f("--")),
+    ("tox", "e"): WrapperSpec(command_opts=_f("--")),
 }

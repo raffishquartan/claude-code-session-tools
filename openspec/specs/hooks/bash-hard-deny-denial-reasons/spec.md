@@ -24,7 +24,8 @@ A `delete-outside-allowed` refusal SHALL carry one trigger identifier: `target-o
 `no-session-scratchpad`, `link-or-move-in-command`, `opaque-command`, or the first reason the
 targets cannot be known: `dynamic-command-word`, `xargs-targets`, `rmdir-parents`,
 `find-files0-from`, `find-follows-symlinks`, `no-literal-targets`, `delete-option:tar`,
-`delete-option:rsync`, `delete-option:git-clean`, `delete-option:rclone`, `delete-option:diskutil`.
+`delete-option:rsync`, `delete-option:git-clean`, `delete-option:rclone`, `delete-option:diskutil`,
+`delete-option:zip`, `delete-option:7z`, `delete-option:trash-empty`.
 
 #### Scenario: Targets from xargs
 - **WHEN** the hook blocks `ls | xargs rm`
