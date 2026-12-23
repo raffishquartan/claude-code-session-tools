@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.5.0] - 2026-12-23
+
+### Added
+
+- `bash-hard-deny` refuses more deletes written in a programming language:
+  - Python: `Path(...).unlink()` and `.rmdir()`, `os.rmdir` and `os.removedirs` in inline code; and in
+    inline code, heredocs and script files, any delete or shell-out under an imported or assigned name
+    (`from os import remove`, `import shutil as s`, `from subprocess import run`) or passed on uncalled
+    (`map(os.remove, paths)`);
+  - Node: `rmSync`, `rm`, `unlink` and `rmdir` however `fs` is imported, in inline code, heredocs and
+    script files; the Bun and Deno forms in `bun -e` and `deno eval`;
+  - Ruby, Perl, R and Julia: `File.delete`, `FileUtils.rm_rf`, `remove_tree`, `file.remove` and similar in
+    inline code.
+
+  Inline deletes of a literal path in the scratchpad or `/tmp`, and of a temp file the code made
+  itself, are allowed in the new Python spellings too; Node code has the literal-path allowance only.
+
+### Fixed
+
+- `bash-hard-deny` refuses a command (`analysis-error`) whenever its analysis passes 1.5 seconds, whatever
+  the cause. A hook that times out lets the command run, and long code could make it do so. A script file
+  over 10 MB, and Python over 200,000 characters (300,000 for all the Python in one command), or with very many f-string fields, that names a
+  function a delete could use, are refused too. The hook now exits as soon as a refusal is printed and logged.
+
 ## [5.4.5] - 2026-12-23
 
 ### Fixed

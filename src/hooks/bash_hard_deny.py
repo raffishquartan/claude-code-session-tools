@@ -68,9 +68,13 @@ Categorically blocked, in file order (checks run in this exact order):
      directory. Any exception while analysing a command blocks it (a crashing hook
      would let the command run).
   2. The same destructive ops inside an inline ``python``/``node``/``ipython``/...
-     script (os.remove, os.unlink, shutil.rmtree, fs.unlinkSync, fs.rmdirSync), with
-     the same scratchpad exception for an absolute string-literal argument, unless the
-     script also links, renames, moves, changes directory or runs other programs.
+     script, with the same scratchpad exception for an absolute literal path, unless the
+     script also links, renames, moves, changes directory or runs other programs. Python
+     is parsed (``hooks.hard_deny_languages``): the ``os``, ``shutil`` and ``pathlib``
+     deletes count under any name an import or assignment gives them. Node, Bun and Deno
+     code is matched by method name. Python whose strings or comments only name a delete
+     is allowed when nothing in it or the line could run that text. ``ruby``, ``perl``,
+     ``Rscript -e``, ``R -e`` and ``julia -e`` are opaque runners (item 1).
   3. Delete-by-move: a direct ``mv`` of a non-tmp file into a tmp-like location
      (/tmp, /var/tmp, /private/tmp, /private/var/tmp, ~/.Trash, ~/tmp, $HOME
      variants) or into Claude Code's per-uid temp root (where scratchpads live), in
@@ -93,13 +97,13 @@ Categorically blocked, in file order (checks run in this exact order):
 
 Self-cleanup exemption (applies within items 2, 5, 6 only): a Python call to
 ``os.remove``, ``os.unlink``, or ``shutil.rmtree`` is NOT flagged if its sole
-argument is a bare variable that was assigned, earlier in the same
-command/script/heredoc body, directly from a ``tempfile.mkstemp``,
+argument is a bare variable that was assigned, in the same
+command/script/heredoc body, from a ``tempfile.mkstemp``,
 ``tempfile.mkdtemp``, or ``tempfile.NamedTemporaryFile`` call - i.e. a script
-cleaning up a scratch file/dir it created itself in the same breath. Anything
-else - a literal path, an attribute access, a variable from elsewhere, the
-pathlib delete-method form, or the Node ``fs.*Sync`` forms - is still flagged;
-there is no equivalent exemption for those.
+cleaning up a scratch file/dir it created itself in the same breath. Inline code
+may also use ``os.rmdir``, the pathlib form on ``Path(name)`` and imported names. Anything
+else - an attribute access, a variable from elsewhere, the pathlib form in a file or
+heredoc, or a Node delete - is still flagged.
 
   7. ``gh api ... DELETE``.
   8. ``gh release delete`` / ``gh release rm``.
@@ -139,11 +143,13 @@ import glob
 import json
 import os
 import re
+import signal
 import sys
 import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -166,6 +172,29 @@ from hooks.hard_deny_code import (
     reader_options,
     reader_program,
     word_is_line_fed,
+)
+from hooks.hard_deny_languages import (
+    CODE_OPTION_LANGUAGES,
+    LANGUAGE_DELETE_RE,
+    LANGUAGE_RUNNERS,
+    NODE_SHELL_DELETE_RE,
+    PY_CODE_BUILDERS,
+    PY_DELETE_DOTTED,
+    PY_DELETE_METHODS,
+    PY_DYNAMIC_CALLS,
+    PY_SHELL_CALLS,
+    AnalysisBudgetExceeded,
+    dotted,
+    literal_path,
+    names_shell_delete,
+    node_deletes,
+    node_file_deletes,
+    python_deletes,
+    python_text,
+    shell_out_text,
+    start_command,
+    too_long_and_harmless,
+    without_deletes,
 )
 from hooks.hard_deny_shapes import (
     AWK_NAMES,
@@ -469,6 +498,9 @@ _FILE_PY_DEL_RE = re.compile(
     r"(os\.remove|os\.rmdir|os\.removedirs|shutil\.rmtree|fs\.rmdirSync|\.unlink|\.unlinkSync|\.rmdir)\("
 )
 _COMMENT_LINE_RE = re.compile(r"^\s*#")
+# A script file longer than this is refused unread.
+_MAX_SCRIPT_BYTES = 10_000_000
+_NODE_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 
 
 def _strip_comment_lines(text: str) -> str:
@@ -517,107 +549,61 @@ def _has_unsafe_py_delete(content: str, broad_del_re: "re.Pattern[str]") -> bool
     return False
 
 
-_PY_DELETE_DOTTED = frozenset(
-    {"os.remove", "os.unlink", "os.rmdir", "os.removedirs", "shutil.rmtree"}
-)
-_PY_DELETE_METHODS = frozenset({"unlink", "rmdir"})
-_PY_SHELL_CALLS = frozenset({
-    "os.system", "os.popen", "subprocess.run", "subprocess.call", "subprocess.Popen",
-    "subprocess.check_call", "subprocess.check_output", "subprocess.getoutput",
-    "subprocess.getstatusoutput", "pty.spawn", "asyncio.create_subprocess_shell",
-    "asyncio.create_subprocess_exec", "os.execv", "os.execvp", "os.execve", "os.execvpe",
-    "os.execl", "os.execlp", "os.spawnl", "os.spawnv", "os.spawnlp", "os.spawnvp",
-})
-# Keyword arguments that carry the command; the others (shell, cwd, env, ...) do not.
-_PY_SHELL_COMMAND_KWARGS = frozenset({"args", "command", "cmd"})
-_PY_DYNAMIC_CALLS = frozenset(
-    {"exec", "eval", "compile", "getattr", "__import__", "importlib.import_module"}
-)
-_PY_SHELL_DELETE_RE = re.compile(
-    r"(?:^|[\s/;&|(`])(?:rm|rmdir|unlink|shred)(?:\s|$)|(?:^|\s)-delete\b", re.MULTILINE
-)
-
-
-def _dotted(node: ast.expr) -> str | None:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if isinstance(node, ast.Name):
-        parts.append(node.id)
-        return ".".join(reversed(parts))
-    return None
-
-
-def _literal_command_text(node: ast.expr) -> str | None:
-    """The text of a literal command argument: a string, a number (ignored), or a list or
-    tuple of those. None when any part is not a literal (a variable, f-string, call)."""
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else ""
-    if isinstance(node, (ast.List, ast.Tuple)):
-        parts = [_literal_command_text(e) for e in node.elts]
-        return None if any(p is None for p in parts) else " ".join(p for p in parts if p)
-    return None
-
-
-def _shell_out_text(call: ast.Call) -> str | None:
-    """All literal command text passed to a shell-out call, or None if any command
-    argument is not a literal (then the parse cannot tell what runs)."""
-    nodes = [*call.args, *(k.value for k in call.keywords if k.arg in _PY_SHELL_COMMAND_KWARGS)]
-    texts = [_literal_command_text(n) for n in nodes]
-    return None if any(t is None for t in texts) else "\n".join(t for t in texts if t)
-
-
 def _python_delete_calls(src: str) -> tuple[bool, bool] | None:
-    """For parseable Python: (calls a delete function, shells out to a delete verb).
+    """For parseable Python: (calls a delete function, shells out to a delete verb), by the names
+    as written. _python_file_deletes adds imported and renamed functions.
 
     Only calls count, so a docstring, comment or string that merely names ``os.remove``
     or ``rm -rf`` is not a delete. Any call inside a function body counts too: the
     script can run it. None when *src* is not valid Python, builds code at run time, or
     shells out with a command that is not a literal (callers fall back to the text
     scan, which is what ran before the parse existed)."""
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError, RecursionError):
+    parsed = python_text(src)
+    if parsed is None:
         return None
     deletes = shells = False
-    for node in ast.walk(tree):
+    for node in parsed.nodes:
         if not isinstance(node, ast.Call):
             continue
-        name = _dotted(node.func)
-        if name in _PY_DYNAMIC_CALLS:
+        name = dotted(node.func)
+        if name in PY_DYNAMIC_CALLS:
             return None
-        if name in _PY_DELETE_DOTTED or (
-            isinstance(node.func, ast.Attribute) and node.func.attr in _PY_DELETE_METHODS
+        if name in PY_DELETE_DOTTED or (
+            isinstance(node.func, ast.Attribute) and node.func.attr in PY_DELETE_METHODS
         ):
             deletes = True
-        elif name in _PY_SHELL_CALLS:
-            text = _shell_out_text(node)
+        elif name in PY_SHELL_CALLS:
+            text = shell_out_text(node)
             if text is None:
                 return None
-            if _PY_SHELL_DELETE_RE.search(text):
+            if names_shell_delete(text):
                 shells = True
     return deletes, shells
 
 
-# Python calls that run code built at run time, and shell-outs (for dynamic-python-code).
-_PY_CODE_BUILDERS = frozenset({"exec", "eval", "compile", "__import__", "importlib.import_module"})
+def _python_file_deletes(text: str) -> bool:
+    """True when Python that runs from a file or heredoc deletes anything but its own temp file,
+    or shells out to a delete, under any name. Always used beside the older checks, never instead
+    of them, so it can only add refusals."""
+    found = python_deletes(text)
+    return found is not None and (found.shells or any(not d.temp for d in found.deletes))
 
 
 def _python_builds_code(src: str) -> bool:
     """True when parseable Python calls exec/eval/compile/__import__ with a computed argument, or
     shells out with a computed command (D9). Such code is opaque to the call check."""
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError, RecursionError):
+    parsed = python_text(src)
+    if parsed is None:
         return False
-    for node in ast.walk(tree):
+    names = parsed.names
+    for node in parsed.nodes:
         if not isinstance(node, ast.Call):
             continue
-        name = _dotted(node.func)
-        if name in _PY_CODE_BUILDERS and node.args and not isinstance(node.args[0], ast.Constant):
+        if names.is_one_of(node.func, PY_CODE_BUILDERS) and node.args and not isinstance(
+            node.args[0], ast.Constant
+        ):
             return True
-        if name in _PY_SHELL_CALLS and _shell_out_text(node) is None:
+        if names.is_one_of(node.func, PY_SHELL_CALLS) and shell_out_text(node) is None:
             return True
     return False
 
@@ -630,27 +616,6 @@ _PY_WRITE_CALLS = {
 _PY_WRITE_METHODS = frozenset({"write_text", "write_bytes", "symlink_to", "hardlink_to", "touch"})
 
 
-def _literal_str(node: ast.expr, names: dict[str, str] | None = None) -> str | None:
-    """The literal path *node* evaluates to: a string, ``Path(...)``, ``a / b``,
-    ``os.path.join(...)`` of literals, or a name assigned one of those once (*names*)."""
-    names = names or {}
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.Name):
-        return names.get(node.id)
-    if isinstance(node, ast.Call) and _dotted(node.func) in ("Path", "pathlib.Path") and (
-        len(node.args) == 1
-    ):
-        return _literal_str(node.args[0], names)
-    if isinstance(node, ast.Call) and _dotted(node.func) == "os.path.join" and node.args:
-        parts = [_literal_str(a, names) for a in node.args]
-        return None if any(x is None for x in parts) else os.path.join(*parts)  # type: ignore[arg-type]
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        left, right = _literal_str(node.left, names), _literal_str(node.right, names)
-        return None if left is None or right is None else os.path.join(left, right)
-    return None
-
-
 def _literal_path_names(tree: ast.Module) -> dict[str, str]:
     """Names assigned exactly once, to a literal path."""
     values: dict[str, str | None] = {}
@@ -659,7 +624,7 @@ def _literal_path_names(tree: ast.Module) -> dict[str, str]:
             node.targets[0], ast.Name
         ):
             name = node.targets[0].id
-            values[name] = None if name in values else _literal_str(node.value)
+            values[name] = None if name in values else literal_path(node.value)
         elif isinstance(node, (ast.For, ast.With, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
             for target in ast.walk(node):
                 if isinstance(target, ast.Name) and isinstance(target.ctx, ast.Store) and (
@@ -672,21 +637,19 @@ def _literal_path_names(tree: ast.Module) -> dict[str, str]:
 def _python_write_targets(src: str) -> set[str] | None:
     """Base names (case-folded) of the files parseable Python *src* writes, or None when that
     cannot be read: a write to a computed path, dynamic code, or a shell-out (D6)."""
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError, RecursionError):
+    parsed = python_text(src)
+    if parsed is None or _python_builds_code(src):
         return None
-    if _python_builds_code(src):
-        return None
-    names = _literal_path_names(tree)
+    names = _literal_path_names(parsed.tree)
+    known = parsed.names
     targets: set[str] = set()
-    for node in ast.walk(tree):
+    for node in parsed.nodes:
         if not isinstance(node, ast.Call):
             continue
-        name = _dotted(node.func)
+        name = dotted(node.func)
         path: str | None = None
         writes = False
-        if name in _PY_SHELL_CALLS:
+        if known.is_one_of(node.func, PY_SHELL_CALLS):
             return None
         if name in ("open", "io.open", "os.open") or (
             isinstance(node.func, ast.Attribute) and node.func.attr == "open"
@@ -706,14 +669,14 @@ def _python_write_targets(src: str) -> set[str] | None:
                 node.func.attr == "open" and name not in ("io.open", "os.open")
             ) else None
             target = receiver if receiver is not None else (node.args[0] if node.args else None)
-            path = _literal_str(target, names) if target is not None else None
+            path = literal_path(target, names) if target is not None else None
         elif name in _PY_WRITE_CALLS:
             writes = True
             index = _PY_WRITE_CALLS[name]
-            path = _literal_str(node.args[index], names) if len(node.args) > index else None
+            path = literal_path(node.args[index], names) if len(node.args) > index else None
         elif isinstance(node.func, ast.Attribute) and node.func.attr in _PY_WRITE_METHODS:
             writes = True
-            path = _literal_str(node.func.value, names)
+            path = literal_path(node.func.value, names)
         if writes:
             if path is None:
                 return None
@@ -729,28 +692,27 @@ def _python_in_place_edits(src: str) -> set[str]:
     """Base names (case-folded) that parseable Python both reads and writes by literal path,
     when it reads no other file and takes no other input (stdin, argv, environment): an
     in-place edit like `sed -i`."""
-    try:
-        tree = ast.parse(src)
-    except (SyntaxError, ValueError, RecursionError):
+    parsed = python_text(src)
+    if parsed is None:
         return set()
-    names = _literal_path_names(tree)
+    names = _literal_path_names(parsed.tree)
     reads: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Attribute, ast.Name)) and _dotted(node) in _PY_INPUTS:
+    for node in parsed.nodes:
+        if isinstance(node, (ast.Attribute, ast.Name)) and dotted(node) in _PY_INPUTS:
             return set()
         if not isinstance(node, ast.Call):
             continue
         func = node.func
         if isinstance(func, ast.Attribute) and func.attr in _PY_READ_METHODS:
-            path = _literal_str(func.value, names)
-        elif _dotted(func) in ("open", "io.open") and node.args:
+            path = literal_path(func.value, names)
+        elif dotted(func) in ("open", "io.open") and node.args:
             mode = node.args[1] if len(node.args) > 1 else next(
                 (k.value for k in node.keywords if k.arg == "mode"), None
             )
             is_read = mode is None or (
                 isinstance(mode, ast.Constant) and isinstance(mode.value, str) and "r" in mode.value
             )
-            path = _literal_str(node.args[0], names) if is_read else None
+            path = literal_path(node.args[0], names) if is_read else None
         else:
             continue
         if path is None:
@@ -766,14 +728,8 @@ def _python_shells_out_to_delete(src: str) -> bool:
     verb (D9). Delete calls in inline code are left to the inline check, which has the
     scratchpad allowance."""
     py = _python_delete_calls(src)
-    return py is not None and py[1]
-
-
-# Node child_process calls whose literal command starts with a delete verb.
-_NODE_SHELL_DELETE_RE = re.compile(
-    r"\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(\s*[\'\"`]\s*"
-    r"(?:/\S*/)?(?:rm|rmdir|unlink|shred)\b"
-)
+    found = python_deletes(src)
+    return (py is not None and py[1]) or (found is not None and found.shells)
 
 
 def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bool:
@@ -788,21 +744,31 @@ def _py_unsafe(py: tuple[bool, bool], text: str, regex: "re.Pattern[str]") -> bo
 
 
 def _check_script_content(
-    file: str, is_python: bool, guidance: str, cwd: str | None
+    file: str, language: str, guidance: str, cwd: str | None
 ) -> Denial | None:
     """Return a refusal if the readable script *file* holds a destructive op or a delete-by-move
-    outside its comment lines. Otherwise None."""
+    outside its comment lines. Otherwise None. *language* is the interpreter's name."""
     # A relative script resolves against the shell's directory, not the hook's own.
     p = Path(file) if os.path.isabs(file) or cwd is None else Path(cwd) / file
     if not (p.is_file() and os.access(p, os.R_OK)):
         return None
     try:
+        if p.stat().st_size > _MAX_SCRIPT_BYTES:
+            raise AnalysisBudgetExceeded("script file too long to analyse")
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
     stripped = _strip_comment_lines(text)
+    # A file with a NUL byte is a binary, which Python does not parse.
+    is_python = language.startswith("python") and "\0" not in text and (
+        not too_long_and_harmless(text)
+    )
     py = _python_delete_calls(text) if is_python else None
-    if py is not None:
+    if (is_python and _python_file_deletes(text)) or (
+        language == "node" and node_file_deletes(text)
+    ):
+        destructive = True
+    elif py is not None:
         destructive = _py_unsafe(py, stripped, _FILE_PY_DEL_RE)
     else:
         destructive = bool(
@@ -824,6 +790,13 @@ def _check_script_content(
             f"a python/node call. {guidance}"
         ))
     return None
+
+
+def _script_language(execution: _Exec) -> str:
+    """The interpreter name _check_script_content reads a parsed script operand with."""
+    if execution.executor == "other" and execution.path.endswith(_NODE_SUFFIXES):
+        return "node"
+    return execution.executor
 
 
 def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> Denial | None:
@@ -852,7 +825,7 @@ def _check_script_file(command: str, guidance: str, cwd: str | None = None) -> D
                 continue
             # First non-flag arg — candidate script file. Strip simple quotes.
             denial = _check_script_content(
-                _strip_one_quote_layer(nxt), word.startswith("python"), guidance, cwd
+                _strip_one_quote_layer(nxt), word, guidance, cwd
             )
             if denial is not None:
                 return denial
@@ -893,7 +866,12 @@ _HD_DEL_PY_RE = re.compile(
 def _scan_heredoc_body(body: str, interpreter: str = "") -> str | None:
     """Return a hit-kind for the first matching pattern in a heredoc body fed to
     *interpreter*. Python bodies are parsed: only calls count, not text naming a delete."""
-    py = _python_delete_calls(body) if interpreter.startswith("python") else None
+    is_python = interpreter.startswith("python")
+    py = _python_delete_calls(body) if is_python else None
+    if (is_python and _python_file_deletes(body)) or (
+        interpreter == "node" and node_file_deletes(body)
+    ):
+        return "del"
     if py is not None:
         if _py_unsafe(py, body, _HD_DEL_PY_RE):
             return "del"
@@ -930,7 +908,9 @@ def _check_heredoc(command: str, guidance: str) -> Denial | None:
             found = [m.group(2) for m in _HD_INTERP_RE.finditer(line)]
             if found and m_open and not _is_data_heredoc_line(line):
                 # The parse is exact only for Python; a bash body can be valid Python.
-                interpreter = "python" if all(f.startswith("python") for f in found) else "other"
+                interpreter = "python" if all(f.startswith("python") for f in found) else (
+                    "node" if "node" in found else "other"
+                )
                 dash = m_open.group(1)
                 delim = m_open.group(2)
                 in_hd = True
@@ -1285,8 +1265,10 @@ class _Scan:
     python_code: list[str] = field(default_factory=list)
     # Python text the line writes and runs, or pipes into python: any delete call is refused.
     python_files: list[str] = field(default_factory=list)
-    # Inline node -e/-p code: child_process calls to a delete are refused.
+    # Inline node, bun and deno code: deletes and child_process calls to a delete are refused.
     node_code: list[str] = field(default_factory=list)
+    # Inline R or Julia code calls a delete.
+    language_delete: bool = False
     # Write then execute (D6).
     writes: list[_Write] = field(default_factory=list)
     executions: list[_Exec] = field(default_factory=list)
@@ -1329,7 +1311,7 @@ _OPAQUE_DELETE_MENTION_RE = re.compile(
     _DELETE_VERB_MENTION_RE.pattern
     + r"|-delete\b|-exec(dir)?\b|-ok(dir)?\b|\bxargs\b"
     + r"|os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree|unlinkSync|rmdirSync|rmSync"
-    + r"|\.unlink\(|\.rmdir\(|\bunlink\(|\bsystem\(",
+    + r"|\.unlink\(|\.rmdir\(|\bunlink\(|\bsystem\(|\bDeno\.remove",
     re.IGNORECASE,
 )
 
@@ -2124,6 +2106,19 @@ def _scan_reader(
         _stdin_program(executor, scan, feed, herestrings, from_xargs=from_xargs, depth=depth)
 
 
+def _bun_or_deno_code(name: str, args: tuple[Word, ...]) -> str:
+    """The inline JavaScript of `bun -e CODE` or `deno eval CODE`, or an empty string."""
+    values = [w.value for w in args]
+    if name == "deno":
+        return "\n".join(values[values.index("eval") + 1:]) if "eval" in values else ""
+    for k, value in enumerate(values):
+        if value in ("--eval", "--print") or re.fullmatch(r"-[a-z]*[ep]", value):
+            return "\n".join(values[k + 1:k + 2])
+        if value.startswith(("--eval=", "--print=")):
+            return value.split("=", 1)[1]
+    return ""
+
+
 def _scan_runner_text(name: str, args: tuple[Word, ...], scan: _Scan, *, depth: int, cid: int) -> None:
     """Runners whose arguments are shell text (`watch`, `ssh`, `trap`, `su -c`, `script -c`,
     `flock -c`, `emulate -c`): a line-built value there is refused, and the literal text is
@@ -2585,6 +2580,14 @@ def _scan_command(
                 name, rest, scan, feed=feed, from_xargs=from_xargs, find_roots=find_roots,
                 herestrings=herestrings, cid=cid, depth=depth,
             )
+        if name in ("bun", "deno"):
+            scan.node_code.append(_bun_or_deno_code(name, rest))
+        if name in CODE_OPTION_LANGUAGES:
+            options_name, delete_re = CODE_OPTION_LANGUAGES[name]
+            program = reader_program(options_name, rest)
+            if program.source == "code":
+                code_text = "\n".join(w.value for w in program.words)
+                scan.language_delete = scan.language_delete or bool(delete_re.search(code_text))
         if name in _SHELL_TEXT_RUNNERS:
             _scan_runner_text(name, rest, scan, depth=depth, cid=cid)
         if name in ("source", "."):
@@ -3339,6 +3342,62 @@ _INLINE_LINK_OR_MOVE_RE = re.compile(
 )
 
 
+_QUOTED_PLAIN_PATH_RE = re.compile(rf"([\"'`])({_PLAIN_PATH_RE.pattern})\1")
+# More literal delete targets than this in one inline script are not each looked up on disk.
+_MAX_INLINE_TARGETS = 200
+
+
+def _allowed_scratch_paths(paths: set[str | None], ctx: HookContext) -> set[str]:
+    """Those of *paths* that are absolute and inside the allowed folders. A relative one could
+    follow a chdir. None of them when there are too many to look up."""
+    absolute = {p for p in paths if p is not None and p.startswith("/")}
+    if len(absolute) > _MAX_INLINE_TARGETS:
+        return set()
+    roots = _scratch_roots(ctx)
+    return {p for p in absolute if _path_in_roots(p, roots, allow_missing=True)}
+
+
+def _without_paths(code: str, paths: set[str]) -> str:
+    """*code* less each quoted path in *paths*: a word such as `popen` in one runs nothing."""
+    return _QUOTED_PLAIN_PATH_RE.sub(
+        lambda m: "''" if m.group(2) in paths else m.group(0), code
+    )
+
+
+def _python_code_has_unsafe_delete(code: str, ctx: HookContext, allowance: bool) -> bool:
+    """True if inline Python deletes anything but its own temp file or, when *allowance* holds, a
+    literal path inside the scratchpad. Code the parse cannot settle is searched as text too."""
+    found = python_deletes(code)
+    if found is None:
+        return _has_unsafe_py_delete(code, _HD_DEL_PY_RE)
+    if not found.deletes and found.readable:
+        return False
+    safe = _allowed_scratch_paths({d.path for d in found.deletes}, ctx)
+    allowance = allowance and not _INLINE_LINK_OR_MOVE_RE.search(
+        _without_paths(code, {p for d in found.deletes if d.path in safe for p in d.written})
+        + "\n" + found.calls
+    )
+    if not all(d.temp or (allowance and d.path in safe) for d in found.deletes):
+        return True
+    if found.readable:
+        return False
+    # Spans count the shell's values as python_deletes reads them.
+    rest = code if DYNAMIC in code else without_deletes(code, found.deletes)
+    return _has_unsafe_py_delete(rest, _HD_DEL_PY_RE)
+
+
+def _node_code_has_unsafe_delete(code: str, ctx: HookContext, allowance: bool) -> bool:
+    """The same for inline JavaScript, which has no temp-file exemption."""
+    paths = {d.path for d in node_deletes(code)}
+    if not paths:
+        return False
+    safe = _allowed_scratch_paths(paths, ctx)
+    if not allowance or safe != paths:
+        return True
+    rest = _without_paths(code, safe)
+    return bool(_INLINE_LINK_OR_MOVE_RE.search(rest) or re.search(r"\bcp(?:Sync)?\b", rest))
+
+
 def _inline_script_has_unsafe_delete(script: str, ctx: HookContext, allowance: bool) -> bool:
     """True if *script* deletes anything other than its own tempfile scratch or, when
     the command's *allowance* holds, an absolute literal path inside the scratchpad."""
@@ -3411,15 +3470,58 @@ _INLINE_DELETE_BLOCK = "BLOCKED: Destructive file operation in inline script"
 _MV_BLOCK = "BLOCKED: Delete-by-move detected (mv into tmp-like location)"
 
 
-class AnalysisBudgetExceeded(RuntimeError):
-    """The analysis of one command went past its work or time budget. main() refuses the command
-    (rule analysis-error) rather than letting the hook time out, which would let it run."""
-
-
 # Most work units (roughly one per command, execution or candidate check) and seconds one analysis
 # may use. Ordinary lines use a tiny fraction; the hook's own timeout is 5 s.
 _WORK_BUDGET = 400_000
 _TIME_BUDGET_SECONDS = 2.0
+
+
+# The whole analysis of one command, enforced by main() with a timer: it also stops a slow regular
+# expression or loop that no budget counts.
+_ANALYSIS_SECONDS = 1.5
+# Python drops an exception raised inside a destructor, so the timer fires again after this long.
+_ANALYSIS_REPEAT_SECONDS = 0.5
+
+
+@contextmanager
+def _analysis_timer() -> Iterator[None]:
+    """Raise AnalysisBudgetExceeded in the body after _ANALYSIS_SECONDS. No effect off the main
+    thread or on a system without interval timers; the size limits hold there."""
+    if not hasattr(signal, "setitimer") or (
+        threading.current_thread() is not threading.main_thread()
+    ):
+        yield
+        return
+    fired = False
+
+    def out_of_time(_signum: int, _frame: object) -> None:
+        nonlocal fired
+        fired = True
+        raise AnalysisBudgetExceeded("analysis took too long")
+
+    previous = signal.signal(signal.SIGALRM, out_of_time)
+    signal.setitimer(signal.ITIMER_REAL, _ANALYSIS_SECONDS, _ANALYSIS_REPEAT_SECONDS)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    if fired:
+        raise AnalysisBudgetExceeded("analysis took too long")
+
+
+@contextmanager
+def _timer_paused() -> Iterator[None]:
+    """For the merged-branch check, which waits for the network under its own time limit."""
+    if not hasattr(signal, "setitimer"):
+        yield
+        return
+    left, repeat = signal.setitimer(signal.ITIMER_REAL, 0)
+    try:
+        yield
+    finally:
+        if left:
+            signal.setitimer(signal.ITIMER_REAL, left, repeat)
 
 
 def _spend(scan: _Scan, units: int = 1) -> None:
@@ -3522,6 +3624,10 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
         if own_words is not None:
             mention_text = "\n".join(own_words)
     mention = _OPAQUE_DELETE_MENTION_RE.search(mention_text) if scan.opaque else None
+    if mention is None and any(
+        f"{_OPAQUE_RUNNER_PREFIX}{name}" in scan.opacity for name in LANGUAGE_RUNNERS
+    ):
+        mention = LANGUAGE_DELETE_RE.search(mention_text)
     if mention is not None:
         hint = _DATA_HEREDOC_HINT if _OPAQUE_DATA_HEREDOC in scan.opacity else ""
         return Denial(
@@ -3545,10 +3651,14 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
             (_outside_trigger(scan, ctx),),
             f"{_DELETE_BLOCK} outside this session's scratchpad and /tmp. {guidance}",
         )
-    if any(_inline_script_has_unsafe_delete(s, ctx, allowance) for s in scan.inline_scripts):
+    if any(
+        _inline_script_has_unsafe_delete(s, ctx, allowance) for s in scan.inline_scripts
+    ) or scan.language_delete or any(_python_code_has_unsafe_delete(c, ctx, allowance) for c in scan.python_code) or any(
+        _node_code_has_unsafe_delete(c, ctx, allowance) for c in scan.node_code
+    ):
         return Denial("inline-delete", (), f"{_INLINE_DELETE_BLOCK}. {guidance}")
     if any(_python_shells_out_to_delete(code) for code in scan.python_code) or any(
-        _NODE_SHELL_DELETE_RE.search(code) for code in scan.node_code
+        NODE_SHELL_DELETE_RE.search(code) for code in scan.node_code
     ):
         return Denial("inline-delete", (), f"{_INLINE_DELETE_BLOCK}. {guidance}")
     for text in scan.python_files:
@@ -3557,7 +3667,7 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
         destructive = _py_unsafe(py, stripped, _FILE_PY_DEL_RE) if py is not None else bool(
             _FILE_RM_RE.search(stripped) or _has_unsafe_py_delete(stripped, _FILE_PY_DEL_RE)
         )
-        if destructive:
+        if destructive or _python_file_deletes(text):
             return Denial("script-file", (_CONTENT_DELETE,), (
                 "BLOCKED: Python code written or piped in this command contains a destructive "
                 f"file operation. {guidance}"
@@ -3586,7 +3696,7 @@ def _check_fixed_variable(command: str, ctx: HookContext, original: Denial) -> D
     if rewrites is None or any(_scan_whole(text).opaque for text in rewrites):
         return original
     for text in rewrites:
-        denial = check_command_detailed(text, ctx)
+        denial = _check_line(text, ctx)
         if denial is not None:
             return denial
     return None
@@ -3900,7 +4010,12 @@ def check_command(command: str, ctx: HookContext | None = None) -> str | None:
 
 def check_command_detailed(command: str, ctx: HookContext | None = None) -> Denial | None:
     """The refusal for *command* (rule, trigger identifiers, prose), or None to allow."""
-    ctx = ctx if ctx is not None else HookContext()
+    start_command()
+    return _check_line(command, ctx if ctx is not None else HookContext())
+
+
+def _check_line(command: str, ctx: HookContext) -> Denial | None:
+    """Every rule applied to *command*, which may be a rewrite of the command given."""
     guidance = _deletion_guidance(ctx.scratchpad)
 
     # 1-3. Unreadable code, deletes, inline-script deletes and delete-by-move, in command
@@ -3934,11 +4049,11 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
         for commands in t.by_token.values() for nested in commands
     }
     named = (
-        (os.path.expanduser(e.path), e.executor == "python") for e in scan.executions
+        (os.path.expanduser(e.path), _script_language(e)) for e in scan.executions
         if e.interpreted and e.kind == "exact" and e.cid in nested_cids
     )
-    for file, is_python in dict.fromkeys(named):
-        script = _check_script_content(file, is_python, guidance, script_cwd)
+    for file, language in dict.fromkeys(named):
+        script = _check_script_content(file, language, guidance, script_cwd)
         if script is not None:
             return script
 
@@ -4045,13 +4160,15 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
     # request.
     if _detect_remote_delete(command):
         delete = parse_branch_delete(command)
-        reason = (
-            "Only 'git push <remote> --delete <branch>', run on its own or after "
-            "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
-            "pull request."
-            if delete is None
-            else refusal_reason(delete, ctx.cwd)
-        )
+        if delete is None:
+            reason: str | None = (
+                "Only 'git push <remote> --delete <branch>', run on its own or after "
+                "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
+                "pull request."
+            )
+        else:
+            with _timer_paused():
+                reason = refusal_reason(delete, ctx.cwd)
         if reason is not None:
             return Denial("git-push-delete", (), (
                 "BLOCKED: git push branch deletion or other removal of remote refs "
@@ -4066,6 +4183,12 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
 
 # Longest a refusal waits for its telemetry row before the hook exits anyway.
 _LOG_WAIT_SECONDS = 1.0
+
+
+def _exit_now(code: int) -> None:
+    """End the process without freeing what the analysis built, which can take seconds. The harness
+    waits for the exit, and a refusal that comes too late does not count."""
+    os._exit(code)
 
 
 def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
@@ -4113,8 +4236,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        denial = check_command_detailed(command, context_from_payload(data))
+        with _analysis_timer():
+            denial = check_command_detailed(command, context_from_payload(data))
     except Exception as exc:  # noqa: BLE001 - a crashing hook would let the command run
+        if hasattr(signal, "setitimer"):
+            # Still running if the alarm came as the timer was being switched off.
+            signal.setitimer(signal.ITIMER_REAL, 0)
         denial = Denial(
             "analysis-error",
             # The class name only: the exception text may quote the command.
@@ -4136,6 +4263,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         writer.start()
         writer.join(_LOG_WAIT_SECONDS)
+        sys.stderr.flush()
+        _exit_now(2)
         return 2
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
