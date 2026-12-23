@@ -12,7 +12,7 @@
 ## 3. Verification
 
 - [x] 3.1 Pinned outcomes file unchanged and its replay passes
-- [x] 3.2 Local history replay: 94,064 commands, 0 newly refused, 41 newly allowed (15 runner, 19 `[`,
+- [x] 3.2 Local history replay: 94,064 commands, 0 newly refused, 31 newly allowed (10 runner, 14 `[`,
   6 git inspection, 1 remote-delete mention beside `[`), each read
 - [x] 3.3 Full suite, type check and personal-details check
 

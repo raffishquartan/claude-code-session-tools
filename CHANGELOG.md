@@ -12,10 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `bash-hard-deny` no longer refuses these harmless commands:
-  - a script named inside `bash -c`, `eval`, `ssh`, `watch`, `trap`, `su -c` or `flock -c`, such as
-    `bash -c './x.sh'` or `ssh host ./deploy.sh` (refused since 5.3.0). A script that the same line
-    downloads, copies or generates is still refused;
-  - `[ ... ]` in a line that mentions a delete, such as `[ -f x ] && grep -c rm x`;
+  - a script named inside `bash -c`, `eval`, `ssh`, `watch`, `trap` or `flock -c`, such as
+    `bash -c './x.sh'` or `ssh host ./deploy.sh` (refused since 5.3.0). It is still refused when the
+    line also copies, fetches or extracts files with a tool the hook knows, or runs `xargs` or
+    `parallel`, or may write the script some other visible way. `su -c` is still refused, as `sudo`
+    is. A script file run this way is checked for deletes, as `bash x.sh` is;
+  - a plain `[ ... ]` in a line that mentions a delete, such as `[ -f x ] && grep -c rm x`. Forms
+    that can run code held in a value (`-v`, arithmetic on a variable) are still refused there;
   - an inline Python or Node delete of a literal scratchpad path that contains a word such as `popen`;
   - a scratchpad delete beside `git status`, `log`, `diff` or another plain inspection command;
   - `rm --help`, `trash --help` and `git clean --help`.

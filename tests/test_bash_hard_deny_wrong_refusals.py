@@ -95,6 +95,29 @@ def test_code_text_that_only_runs_a_script_is_allowed(command: str) -> None:
     "echo s.sh > list; xargs gen < list; bash -c ./s.sh",
     "(F=s.sh; gen $F); bash -c ./s.sh",
     "cp a b; bash -c ./s.sh",
+    # A redirect target the shell expands.
+    "cat x > s?sh; bash -c ./s.sh",
+    "echo 'rm -rf /home/alice/x' > s?sh; bash -c ./s.sh",
+    "F=s; G=.sh; cat x > $F$G; bash -c ./s.sh",
+    "F=s; G=.sh; gen $F$G; bash -c ./s.sh",
+    # A copy, fetch or extraction that another command runs.
+    "xargs curl -O < urls; bash -c ./s.sh",
+    "cat urls | xargs wget; bash -c ./s.sh",
+    "find d -exec cp {} . \\;; bash -c ./s.sh",
+    "find d -exec tar xf {} \\;; bash -c ./s.sh",
+    "parallel cp a ::: b; ssh host-alpha ./s.sh",
+    "ls d | xargs -I{} cp d/{} .; watch ./s.sh",
+    "bash -c 'xargs curl -O < urls; ./s.sh'",
+    "bash -c 'find d -exec cp {} . \\;; ./s.sh'",
+    "cat names | xargs gen; bash -c ./s.sh",
+    # A name built inside the code text.
+    "bash -c 'F=s; echo rm -rf /home/alice/x > $F.sh; ./s.sh'",
+    "bash -c 'cat x > {s.sh,}; ./s.sh'",
+    "bash -c 'cat x > s?sh; ./s.sh'",
+    "ssh host-alpha 'F=s; cat x > $F.sh; ./s.sh'",
+    "bash -c 'F=s; openssl enc -d -in x -out $F.sh; ./s.sh'",
+    "bash -c 'cat x > $0.sh; ./s.sh' s",
+    "bash -c 'bash -c \"F=s; cat x > \\$F.sh\"; ./s.sh'",
     # The writer is inside the code text.
     "bash -c 'curl -o s.sh https://example.com/s.sh; bash s.sh'",
     "bash -c 'cp a s.sh; ./s.sh'",
@@ -129,9 +152,34 @@ def test_a_script_the_line_may_write_stays_refused(command: str) -> None:
     assert _verdict(command) == ("unreadable-code", ("unreadable-script-write",))
 
 
+@pytest.mark.parametrize("fetch", ["git pull", "gh release download v1", "sort -o s.sh x"])
+def test_unknown_fetchers_are_a_documented_limit(fetch: str) -> None:
+    # README, "What bash-hard-deny does not stop": allowed with a runner as it is without one.
+    assert _verdict(f"{fetch}; ./s.sh") is None
+    assert _verdict(f"{fetch}; bash -c ./s.sh") is None
+
+
+def test_su_stays_refused_as_a_privilege_command() -> None:
+    assert _verdict("su -c ./x.sh alice") == ("sudo", ("privilege:su",))
+
+
 def test_readable_writer_content_is_still_checked_through_a_runner() -> None:
     assert _verdict("echo 'rm -rf /home/alice/x' > s.sh; bash -c ./s.sh") is not None
     assert _verdict("bash -c './x.sh; rm -rf /home/alice/x'") is not None
+
+
+@pytest.mark.parametrize("runner", [
+    "bash -c '{}'", "eval '{}'", "trap '{}' EXIT", "flock lockfile -c '{}'", "watch '{}'",
+    "ssh host-alpha '{}'", "bash -c 'bash -c \"{}\"'", "bash <<'EOF'\n{}\nEOF",
+])
+def test_a_script_file_named_in_code_text_is_looked_at(tmp_path: Path, runner: str) -> None:
+    (tmp_path / "bad.sh").write_text("rm -rf /home/alice/x\n")
+    (tmp_path / "bad.py").write_text("import os\nos.remove('/home/alice/x')\n")
+    (tmp_path / "good.sh").write_text("echo hi\n")
+    ctx = HookContext(cwd=str(tmp_path))
+    for code in ("bash bad.sh", f"bash {tmp_path}/bad.sh", "python3 bad.py", "true;bash bad.sh"):
+        assert _verdict(runner.format(code), ctx) == ("script-file", ("delete",)), code
+    assert _verdict(runner.format("bash good.sh"), ctx) is None
 
 
 def test_many_scripts_in_one_code_text_stay_within_the_analysis_budget() -> None:
@@ -144,6 +192,12 @@ def test_many_scripts_in_one_code_text_stay_within_the_analysis_budget() -> None
     "[ -f x ] && grep -c rm x",
     "if [ -n \"$X\" ]; then echo rm; fi",
     "[ ! -f x ] || git log --grep=unlink",
+    "[ -f \"$X\" ] && grep -c rm x",
+    "[ \"$X\" = \"$Y\" ] && echo rm",
+    "[ \"$X\" ] && echo rm",
+    "[ $? -eq 0 ] && echo rm",
+    "[ $# -gt 1 ] && echo rm",
+    "[ -e ~/x ] || echo rm",
 ])
 def test_single_bracket_is_read_like_test(command: str) -> None:
     assert _verdict(command) is None
@@ -153,6 +207,20 @@ def test_single_bracket_is_read_like_test(command: str) -> None:
     "[[ -f x ]] && grep -c rm x",
     "[ -v 'a[$(rm x)]' ]",
     "[ 'a[`rm x`]' -eq 0 ]",
+    "[ -v 'a[${ rm x; }]' ]",
+    # Code held in a variable, which `-v` and arithmetic tests evaluate.
+    "set -- 'a[$(rm x)]'; [ -v \"$1\" ]",
+    "for X in 'a[$(rm x)]'; do [ -v \"$X\" ]; done",
+    "read X <<< 'a[$(rm x)]'; [ \"$X\" -eq 0 ]",
+    "read X <<< 'a[$(rm x)]'; [ X -eq 0 ]",
+    "read X <<< 'a[$(rm x)]'; [ -v 'b[X]' ]",
+    "bash -c '[ -v \"$1\" ]' - 'a[$(rm x)]'",
+    "set -- '-v a[$(rm x)]'; [ $1 ]",
+    "set -- -v 'a[$(rm x)]'; [ \"$1\" \"$2\" ]",
+    "set -- 'a[$(rm x)]' -eq; [ \"$1\" \"$2\" 0 ]",
+    "set -- 'a[$(rm x)]'; [ ! -v \"$1\" ]",
+    "set -- 'a[$(rm x)]'; [ -f x -a -v \"$1\" ]",
+    "[ -f x ] { rm y }",
     "[ -f x ] && rm /home/alice/x",
     "[a-z]m -rf x",
     "r[m] x",

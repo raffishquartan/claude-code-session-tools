@@ -1,7 +1,7 @@
 ## Why
 
 `bash-hard-deny` refuses harmless commands for reasons that are faults, not policy. The most common
-came with 5.3.0: any script named inside `bash -c`, `eval`, `ssh`, `watch`, `trap`, `su -c` or
+came with 5.3.0: any script named inside `bash -c`, `eval`, `ssh`, `watch`, `trap` or
 `flock -c` is refused (`bash -c './x.sh'`, `ssh host ./deploy.sh`), although the specification says
 such lines are allowed. The README also describes some limits wrongly and leaves out the likelier ones.
 

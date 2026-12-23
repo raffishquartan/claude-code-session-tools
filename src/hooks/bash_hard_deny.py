@@ -1120,6 +1120,13 @@ _SHELL_TEXT_RUNNERS = frozenset({"watch", "ssh", "trap", "su", "script", "flock"
 # Commands whose code text decides whether they write a script it runs (_runs_in_code_text). Not
 # git: `git config core.hooksPath x` stores the path it names.
 _CODE_TEXT_RUNNERS = _SHELLS | {"eval", "ssh", "watch", "trap", "su", "flock"}
+# Tests `[` makes without evaluating a value as arithmetic (_is_test_bracket).
+_PLAIN_UNARY_TESTS = frozenset(f"-{c}" for c in "nzefdrwxsLhpSbcgukOGN")
+_STRING_TESTS = frozenset({"=", "==", "!=", "<", ">", "-nt", "-ot", "-ef"})
+_ARITHMETIC_TESTS = frozenset({"-eq", "-ne", "-lt", "-le", "-gt", "-ge"})
+# Commands that make a line one whose written names may not be spelled out: copies, fetches and
+# extractions, and the runners that take names or commands from elsewhere.
+_UNSPELLED_WRITERS = _COPY_WRITERS | _EXTRACTORS | {"xargs", "gxargs", "parallel"}
 # Commands that hand a name they are given to another command or variable (_loose_names).
 _NAME_CARRIERS = frozenset({
     "export", "set", "local", "declare", "typeset", "readonly", "read", "printf", "find", "gfind",
@@ -1270,8 +1277,6 @@ class _Scan:
     executions_by_cid: dict[int, list[_Exec]] = field(default_factory=dict)
     # The recorded texts by command, for _runs_in_code_text (filled by _evaluate_writes).
     texts_by_cid: dict[int, list[_CommandText]] = field(default_factory=dict)
-    # Whether the line holds a copy or fetch command (filled by _evaluate_writes).
-    copies: bool = False
     # samefile results by path pair (cached; a slow file system must not multiply them).
     same_files: dict[tuple[str, str], bool] = field(default_factory=dict)
     texts: list[_CommandText] = field(default_factory=list)
@@ -1282,7 +1287,7 @@ class _Scan:
     code_texts: dict[int, list[_CodeText]] = field(default_factory=dict)
     runner_cid: int = 0
     code_text: _CodeText | None = None
-    # Names outside any code text that a writer could pick up unseen (_loose_names).
+    # Names, in the line or a code text, that a writer could pick up unseen (_loose_names).
     loose_names: set[str] = field(default_factory=set)
     ctx:HookContext | None = None
     # Analysis work done and its deadline (_spend): a slow analysis refuses, never times out.
@@ -1822,8 +1827,7 @@ def _scan_simple(
     cid = scan.serial
     if scan.code_text is not None:
         _note_nested(cmd, cid, scan.code_text)
-    else:
-        scan.loose_names.update(_loose_names(cmd))
+    scan.loose_names.update(_loose_names(cmd))
     # A text found in an assignment is not one this command was given to run.
     outer_runner, scan.runner_cid = scan.runner_cid, 0
     _check_words(cmd, scan, cid, depth)
@@ -1863,12 +1867,13 @@ def _note_nested(cmd: SimpleCommand, cid: int, code_text: _CodeText) -> None:
 def _loose_names(cmd: SimpleCommand) -> Iterator[str]:
     """Names (or name patterns) *cmd* mentions where another command could pick them up, or where
     its recorded text loses them: assignments, loop words, output that is piped, substituted or
-    written to a file, and arguments with an expansion, glob or brace. A runner's own arguments
+    written to a file, and arguments of a possible writer, or redirection targets, with an
+    expansion, glob or brace (a value that cannot be known matches any name). A runner's own arguments
     are left out: the commands of its code text are read instead."""
     head = _head(cmd.words)
     name, _rest = _unwrapped(*_head_name(cmd))
     words = [w for w in cmd.words[:head] if _ASSIGNMENT_RE.match(w.value)]
-    words += [t for _op, t in cmd.redirects if t.dynamic or t.brace]
+    words += [t for _op, t in cmd.redirects if t.dynamic or t.brace or t.has_glob]
     texts: list[str] = []
     if name not in _CODE_TEXT_RUNNERS:
         flows_on = (
@@ -1876,9 +1881,10 @@ def _loose_names(cmd: SimpleCommand) -> Iterator[str]:
             or bool(cmd.subshell)
             or any(op in _WRITE_OPS and t.value != "/dev/null" for op, t in cmd.redirects)
         )
-        words += [
-            w for w in cmd.words[head + 1:] if flows_on or w.dynamic or w.has_glob or w.brace
-        ]
+        if flows_on:
+            words += cmd.words[head + 1:]
+        elif name not in _NON_WRITERS:
+            words += [w for w in cmd.words[head + 1:] if w.dynamic or w.has_glob or w.brace]
         if flows_on:
             texts = [*(h.value for h in cmd.herestrings), *(d.body for d in cmd.heredocs)]
     for text in (*texts, *(t for w in words for t in (w.raw, w.value.replace(DYNAMIC, "*")))):
@@ -1887,10 +1893,29 @@ def _loose_names(cmd: SimpleCommand) -> Iterator[str]:
 
 
 def _is_test_bracket(words: tuple[Word, ...]) -> bool:
-    """True for the command `[`, which is `test` and not a glob. A quoted substitution among its
-    arguments keeps the word opaque: `-v` and zsh's arithmetic tests can run it."""
-    return words[0].raw == "[" and not any(
-        code in w.value for w in words[1:] for code in ("$(", "`")
+    """True for the command `[`, which is `test` and not a glob, in a form that runs no code. `-v`
+    and arithmetic tests can run a substitution held in a value (`a[$(...)]`), so only these forms
+    count: one word; a string or file test of one word; a string comparison; and an arithmetic test
+    of integers, `$?` and `$#`. No unquoted expansion or glob, which could add an operator."""
+    if words[0].raw != "[" or words[-1].value != "]":
+        return False
+    args = words[1:-1]
+    if args and args[0].value == "!":
+        args = args[1:]
+    if any(code in w.value for w in args for code in ("$(", "`", "${")):
+        return False
+    counts = [w.raw.strip('"') in ("$?", "$#") for w in args]
+    if any(
+        w.has_glob or w.brace or (w.split_risk and not count) for w, count in zip(args, counts)
+    ):
+        return False
+    values = [w.value for w in args]
+    if len(args) == 3 and values[1] in _ARITHMETIC_TESTS:
+        return all(counts[k] or re.fullmatch(r"-?[0-9]+", values[k]) for k in (0, 2))
+    return (
+        len(args) == 1
+        or (len(args) == 2 and values[0] in _PLAIN_UNARY_TESTS)
+        or (len(args) == 3 and values[1] in _STRING_TESTS)
     )
 
 
@@ -2894,13 +2919,14 @@ def _executes_token(text: _CommandText, token: str, execution: _Exec, scan: _Sca
 
 
 def _may_be_written_unseen(token: str, scan: _Scan) -> bool:
-    """True when the line holds a copy or fetch command, whose written names may not be spelled
-    out (`cp x/s.sh dir/`, `rsync -a dir/ host:`), or a loose name that is or matches *token*."""
-    if scan.copies or token in scan.loose_names:
+    """True when the line runs one of _UNSPELLED_WRITERS in any position, whose written names may
+    not be spelled out (`cp x/s.sh dir/`, `find d -exec cp {} . \\;`), or holds a loose name that is
+    or matches *token*."""
+    if scan.command_names & _UNSPELLED_WRITERS or token in scan.loose_names:
         return True
     _spend(scan, len(scan.loose_names) // 64 + 1)
     return any(
-        name.strip("*") and any(c in name for c in "*?[") and fnmatch.fnmatchcase(token, name)
+        any(c in name for c in "*?[") and fnmatch.fnmatchcase(token, name)
         for name in scan.loose_names
     )
 
@@ -2977,7 +3003,6 @@ def _evaluate_writes(scan: _Scan, depth: int) -> None:
         scan.texts_by_cid = {}
         for text in scan.texts:
             scan.texts_by_cid.setdefault(text.cid, []).append(text)
-        scan.copies = any(t.role == "copy" for t in scan.texts)
         for execution in pending:
             _spend(scan)
             seen.add((execution.path, execution.cid, execution.kind))
@@ -3860,9 +3885,13 @@ def check_command_detailed(command: str, ctx: HookContext | None = None) -> Deni
         )
 
     # 5. Destructive op or delete-by-move in a script file passed to an interpreter.
-    script = _check_script_file(command, guidance, None if scan.cwd_changed else ctx.cwd)
-    if script is not None:
-        return script
+    # Code texts too: in the raw line a quote hides the interpreter (`bash -c 'bash x.sh'`).
+    script_cwd = None if scan.cwd_changed else ctx.cwd
+    code_texts = [t.text for texts in scan.code_texts.values() for t in texts]
+    for text in dict.fromkeys([command, *code_texts]):
+        script = _check_script_file(text, guidance, script_cwd)
+        if script is not None:
+            return script
 
     # 6. Destructive op or delete-by-move in a heredoc body fed to an interpreter.
     heredoc = _check_heredoc(command, guidance)

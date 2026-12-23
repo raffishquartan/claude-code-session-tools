@@ -468,7 +468,14 @@ It does not stop:
 
 - **Code it cannot see.** What a Makefile, an npm script, a program or another host does. When you
   run `bash x.sh` or `python3 x.py`, the hook looks in that one file for common deletes. It does not
-  look in files run as `./x.sh`, with `source`, or through `uv run`, or in scripts that the file runs.
+  look in files run as `./x.sh`, with `source`, or through `uv run`, in scripts that the file runs, or
+  in a file named by a relative path after a directory change (`cd build && bash x.sh`).
+- **A script fetched by a tool it does not know as a copier, then run in the same command.**
+  `git pull`, `git checkout`, `git clone`, `gh release download`, `aws s3 sync`, `rclone copy`,
+  `docker cp`, `sftp` and `aria2c` can bring in a script, and `sort -o`, `uniq`, `xxd -r`,
+  `git show --output` and `yq -i` can write one. `git pull; ./x.sh` is allowed, and so is
+  `git pull; bash -c ./x.sh`, also with `ssh`, `eval`, `watch`, `trap` or `flock`. With `cp`, `scp`,
+  `rsync`, `curl` or `wget` in place of `git pull`, the second form is refused.
 - **Many deletes written in a programming language.** Inline Python using `os.remove` or
   `shutil.rmtree` is refused. `Path(...).unlink()`, `os.rmdir`, `from shutil import rmtree` and Node's
   `fs.rmSync` are not. A command name assembled by the program (`subprocess.run(['r' + 'm', ...])`)

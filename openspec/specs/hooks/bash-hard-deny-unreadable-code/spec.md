@@ -21,10 +21,12 @@ value, and an archive extractor, write every path that an operand or program pat
 A shell, `eval`, `ssh`, `watch`, `trap`, `su` or `flock` does not write a path because its code
 text names it, when the hook has parsed that text in full and every occurrence of the name among
 the command's words is, in that text, in a command that runs the path or in `chmod`, `test` or `[`
-with no pipe, substitution or output file. This SHALL NOT apply when the line holds a copy, move,
-link or fetch command, or when, outside the code texts, the name is in an assignment, a loop or output
-that is piped, substituted or written to a file, or matches an argument with an expansion, glob or
-brace. Each command in the code text is still checked as a
+with no pipe, substitution or output file. This SHALL NOT apply when the line runs, in any
+position, a copy, move, link, fetch or extraction command the hook knows, `xargs` or `parallel`; or
+when, in the line or a code text, the name is in an assignment, a loop or output that is piped,
+substituted or written to a file, or matches a redirection target, or an argument of a command that
+is not a known reader, holding an expansion, glob or brace. A script file that a code text passes to
+an interpreter SHALL be checked as one named in the line itself is. Each command in the code text is still checked as a
 writer in its own right, and so is every other command in the line.
 
 A readable producer is `echo` with literal arguments, no backslash and no option but `-n`;
@@ -65,7 +67,7 @@ other executor makes the line opaque (`script-written-in-line`), and the rendere
 - **THEN** the command is blocked with trigger `unreadable-script-write`
 
 #### Scenario: Runner whose code text names the script elsewhere
-- **WHEN** the command is `bash -c 'X=s.sh; cp a $X; ./s.sh'`, `bash -c './s.sh; cp a $0' s.sh`, `F=s.sh; gen $F; bash -c ./s.sh` or `git config core.hooksPath /srv/hooks`
+- **WHEN** the command is `bash -c 'X=s.sh; cp a $X; ./s.sh'`, `bash -c './s.sh; cp a $0' s.sh`, `F=s.sh; gen $F; bash -c ./s.sh`, `bash -c 'F=s; cat x > $F.sh; ./s.sh'`, `cat x > s?sh; bash -c ./s.sh`, `xargs curl -O < urls; bash -c ./s.sh` or `git config core.hooksPath /srv/hooks`
 - **THEN** the command is blocked with trigger `unreadable-script-write`
 
 ### Requirement: What executes a written path
