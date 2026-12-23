@@ -18,6 +18,13 @@ def tmp_hooks_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def _hard_deny_returns_instead_of_exiting(monkeypatch):
+    """bash-hard-deny ends its process as soon as a refusal is printed and logged. In-process tests
+    read main()'s return value instead; tests that start the hook as a process see the real exit."""
+    monkeypatch.setattr("hooks.bash_hard_deny._exit_now", lambda _code: None)
+
+
+@pytest.fixture(autouse=True)
 def _clean_session_root_env(monkeypatch, tmp_path_factory):
     """Make sure no inherited env vars from the developer's shell leak into
     tests. Tests that need roots set must do so explicitly.

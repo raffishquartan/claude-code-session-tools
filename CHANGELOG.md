@@ -26,9 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `bash-hard-deny` refuses a command (`analysis-error`) whenever its analysis passes 2.5 seconds, whatever
+- `bash-hard-deny` refuses a command (`analysis-error`) whenever its analysis passes 2 seconds, whatever
   the cause. A hook that times out lets the command run, and long code could make it do so. A script file
-  over 10 MB, and Python over 500,000 characters that names a function a delete could use, are refused too.
+  over 10 MB, and Python over 200,000 characters (400,000 for all the Python in one command) that names a
+  function a delete could use, are refused too. The hook now exits as soon as a refusal is printed and logged.
 
 ## [5.4.5] - 2026-12-23
 

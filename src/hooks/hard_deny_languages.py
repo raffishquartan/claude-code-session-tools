@@ -65,9 +65,11 @@ _PY_SHELL_DELETE_RE = re.compile(
 )
 # Keyword arguments that carry the command; the others (shell, cwd, env, ...) do not.
 _PY_SHELL_COMMAND_KWARGS = frozenset({"args", "command", "cmd"})
-# The parser cannot be interrupted, so the hook's timer needs this limit beside it: the slowest
-# text this long takes about 0.4 s to parse, and the timer covers the checks after that.
-MAX_PYTHON_CHARS = 500_000
+# The parser cannot be interrupted, so the hook's timer needs these limits beside it: of one text,
+# and of all the texts parsed for one command. The slowest text found, one f-string of `{a}` parts,
+# takes time that grows with the square of its length: about 0.6 s at this limit, 3.5 s at 500,000.
+MAX_PYTHON_CHARS = 200_000
+MAX_PYTHON_CHARS_PER_COMMAND = 400_000
 # The own name of every function whose call can delete. Python that holds none of them cannot be
 # refused for a call, whatever its imports rename.
 _ANY_CALL_RE = re.compile(
@@ -222,11 +224,23 @@ def too_long_and_harmless(src: str) -> bool:
     return len(src) > MAX_PYTHON_CHARS and _ANY_CALL_RE.search(src) is None
 
 
+# Characters parsed so far for the current command.
+_parsed_chars: Counter[str] = Counter()
+
+
+def start_command() -> None:
+    """Forget the texts of the command analysed before."""
+    _parsed_chars.clear()
+    python_text.cache_clear()
+    python_deletes.cache_clear()
+
+
 @lru_cache(maxsize=8)
 def python_text(src: str) -> PythonText | None:
     """*src* parsed, or None when it is not valid Python. Callers must not change the result."""
-    if len(src) > MAX_PYTHON_CHARS:
-        raise AnalysisBudgetExceeded("Python code too long to analyse")
+    _parsed_chars["python"] += len(src)
+    if len(src) > MAX_PYTHON_CHARS or _parsed_chars["python"] > MAX_PYTHON_CHARS_PER_COMMAND:
+        raise AnalysisBudgetExceeded("too much Python code to analyse")
     try:
         tree = ast.parse(src)
     except (SyntaxError, ValueError, RecursionError):
@@ -283,18 +297,26 @@ def _stays_below(node: ast.expr) -> bool:
 
 
 def _makes_temp(node: ast.expr, names: PythonNames) -> bool:
-    """A tempfile call, a part of its result (``NamedTemporaryFile().name``), or a path built on
-    it."""
+    """A tempfile call, its path (``NamedTemporaryFile().name``, ``mkstemp()[1]``), or a literal
+    path below it."""
     while True:
         if isinstance(node, ast.BinOp):
             right = node.right
-            if isinstance(right, ast.Constant) and ".." in str(right.value) or (
-                isinstance(node.op, ast.Div) and not _stays_below(right)
-            ):
+            joined = isinstance(node.op, ast.Div) and _stays_below(right)
+            added = isinstance(node.op, ast.Add) and isinstance(right, ast.Constant) and (
+                ".." not in str(right.value)
+            )
+            if not (joined or added):
                 return False
             node = node.left
-        elif isinstance(node, (ast.Attribute, ast.Subscript)):
+        elif isinstance(node, ast.Attribute) and node.attr == "name":
             node = node.value
+        elif isinstance(node, ast.Subscript):
+            return (
+                isinstance(node.slice, ast.Constant) and node.slice.value == 1
+                and isinstance(node.value, ast.Call)
+                and names.is_one_of(node.value.func, frozenset({"tempfile.mkstemp"}))
+            )
         elif isinstance(node, ast.Call) and len(node.args) == 1 and names.is_one_of(
             node.func, _PATH_CLASSES
         ):
@@ -502,13 +524,18 @@ _NODE_DELETE_RE = re.compile(
     r"|\bBun\s*\.\s*file\([^()]*\)\s*\.\s*delete\b"
     r"|\$`\s*(?:rm|rmdir|unlink|shred)\b"
 )
-_NODE_BARE_CALL_RE = re.compile(rf"(?<![.\w$]){_NODE_VERBS}\s*(?=\()")
+# An imported name, called or passed on.
+_NODE_BARE_RE = re.compile(rf"(?<![.\w$]){_NODE_VERBS}\b")
+_NODE_FS_IMPORT_RE = re.compile(
+    r"\{[^{}]{0,400}\}\s*(?:=\s*(?:await\s+import|require)\s*\(|from\b)\s*"
+    r"[\"'`](?:node:)?fs(?:/promises)?[\"'`]"
+)
 _NODE_VERB_RE = re.compile(rf"\b{_NODE_VERBS}\b")
 _NODE_LITERAL_ARG_RE = re.compile(
     r"\s*\(\s*(?P<q>[\"'`])(?P<path>[^\"'`$\\\n\x00]*)(?P=q)\s*(?=[,)])"
 )
 _NODE_FILE_DELETE_RE = re.compile(
-    rf"\b{_NODE_SYNC}\s*\(|{_NODE_FS}\s*\.\s*{_NODE_VERBS}\s*\("
+    rf"\b{_NODE_SYNC}\b|{_NODE_FS}\s*\.\s*{_NODE_VERBS}\s*\("
     r"|\bDeno\s*\.\s*remove(?:Sync)?\s*\("
 )
 # child_process, Deno.Command and Bun.spawn with a literal command starting with a delete verb. The
@@ -587,7 +614,7 @@ def node_deletes(code: str) -> Iterator[NodeDelete]:
     """The deletes in inline JavaScript, found by method name."""
     imported = any(_NODE_VERB_RE.search(m.group(0)) for m in _NODE_IMPORT_RE.finditer(code))
     code = _NODE_IMPORT_RE.sub("", code)
-    patterns = (_NODE_DELETE_RE, _NODE_BARE_CALL_RE) if imported else (_NODE_DELETE_RE,)
+    patterns = (_NODE_DELETE_RE, _NODE_BARE_RE) if imported else (_NODE_DELETE_RE,)
     for pattern in patterns:
         for match in _outside_text(code, pattern.finditer(code)):
             literal = _NODE_LITERAL_ARG_RE.match(code, match.end())
@@ -595,9 +622,14 @@ def node_deletes(code: str) -> Iterator[NodeDelete]:
 
 
 def node_file_deletes(text: str) -> bool:
-    """True when a JavaScript file or heredoc calls a delete. Narrower than inline: only the ``Sync``
-    functions and members of something named like ``fs``."""
-    return next(_outside_text(text, _NODE_FILE_DELETE_RE.finditer(text)), None) is not None
+    """True when a JavaScript file or heredoc deletes. Narrower than inline: only the ``Sync``
+    functions, members of something named like ``fs``, and names imported from ``fs``."""
+    imported = any(_NODE_VERB_RE.search(m.group(0)) for m in _NODE_FS_IMPORT_RE.finditer(text))
+    text = _NODE_IMPORT_RE.sub("", text)
+    patterns = (_NODE_FILE_DELETE_RE, _NODE_BARE_RE) if imported else (_NODE_FILE_DELETE_RE,)
+    return any(
+        next(_outside_text(text, pattern.finditer(text)), None) is not None for pattern in patterns
+    )
 
 
 # ---- Ruby, Perl, R, Julia ----
