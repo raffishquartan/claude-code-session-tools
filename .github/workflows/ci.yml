@@ -19,6 +19,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13"]
+        # Pull requests test macOS on the newest Python only: the macOS jobs are the slowest and
+        # at most five run at once. Pushes to main and manual runs test every combination.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v6.0.2
 
