@@ -9,8 +9,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import tempfile
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,14 +31,7 @@ class Env:
 
 
 @pytest.fixture
-def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Env]:
-    # pytest-xdist puts tmp_path under popen-gwN, and the hook refuses an inline delete whose
-    # text contains "popen", so build the tree in a directory whose path does not.
-    with tempfile.TemporaryDirectory(prefix="ccst-scratch-") as root:
-        yield _build_env(Path(root), monkeypatch)
-
-
-def _build_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     tmp_root = tmp_path / "tmproot"
     tmp_root.mkdir()
     monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_root))
