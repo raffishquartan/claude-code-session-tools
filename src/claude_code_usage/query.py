@@ -64,8 +64,8 @@ def run_query(
     if model is not None:
         work = work[work["model"].str.contains(model, na=False)]
 
-    # Priced before any tool split: a price can depend on the whole message's prompt length.
-    work = pricing.add_cost_column(work)
+    # A price can depend on the whole message's prompt length, which a tool split divides up.
+    work["prompt_tokens"] = pricing.prompt_tokens(work)
 
     needs_tool_explode = bool(
         mcp or plugin or tool or (set(group_by) & TOOL_DIMENSIONS)
@@ -86,6 +86,7 @@ def run_query(
         if "plugin" in group_by:
             work = work[work["kind"] == "plugin"]
 
+    work = pricing.add_cost_column(work)
     work = _add_time_buckets(work, group_by)
 
     result = _aggregate(work, group_by) if group_by else _aggregate(work, [])
@@ -100,7 +101,7 @@ def _explode_by_tools(df: pd.DataFrame) -> pd.DataFrame:
     """Explode message rows into one row per tool_use block.
 
     Output columns: all original message columns, plus `tool`, `kind`,
-    `identifier`. Token and cost columns are scaled by 1/N for each of the N tool
+    `identifier`. Token columns are scaled by 1/N for each of the N tool
     uses in that message; messages with no tool uses contribute one row
     in the synthetic `<no-tool>` bucket with full tokens.
     """
@@ -130,7 +131,6 @@ def _explode_by_tools(df: pd.DataFrame) -> pd.DataFrame:
                 "cache_creation_5m",
                 "cache_creation_1h",
                 "cache_read",
-                "cost_usd",
             ):
                 new[col] = record[col] * share
             rows.append(new)

@@ -93,6 +93,11 @@ def cost_for_usage(
     )
 
 
+def prompt_tokens(df: pd.DataFrame) -> pd.Series:
+    """Each row's prompt length: input, cache write and cache read tokens together."""
+    return df["input_tokens"] + df["cache_creation_5m"] + df["cache_creation_1h"] + df["cache_read"]
+
+
 def add_cost_column(df: pd.DataFrame) -> pd.DataFrame:
     """Return `df` with a `cost_usd` column added.
 
@@ -123,7 +128,8 @@ def add_cost_column(df: pd.DataFrame) -> pd.DataFrame:
         rates_by_model[model] = models[row]
         if is_fallback:
             fallback[model] = row
-    prompts = out["input_tokens"] + out["cache_creation_5m"] + out["cache_creation_1h"] + out["cache_read"]
+    # A caller whose rows are shares of a message gives the whole message's length in `prompt_tokens`.
+    prompts = out["prompt_tokens"] if "prompt_tokens" in out else prompt_tokens(out)
     rates_records = [rates_for(rates_by_model[model], prompt) for model, prompt in zip(out["model"], prompts)]
     rates_df = pd.DataFrame(rates_records, index=out.index)
     out["cost_usd"] = (

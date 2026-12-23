@@ -43,6 +43,12 @@ A message's prompt length is its input, cache write and cache read tokens togeth
   `claude-sonnet-5-5`
 - **THEN** the cost is $24 for Opus 5.5 and $12 for Sonnet 5.5
 
+#### Scenario: A report split by tool prices the whole message
+- **WHEN** a `claude-haiku-5-5` message with a 150,000-token prompt calls three tools and the report is
+  grouped by tool
+- **THEN** the three tool rows together cost what the message costs at the rates for prompts over
+  100,000 tokens
+
 #### Scenario: Haiku 5.5 over the prompt threshold
 - **WHEN** a message on `claude-haiku-5-5` reads 100,001 tokens from the cache
 - **THEN** its cache read is priced at $0.05 per million tokens, and at $0.01 when it reads 100,000
