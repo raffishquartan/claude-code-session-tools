@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.17.0] - 2026-12-24
+
+### Changed
+
+- The managed `CLAUDE.md` task-tracking section says to use action and deadline records, not tasks, in
+  a project that has adopted the record standard.
+
 ## [5.16.0] - 2026-12-24
 
 ### Added

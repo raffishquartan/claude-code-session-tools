@@ -69,6 +69,7 @@ sessions before checking for these.
 - When the user wants a task, todo, or reminder tracked beyond this single conversation, use
   `TaskCreate` (and `TaskList`/`TaskGet`/`TaskUpdate` to check or update it later) instead of
   the ephemeral, session-only `TodoWrite` tool, and instead of saying this isn't possible.
+- Exception: in a project that has adopted the record standard (`ccst pm status --project <name>` says `adopted`), never use `TaskCreate`. Record an undated action with `ccst pdata add --group actions`, and anything with a date in the `deadlines` group.
 """,
     "workflow": """\
 ## Session working files
