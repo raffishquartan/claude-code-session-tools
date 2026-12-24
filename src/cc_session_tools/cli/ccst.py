@@ -3315,9 +3315,10 @@ def _days_ahead(text: str) -> int:
 def _unknown_project_reason(project: str) -> str | None:
     """Adopting a mistyped name (or another letter case of a real one) would create a new,
     separate store, so the name must match an existing store or project folder exactly."""
-    from cc_session_tools.lib.pdata import init_paths, verify
+    from cc_session_tools.lib.pdata import verify
+    from cc_session_tools.lib.pm.project import projects_root
 
-    root = init_paths.default_projects_root()
+    root = projects_root()
     known = set(verify.discover_projects())
     if root.is_dir():
         known.update(p.name for p in root.iterdir() if p.is_dir())
