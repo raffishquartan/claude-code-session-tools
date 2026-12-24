@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from cc_session_tools.lib import machine_identity
 from cc_session_tools.lib.pdata import naming, repository, store, vector_clock_store
+from cc_session_tools.lib.pm import standard
 
 # op is deliberately \S+ here (not the literal alternation of valid ops) — matching only a
 # literal alternation would make an invalid op (e.g. "~=") fail to match the whole regex at all,
@@ -166,6 +167,7 @@ def add_record(
                 raise _unregistered_fields_error(
                     conn, project=project, record_group=record_group, unregistered=unregistered,
                 )
+            standard.enforce(conn, project, record_group, fields, record_id=record_id)
             record_id = repository.insert_base_record(
                 conn, record_group=record_group, content=content, file_path=file_path,
                 created_at=ts, updated_at=ts, record_id=record_id,
@@ -441,6 +443,12 @@ def update_record(
             )
 
         with repository._immediate(conn):
+            if record_group in standard.GROUPS:
+                current_ext = repository.get_extension_row(conn, record_group, record_id)
+                merged = {} if current_ext is None else {k: current_ext[k] for k in current_ext.keys()}
+                standard.enforce(
+                    conn, project, record_group, {**merged, **fields}, record_id=record_id,
+                )
             ok = repository.update_base_record(
                 conn, record_id=record_id, expected_version=expected_version,
                 content=content, file_path=file_path, updated_at=ts,

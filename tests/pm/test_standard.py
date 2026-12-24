@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from cc_session_tools.lib import doctor
+from cc_session_tools.lib.pdata import service, store
+from cc_session_tools.lib.pm import adoption, standard
+
+P = "project-alpha"
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "db"))
+
+
+def _ws(**over: str) -> dict[str, str | None]:
+    return {"ws_id": "WS-01", "name": "n", "state": "active", "summary": "s",
+            "last_verified_at": "2027-01-01", **over}
+
+
+def _dl(**over: str) -> dict[str, str | None]:
+    return {"title": "t", "deadline_at": "2027-01-02", "time_known": "0", "hardness": "self-imposed",
+            "state": "open", "workstream_id": "ws-01", **over}
+
+
+def _add(group: str, fields: dict[str, str | None]) -> service.Record:
+    return service.add_record(project=P, record_group=group, content="c", file_path=None, fields=fields)
+
+
+def _adopted() -> None:
+    adoption.adopt(P)
+    _add("workstream-status", _ws())
+
+
+def test_nothing_is_checked_before_adoption() -> None:
+    service.schema_add_field(project=P, record_group="deadlines", field_name="state",
+                             sql_type="TEXT", description=None, default=None)
+    _add("deadlines", {"state": "whatever"})
+
+
+def test_adopt_registers_fields_and_can_be_repeated_and_undone() -> None:
+    adoption.adopt(P)
+    adoption.adopt(P)
+    assert standard.is_adopted(P)
+    assert {"workstream_id", "kind", "awaiting"} <= {c["name"] for c in service.schema_show(project=P, record_group="deadlines")}
+    adoption.unadopt(P)
+    assert not standard.is_adopted(P)
+    _add("deadlines", {"state": "whatever"})
+    adoption.adopt(P)
+    assert standard.is_adopted(P)
+
+
+@pytest.mark.parametrize(("group", "fields", "problem"), [
+    ("deadlines", _dl(workstream_id="WS-09"), "WS-09"),
+    ("deadlines", _dl(hardness="soft"), "hardness"),
+    ("deadlines", _dl(deadline_at="soon"), "deadline_at"),
+    ("deadlines", _dl(kind="follow-up"), "awaiting"),
+    ("deadlines", {"state": "open"}, "title"),
+    ("deadlines", _dl(state="pending"), "state"),
+    ("workstream-status", _ws(ws_id="ws-01"), "already"),
+    ("workstream-status", _ws(ws_id="seven"), "ws_id"),
+    ("workstream-status", _ws(ws_id="WS-02", summary=""), "summary"),
+])
+def test_bad_writes_are_rejected_and_leave_nothing(group: str, fields: dict[str, str | None], problem: str) -> None:
+    _adopted()
+    before = len(service.list_records(project=P, record_group=group))
+    with pytest.raises(standard.StandardError, match=problem):
+        _add(group, fields)
+    assert len(service.list_records(project=P, record_group=group)) == before
+
+
+def test_update_is_checked_on_the_resulting_record() -> None:
+    _adopted()
+    record = _add("deadlines", _dl())
+    with pytest.raises(standard.StandardError, match="hardness"):
+        service.update_record(project=P, record_id=record.id, expected_version=record.version,
+                              content=None, file_path=None, fields={"hardness": "soft"})
+    assert service.get_record(project=P, record_id=record.id) == record
+
+
+def test_an_old_record_can_be_closed_without_being_completed() -> None:
+    adoption.adopt(P)
+    adoption.unadopt(P)
+    old = _add("deadlines", {"state": "open", "title": "old"})
+    adoption.adopt(P)
+    service.update_record(project=P, record_id=old.id, expected_version=old.version,
+                          content=None, file_path=None, fields={"state": "closed"})
+
+
+def test_duplicate_open_title_warns_only() -> None:
+    _adopted()
+    _add("deadlines", _dl())
+    second = _add("deadlines", _dl(title="  T "))
+    assert any("same title" in w for w in standard.duplicate_warnings(P, second.id))
+
+
+def test_violations_and_doctor_report_non_compliant_open_records() -> None:
+    adoption.adopt(P)
+    adoption.unadopt(P)
+    _add("deadlines", {"state": "open", "title": "old"})
+    adoption.adopt(P)
+    assert standard.violations(P)
+    [result] = doctor.check_pm_records([P])
+    assert result.status == doctor.Status.WARN and "ccst pm status" in result.reason
+
+
+def test_doctor_is_ok_for_unadopted_and_unreadable_is_a_warning() -> None:
+    assert doctor.check_pm_records([])[0].status == doctor.Status.OK
+    store.db_path(P).parent.mkdir(parents=True)
+    store.db_path(P).write_text("not a database")
+    assert doctor.check_pm_records([P])[0].status == doctor.Status.WARN
+
+
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "CCST_NO_AUTO_SYNC": "1"}
+    return subprocess.run([sys.executable, "-m", "cc_session_tools.cli.ccst", *args],
+                          capture_output=True, text=True, env=env, check=False)
+
+
+def test_adopt_is_a_dry_run_without_write_and_status_says_so() -> None:
+    assert _run("pm", "adopt", "--project", P).returncode == 0
+    assert not store.db_path(P).exists()
+    assert _run("pm", "adopt", "--project", P, "--write").returncode == 0
+    assert "adopted" in _run("pm", "status", "--project", P).stdout
+
+
+def test_cli_rejects_with_exit_2_and_prints_duplicate_warning() -> None:
+    _adopted()
+    args = ["pdata", "add", "--project", P, "--group", "deadlines", "--content", "c"]
+    for name, value in _dl().items():
+        args += ["--field", f"{name}={value}"]
+    assert _run(*args).returncode == 0
+    assert "same title" in _run(*args).stderr
+    bad = _run(*args, "--field", "hardness=soft")
+    assert bad.returncode == 2 and "hardness" in bad.stderr
+
+
+def test_code_and_written_standard_list_the_same_fields() -> None:
+    text = (Path(__file__).resolve().parents[2] / "src" / "cc_session_tools" / "skills"
+            / "pm-project-layout-reference" / "references" / "records.md").read_text()
+    for group, spec in standard.GROUPS.items():
+        section = text.split(f"the `{group}` group\n", 1)[1].split("\n## ", 1)[0]
+        rows = [line.split("|") for line in section.splitlines() if line.startswith("| `")]
+        assert tuple(r[1].strip().strip("`") for r in rows) == spec.fields
+        assert {r[1].strip().strip("`") for r in rows if r[2].strip() == "yes"} == set(spec.required)
+        for values in spec.allowed.values():
+            assert all(v in section for v in values - {"0", "1"})

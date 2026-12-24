@@ -1,0 +1,31 @@
+# Spec Delta
+
+## Purpose
+Let a project opt in to having its project records checked when they are written.
+
+## ADDED Requirements
+
+### Requirement: Adoption
+`ccst pm adopt` SHALL register the standard's fields and record adoption, only with `--write`, and
+SHALL list records that already break the standard. `unadopt` SHALL reverse it and `status` report it.
+
+#### Scenario: Dry run
+- **WHEN** `adopt` runs without `--write`
+- **THEN** nothing is created or changed
+
+### Requirement: Checked writes
+In an adopted project `ccst pdata add` and `update` SHALL reject, with exit 2 and no change, a record
+missing a required field, holding a value outside the standard, reusing a `ws_id` or naming an unknown
+workstream. An ended record SHALL only be checked for allowed values.
+
+#### Scenario: Not adopted
+- **WHEN** the project has not adopted
+- **THEN** writes behave as before
+
+### Requirement: Duplicates and existing records
+A write leaving an open deadline with the same title and workstream as another SHALL warn and
+succeed. `ccst doctor` SHALL warn for an adopted project holding records that break the standard.
+
+#### Scenario: Unreadable store
+- **WHEN** doctor cannot read a store
+- **THEN** it reports a warning and carries on
