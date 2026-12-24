@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.9.1] - 2026-12-23
+
+### Added
+
+- The context warning and `claude-code-usage` know Fable 5.2, Mythos 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5.
+  Haiku 5.5 messages with a prompt over 100,000 tokens are priced at the higher rates.
+
+### Changed
+
+- A model id with no price of its own is now priced as the newest of these in its family.
+
+### Fixed
+
+- Sonnet 5.5 cache reads are priced at $0.10 per million tokens, the current published rate.
+
 ## [5.9.0] - 2026-12-23
 
 ### Added

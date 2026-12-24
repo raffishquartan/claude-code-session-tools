@@ -64,6 +64,9 @@ def run_query(
     if model is not None:
         work = work[work["model"].str.contains(model, na=False)]
 
+    # A price can depend on the whole message's prompt length, which a tool split divides up.
+    work["prompt_tokens"] = pricing.prompt_tokens(work)
+
     needs_tool_explode = bool(
         mcp or plugin or tool or (set(group_by) & TOOL_DIMENSIONS)
     )

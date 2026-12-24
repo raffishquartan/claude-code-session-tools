@@ -1,6 +1,6 @@
 {
   "_source": "Anthropic published first-party API pricing (https://platform.claude.com/docs/en/about-claude/pricing), hand-curated. Per-token USD. Rows for retired models not on that page keep their historical list price.",
-  "_refreshed_at": "2026-09-29",
+  "_refreshed_at": "2026-12-23",
   "models": {
     "<synthetic>": {
       "input": 0.0,
@@ -8,6 +8,49 @@
       "cache_creation_5m": 0.0,
       "cache_creation_1h": 0.0,
       "cache_read": 0.0
+    },
+    "claude-fable-5-2": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cache_creation_5m": 0.00001,
+      "cache_creation_1h": 0.000016,
+      "cache_read": 0.0000002
+    },
+    "claude-mythos-5-2": {
+      "input": 0.000008,
+      "output": 0.00004,
+      "cache_creation_5m": 0.00001,
+      "cache_creation_1h": 0.000016,
+      "cache_read": 0.0000002
+    },
+    "claude-opus-5-6": {
+      "input": 0.000004,
+      "output": 0.00002,
+      "cache_creation_5m": 0.000005,
+      "cache_creation_1h": 0.000008,
+      "cache_read": 0.0000002
+    },
+    "claude-sonnet-5-6": {
+      "input": 0.000002,
+      "output": 0.00001,
+      "cache_creation_5m": 0.0000025,
+      "cache_creation_1h": 0.000004,
+      "cache_read": 0.0000001
+    },
+    "claude-haiku-5-5": {
+      "input": 0.0000001,
+      "output": 0.0000005,
+      "cache_creation_5m": 0.000000125,
+      "cache_creation_1h": 0.0000002,
+      "cache_read": 0.00000001,
+      "long_prompt": {
+        "over_tokens": 100000,
+        "input": 0.0000005,
+        "output": 0.0000025,
+        "cache_creation_5m": 0.000000625,
+        "cache_creation_1h": 0.000001,
+        "cache_read": 0.00000005
+      }
     },
     "claude-fable-5-1": {
       "input": 0.00001,
@@ -98,7 +141,7 @@
       "output": 0.00001,
       "cache_creation_5m": 0.0000025,
       "cache_creation_1h": 0.000004,
-      "cache_read": 0.0000002
+      "cache_read": 0.0000001
     },
     "claude-sonnet-5": {
       "input": 0.000002,
@@ -172,10 +215,10 @@
     }
   },
   "family_fallbacks": {
-    "fable": "claude-fable-5-1",
-    "mythos": "claude-mythos-5-1",
-    "opus": "claude-opus-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "haiku": "claude-haiku-4-5"
+    "fable": "claude-fable-5-2",
+    "mythos": "claude-mythos-5-2",
+    "opus": "claude-opus-5-6",
+    "sonnet": "claude-sonnet-5-6",
+    "haiku": "claude-haiku-5-5"
   }
 }

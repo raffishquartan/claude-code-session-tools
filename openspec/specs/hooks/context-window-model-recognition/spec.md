@@ -72,9 +72,9 @@ $0.50 per million tokens for an unknown model, saying so in the message.
 - **THEN** the estimate is $0.10 per turn
 
 #### Scenario: Sonnet 5.5
-- **WHEN** the warning fires at 500,000 tokens on `claude-sonnet-5-5` (cache reads $0.20 per
+- **WHEN** the warning fires at 500,000 tokens on `claude-sonnet-5-5` (cache reads $0.10 per
   million)
-- **THEN** the estimate is $0.10 per turn
+- **THEN** the estimate is $0.05 per turn
 
 ### Requirement: Mythos 5.1 is measured against its real context window
 When the hook input reports no usable window, the context-window warning SHALL measure
@@ -222,9 +222,9 @@ assumed-window form does. The visible line SHALL state the default cache prices 
 remediation hint.
 
 #### Scenario: An unknown id with a reported 1M window
-- **WHEN** the warning fires at 162,000 tokens on model `claude-haiku-5-5` and the payload reports
+- **WHEN** the warning fires at 162,000 tokens on model `claude-haiku-9` and the payload reports
   1000000
-- **THEN** both texts contain `` `claude-haiku-5-5` ``, `16%`, the `1M`-token window and
+- **THEN** both texts contain `` `claude-haiku-9` ``, `16%`, the `1M`-token window and
   `window Claude Code reports`; the visible line contains
   `assumes the default $0.50/MTok cache-read price`, `~$0.08/turn` and `src/hooks/model_info.py`;
   neither text contains `ASSUMED`, `may be much larger` or `unreliable`
@@ -239,3 +239,14 @@ the model is missing from ccst's table, and SHALL omit the remediation hint.
   1000000
 - **THEN** both texts contain `no model id was recorded` and `window Claude Code reports`; neither
   contains `not in ccst's model table`, `src/hooks/model_info.py`, `ASSUMED` or `unreliable`
+
+### Requirement: The December 2026 models are recognised
+`claude-fable-5-2`, `claude-mythos-5-2`, `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5`
+SHALL be known models with a 1,000,000-token window, their display names and their published cache
+prices. For Haiku 5.5 the prices SHALL be those for prompts over 100,000 tokens, the only ones a
+context warning can meet.
+
+#### Scenario: A Sonnet 5.6 session
+- **WHEN** the model id is `claude-sonnet-5-6`
+- **THEN** the warning names Sonnet 5.6, uses a $0.10 cache-read price and does not call the model
+  unrecognised

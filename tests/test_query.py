@@ -320,3 +320,16 @@ def test_filter_by_mcp_keeps_only_that_server() -> None:
     result = query.run_query(df, mcp="example-web", group_by=["tool"])
     assert len(result) == 1
     assert "example-web" in result.iloc[0]["tool"]
+
+
+def test_a_tool_report_prices_each_message_before_splitting_it() -> None:
+    # One 150k prompt is in the long-prompt tier; its three 50k shares are not prompts of their own.
+    df = _df([_row(model="claude-haiku-5-5", input_tokens=150_000, output_tokens=0, tool_calls=["Bash", "Read", "Edit"])])
+    result = query.run_query(df, group_by=["tool"])
+    assert result["cost_usd"].sum() == pytest.approx(0.075)
+
+
+def test_a_tool_filter_does_not_warn_about_models_it_drops(caplog: pytest.LogCaptureFixture) -> None:
+    df = _df([_row(model="claude-opus-9", tool_calls=["Read"]), _row(model="claude-opus-5-6", tool_calls=["Bash"])])
+    query.run_query(df, tool="Bash")
+    assert "claude-opus-9" not in caplog.text

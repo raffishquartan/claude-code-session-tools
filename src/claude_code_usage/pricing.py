@@ -17,6 +17,9 @@ for a model id:
 
 `<synthetic>` (Claude Code's zero-usage stub entries) has an explicit
 all-zero row.
+
+A row may hold `long_prompt`: the rates for a message whose prompt (input,
+cache write and cache read tokens) is over `over_tokens`.
 """
 
 from __future__ import annotations
@@ -56,11 +59,19 @@ def resolve(model: str) -> tuple[str, bool]:
     raise KeyError(model)
 
 
-def lookup(model: str) -> dict[str, float]:
-    """Return per-token rates for `model`. Raises KeyError if unknown."""
+def lookup(model: str) -> dict[str, Any]:
+    """Return the pricing row for `model`. Raises KeyError if unknown."""
     row, _ = resolve(model)
-    rates: dict[str, float] = _load()["models"][row]
+    rates: dict[str, Any] = _load()["models"][row]
     return rates
+
+
+def rates_for(row: dict[str, Any], prompt_tokens: float) -> dict[str, float]:
+    """The per-token rates of pricing row `row` for a message with that many prompt tokens."""
+    long_prompt = row.get("long_prompt")
+    if long_prompt and prompt_tokens > long_prompt["over_tokens"]:
+        return long_prompt
+    return row
 
 
 def cost_for_usage(
@@ -72,7 +83,7 @@ def cost_for_usage(
     cache_read: int = 0,
 ) -> float:
     """Return the dollar cost of one assistant message's token mix."""
-    rates = lookup(model)
+    rates = rates_for(lookup(model), input_tokens + cache_creation_5m + cache_creation_1h + cache_read)
     return (
         input_tokens * rates["input"]
         + output_tokens * rates["output"]
@@ -80,6 +91,11 @@ def cost_for_usage(
         + cache_creation_1h * rates["cache_creation_1h"]
         + cache_read * rates["cache_read"]
     )
+
+
+def prompt_tokens(df: pd.DataFrame) -> pd.Series:
+    """Each row's prompt length: input, cache write and cache read tokens together."""
+    return df["input_tokens"] + df["cache_creation_5m"] + df["cache_creation_1h"] + df["cache_read"]
 
 
 def add_cost_column(df: pd.DataFrame) -> pd.DataFrame:
@@ -112,7 +128,9 @@ def add_cost_column(df: pd.DataFrame) -> pd.DataFrame:
         rates_by_model[model] = models[row]
         if is_fallback:
             fallback[model] = row
-    rates_records = [rates_by_model[model] for model in out["model"]]
+    # A caller whose rows are shares of a message gives the whole message's length in `prompt_tokens`.
+    prompts = out["prompt_tokens"] if "prompt_tokens" in out else prompt_tokens(out)
+    rates_records = [rates_for(rates_by_model[model], prompt) for model, prompt in zip(out["model"], prompts)]
     rates_df = pd.DataFrame(rates_records, index=out.index)
     out["cost_usd"] = (
         out["input_tokens"] * rates_df["input"]
