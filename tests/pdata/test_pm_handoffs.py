@@ -47,3 +47,10 @@ def test_state_moves_on_without_repeating_the_file_and_shows_on_the_workstream()
     service.update_record(project=P, record_id=record.id, expected_version=updated.version,
                           content=None, file_path=None, fields={"state": "closed"})
     assert links.view(P, "WS-01").handoffs == []
+
+
+def test_an_empty_file_cannot_be_written_over_the_note() -> None:
+    record = _add()
+    with pytest.raises(standard.StandardError, match="file_path"):
+        service.update_record(project=P, record_id=record.id, expected_version=record.version,
+                              content=None, file_path="", fields={"state": "reported-back"})

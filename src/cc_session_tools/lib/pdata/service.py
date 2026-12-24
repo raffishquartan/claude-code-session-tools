@@ -460,7 +460,7 @@ def update_record(
                 merged = {} if current_ext is None else {k: current_ext[k] for k in current_ext.keys()}
                 standard.enforce(
                     conn, project, record_group,
-                    {**merged, **fields, "file_path": file_path or locked_row["file_path"]},
+                    {**merged, **fields, "file_path": locked_row["file_path"] if file_path is None else file_path},
                     record_id=record_id,
                 )
             ok = repository.update_base_record(

@@ -45,9 +45,10 @@ ccst pdata add --project <project> --group handoffs --content "<action slug>" --
   --field workstream_id=<ws_id>
 ```
 
-`--file` is relative to the project. Set `state=reported-back` when its report arrives and
+If the add says group `handoffs` does not exist, the project was adopted by an earlier version: run
+`ccst pm adopt --project <project> --write` once. `--file` is relative to the project. Set `state=reported-back` when its report arrives and
 `state=closed` once the report is processed. The next orchestration lists every hand-off not closed
-(`ccst pdata query --project <project> --group handoffs`). Elsewhere, the handover note is the record.
+(`ccst pdata query --project <project> --group handoffs --where 'state != closed'`). Elsewhere, the handover note is the record.
 
 ## Processing report-backs
 
