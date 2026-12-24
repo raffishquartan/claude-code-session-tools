@@ -771,6 +771,15 @@ there is nothing to report. The record fields are in
 | `could not read <name>: ...` | run `ccst pdata verify --project <name>` |
 | No digest at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside it |
 
+## Overview: `ccst pm overview`
+
+```sh
+ccst pm overview --all-projects
+```
+
+Shows each project's open workstreams with their next action and open action count, and how many
+deadlines are overdue or due soon. It changes nothing.
+
 ## Record standard: `ccst pm adopt`
 
 A project can opt in to having its workstream and deadline records checked. Until it does, nothing

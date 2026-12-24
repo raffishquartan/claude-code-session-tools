@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.16.0] - 2026-12-24
+
+### Added
+
+- `ccst pm overview` shows open workstreams, next actions and due counts across projects.
+
 ## [5.15.0] - 2026-12-24
 
 ### Added
