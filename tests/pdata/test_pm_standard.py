@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ import pytest
 from cc_session_tools.lib import doctor
 from cc_session_tools.lib.pdata import service, store
 from cc_session_tools.lib.pm import adoption, standard
+
+from .legacy_fixture import make_format3_db
 
 P = "project-alpha"
 
@@ -123,7 +126,9 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
                           capture_output=True, text=True, env=env, check=False)
 
 
-def test_adopt_is_a_dry_run_without_write_and_status_says_so() -> None:
+def test_adopt_is_a_dry_run_without_write_and_status_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "projects" / P).mkdir(parents=True)
+    monkeypatch.setenv("CCST_PROJECTS_ROOT", str(tmp_path / "projects"))
     assert _run("pm", "adopt", "--project", P).returncode == 0
     assert not store.db_path(P).exists()
     assert _run("pm", "adopt", "--project", P, "--write").returncode == 0
@@ -151,3 +156,69 @@ def test_code_and_written_standard_list_the_same_fields() -> None:
         assert {r[1].strip().strip("`") for r in rows if r[2].strip() == "yes"} == set(spec.required)
         for values in spec.allowed.values():
             assert all(v in section for v in values - {"0", "1"})
+
+
+def _old_record(**fields: str | None) -> service.Record:
+    """An open record that breaks the standard, written before adoption."""
+    adoption.adopt(P)
+    adoption.unadopt(P)
+    record = _add("deadlines", {"state": "open", "title": "old", **fields})
+    adoption.adopt(P)
+    return record
+
+
+def test_moving_a_file_is_not_checked_so_reorganize_cannot_half_move() -> None:
+    old = _old_record()
+    service.update_record(project=P, record_id=old.id, expected_version=old.version,
+                          content=None, file_path="deadlines/2027/x.md", fields={})
+
+
+def test_stale_version_reports_the_conflict_not_the_rejection() -> None:
+    old = _old_record()
+    with pytest.raises(service.VersionConflictError):
+        service.update_record(project=P, record_id=old.id, expected_version=old.version + 1,
+                              content=None, file_path=None, fields={"detail": "x"})
+
+
+def test_import_path_can_skip_the_check() -> None:
+    adoption.adopt(P)
+    service.add_record(project=P, record_group="deadlines", content="c", file_path=None,
+                       fields={"state": "open"}, check_standard=False)
+
+
+@pytest.mark.parametrize("when", ["20270106", "2027-W01-1", "2027-01-06junk", "2027-13-01"])
+def test_only_a_plain_date_is_accepted(when: str) -> None:
+    _adopted()
+    with pytest.raises(standard.StandardError, match="deadline_at"):
+        _add("deadlines", _dl(deadline_at=when))
+
+
+def test_a_real_typed_column_still_accepts_time_known() -> None:
+    service.schema_add_field(project=P, record_group="deadlines", field_name="time_known",
+                             sql_type="REAL", description=None, default=None)
+    _adopted()
+    record = _add("deadlines", _dl())
+    service.update_record(project=P, record_id=record.id, expected_version=record.version,
+                          content=None, file_path=None, fields={"detail": "x"})
+
+
+def test_a_failing_duplicate_lookup_does_not_fail_the_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(project: str) -> None:
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(standard, "_readonly", _boom)
+    assert standard.duplicate_warnings(P, "x") == ["warning: could not check for duplicates: locked"]
+
+
+def test_adopt_refuses_an_unknown_project_and_creates_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CCST_PROJECTS_ROOT", str(tmp_path / "projects"))
+    result = _run("pm", "adopt", "--project", "project-bravo", "--write")
+    assert result.returncode == 2 and not store.db_path("project-bravo").exists()
+
+
+def test_adopt_refuses_a_format_3_store_and_leaves_it_unchanged() -> None:
+    make_format3_db(store.db_path(P))
+    before = store.db_path(P).read_bytes()
+    result = _run("pm", "adopt", "--project", P, "--write")
+    assert result.returncode == 2 and "migrate-uuid" in result.stderr
+    assert store.db_path(P).read_bytes() == before

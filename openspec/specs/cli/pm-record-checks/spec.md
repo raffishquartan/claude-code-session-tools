@@ -18,6 +18,18 @@ In an adopted project `ccst pdata add` and `update` SHALL reject, with exit 2 an
 missing a required field, holding a value outside the standard, reusing a `ws_id` or naming an unknown
 workstream. An ended record SHALL only be checked for allowed values.
 
+#### Scenario: A file is moved
+- **WHEN** an update changes no field
+- **THEN** it is not checked
+
+#### Scenario: Stale version
+- **WHEN** the version given is out of date
+- **THEN** the conflict is reported with exit 3
+
+#### Scenario: Unmigrated or unknown project
+- **WHEN** `adopt` names a format 3 store or no existing project
+- **THEN** it exits 2 and changes nothing
+
 #### Scenario: Not adopted
 - **WHEN** the project has not adopted
 - **THEN** writes behave as before

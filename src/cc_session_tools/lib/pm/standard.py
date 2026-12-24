@@ -19,6 +19,7 @@ WORKSTREAMS = "workstream-status"
 DEADLINES = "deadlines"
 ADOPTION_GROUP = "pm-adoption"
 _WS_ID = re.compile(r"ws-\d+", re.IGNORECASE)
+_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})([ T]\d{2}:\d{2}.*)?")
 
 
 class StandardError(ValueError):
@@ -66,7 +67,22 @@ GROUPS: Mapping[str, Group] = {
 
 
 def _text(value: object) -> str:
-    return "" if value is None else str(value).strip()
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))  # an integer kept in a REAL column
+    return str(value).strip()
+
+
+def _is_date(text: str) -> bool:
+    match = _DATE.fullmatch(text)
+    if match is None:
+        return False
+    try:
+        date.fromisoformat(match.group(1))
+    except ValueError:
+        return False
+    return True
 
 
 def adoption_id(project: str) -> str:
@@ -89,7 +105,8 @@ def _live_rows(conn: sqlite3.Connection, group: str) -> list[tuple[str, dict[str
 
 
 def problems(
-    conn: sqlite3.Connection, group: str, values: Mapping[str, object], *, record_id: str | None,
+    group: str, values: Mapping[str, object], *, record_id: str | None,
+    workstreams: list[tuple[str, dict[str, str]]],
 ) -> list[str]:
     """What is wrong with a record holding `values`. An ended record (closed, met, ...) is only
     checked for allowed values, so an old one can be closed without being completed."""
@@ -108,18 +125,15 @@ def problems(
             found.append(f"ws_id must look like WS-01, not {text['ws_id']!r}")
         elif any(
             other.get("ws_id", "").lower() == text["ws_id"].lower()
-            for other_id, other in _live_rows(conn, group) if other_id != record_id
+            for other_id, other in workstreams if other_id != record_id
         ):
             found.append(f"ws_id {text['ws_id']} is already used")
     if group == DEADLINES:
         if text["kind"] == "follow-up" and not text["awaiting"]:
             found.append("awaiting is required for a follow-up")
-        if text["deadline_at"]:
-            try:
-                date.fromisoformat(text["deadline_at"][:10])
-            except ValueError:
-                found.append(f"deadline_at must start yyyy-MM-dd, not {text['deadline_at']!r}")
-        known = {row.get("ws_id", "").lower() for _, row in _live_rows(conn, WORKSTREAMS)}
+        if text["deadline_at"] and not _is_date(text["deadline_at"]):
+            found.append(f"deadline_at must be yyyy-MM-dd [HH:mm], not {text['deadline_at']!r}")
+        known = {row.get("ws_id", "").lower() for _, row in workstreams}
         if text["workstream_id"] and text["workstream_id"].lower() not in known:
             found.append(f"workstream_id {text['workstream_id']} names no workstream")
     return found
@@ -132,7 +146,9 @@ def enforce(
     """Called inside the write transaction, so uniqueness cannot be raced."""
     if group not in GROUPS or not adopted(conn, project):
         return
-    found = problems(conn, group, values, record_id=record_id)
+    found = problems(
+        group, values, record_id=record_id, workstreams=_live_rows(conn, WORKSTREAMS),
+    )
     if found:
         raise StandardError(
             f"{group} record rejected ({project} has adopted the record standard): "
@@ -161,27 +177,32 @@ def violations(project: str) -> list[str]:
     if conn is None:
         return []
     try:
+        workstreams = _live_rows(conn, WORKSTREAMS)
         return [
             f"{group} {record_id}: " + "; ".join(found)
             for group in GROUPS
             for record_id, values in _live_rows(conn, group)
-            if (found := problems(conn, group, values, record_id=record_id))
+            if (found := problems(group, values, record_id=record_id, workstreams=workstreams))
         ]
     finally:
         conn.close()
 
 
 def duplicate_warnings(project: str, record_id: str) -> list[str]:
-    """For an open deadline: other open ones of the same workstream with the same title."""
-    conn = _readonly(project)
-    if conn is None:
-        return []
+    """For an open deadline: other open ones of the same workstream with the same title. Runs
+    after the write has committed, so a failed lookup is a warning, never an error."""
     try:
-        if not adopted(conn, project):
+        conn = _readonly(project)
+        if conn is None:
             return []
-        rows = dict(_live_rows(conn, DEADLINES))
-    finally:
-        conn.close()
+        try:
+            if not adopted(conn, project):
+                return []
+            rows = dict(_live_rows(conn, DEADLINES))
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        return [f"warning: could not check for duplicates: {exc}"]
 
     def key(values: Mapping[str, str]) -> tuple[str, str]:
         return (" ".join(values.get("title", "").lower().split()), values.get("workstream_id", "").lower())

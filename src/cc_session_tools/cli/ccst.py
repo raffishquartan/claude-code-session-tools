@@ -3313,10 +3313,22 @@ def _days_ahead(text: str) -> int:
     return days
 
 
+def _unknown_project_reason(project: str) -> str | None:
+    """Adopting a mistyped name (or another letter case of a real one) would create a new,
+    separate store, so the name must match an existing store or project folder exactly."""
+    from cc_session_tools.lib.pdata import init_paths, verify
+
+    root = init_paths.default_projects_root()
+    known = set(verify.discover_projects())
+    if root.is_dir():
+        known.update(p.name for p in root.iterdir() if p.is_dir())
+    return None if project in known else f"no project named {project!r}"
+
+
 def _cmd_pm(args: argparse.Namespace) -> int:
     import sqlite3
 
-    from cc_session_tools.lib.pdata import store, verify
+    from cc_session_tools.lib.pdata import service, store, verify
 
     if args.verb == "due":
         return _cmd_pm_due(args)
@@ -3327,12 +3339,18 @@ def _cmd_pm(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
             return 2
+    if args.verb in ("adopt", "unadopt"):
+        assert project is not None  # --project is required by the parser
+        reason = _pdata_gate_reason(args.verb, project) or _unknown_project_reason(project)
+        if reason is not None:
+            print(f"ccst pm {args.verb}: {reason}", file=sys.stderr)
+            return 2
     try:
         if args.verb in ("adopt", "unadopt"):
             return _cmd_pm_adopt(args)
         return _cmd_pm_status(verify.discover_projects() if project is None else [project])
-    except (OSError, sqlite3.Error, ValueError) as exc:
-        print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
+    except (OSError, sqlite3.Error, ValueError, service.RecordNotFoundError) as exc:
+        print(f"ccst pm {args.verb}: {exc!r}", file=sys.stderr)
         return 1
 
 

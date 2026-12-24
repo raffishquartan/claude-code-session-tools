@@ -785,13 +785,16 @@ ccst pm unadopt --project project-alpha --write
 
 An adopted project rejects (exit 2) a `ccst pdata add` or `update` that misses a required field,
 uses a value outside the standard, reuses a `ws_id` or names an unknown workstream. It only warns
-about a likely duplicate. Records already there, imports and merges from another machine are not
-checked on the way in; `ccst pm status` and `ccst doctor` list them.
+about a likely duplicate. Records already there, `pdata init` imports and merges from another machine
+are not checked on the way in; `ccst pm status` and `ccst doctor` list them.
 
 | Check | Expect |
 |---|---|
 | `ccst pm status --project <project>` | `adopted, 0 record(s) break the standard` |
 | `ccst doctor --all` | `pm:records` OK |
+
+Rename an existing group to a standard name (`ccst pdata rename-group`) before adopting: adopting
+creates the standard groups, and a group cannot be renamed onto one that exists.
 
 | What you see | Fix |
 |---|---|
