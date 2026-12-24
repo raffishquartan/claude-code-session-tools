@@ -63,3 +63,24 @@ def test_a_missing_project_is_exit_2() -> None:
 
 def test_nothing_to_show() -> None:
     assert _run("--all-projects").stdout.strip() == "nothing to show"
+
+
+def test_states_are_read_without_regard_to_case_and_a_row_without_an_id_takes_no_actions() -> None:
+    for fields in ({"ws_id": "WS-01", "state": "Closed"}, {"name": "legacy", "state": "active"}):
+        for name in ("ws_id", "name", "state", "summary", "last_verified_at"):
+            if name not in _columns():
+                service.schema_add_field(project="project-alpha", record_group="workstream-status",
+                                         field_name=name, sql_type="TEXT", description=None, default=None)
+        _add("project-alpha", "workstream-status", dict(fields))
+    for name in ("title", "state", "owner", "workstream_id"):
+        service.schema_add_field(project="project-alpha", record_group="actions", field_name=name,
+                                 sql_type="TEXT", description=None, default=None)
+    _add("project-alpha", "actions", {"title": "t", "state": "Open"})
+    [alpha] = json.loads(_run("--project", "project-alpha", "--format", "json").stdout)
+    [legacy] = alpha["workstreams"]
+    assert legacy["name"] == "legacy" and legacy["open_actions"] == 0
+    assert "  ? legacy [active]" in _run("--project", "project-alpha").stdout
+
+
+def _columns() -> set[str]:
+    return {str(c["name"]) for c in service.schema_show(project="project-alpha", record_group="workstream-status")}

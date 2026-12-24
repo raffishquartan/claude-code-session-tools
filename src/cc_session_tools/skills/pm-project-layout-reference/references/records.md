@@ -1,7 +1,7 @@
 # Project records: workstreams, deadlines and actions
 
 A project that has adopted the standard (`ccst pm adopt`, after its records have been checked)
-rejects an add or update that breaks the tables below, and warns about an open deadline with the same
+rejects an add or update that breaks the tables below, and warns about an open deadline or action with the same
 title in the same workstream. Elsewhere they are conventions. `ccst pm status --project <project>`
 says which applies and lists records that break it. A value already in a record that is not listed
 here is left as it is and reported.
@@ -106,7 +106,8 @@ Run this at close-out, at the end of a mirroring run and at the end of an orches
    `ccst pdata schema list --project <project> --format json`.
    - The command fails (for example a store awaiting migration): skip, and say why. Do not edit
      status files instead.
-   - No `workstream-status` group, or no rows: use the project's own status or index files.
+   - No `workstream-status` group, or no rows: use the project's own status or index files; in a
+     project that has adopted the standard, propose its first workstream instead.
    - Rows exist but none for a touched workstream: propose adding one.
 3. **Propose one table**: for each workstream the new state, summary and next action, and for its
    deadlines and follow-ups each new, moved, met or answered one, and for its actions each new, done

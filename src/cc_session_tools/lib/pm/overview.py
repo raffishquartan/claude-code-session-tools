@@ -41,17 +41,18 @@ def collect(project: str, *, today: date) -> ProjectOverview:
         actions = Counter(
             row.get("workstream_id", "").lower()
             for _, row in standard.live_rows(conn, standard.ACTIONS)
-            if row.get("state") == "open"
+            if row.get("state", "").lower() not in standard.GROUPS[standard.ACTIONS].ended
         )
         workstreams = [
             Workstream(
                 ws_id=row.get("ws_id", ""), name=row.get("name", ""), state=row.get("state", ""),
                 next_action=row.get("next_action", ""),
                 next_action_owner=row.get("next_action_owner", ""),
-                open_actions=actions[row.get("ws_id", "").lower()],
+                # a row with no ws_id must not collect the actions that name no workstream
+                open_actions=actions[row["ws_id"].lower()] if row.get("ws_id") else 0,
             )
             for _, row in standard.live_rows(conn, standard.WORKSTREAMS)
-            if row.get("state") not in standard.GROUPS[standard.WORKSTREAMS].ended
+            if row.get("state", "").lower() not in standard.GROUPS[standard.WORKSTREAMS].ended
         ]
         adopted = standard.adopted(conn, project)
     finally:
@@ -66,7 +67,7 @@ def render(found: ProjectOverview) -> str:
     lines = [f"{found.project}: {found.overdue} overdue, {found.soon} due soon"
              + ("" if found.adopted else " (not adopted)")]
     for ws in found.workstreams:
-        line = f"  {ws.ws_id} {ws.name} [{ws.state}]"
+        line = f"  {ws.ws_id or '?'} {ws.name} [{ws.state}]"
         if ws.next_action:
             line += f" - {ws.next_action}"
         if ws.next_action_owner:
