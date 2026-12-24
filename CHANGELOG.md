@@ -43,14 +43,14 @@ any project that already has a `deadlines` or `workstream-status` group.
 ### Added
 
 - `handoffs` records join the record standard and show in `ccst pm show`; the weekly orchestration
-  skill keeps them and speaks of workstreams rather than threads. Re-run `ccst pm adopt --write`.
+  skill keeps them and speaks of workstreams rather than threads.
 
 ## [5.14.0] - 2026-12-24
 
 ### Added
 
 - `ccst pm link` tags records and files with a workstream; `ccst pm show <ws_id>` lists everything on
-  one. Close-out and mirroring propose tags. Re-run `ccst pm adopt --write` on an adopted project.
+  one. Close-out and mirroring propose tags.
 
 ## [5.13.0] - 2026-12-24
 
@@ -58,7 +58,6 @@ any project that already has a `deadlines` or `workstream-status` group.
 
 - `actions` records are part of the record standard. In an adopted project the new
   `pm-task-redirect` hook refuses `TaskCreate` and gives the action-record command instead.
-  Re-run `ccst pm adopt --write` on a project adopted with 5.12.0.
 
 ## [5.12.0] - 2026-12-24
 

@@ -24,8 +24,13 @@ of fields and allowed values is in
 |---|---|
 | `ccst` 5.17.1 or later | `ccst --version` |
 | Hooks installed | `ccst doctor --all` shows `hook:pm-due-digest` and `hook:pm-task-redirect` registered |
-| A projects folder | `echo $CLAUDE_SESSION_TOOLS_PROJ_ROOT` names it |
+| A projects folder | `echo $CLAUDE_SESSION_TOOLS_PROJ_ROOT` names it (set it in your shell profile: [Install](../README.md#2-tell-ccst-where-your-projects-live)) |
+| Projects folder other than `~/cc` | also set `CCST_PROJECTS_ROOT` to the same path, or `pdata` sync between machines and `pdata init` will not find your projects |
 | A folder for the project | `ls "$CLAUDE_SESSION_TOOLS_PROJ_ROOT"` lists it |
+
+To upgrade, run `uv tool upgrade claude-code-session-tools` (or `pipx upgrade` / `pip install -U`), on
+every machine that syncs the project: an older `ccst` does not check writes. The next `ccst` command
+installs the new hooks and skills.
 
 A project is one folder directly under the projects folder; its name is the `--project` value. If a
 hook is missing, run `ccst install-everything --apply`.
@@ -60,7 +65,8 @@ You can also ask a session to do this: "set up workstreams and deadlines for thi
 3. Add one workstream record for each line of work.
 4. Fix the records `ccst pm status --project <project>` lists. An update is checked on the whole
    record, so give every missing field in one command, or close the record (`state=closed`, `done`
-   or `dropped` needs nothing else).
+   or `dropped` skips the required fields; a field holding a value outside the standard must still be
+   corrected in the same command).
 5. Turn open tasks into actions, or deadlines if they have a date.
 
 If a group you already use has a different name (say `due-dates`), rename it before adopting with
@@ -136,7 +142,7 @@ Set `state=reported-back` when the answer arrives and `state=closed` once you ha
 
 | When | What |
 |---|---|
-| A session starts inside a project | Overdue and soon-due items are listed, if there are any (any project with these records) |
+| A session starts inside a project | Overdue and soon-due deadlines, undated or stateless ones and workstreams not checked lately are listed, if there are any (in any project with these records) |
 | `TaskCreate` in an adopted project | Refused, with the command that records an action instead |
 | `pm-update-central-files`, mirroring and weekly orchestration skills | Propose workstream, deadline and action updates, and write only what you approve |
 | `ccst doctor --all` | Warns when an adopted project holds records breaking the standard |
@@ -152,6 +158,7 @@ Set `state=reported-back` when the answer arrives and `state=closed` once you ha
 | `unregistered field(s)` or `cannot take links yet` | `ccst pm adopt --project <project> --write` again |
 | `TaskCreate` refused: `keeps actions as records` | run the command it prints |
 | `pm:records:<project>` WARN in `ccst doctor` | `ccst pm status --project <project>` and correct each record |
+| `project '<name>' has no pdata store` | nothing is recorded there yet: check the name, or `adopt` it |
 | `could not read <project>` | `ccst pdata verify --project <project>` |
 | A database-format message | follow the command it prints (`ccst pdata migrate-uuid`) |
 | No due list at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside the project |
@@ -165,4 +172,6 @@ Set `state=reported-back` when the answer arrives and `state=closed` once you ha
 
 ## Stop using it
 
-`ccst pm unadopt --project <project> --write` stops the checks and the task refusal. Records stay.
+`ccst pm unadopt --project <project> --write` stops the checks, the task refusal and new tags
+(`ccst pm link`). Records stay. Also take the paragraph `adopt` printed out of the project's
+`CLAUDE.md`, or sessions will keep avoiding the task list.
