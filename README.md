@@ -647,6 +647,8 @@ These keep the rest of CCST working without any action from you:
 - `catchup` - catches up missed scheduled jobs and shows the digest.
 - `pdata-sync` - syncs `pdata` databases across your machines (see below).
 - `pending-migration` - surfaces unfinished data migrations.
+- `pm-task-redirect` - refuses `TaskCreate` in a project that has adopted the
+  [record standard](#record-standard-ccst-pm-adopt).
 - `pm-due-digest` - shows the project's overdue and due-soon items (see [below](#due-items-ccst-pm-due)).
 - `self-improvement-nudge` - asks for a periodic configuration review when one is due (see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
@@ -771,6 +773,15 @@ there is nothing to report. The record fields are in
 | `could not read <name>: ...` | run `ccst pdata verify --project <name>` |
 | No digest at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside it |
 
+## Overview: `ccst pm overview`
+
+```sh
+ccst pm overview --all-projects
+```
+
+Shows each project's open workstreams with their next action and open action count, and how many
+deadlines are overdue or due soon. It changes nothing.
+
 ## Record standard: `ccst pm adopt`
 
 A project can opt in to having its workstream and deadline records checked. Until it does, nothing
@@ -814,7 +825,7 @@ way and listed by `pm show`. Re-run `ccst pm adopt --write` to get them.
 
 | What you see | Fix |
 |---|---|
-| `has not adopted the standard` on `link` | `ccst pm adopt --project <project> --write` |
+| `cannot take links yet` on `link` | `ccst pm adopt --project <project> --write` |
 | `TaskCreate` refused: `keeps actions as records` | run the command it prints, or `unadopt` |
 | `record rejected (...) workstream_id ... names no workstream` | add the workstream record first |
 | `record rejected (...) <field> is required` | give the field, or close the record |

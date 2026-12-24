@@ -115,7 +115,7 @@ def view(project: str, ws_id: str) -> View:
             return [
                 row for _, row in standard.live_rows(conn, group)
                 if row.get("workstream_id", "").lower() == ws_id.lower()
-                and row.get("state") not in standard.GROUPS[group].ended
+                and row.get("state", "").lower() not in standard.GROUPS[group].ended
             ]
 
         workstream = next(

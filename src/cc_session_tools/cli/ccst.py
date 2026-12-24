@@ -3355,6 +3355,8 @@ def _cmd_pm(args: argparse.Namespace) -> int:
             return _cmd_pm_adopt(args)
         if args.verb in ("link", "show"):
             return _cmd_pm_links(args)
+        if args.verb == "overview":
+            return _cmd_pm_overview(args)
         return _cmd_pm_status(verify.discover_projects() if project is None else [project])
     except (OSError, sqlite3.Error, ValueError, service.RecordNotFoundError) as exc:
         print(f"ccst pm {args.verb}: {exc!r}", file=sys.stderr)
@@ -3377,6 +3379,37 @@ def _cmd_pm_adopt(args: argparse.Namespace) -> int:
         for line in standard.violations(args.project):
             print(f"  breaks the standard: {line}")
     return 0
+
+
+def _cmd_pm_overview(args: argparse.Namespace) -> int:
+    import sqlite3
+    from dataclasses import asdict
+    from datetime import date
+
+    from cc_session_tools.lib.pdata import verify
+    from cc_session_tools.lib.pm import due, overview
+
+    found: list[overview.ProjectOverview] = []
+    status = 0
+    for project in verify.discover_projects() if args.all_projects else [args.project]:
+        try:
+            one = overview.collect(project, today=date.today())
+        except due.NoStoreError as exc:
+            print(f"ccst pm overview: {exc}", file=sys.stderr)
+            return 2
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            print(f"ccst pm overview: could not read {project}: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        if not (args.all_projects and one.empty):
+            found.append(one)
+    if args.format == "json":
+        print(json.dumps([asdict(one) for one in found], indent=2))
+    elif found:
+        print("\n".join(overview.render(one) for one in found))
+    elif status == 0:
+        print("nothing to show")
+    return status
 
 
 def _cmd_pm_links(args: argparse.Namespace) -> int:
@@ -4434,6 +4467,13 @@ def _build_parser() -> argparse.ArgumentParser:
         pm_adopt_parser = pm_sub.add_parser(verb, help=text, description=text + ".")
         pm_adopt_parser.add_argument("--project", required=True, metavar="NAME")
         pm_adopt_parser.add_argument("--write", action="store_true")
+    pm_overview_parser = pm_sub.add_parser(
+        "overview", help="Open workstreams, next actions and due counts, for one project or all",
+    )
+    pm_overview_target = pm_overview_parser.add_mutually_exclusive_group(required=True)
+    pm_overview_target.add_argument("--project", metavar="NAME")
+    pm_overview_target.add_argument("--all-projects", action="store_true")
+    pm_overview_parser.add_argument("--format", choices=("table", "json"), default="table")
     pm_link_parser = pm_sub.add_parser(
         "link", help="Tag a record id or project-relative file with a workstream (adopted projects)",
     )

@@ -38,6 +38,7 @@ ask-once procedure are in `references/profile.md`. The skill carries no project-
 5. Sweep everything since the gap start date (one report-only agent per group of sources, dispatched as in `references/spin-off-prompts.md`, model chosen with `select-agent-model`):
    - for each channel the project has, run the project's mirror skill for that channel (skills created with `pm-create-project-mirror-skill`; they are named in the profile or the project CLAUDE.md; a channel with no mirror skill is reported as unswept, and offer to create one);
    - the project's pdata deadlines group, if it has one: rows overdue, falling due in the gap, and due within the profile's look-ahead window; open rows with no date or no state are counted separately;
+   - where the project has adopted the record standard: its open `actions`, and every `handoffs` record not closed (`ccst pdata query --project <project> --group handoffs --where 'state != closed'`);
    - calendar events in the gap and the look-ahead window, where a calendar tool is available;
    - anything else the profile lists.
    Say plainly which of these could not be checked and why.
