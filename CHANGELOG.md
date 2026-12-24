@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.14.0] - 2026-12-24
+
+### Added
+
+- `ccst pm link` tags records and files with a workstream; `ccst pm show <ws_id>` lists everything on
+  one. Close-out and mirroring propose tags. Re-run `ccst pm adopt --write` on an adopted project.
+
 ## [5.13.0] - 2026-12-24
 
 ### Added

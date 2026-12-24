@@ -70,6 +70,18 @@ project use these, not the task list.
 | `source_ref` | | What raised it |
 | `resolution_note` | | Why it ended |
 
+## Links: the `workstream-links` group
+
+| Field | Required | Holds |
+|---|---|---|
+| `workstream_id` | yes | A `ws_id` value |
+| `target` | yes | A record id or a project-relative file path |
+
+In an adopted project, a record or file elsewhere can be tagged with a workstream (many to many):
+`ccst pm link --project <project> --workstream WS-01 --target <record id or path>` (`--remove` takes
+it off). Tagging is optional. Files under a workstream's folder count without a link.
+`ccst pm show WS-01 --project <project>` lists everything on a workstream.
+
 ## Update the workstreams this session touched
 
 Run this at close-out, at the end of a mirroring run and at the end of an orchestration.
@@ -86,7 +98,8 @@ Run this at close-out, at the end of a mirroring run and at the end of an orches
    - Rows exist but none for a touched workstream: propose adding one.
 3. **Propose one table**: for each workstream the new state, summary and next action, and for its
    deadlines and follow-ups each new, moved, met or answered one, and for its actions each new, done
-   or dropped one. Note the `version` of every row you
+   or dropped one. In an adopted project, also propose
+   links for the correspondence, meeting records and files this session added that belong to one. Note the `version` of every row you
    propose to change.
 4. **Fields.** If `ccst pdata schema show` lacks a field the table needs, propose the exact
    `ccst pdata schema add-field --project <project> --group <group> --field <name>:<TEXT or INTEGER> --description <text>`
