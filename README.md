@@ -46,6 +46,7 @@ that sustainable.
 - [Safety hooks](#safety-hooks)
 - [Per-project data store: `pdata`](#per-project-data-store-pdata)
 - [Usage and cost analytics: `claude-code-usage`](#usage-and-cost-analytics-claude-code-usage)
+- [Project records: `ccst pm`](#project-records-ccst-pm)
 - [Configuration self-improvement loop: `ccst self-improvement`](#configuration-self-improvement-loop-ccst-self-improvement)
 - [Bundled skills](#bundled-skills)
 - [Teaching Claude the conventions: `claude-md`](#teaching-claude-the-conventions-claude-md)
@@ -66,6 +67,7 @@ that sustainable.
 | Stop destructive commands                         | A hard-deny hook plus a cached, tiered (allowlist, heuristics, LLM) review of every shell command                              |
 | Gate high-stakes actions                          | An 8-digit confirmation code you must type back before gated tools run                                                         |
 | Track structured records per project              | `pdata`: one SQLite database per project, with typed fields, versioning and multi-machine sync                                 |
+| Know what is due and where each line of work stands | `ccst pm`: workstreams, deadlines and actions per project, with an overview across all |
 | See what Claude Code costs you                    | `claude-code-usage`: tokens and dollars by project, session, model, tool, MCP server, plugin                                   |
 | Avoid context bloat                               | A warning hook when the context window gets large, plus `/compact-smart` and `/context-override`                               |
 | Get Claude to follow these conventions unprompted | Managed, human-editable sections installed into your global `CLAUDE.md`                                                        |
@@ -648,8 +650,8 @@ These keep the rest of CCST working without any action from you:
 - `pdata-sync` - syncs `pdata` databases across your machines (see below).
 - `pending-migration` - surfaces unfinished data migrations.
 - `pm-task-redirect` - refuses `TaskCreate` in a project that has adopted the
-  [record standard](#record-standard-ccst-pm-adopt).
-- `pm-due-digest` - shows the project's overdue and due-soon items (see [below](#due-items-ccst-pm-due)).
+  [record standard](#project-records-ccst-pm).
+- `pm-due-digest` - shows the project's overdue and due-soon items (see [below](#project-records-ccst-pm)).
 - `self-improvement-nudge` - asks for a periodic configuration review when one is due (see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
 - `last-screenshot` - type `>lss` in a prompt and Claude gets the path of your newest
@@ -746,90 +748,29 @@ double-counted. Ask Claude _"analyse my Claude Code usage this month"_ and the
 `analyse-cc-usage` skill runs these for you. `cccs-stats` reports the efficiency of the
 command-review cache.
 
-## Due items: `ccst pm due`
+## Project records: `ccst pm`
 
-Lists what needs attention in a project's records: open `deadlines` rows that are overdue or due
-within 14 days (`--days N`), how many open rows have no date or no state, and workstreams not
-checked for over 14 days. It only reads.
-
-```sh
-ccst pm due --project project-alpha
-ccst pm due --all-projects --format json
-```
-
-When a session starts inside a project under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, the
-`pm-due-digest` hook shows the counts and the five dated items nearest today. It says nothing when
-there is nothing to report. The record fields are in
-[the record standard](src/cc_session_tools/skills/pm-project-layout-reference/references/records.md).
-
-| Check | Expect |
-|---|---|
-| `ccst doctor --all` | `hook:pm-due-digest: registered` |
-| `ccst pm due --project <project>` | a counts line, or `nothing due` |
-
-| What you see | Fix |
-|---|---|
-| `project '<name>' has no pdata store` | check the name with `ls ~/.local/share/claude/project-db` |
-| `could not read <name>: ...` | run `ccst pdata verify --project <name>` |
-| No digest at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside it |
-
-## Overview: `ccst pm overview`
+Keeps track of the lines of work in a project (workstreams), their deadlines and next actions, and
+work handed to other sessions, in the project's `pdata` store. A project opts in; until it does,
+nothing is checked.
 
 ```sh
-ccst pm overview --all-projects
+ccst pm adopt --project project-alpha --write    # opt in (leave --write off for a dry run)
+ccst pm due --project project-alpha              # overdue, due soon, not checked lately
+ccst pm show WS-01 --project project-alpha       # everything on one workstream
+ccst pm overview --all-projects                  # where every project stands
+ccst pm status --all-projects                    # records that break the standard
 ```
 
-Shows each project's open workstreams with their next action and open action count, and how many
-deadlines are overdue or due soon. It changes nothing.
-
-## Record standard: `ccst pm adopt`
-
-A project can opt in to having its workstream and deadline records checked. Until it does, nothing
-changes. Adopt after its existing records have been looked over.
-
-```sh
-ccst pm adopt --project project-alpha          # dry run: what breaks the standard now
-ccst pm adopt --project project-alpha --write
-ccst pm status --all-projects
-ccst pm unadopt --project project-alpha --write
-```
-
-An adopted project rejects (exit 2) a `ccst pdata add` or `update` that misses a required field,
-uses a value outside the standard, reuses a `ws_id` or names an unknown workstream. It only warns
-about a likely duplicate. Records already there, `pdata init` imports and merges from another machine
-are not checked on the way in; `ccst pm status` and `ccst doctor` list them.
-
-| Check | Expect |
+| Once a project has opted in | |
 |---|---|
-| `ccst pm status --project <project>` | `adopted, 0 record(s) break the standard` |
-| `ccst doctor --all` | `pm:records` OK |
+| Bad writes | `ccst pdata add` and `update` refuse missing fields, unlisted values and unknown workstreams |
+| Tasks | `TaskCreate` is refused, with the command that records an action instead |
+| Tags | `ccst pm link` ties a record or file to a workstream |
 
-Rename an existing group to a standard name (`ccst pdata rename-group`) before adopting: adopting
-creates the standard groups, and a group cannot be renamed onto one that exists.
+At the start of a session inside a project, due items are listed if there are any.
 
-Adopting also covers `actions` records and prints a paragraph for the project's `CLAUDE.md`.
-In an adopted project the `pm-task-redirect` hook refuses `TaskCreate` and prints the
-`ccst pdata add --group actions` command instead (old tasks can still be updated and closed). A
-session started outside the project folder is not caught. A project adopted by an earlier version
-needs `adopt --write` again to get the action fields.
-
-Tag correspondence, meeting records or files with a workstream, and see everything on one:
-
-```sh
-ccst pm link --project project-alpha --workstream WS-01 --target correspondence/2027-01-06-reply.md
-ccst pm show WS-01 --project project-alpha
-```
-
-`handoffs` records (work passed to another session, with the note as `--file`) are checked the same
-way and listed by `pm show`. Re-run `ccst pm adopt --write` to get them.
-
-| What you see | Fix |
-|---|---|
-| `cannot take links yet` on `link` | `ccst pm adopt --project <project> --write` |
-| `TaskCreate` refused: `keeps actions as records` | run the command it prints, or `unadopt` |
-| `record rejected (...) workstream_id ... names no workstream` | add the workstream record first |
-| `record rejected (...) <field> is required` | give the field, or close the record |
-| `pm:records:<project>` WARN | run the command it names and correct each record |
+Setup, daily use, checks and errors: [the project records guide](docs/project-management.md).
 
 ## Configuration self-improvement loop: `ccst self-improvement`
 
@@ -1022,6 +963,7 @@ flag.
 | `shell`              | install/uninstall the `ccl` shell function                                |
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
+| `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |

@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.17.1] - 2026-12-24
+
+This is the first published release of the project records feature. Versions 5.10.0 to 5.17.0 were
+built together and are included in it. To start using it, read
+[the guide](docs/project-management.md). Upgrading changes nothing in a project until you run
+`ccst pm adopt --write` there; the session-start list of due items is the exception, and appears for
+any project that already has a `deadlines` or `workstream-status` group.
+
+### Fixed
+
+- `ccst pm adopt` and `ccst pm show` look for project folders under
+  `CLAUDE_SESSION_TOOLS_PROJ_ROOT`, not only `~/cc`.
+
+### Documentation
+
+- A guide to workstreams, deadlines, actions, hand-offs and tags, with setup, daily use, checks and
+  errors (`docs/project-management.md`).
+
 ## [5.17.0] - 2026-12-24
 
 ### Changed
@@ -25,14 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `handoffs` records join the record standard and show in `ccst pm show`; the weekly orchestration
-  skill keeps them and speaks of workstreams rather than threads. Re-run `ccst pm adopt --write`.
+  skill keeps them and speaks of workstreams rather than threads.
 
 ## [5.14.0] - 2026-12-24
 
 ### Added
 
 - `ccst pm link` tags records and files with a workstream; `ccst pm show <ws_id>` lists everything on
-  one. Close-out and mirroring propose tags. Re-run `ccst pm adopt --write` on an adopted project.
+  one. Close-out and mirroring propose tags.
 
 ## [5.13.0] - 2026-12-24
 
@@ -40,7 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `actions` records are part of the record standard. In an adopted project the new
   `pm-task-redirect` hook refuses `TaskCreate` and gives the action-record command instead.
-  Re-run `ccst pm adopt --write` on a project adopted with 5.12.0.
 
 ## [5.12.0] - 2026-12-24
 

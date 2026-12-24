@@ -4,8 +4,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from cc_session_tools.lib.pdata import ids, init_paths, repository, service
+from cc_session_tools.lib.pdata import ids, repository, service
 from cc_session_tools.lib.pm import standard
+from cc_session_tools.lib.pm.project import projects_root
 
 
 def _link_id(project: str, ws_id: str, target: str) -> str:
@@ -95,7 +96,7 @@ def _files_under(project: str, folder: str) -> list[str]:
     parts = PurePosixPath(folder).parts
     if len(parts) < 2 or parts[0] not in ("workstreams", "workstreams-archived") or ".." in parts:
         return []
-    root = (init_paths.default_projects_root() / project).resolve()
+    root = (projects_root() / project).resolve()
     base = root.joinpath(*parts)
     if not base.is_dir() or not base.resolve().is_relative_to(root):
         return []
