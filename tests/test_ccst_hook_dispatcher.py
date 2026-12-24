@@ -79,5 +79,6 @@ def test_hook_verbs_covers_every_shim_module() -> None:
         "self-improvement-nudge",
         "hooks-path-warning",
         "pm-due-digest",
+        "pm-task-redirect",
     }
     assert set(HOOK_VERBS) == expected

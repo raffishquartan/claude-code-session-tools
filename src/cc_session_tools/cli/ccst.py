@@ -1343,12 +1343,11 @@ def _parse_field_assignment(raw: str) -> tuple[str, str | None]:
     return name, (None if value == "null" else value)
 
 
-def _print_duplicate_warnings(project: str, record_group: str, record_id: str) -> None:
+def _print_duplicate_warnings(project: str, record_id: str) -> None:
     from cc_session_tools.lib.pm import standard
 
-    if record_group == standard.DEADLINES:
-        for warning in standard.duplicate_warnings(project, record_id):
-            print(f"ccst pdata: {warning}", file=sys.stderr)
+    for warning in standard.duplicate_warnings(project, record_id):
+        print(f"ccst pdata: {warning}", file=sys.stderr)
 
 
 def _cmd_pdata_add(args: argparse.Namespace) -> int:
@@ -1371,7 +1370,7 @@ def _cmd_pdata_add(args: argparse.Namespace) -> int:
         project=args.project, record_group=args.group, fields=fields,
     ):
         print(f"ccst pdata: {warning}", file=sys.stderr)
-    _print_duplicate_warnings(args.project, record.record_group, record.id)
+    _print_duplicate_warnings(args.project, record.id)
     print(record.id)
     return 0
 
@@ -1599,7 +1598,7 @@ def _cmd_pdata_update(args: argparse.Namespace) -> int:
         project=args.project, record_group=record.record_group, fields=fields,
     ):
         print(f"ccst pdata: {warning}", file=sys.stderr)
-    _print_duplicate_warnings(args.project, record.record_group, record.id)
+    _print_duplicate_warnings(args.project, record.id)
     print(f"updated record {record.id} (version {record.version})")
     return 0
 
@@ -3362,6 +3361,7 @@ def _cmd_pm_adopt(args: argparse.Namespace) -> int:
     elif args.verb == "adopt":
         adoption.adopt(args.project)
         print(f"adopted: {args.project}")
+        print(f"add this to the project's CLAUDE.md:\n\n{adoption.PROJECT_GUIDANCE}")
     else:
         adoption.unadopt(args.project)
         print(f"not adopted: {args.project}")

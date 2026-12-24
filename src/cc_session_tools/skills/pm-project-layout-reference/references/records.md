@@ -1,4 +1,4 @@
-# Project records: workstreams and deadlines
+# Project records: workstreams, deadlines and actions
 
 A project that has adopted the standard (`ccst pm adopt`, after its records have been checked)
 rejects an add or update that breaks the tables below, and warns about an open deadline with the same
@@ -7,8 +7,7 @@ says which applies and lists records that break it. A value already in a record 
 here is left as it is and reported.
 
 A workstream is a line of work with an aim that takes more than one step or runs over a month.
-Anything smaller is an action, kept where the project keeps its actions. A workstream may have no
-folder.
+Anything smaller is an action. A workstream may have no folder.
 
 `--content` is a short label that does not change with status (`WS-01 example-name`, or a deadline's
 title). Status lives in the fields. Changing a field never changes `content`.
@@ -56,6 +55,21 @@ When reading: `--where "kind != follow-up"` drops rows with no `kind`, which are
 deadlines, so read `--format json` and filter that. Dates are compared as text, so for "on or before
 2027-01-06" ask for `deadline_at < 2027-01-07`.
 
+## Actions: the `actions` group
+
+An undated step on a workstream. Anything with a date is a deadline record instead. In an adopted
+project use these, not the task list.
+
+| Field | Required | Holds |
+|---|---|---|
+| `title` | yes | Short title |
+| `detail` | | What it is |
+| `state` | yes | open, done or dropped |
+| `owner` | yes | Who does it |
+| `workstream_id` | yes | A `ws_id` value, not a record id |
+| `source_ref` | | What raised it |
+| `resolution_note` | | Why it ended |
+
 ## Update the workstreams this session touched
 
 Run this at close-out, at the end of a mirroring run and at the end of an orchestration.
@@ -71,7 +85,8 @@ Run this at close-out, at the end of a mirroring run and at the end of an orches
    - No `workstream-status` group, or no rows: use the project's own status or index files.
    - Rows exist but none for a touched workstream: propose adding one.
 3. **Propose one table**: for each workstream the new state, summary and next action, and for its
-   deadlines and follow-ups each new, moved, met or answered one. Note the `version` of every row you
+   deadlines and follow-ups each new, moved, met or answered one, and for its actions each new, done
+   or dropped one. Note the `version` of every row you
    propose to change.
 4. **Fields.** If `ccst pdata schema show` lacks a field the table needs, propose the exact
    `ccst pdata schema add-field --project <project> --group <group> --field <name>:<TEXT or INTEGER> --description <text>`

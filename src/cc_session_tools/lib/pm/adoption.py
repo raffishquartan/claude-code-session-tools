@@ -4,6 +4,15 @@ from __future__ import annotations
 from cc_session_tools.lib.pdata import service
 from cc_session_tools.lib.pm import standard
 
+PROJECT_GUIDANCE = """\
+## Actions are records, not tasks
+
+In this project never use TaskCreate. Keep every action as a record: `ccst pdata add --group actions`
+with title, state=open, owner and workstream_id. Anything with a date is a `deadlines` record
+instead. End an action by setting state to done or dropped. See pm-project-layout-reference,
+references/records.md.
+"""
+
 
 def adopt(project: str) -> None:
     """Register the standard's fields and write the adoption record. Safe to repeat."""

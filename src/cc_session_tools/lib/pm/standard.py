@@ -17,6 +17,7 @@ from cc_session_tools.lib.pdata import ids, repository, store
 
 WORKSTREAMS = "workstream-status"
 DEADLINES = "deadlines"
+ACTIONS = "actions"
 ADOPTION_GROUP = "pm-adoption"
 _WS_ID = re.compile(r"ws-\d+", re.IGNORECASE)
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})([ T]\d{2}:\d{2}.*)?")
@@ -63,7 +64,14 @@ GROUPS: Mapping[str, Group] = {
         ended=frozenset({"met", "missed", "superseded", "declined", "closed"}),
         integers=frozenset({"time_known"}),
     ),
+    ACTIONS: Group(
+        fields=("title", "detail", "state", "owner", "workstream_id", "source_ref", "resolution_note"),
+        required=("title", "state", "owner", "workstream_id"),
+        allowed={"state": frozenset({"open", "done", "dropped"})},
+        ended=frozenset({"done", "dropped"}),
+    ),
 }
+_TITLED = (DEADLINES, ACTIONS)
 
 
 def _text(value: object) -> str:
@@ -133,6 +141,7 @@ def problems(
             found.append("awaiting is required for a follow-up")
         if text["deadline_at"] and not _is_date(text["deadline_at"]):
             found.append(f"deadline_at must be yyyy-MM-dd [HH:mm], not {text['deadline_at']!r}")
+    if group in _TITLED:
         known = {row.get("ws_id", "").lower() for _, row in workstreams}
         if text["workstream_id"] and text["workstream_id"].lower() not in known:
             found.append(f"workstream_id {text['workstream_id']} names no workstream")
@@ -188,17 +197,35 @@ def violations(project: str) -> list[str]:
         conn.close()
 
 
+def open_workstreams(project: str) -> list[tuple[str, str]]:
+    """(ws_id, name) of every workstream that is not closed."""
+    conn = _readonly(project)
+    if conn is None:
+        return []
+    try:
+        return sorted(
+            (row.get("ws_id", ""), row.get("name", ""))
+            for _, row in _live_rows(conn, WORKSTREAMS)
+            if row.get("state") not in GROUPS[WORKSTREAMS].ended
+        )
+    finally:
+        conn.close()
+
+
 def duplicate_warnings(project: str, record_id: str) -> list[str]:
-    """For an open deadline: other open ones of the same workstream with the same title. Runs
-    after the write has committed, so a failed lookup is a warning, never an error."""
+    """For an open deadline or action: other open ones of the same group and workstream with the
+    same title. Runs after the write has committed, so a failed lookup is a warning, never an
+    error."""
     try:
         conn = _readonly(project)
         if conn is None:
             return []
         try:
-            if not adopted(conn, project):
+            row = repository.get_base_record(conn, record_id)
+            if row is None or row["record_group"] not in _TITLED or not adopted(conn, project):
                 return []
-            rows = dict(_live_rows(conn, DEADLINES))
+            group = row["record_group"]
+            rows = dict(_live_rows(conn, group))
         finally:
             conn.close()
     except (OSError, sqlite3.Error) as exc:
@@ -211,7 +238,7 @@ def duplicate_warnings(project: str, record_id: str) -> list[str]:
     if mine is None or mine.get("state") != "open":
         return []
     return [
-        f"warning: open deadline {other_id} has the same title in the same workstream"
+        f"warning: open {group} record {other_id} has the same title in the same workstream"
         for other_id, other in rows.items()
         if other_id != record_id and other.get("state") == "open" and key(other) == key(mine)
     ]
