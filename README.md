@@ -875,7 +875,8 @@ Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
 - **Per-project data (`pdata`)**: `pm-pdata-do-init`,
   `pm-pdata-do-audit-and-prepare-to-migrate`, `pm-pdata-design-schema`,
   `pm-pdata-resolve-conflicts`, `pm-pdata-do-update-consuming-skills`,
-  `pm-pdata-do-update-project-docs`, `pm-project-layout-reference`,
+  `pm-pdata-do-update-project-docs`, `pm-project-layout-reference` (folder conventions and the
+  workstream and deadline record standard),
   `pm-project-mirror-reference` (the shared reference for the project mirror skills you create with
   `pm-create-project-mirror-skill`; includes a report renderer), `pm-create-project-mirror-skill`
   (creates a mirror skill for a new source of records), `pm-do-project-weekly-orchestration`

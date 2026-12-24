@@ -32,6 +32,7 @@ know it. Check the options with `ccmsg send --help`.
 Every awaited reply and every future action a spin-off creates is registered as a deadline in the
 project's pdata deadlines group before the spin-off reports. If the project has no such group, say so in
 the report instead of inventing one. Deadlines are closed, never deleted.
+Fields follow `pm-project-layout-reference/references/records.md`: an awaited reply is a follow-up, with who is awaited.
 
 ## Processing report-backs
 

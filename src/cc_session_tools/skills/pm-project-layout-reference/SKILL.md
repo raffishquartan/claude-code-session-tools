@@ -1,6 +1,6 @@
 ---
 name: pm-project-layout-reference
-description: Canonical reference for ~/cc/<project>'s optional folder conventions (correspondence/, meetings-and-calls/, analysis/, workstreams/, workstreams-archived/) and the assessment criteria for using them - which folders a given project needs, when correspondence/ should nest by year, and how a workstream moves from active to archived. Read this before setting up a new project's folders, before reorganising an existing project's layout, or before deciding whether a project's correspondence/ needs splitting. Reference-only - does not perform any reorganisation itself; for an actual flat-to-nested split once you've decided one is needed, see `ccst pdata reorganize`. Triggers - "how should this project be organised", "should correspondence/ be split", "archive this workstream", "/pm-project-layout-reference". Do NOT use for the pdata data-store migration itself (pm-pdata-do-init) or per-record-group schema design (pm-pdata-design-schema) - those are separate skills; this one is about folder-owned content and structure, not the data store.
+description: Canonical reference for ~/cc/<project>'s optional folder conventions (correspondence/, meetings-and-calls/, analysis/, workstreams/, workstreams-archived/) and the assessment criteria for using them - which folders a given project needs, when correspondence/ should nest by year, and how a workstream moves from active to archived, and which fields workstream and deadline records hold. Read this before setting up a new project's folders, before reorganising an existing project's layout, or before deciding whether a project's correspondence/ needs splitting. Reference-only - does not perform any reorganisation itself; for an actual flat-to-nested split once you've decided one is needed, see `ccst pdata reorganize`. Triggers - "how should this project be organised", "should correspondence/ be split", "archive this workstream", "/pm-project-layout-reference". Do NOT use for the pdata data-store migration itself (pm-pdata-do-init) or per-record-group schema design (pm-pdata-design-schema) - those are separate skills; this one is about folder-owned content and structure, plus the workstream and deadline record standard.
 ---
 
 # pm-project-layout-reference
@@ -55,6 +55,8 @@ These criteria apply to any of the folders above, not just `correspondence/`:
 - Numbering is monotonic over the project's life: a new workstream gets the next unused number
   regardless of how many have been archived, and an archived workstream keeps its original
   number forever.
+- Status is held in the workstream's record (state `closed` when it moves), not in the folder:
+  see `references/records.md`.
 - A non-conforming existing folder gets renamed to fit `ws-XX-<slug>` when convenient - advisory,
   not urgent.
 
@@ -67,6 +69,9 @@ five folders, and vice versa - they're orthogonal. For example, a project can be
 pdata-migrated (its structured data now lives in SQLite) and still have a live `correspondence/`
 folder full of `.md`+`.pdf` pairs, untouched by the migration, sitting right next to its `data/`
 folder, while another project never has a `correspondence/` at all - it's pure `data/` plus docs.
+
+Status and dates are the exception: workstream state, deadlines and follow-ups are pdata records,
+defined in `references/records.md`. A workstream folder keeps purpose and background.
 
 ## 5. Performing an actual reorganisation
 

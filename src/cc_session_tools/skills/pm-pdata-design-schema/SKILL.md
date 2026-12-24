@@ -26,6 +26,9 @@ If a plausible existing group turns up, run `ccst pdata schema show --project <n
 fits there as-is, fits with one new field (`schema add-field`), or is different enough to warrant
 its own group.
 
+Workstreams, deadlines and follow-ups already have a standard: use
+`pm-project-layout-reference/references/records.md`, not a new group.
+
 ## Decision 1: does this fit an existing `record_group`?
 
 Fits if the new items are the same *kind* of thing an existing group already holds - same rough

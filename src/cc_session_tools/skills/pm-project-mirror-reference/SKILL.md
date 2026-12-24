@@ -23,7 +23,7 @@ To create a mirror skill for a new source, use `pm-create-project-mirror-skill`.
 2. Subagents classify and capture; the orchestrating session writes pdata, coordination, people and label records, one at a time.
 3. Records are matched on their natural key before adding, so a re-run never duplicates.
 4. New people are proposed in the report and added only after the user confirms.
-5. The cross-check against project records and the central-files close-out are offered, never assumed.
+5. The cross-check against project records and the central-files close-out are offered, never assumed. The exception is the workstream update (`references/closeout.md` section 6), which runs after every mirroring run.
 6. Examples and test fixtures use fictional names only.
 
 ## Report renderer

@@ -40,3 +40,7 @@ Offer `pm-update-central-files` for the checkpoint items (central files, project
 ## 5. Cross-project handoff
 
 When an item belongs to another project, send `ccmsg send --to-project <that project folder> --subject ... --body-file ...` (check flags with `ccmsg send --help`). Body: file paths, record keys, selectors, and an instruction to copy with `master_copy:` frontmatter naming this project's copy as the master. Include summaries only if profile item 8 says the matter is shareable. Never write into the other project's folders. Note the handoff in this project's WORKLOG.
+
+## 6. Workstream update (every run, without being asked)
+
+After the report, run "Update the workstreams this session touched" in `pm-project-layout-reference/references/records.md`. It is separate from the workstream pointers of section 2 and from the offers of sections 3 and 4, and it prints its own result lines. It writes only after the user approves; a subagent or unattended run writes nothing and returns the proposed rows.

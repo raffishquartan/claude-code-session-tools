@@ -62,7 +62,7 @@ For each confirmed action write one spin-off prompt file and dispatch it as `ref
 
 ### 6. Wrap-up
 
-Process report-backs as they arrive. Then, in order: reconcile deadlines (close, never delete), record the decisions, update the project's status files, write the handover note (`references/handover.md`), and offer `pm-update-central-files` for the rest of the close-out. Finish by telling the user what is waiting on whom and the date the next orchestration should run.
+Process report-backs as they arrive. Then, in order: reconcile deadlines (close, never delete), record the decisions, run "Update the workstreams this session touched" in `pm-project-layout-reference/references/records.md` (the project's status files where it has no workstream records), write the handover note (`references/handover.md`), and offer `pm-update-central-files` for the rest of the close-out. Finish by telling the user what is waiting on whom and the date the next orchestration should run.
 
 ## Related skills
 
