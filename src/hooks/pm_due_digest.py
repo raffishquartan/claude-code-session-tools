@@ -59,18 +59,17 @@ def main(argv: list[str] | None = None) -> int:
         data = {}
     event = str(data.get("hook_event_name", "SessionStart"))
     context = ""
-    project = _project_of(str(data.get("cwd", ""))) if data.get("cwd") else None
-    if project is not None:
-        today = date.today()
-        try:
+    try:
+        project = _project_of(str(data["cwd"])) if data.get("cwd") else None
+        if project is not None:
+            today = date.today()
             report = due.collect(project, today=today, days=due.DEFAULT_DAYS)
-        except due.NoStoreError:
-            pass
-        except (OSError, sqlite3.Error, ValueError) as exc:
-            _log_failure(type(exc).__name__)
-        else:
             if not report.empty:
                 context = _digest(report, today)
+    except due.NoStoreError:
+        pass
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        _log_failure(type(exc).__name__)
     _emit(context, event)
     return 0
 

@@ -128,3 +128,35 @@ def test_hook_survives_an_unreadable_store(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(pm_due_digest, "_log_failure", logged.append)
     assert _hook(tmp_path / "projects" / "project-alpha", monkeypatch, capsys) == ""
     assert logged == ["DatabaseError"]
+
+
+@pytest.mark.parametrize("days", ["-5", "9999999"])
+def test_command_rejects_days_out_of_range(days: str) -> None:
+    result = _run("--project", "project-alpha", "--days", days)
+    assert result.returncode == 2 and "--days" in result.stderr and "Traceback" not in result.stderr
+
+
+def test_failed_read_does_not_say_nothing_due() -> None:
+    store.db_path("project-bravo").parent.mkdir(parents=True)
+    store.db_path("project-bravo").write_text("not a database")
+    result = _run("--all-projects")
+    assert result.returncode == 1 and "nothing due" not in result.stdout
+
+
+def test_command_invalid_project_name_exits_2() -> None:
+    assert _run("--project", "../x").returncode == 2
+
+
+def test_unlisted_state_is_counted_and_line_breaks_are_flattened() -> None:
+    _deadline("waiting", "2000-01-01", state="pending")
+    _deadline("chase", "2027-01-11", kind="follow-up", awaiting="Example\nOrg")
+    report = due.collect("project-alpha", today=TODAY, days=14)
+    assert report.stateless == 1
+    assert "\n" not in due.item_line(report.soon[0], today=TODAY)
+
+
+def test_hook_survives_a_malformed_directory(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr(pm_due_digest, "_log_failure", logged.append)
+    assert _hook(Path("bad\x00path"), monkeypatch, capsys) == ""
+    assert logged == ["ValueError"]

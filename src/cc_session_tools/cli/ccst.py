@@ -3294,6 +3294,15 @@ def _cmd_context_override(args: argparse.Namespace) -> int:
 # ---------- arg parser ----------
 
 
+def _days_ahead(text: str) -> int:
+    from cc_session_tools.lib.pm import due
+
+    days = int(text)
+    if not 0 <= days <= due.MAX_DAYS:
+        raise argparse.ArgumentTypeError(f"must be between 0 and {due.MAX_DAYS}")
+    return days
+
+
 def _cmd_pm_due(args: argparse.Namespace) -> int:
     import sqlite3
     from dataclasses import asdict
@@ -3301,6 +3310,15 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
 
     from cc_session_tools.lib.pdata import verify
     from cc_session_tools.lib.pm import due
+
+    from cc_session_tools.lib.pdata import store
+
+    if args.project is not None:
+        try:
+            store.validate_project_name(args.project)
+        except ValueError as exc:
+            print(f"ccst pm due: {exc}", file=sys.stderr)
+            return 2
 
     today = date.today()
     projects = verify.discover_projects() if args.all_projects else [args.project]
@@ -3329,7 +3347,7 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
         for workstream in report.stale:
             checked = workstream.last_verified_at or "never"
             print(f"  stale {workstream.ws_id} {workstream.name} ({workstream.state}), checked {checked}")
-    if not reports:
+    if not reports and status == 0:
         print("nothing due")
     return status
 
@@ -4287,7 +4305,9 @@ def _build_parser() -> argparse.ArgumentParser:
     pm_due_target = pm_due_parser.add_mutually_exclusive_group(required=True)
     pm_due_target.add_argument("--project", metavar="NAME")
     pm_due_target.add_argument("--all-projects", action="store_true")
-    pm_due_parser.add_argument("--days", type=int, default=14, help="Look-ahead window (default 14)")
+    pm_due_parser.add_argument(
+        "--days", type=_days_ahead, default=14, help="Look-ahead window, 0 to 3650 (default 14)",
+    )
     pm_due_parser.add_argument("--format", choices=("table", "json"), default="table")
 
     # ---- sessions ----

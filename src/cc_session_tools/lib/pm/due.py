@@ -16,6 +16,8 @@ from cc_session_tools.lib.pdata import repository, store
 DEFAULT_DAYS = 14
 STALE_AFTER_DAYS = 14
 _INACTIVE_STATES = frozenset({"closed", "dormant"})
+_ENDED_DEADLINE_STATES = frozenset({"met", "missed", "superseded", "declined", "closed"})
+MAX_DAYS = 3650
 _TITLE_LIMIT = 100
 
 
@@ -59,7 +61,10 @@ def _rows(conn: sqlite3.Connection, group: str) -> Iterator[dict[str, str]]:
         conn, record_group=group, since=None, until=None, limit=None, include_deleted=False,
     ):
         ext = repository.get_extension_row(conn, group, row["id"])
-        fields = {} if ext is None else {k: str(ext[k]).strip() for k in ext.keys() if ext[k] is not None}
+        # One line per value: these are printed, one item to a line.
+        fields = {} if ext is None else {
+            k: " ".join(str(ext[k]).split()) for k in ext.keys() if ext[k] is not None
+        }
         fields["content"] = row["content"]
         yield fields
 
@@ -77,7 +82,8 @@ def _title(fields: dict[str, str]) -> str:
 
 
 def collect(project: str, *, today: date, days: int) -> DueReport:
-    """Raises NoStoreError when the project has no store; never creates one."""
+    """Raises NoStoreError when the project has no store (never creates one), and ValueError for
+    an invalid project name."""
     path = store.db_path(project)
     if not path.exists():
         raise NoStoreError(f"project {project!r} has no pdata store")
@@ -91,9 +97,8 @@ def collect(project: str, *, today: date, days: int) -> DueReport:
     try:
         for fields in _rows(conn, "deadlines"):
             state = fields.get("state", "").lower()
-            if not state:
-                stateless += 1
             if state != "open":
+                stateless += state not in _ENDED_DEADLINE_STATES
                 continue
             when = _parse_date(fields.get("deadline_at", ""))
             if when is None:
@@ -126,7 +131,7 @@ def collect(project: str, *, today: date, days: int) -> DueReport:
 def counts_line(report: DueReport) -> str:
     return (
         f"{len(report.overdue)} overdue, {len(report.soon)} due soon, {report.undated} open with no "
-        f"date, {report.stateless} with no state, {len(report.stale)} workstream(s) not checked "
+        f"date, {report.stateless} with no or unlisted state, {len(report.stale)} workstream(s) not checked "
         f"for over {STALE_AFTER_DAYS} days"
     )
 
