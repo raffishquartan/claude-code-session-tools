@@ -18,13 +18,13 @@ A field whose text still reads `<fill in>` counts as unanswered: ask for it once
 
 | Field | Meaning | Default when unanswered |
 |---|---|---|
-| Reading list | files and records read before every orchestration (status files, decision log, thread or workstream register) | project CLAUDE.md only |
+| Reading list | files and records read before every orchestration (status files, decision log, workstream register) | project CLAUDE.md only |
 | Sources | each channel to sweep and the mirror skill that sweeps it | none; channels reported as unswept |
 | Tag pattern | how orchestration session tags are named, if not the word `orchestrat` | the word `orchestrat` |
 | Standing rules | rules every session and spin-off prompt repeats (disclosure limits, what may never be sent, tagging) | none |
 | Time budget | the user's time per period for actions | ask each session |
 | Money budget | spend allowed per period | zero |
-| Concurrency cap | most high-load threads at once | 3 agents |
+| Concurrency cap | most high-load agents at once | 3 agents |
 | Look-ahead window | days ahead to list deadlines and events | 30 |
 | Handover location | where the next orchestration finds the note | `cc-sessions/<tag>/out/handover.md` |
 

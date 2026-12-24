@@ -34,7 +34,23 @@ project's pdata deadlines group before the spin-off reports. If the project has 
 the report instead of inventing one. Deadlines are closed, never deleted.
 Fields follow `pm-project-layout-reference/references/records.md`: an awaited reply is a follow-up, with who is awaited.
 
+## Hand-off records
+
+Where the project has adopted the record standard (`ccst pm status --project <project>`), record each
+spin-off when its prompt file is written:
+
+```sh
+ccst pdata add --project <project> --group handoffs --content "<action slug>" --file <prompt file> \
+  --field sender=<this session tag> --field recipient=<action slug> --field state=open \
+  --field workstream_id=<ws_id>
+```
+
+If the add says group `handoffs` does not exist, the project was adopted by an earlier version: run
+`ccst pm adopt --project <project> --write` once. `--file` is relative to the project. Set `state=reported-back` when its report arrives and
+`state=closed` once the report is processed. The next orchestration lists every hand-off not closed
+(`ccst pdata query --project <project> --group handoffs --where 'state != closed'`). Elsewhere, the handover note is the record.
+
 ## Processing report-backs
 
-As each report arrives: check it against the action's intent, update the thread's state, mark the
+As each report arrives: check it against the action's intent, update the workstream's state and the hand-off record, mark the
 `ccmsg` message dealt with (`ccmsg claim <id>`; an unclaimed message is listed again at every session start), and carry anything outstanding into the handover note.

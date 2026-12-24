@@ -170,7 +170,10 @@ def add_record(
                     conn, project=project, record_group=record_group, unregistered=unregistered,
                 )
             if check_standard:
-                standard.enforce(conn, project, record_group, fields, record_id=record_id)
+                standard.enforce(
+                    conn, project, record_group, {**fields, "file_path": file_path},
+                    record_id=record_id,
+                )
             record_id = repository.insert_base_record(
                 conn, record_group=record_group, content=content, file_path=file_path,
                 created_at=ts, updated_at=ts, record_id=record_id,
@@ -456,7 +459,9 @@ def update_record(
                 current_ext = repository.get_extension_row(conn, record_group, record_id)
                 merged = {} if current_ext is None else {k: current_ext[k] for k in current_ext.keys()}
                 standard.enforce(
-                    conn, project, record_group, {**merged, **fields}, record_id=record_id,
+                    conn, project, record_group,
+                    {**merged, **fields, "file_path": locked_row["file_path"] if file_path is None else file_path},
+                    record_id=record_id,
                 )
             ok = repository.update_base_record(
                 conn, record_id=record_id, expected_version=expected_version,

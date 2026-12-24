@@ -70,6 +70,18 @@ project use these, not the task list.
 | `source_ref` | | What raised it |
 | `resolution_note` | | Why it ended |
 
+## Hand-offs: the `handoffs` group
+
+Work passed to another session or agent. `--file` (required) is the note or prompt, relative to the
+project.
+
+| Field | Required | Holds |
+|---|---|---|
+| `sender` | yes | Who handed it over (a session tag or name) |
+| `recipient` | yes | Who has it |
+| `state` | yes | open, reported-back or closed |
+| `workstream_id` | yes | A `ws_id` value |
+
 ## Links: the `workstream-links` group
 
 | Field | Required | Holds |

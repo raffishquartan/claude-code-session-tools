@@ -54,7 +54,7 @@ A numbered list. Each decision has enumerated options (`n.1`, `n.2`, ...) and Cl
 
 ### 4. This period's actions
 
-By thread: owner, decision needed, cost, dependency. Cap the total to the profile's time budget (and the money budget and concurrency cap); list what does not fit as deferred, not dropped. The user confirms the list.
+By workstream: owner, decision needed, cost, dependency. Cap the total to the profile's time budget (and the money budget and concurrency cap); list what does not fit as deferred, not dropped. The user confirms the list.
 
 ### 5. Dispatch
 

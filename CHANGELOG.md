@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.15.0] - 2026-12-24
+
+### Added
+
+- `handoffs` records join the record standard and show in `ccst pm show`; the weekly orchestration
+  skill keeps them and speaks of workstreams rather than threads. Re-run `ccst pm adopt --write`.
+
 ## [5.14.0] - 2026-12-24
 
 ### Added

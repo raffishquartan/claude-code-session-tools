@@ -49,3 +49,11 @@ known workstream_id) and warn about a duplicate open title in the same workstrea
 #### Scenario: Unknown workstream
 - **WHEN** an action names no existing workstream
 - **THEN** the write exits 2
+
+### Requirement: Hand-off records
+An adopted project SHALL check `handoffs` records (sender, recipient, state of open, reported-back or
+closed, a known workstream_id and a file path), and `pm show` SHALL list those not closed.
+
+#### Scenario: No note
+- **WHEN** a hand-off is added without a file
+- **THEN** the write exits 2

@@ -809,6 +809,9 @@ ccst pm link --project project-alpha --workstream WS-01 --target correspondence/
 ccst pm show WS-01 --project project-alpha
 ```
 
+`handoffs` records (work passed to another session, with the note as `--file`) are checked the same
+way and listed by `pm show`. Re-run `ccst pm adopt --write` to get them.
+
 | What you see | Fix |
 |---|---|
 | `has not adopted the standard` on `link` | `ccst pm adopt --project <project> --write` |
