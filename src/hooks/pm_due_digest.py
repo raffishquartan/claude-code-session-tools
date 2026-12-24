@@ -9,10 +9,9 @@ import json
 import sqlite3
 import sys
 from datetime import date
-from pathlib import Path
 
-from cc_session_tools.lib import roots
 from cc_session_tools.lib.pm import due
+from cc_session_tools.lib.pm.project import project_of
 
 _SHOWN = 5
 
@@ -27,17 +26,6 @@ def _log_failure(reason: str) -> None:
         hook="pm-due-digest", event="", tool="", session_id="", cwd_short="",
         decision="annotate", cache="none", verdict=f"pm-due-digest-failed:{reason}", input_hash="",
     ))
-
-
-def _project_of(cwd: str) -> str | None:
-    try:
-        root = roots.require_proj_root().resolve()
-    except roots.RootsConfigError:
-        return None  # not configured: this machine has no projects
-    path = Path(cwd).resolve()
-    if root not in path.parents:
-        return None
-    return path.relative_to(root).parts[0]
 
 
 def _digest(report: due.DueReport, today: date) -> str:
@@ -60,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     event = str(data.get("hook_event_name", "SessionStart"))
     context = ""
     try:
-        project = _project_of(str(data["cwd"])) if data.get("cwd") else None
+        project = project_of(str(data["cwd"])) if data.get("cwd") else None
         if project is not None:
             today = date.today()
             report = due.collect(project, today=today, days=due.DEFAULT_DAYS)

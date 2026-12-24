@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.13.0] - 2026-12-24
+
+### Added
+
+- `actions` records are part of the record standard. In an adopted project the new
+  `pm-task-redirect` hook refuses `TaskCreate` and gives the action-record command instead.
+  Re-run `ccst pm adopt --write` on a project adopted with 5.12.0.
+
 ## [5.12.0] - 2026-12-24
 
 ### Added

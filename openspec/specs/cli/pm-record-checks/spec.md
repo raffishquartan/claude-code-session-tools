@@ -41,3 +41,11 @@ succeed. `ccst doctor` SHALL warn for an adopted project holding records that br
 #### Scenario: Unreadable store
 - **WHEN** doctor cannot read a store
 - **THEN** it reports a warning and carries on
+
+### Requirement: Action records
+An adopted project SHALL check `actions` records (title, state of open, done or dropped, owner, a
+known workstream_id) and warn about a duplicate open title in the same workstream.
+
+#### Scenario: Unknown workstream
+- **WHEN** an action names no existing workstream
+- **THEN** the write exits 2

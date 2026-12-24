@@ -109,6 +109,7 @@ def test_hooks_install_bundle_all_hooks(tmp_path: Path) -> None:
         "ccst hooks run self-improvement-nudge",
         "ccst hooks run hooks-path-warning",
         "ccst hooks run pm-due-digest",
+        "ccst hooks run pm-task-redirect",
     }
     assert expected == all_cmds, f"Missing: {expected - all_cmds}; extra: {all_cmds - expected}"
 

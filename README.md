@@ -796,8 +796,15 @@ are not checked on the way in; `ccst pm status` and `ccst doctor` list them.
 Rename an existing group to a standard name (`ccst pdata rename-group`) before adopting: adopting
 creates the standard groups, and a group cannot be renamed onto one that exists.
 
+Adopting also covers `actions` records and prints a paragraph for the project's `CLAUDE.md`.
+In an adopted project the `pm-task-redirect` hook refuses `TaskCreate` and prints the
+`ccst pdata add --group actions` command instead (old tasks can still be updated and closed). A
+session started outside the project folder is not caught. A project adopted by an earlier version
+needs `adopt --write` again to get the action fields.
+
 | What you see | Fix |
 |---|---|
+| `TaskCreate` refused: `keeps actions as records` | run the command it prints, or `unadopt` |
 | `record rejected (...) workstream_id ... names no workstream` | add the workstream record first |
 | `record rejected (...) <field> is required` | give the field, or close the record |
 | `pm:records:<project>` WARN | run the command it names and correct each record |

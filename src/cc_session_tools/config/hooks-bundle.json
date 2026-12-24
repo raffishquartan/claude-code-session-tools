@@ -92,6 +92,17 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "TaskCreate",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ccst hooks run pm-task-redirect",
+            "timeout": 5,
+            "statusMessage": "Checking where this task belongs..."
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {
