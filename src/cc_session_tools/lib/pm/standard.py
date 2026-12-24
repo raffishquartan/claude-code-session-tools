@@ -18,6 +18,7 @@ from cc_session_tools.lib.pdata import ids, repository, store
 WORKSTREAMS = "workstream-status"
 DEADLINES = "deadlines"
 ACTIONS = "actions"
+LINKS = "workstream-links"
 ADOPTION_GROUP = "pm-adoption"
 _WS_ID = re.compile(r"ws-\d+", re.IGNORECASE)
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})([ T]\d{2}:\d{2}.*)?")
@@ -70,6 +71,12 @@ GROUPS: Mapping[str, Group] = {
         allowed={"state": frozenset({"open", "done", "dropped"})},
         ended=frozenset({"done", "dropped"}),
     ),
+    LINKS: Group(
+        fields=("workstream_id", "target"),
+        required=("workstream_id", "target"),
+        allowed={},
+        ended=frozenset(),
+    ),
 }
 _TITLED = (DEADLINES, ACTIONS)
 
@@ -102,7 +109,7 @@ def adopted(conn: sqlite3.Connection, project: str) -> bool:
     return row is not None and row["deleted_at"] is None
 
 
-def _live_rows(conn: sqlite3.Connection, group: str) -> list[tuple[str, dict[str, str]]]:
+def live_rows(conn: sqlite3.Connection, group: str) -> list[tuple[str, dict[str, str]]]:
     out = []
     for row in repository.list_base_records(
         conn, record_group=group, since=None, until=None, limit=None, include_deleted=False,
@@ -125,7 +132,7 @@ def problems(
         for name, allowed in spec.allowed.items()
         if text[name] and text[name] not in allowed
     ]
-    if text["state"] in spec.ended:
+    if text.get("state", "") in spec.ended:
         return found
     found.extend(f"{name} is required" for name in spec.required if not text[name])
     if group == WORKSTREAMS and text["ws_id"]:
@@ -141,7 +148,7 @@ def problems(
             found.append("awaiting is required for a follow-up")
         if text["deadline_at"] and not _is_date(text["deadline_at"]):
             found.append(f"deadline_at must be yyyy-MM-dd [HH:mm], not {text['deadline_at']!r}")
-    if group in _TITLED:
+    if "workstream_id" in spec.fields:
         known = {row.get("ws_id", "").lower() for _, row in workstreams}
         if text["workstream_id"] and text["workstream_id"].lower() not in known:
             found.append(f"workstream_id {text['workstream_id']} names no workstream")
@@ -156,7 +163,7 @@ def enforce(
     if group not in GROUPS or not adopted(conn, project):
         return
     found = problems(
-        group, values, record_id=record_id, workstreams=_live_rows(conn, WORKSTREAMS),
+        group, values, record_id=record_id, workstreams=live_rows(conn, WORKSTREAMS),
     )
     if found:
         raise StandardError(
@@ -165,13 +172,13 @@ def enforce(
         )
 
 
-def _readonly(project: str) -> sqlite3.Connection | None:
+def readonly(project: str) -> sqlite3.Connection | None:
     path = store.db_path(project)
     return db.connect(path, readonly=True) if path.exists() else None
 
 
 def is_adopted(project: str) -> bool:
-    conn = _readonly(project)
+    conn = readonly(project)
     if conn is None:
         return False
     try:
@@ -182,15 +189,15 @@ def is_adopted(project: str) -> bool:
 
 def violations(project: str) -> list[str]:
     """One line per record of a standard group that breaks the standard, adopted or not."""
-    conn = _readonly(project)
+    conn = readonly(project)
     if conn is None:
         return []
     try:
-        workstreams = _live_rows(conn, WORKSTREAMS)
+        workstreams = live_rows(conn, WORKSTREAMS)
         return [
             f"{group} {record_id}: " + "; ".join(found)
             for group in GROUPS
-            for record_id, values in _live_rows(conn, group)
+            for record_id, values in live_rows(conn, group)
             if (found := problems(group, values, record_id=record_id, workstreams=workstreams))
         ]
     finally:
@@ -199,7 +206,7 @@ def violations(project: str) -> list[str]:
 
 def fields_registered(project: str, group: str) -> bool:
     """False when the project was adopted before `group` joined the standard."""
-    conn = _readonly(project)
+    conn = readonly(project)
     if conn is None:
         return False
     try:
@@ -210,13 +217,13 @@ def fields_registered(project: str, group: str) -> bool:
 
 def open_workstreams(project: str) -> list[tuple[str, str]]:
     """(ws_id, name) of every workstream that is not closed."""
-    conn = _readonly(project)
+    conn = readonly(project)
     if conn is None:
         return []
     try:
         return sorted(
             (row.get("ws_id", ""), row.get("name", ""))
-            for _, row in _live_rows(conn, WORKSTREAMS)
+            for _, row in live_rows(conn, WORKSTREAMS)
             if row.get("ws_id") and row.get("state") not in GROUPS[WORKSTREAMS].ended
         )
     finally:
@@ -228,7 +235,7 @@ def duplicate_warnings(project: str, record_id: str) -> list[str]:
     same title. Runs after the write has committed, so a failed lookup is a warning, never an
     error."""
     try:
-        conn = _readonly(project)
+        conn = readonly(project)
         if conn is None:
             return []
         try:
@@ -236,7 +243,7 @@ def duplicate_warnings(project: str, record_id: str) -> list[str]:
             if row is None or row["record_group"] not in _TITLED or not adopted(conn, project):
                 return []
             group = row["record_group"]
-            rows = dict(_live_rows(conn, group))
+            rows = dict(live_rows(conn, group))
         finally:
             conn.close()
     except (OSError, sqlite3.Error) as exc:

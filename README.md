@@ -802,8 +802,16 @@ In an adopted project the `pm-task-redirect` hook refuses `TaskCreate` and print
 session started outside the project folder is not caught. A project adopted by an earlier version
 needs `adopt --write` again to get the action fields.
 
+Tag correspondence, meeting records or files with a workstream, and see everything on one:
+
+```sh
+ccst pm link --project project-alpha --workstream WS-01 --target correspondence/2027-01-06-reply.md
+ccst pm show WS-01 --project project-alpha
+```
+
 | What you see | Fix |
 |---|---|
+| `has not adopted the standard` on `link` | `ccst pm adopt --project <project> --write` |
 | `TaskCreate` refused: `keeps actions as records` | run the command it prints, or `unadopt` |
 | `record rejected (...) workstream_id ... names no workstream` | add the workstream record first |
 | `record rejected (...) <field> is required` | give the field, or close the record |

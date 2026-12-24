@@ -3338,6 +3338,12 @@ def _cmd_pm(args: argparse.Namespace) -> int:
         except ValueError as exc:
             print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
             return 2
+    if args.verb in ("link", "show"):
+        assert project is not None  # --project is required by the parser
+        reason = _pdata_gate_reason(args.verb, project)
+        if reason is not None:
+            print(f"ccst pm {args.verb}: {reason}", file=sys.stderr)
+            return 2
     if args.verb in ("adopt", "unadopt"):
         assert project is not None  # --project is required by the parser
         reason = _pdata_gate_reason(args.verb, project) or _unknown_project_reason(project)
@@ -3347,6 +3353,8 @@ def _cmd_pm(args: argparse.Namespace) -> int:
     try:
         if args.verb in ("adopt", "unadopt"):
             return _cmd_pm_adopt(args)
+        if args.verb in ("link", "show"):
+            return _cmd_pm_links(args)
         return _cmd_pm_status(verify.discover_projects() if project is None else [project])
     except (OSError, sqlite3.Error, ValueError, service.RecordNotFoundError) as exc:
         print(f"ccst pm {args.verb}: {exc!r}", file=sys.stderr)
@@ -3368,6 +3376,27 @@ def _cmd_pm_adopt(args: argparse.Namespace) -> int:
     if args.verb == "adopt":
         for line in standard.violations(args.project):
             print(f"  breaks the standard: {line}")
+    return 0
+
+
+def _cmd_pm_links(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from cc_session_tools.lib.pm import links, standard
+
+    try:
+        if args.verb == "show":
+            found = links.view(args.project, args.ws_id)
+            print(json.dumps(asdict(found), indent=2) if args.format == "json" else links.render(found))
+        elif args.remove:
+            links.unlink(args.project, args.workstream, args.target)
+            print(f"unlinked {args.target} from {args.workstream}")
+        else:
+            links.link(args.project, args.workstream, args.target)
+            print(f"linked {args.target} to {args.workstream}")
+    except standard.StandardError as exc:
+        print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -4405,6 +4434,19 @@ def _build_parser() -> argparse.ArgumentParser:
         pm_adopt_parser = pm_sub.add_parser(verb, help=text, description=text + ".")
         pm_adopt_parser.add_argument("--project", required=True, metavar="NAME")
         pm_adopt_parser.add_argument("--write", action="store_true")
+    pm_link_parser = pm_sub.add_parser(
+        "link", help="Tag a record id or project-relative file with a workstream (adopted projects)",
+    )
+    pm_link_parser.add_argument("--project", required=True, metavar="NAME")
+    pm_link_parser.add_argument("--workstream", required=True, metavar="WS_ID")
+    pm_link_parser.add_argument("--target", required=True, metavar="RECORD_ID_OR_PATH")
+    pm_link_parser.add_argument("--remove", action="store_true")
+    pm_show_parser = pm_sub.add_parser(
+        "show", help="Everything on one workstream: open deadlines and actions, links and files",
+    )
+    pm_show_parser.add_argument("ws_id", metavar="WS_ID")
+    pm_show_parser.add_argument("--project", required=True, metavar="NAME")
+    pm_show_parser.add_argument("--format", choices=("table", "json"), default="table")
     pm_status_parser = pm_sub.add_parser(
         "status", help="Say whether a project follows the standard and list records that break it",
     )

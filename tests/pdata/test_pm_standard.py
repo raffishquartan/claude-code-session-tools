@@ -206,7 +206,7 @@ def test_a_failing_duplicate_lookup_does_not_fail_the_write(monkeypatch: pytest.
     def _boom(project: str) -> None:
         raise sqlite3.OperationalError("locked")
 
-    monkeypatch.setattr(standard, "_readonly", _boom)
+    monkeypatch.setattr(standard, "readonly", _boom)
     assert standard.duplicate_warnings(P, "x") == ["warning: could not check for duplicates: locked"]
 
 
