@@ -29,6 +29,12 @@
           },
           {
             "type": "command",
+            "command": "ccst hooks run pm-due-digest",
+            "timeout": 5,
+            "statusMessage": "Checking for due items..."
+          },
+          {
+            "type": "command",
             "command": "ccst hooks run pdata-sync",
             "timeout": 10,
             "statusMessage": "Checking for cross-machine pdata updates..."

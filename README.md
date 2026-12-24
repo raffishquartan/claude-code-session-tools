@@ -647,6 +647,7 @@ These keep the rest of CCST working without any action from you:
 - `catchup` - catches up missed scheduled jobs and shows the digest.
 - `pdata-sync` - syncs `pdata` databases across your machines (see below).
 - `pending-migration` - surfaces unfinished data migrations.
+- `pm-due-digest` - shows the project's overdue and due-soon items (see [below](#due-items-ccst-pm-due)).
 - `self-improvement-nudge` - asks for a periodic configuration review when one is due (see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
 - `last-screenshot` - type `>lss` in a prompt and Claude gets the path of your newest
@@ -742,6 +743,33 @@ the parent session, from hook-review cost, billed separately, so totals are neve
 double-counted. Ask Claude _"analyse my Claude Code usage this month"_ and the
 `analyse-cc-usage` skill runs these for you. `cccs-stats` reports the efficiency of the
 command-review cache.
+
+## Due items: `ccst pm due`
+
+Lists what needs attention in a project's records: open `deadlines` rows that are overdue or due
+within 14 days (`--days N`), how many open rows have no date or no state, and workstreams not
+checked for over 14 days. It only reads.
+
+```sh
+ccst pm due --project project-alpha
+ccst pm due --all-projects --format json
+```
+
+When a session starts inside a project under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, the
+`pm-due-digest` hook shows the counts and the five dated items nearest today. It says nothing when
+there is nothing to report. The record fields are in
+[the record standard](src/cc_session_tools/skills/pm-project-layout-reference/references/records.md).
+
+| Check | Expect |
+|---|---|
+| `ccst doctor --all` | `hook:pm-due-digest: registered` |
+| `ccst pm due --project <project>` | a counts line, or `nothing due` |
+
+| What you see | Fix |
+|---|---|
+| `project '<name>' has no pdata store` | check the name with `ls ~/.local/share/claude/project-db` |
+| `could not read <name>: ...` | run `ccst pdata verify --project <name>` |
+| No digest at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside it |
 
 ## Configuration self-improvement loop: `ccst self-improvement`
 
