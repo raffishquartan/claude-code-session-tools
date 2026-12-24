@@ -85,6 +85,7 @@ class View:
     deadlines: list[dict[str, str]]
     actions: list[dict[str, str]]
     links: list[dict[str, str]]
+    handoffs: list[dict[str, str]]
     files: list[str]
 
 
@@ -140,6 +141,7 @@ def view(project: str, ws_id: str) -> View:
             deadlines=sorted(mine(standard.DEADLINES), key=lambda r: r.get("deadline_at", "")),
             actions=mine(standard.ACTIONS),
             links=linked,
+            handoffs=mine(standard.HANDOFFS),
             files=_files_under(project, workstream.get("folder", "")),
         )
     finally:
@@ -157,6 +159,10 @@ def render(found: View) -> str:
         ("Open deadlines", [f"{r.get('deadline_at', '')} {r.get('title', '')}" for r in found.deadlines]),
         ("Open actions", [f"{r.get('title', '')} ({r.get('owner', '')})" for r in found.actions]),
         ("Linked", [item["label"] for item in found.links]),
+        ("Hand-offs", [
+            f"{r.get('sender', '')} -> {r.get('recipient', '')} [{r.get('state', '')}] {r.get('file_path', '')}"
+            for r in found.handoffs
+        ]),
         ("Files in folder", found.files),
     )
     for heading, items in sections:

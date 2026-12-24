@@ -12,7 +12,7 @@ Fixed structure, one section each:
 4. Actions dispatched: spin-off file, status, whether the report-back arrived.
 5. Awaiting replies: from whom, since when, the deadline id.
 6. Deadlines changed: added, closed, moved, with ids.
-7. Threads: each thread's state and its next step.
+7. Workstreams: each touched workstream's state and next step, and every hand-off record not yet closed.
 8. Next orchestration: suggested date and what it must read first.
 
 Deadlines are reconciled before the note is written, so section 6 matches the data. The note names

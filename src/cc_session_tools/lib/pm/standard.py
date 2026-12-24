@@ -19,6 +19,7 @@ WORKSTREAMS = "workstream-status"
 DEADLINES = "deadlines"
 ACTIONS = "actions"
 LINKS = "workstream-links"
+HANDOFFS = "handoffs"
 ADOPTION_GROUP = "pm-adoption"
 _WS_ID = re.compile(r"ws-\d+", re.IGNORECASE)
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})([ T]\d{2}:\d{2}.*)?")
@@ -35,6 +36,7 @@ class Group:
     allowed: Mapping[str, frozenset[str]]
     ended: frozenset[str]
     integers: frozenset[str] = field(default_factory=frozenset)
+    needs_file: bool = False  # the record must point at a file (the base file_path column)
 
 
 GROUPS: Mapping[str, Group] = {
@@ -77,6 +79,13 @@ GROUPS: Mapping[str, Group] = {
         allowed={},
         ended=frozenset(),
     ),
+    HANDOFFS: Group(
+        fields=("sender", "recipient", "state", "workstream_id"),
+        required=("sender", "recipient", "state", "workstream_id"),
+        allowed={"state": frozenset({"open", "reported-back", "closed"})},
+        ended=frozenset({"closed"}),
+        needs_file=True,
+    ),
 }
 _TITLED = (DEADLINES, ACTIONS)
 
@@ -115,7 +124,8 @@ def live_rows(conn: sqlite3.Connection, group: str) -> list[tuple[str, dict[str,
         conn, record_group=group, since=None, until=None, limit=None, include_deleted=False,
     ):
         ext = repository.get_extension_row(conn, group, row["id"])
-        out.append((row["id"], {} if ext is None else {k: _text(ext[k]) for k in ext.keys()}))
+        values = {} if ext is None else {k: _text(ext[k]) for k in ext.keys()}
+        out.append((row["id"], {**values, "file_path": _text(row["file_path"])}))
     return out
 
 
@@ -135,6 +145,8 @@ def problems(
     if text.get("state", "") in spec.ended:
         return found
     found.extend(f"{name} is required" for name in spec.required if not text[name])
+    if spec.needs_file and not _text(values.get("file_path")):
+        found.append("file_path is required (--file)")
     if group == WORKSTREAMS and text["ws_id"]:
         if not _WS_ID.fullmatch(text["ws_id"]):
             found.append(f"ws_id must look like WS-01, not {text['ws_id']!r}")
