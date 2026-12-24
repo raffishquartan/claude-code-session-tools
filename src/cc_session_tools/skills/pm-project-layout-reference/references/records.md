@@ -1,7 +1,10 @@
 # Project records: workstreams and deadlines
 
-The fields and allowed values below are conventions: the data store does not check them yet. A value
-already in a record that is not listed here is left as it is and reported.
+A project that has adopted the standard (`ccst pm adopt`, after its records have been checked)
+rejects an add or update that breaks the tables below, and warns about an open deadline with the same
+title in the same workstream. Elsewhere they are conventions. `ccst pm status --project <project>`
+says which applies and lists records that break it. A value already in a record that is not listed
+here is left as it is and reported.
 
 A workstream is a line of work with an aim that takes more than one step or runs over a month.
 Anything smaller is an action, kept where the project keeps its actions. A workstream may have no
@@ -43,7 +46,7 @@ A closed workstream's folder moves to `workstreams-archived/`.
 | `resolution_note` | | Why it ended |
 | `source_ref` | | What set the date |
 | `workstream_id` | yes | A `ws_id` value, not a record id |
-| `kind` | | follow-up for an awaited reply; empty for an ordinary deadline |
+| `kind` | | follow-up for an awaited reply; deadline or empty for an ordinary one |
 | `awaiting` | for a follow-up | Who the reply is due from |
 
 A follow-up's `deadline_at` is the date to chase. End a deadline by changing its state:

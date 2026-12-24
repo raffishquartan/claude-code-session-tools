@@ -771,6 +771,37 @@ there is nothing to report. The record fields are in
 | `could not read <name>: ...` | run `ccst pdata verify --project <name>` |
 | No digest at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside it |
 
+## Record standard: `ccst pm adopt`
+
+A project can opt in to having its workstream and deadline records checked. Until it does, nothing
+changes. Adopt after its existing records have been looked over.
+
+```sh
+ccst pm adopt --project project-alpha          # dry run: what breaks the standard now
+ccst pm adopt --project project-alpha --write
+ccst pm status --all-projects
+ccst pm unadopt --project project-alpha --write
+```
+
+An adopted project rejects (exit 2) a `ccst pdata add` or `update` that misses a required field,
+uses a value outside the standard, reuses a `ws_id` or names an unknown workstream. It only warns
+about a likely duplicate. Records already there, `pdata init` imports and merges from another machine
+are not checked on the way in; `ccst pm status` and `ccst doctor` list them.
+
+| Check | Expect |
+|---|---|
+| `ccst pm status --project <project>` | `adopted, 0 record(s) break the standard` |
+| `ccst doctor --all` | `pm:records` OK |
+
+Rename an existing group to a standard name (`ccst pdata rename-group`) before adopting: adopting
+creates the standard groups, and a group cannot be renamed onto one that exists.
+
+| What you see | Fix |
+|---|---|
+| `record rejected (...) workstream_id ... names no workstream` | add the workstream record first |
+| `record rejected (...) <field> is required` | give the field, or close the record |
+| `pm:records:<project>` WARN | run the command it names and correct each record |
+
 ## Configuration self-improvement loop: `ccst self-improvement`
 
 Keeps your Claude Code configuration improving without anyone having to remember to review

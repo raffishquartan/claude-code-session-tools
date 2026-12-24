@@ -1343,6 +1343,14 @@ def _parse_field_assignment(raw: str) -> tuple[str, str | None]:
     return name, (None if value == "null" else value)
 
 
+def _print_duplicate_warnings(project: str, record_group: str, record_id: str) -> None:
+    from cc_session_tools.lib.pm import standard
+
+    if record_group == standard.DEADLINES:
+        for warning in standard.duplicate_warnings(project, record_id):
+            print(f"ccst pdata: {warning}", file=sys.stderr)
+
+
 def _cmd_pdata_add(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.pdata import service
 
@@ -1363,6 +1371,7 @@ def _cmd_pdata_add(args: argparse.Namespace) -> int:
         project=args.project, record_group=args.group, fields=fields,
     ):
         print(f"ccst pdata: {warning}", file=sys.stderr)
+    _print_duplicate_warnings(args.project, record.record_group, record.id)
     print(record.id)
     return 0
 
@@ -1590,6 +1599,7 @@ def _cmd_pdata_update(args: argparse.Namespace) -> int:
         project=args.project, record_group=record.record_group, fields=fields,
     ):
         print(f"ccst pdata: {warning}", file=sys.stderr)
+    _print_duplicate_warnings(args.project, record.record_group, record.id)
     print(f"updated record {record.id} (version {record.version})")
     return 0
 
@@ -3303,6 +3313,84 @@ def _days_ahead(text: str) -> int:
     return days
 
 
+def _unknown_project_reason(project: str) -> str | None:
+    """Adopting a mistyped name (or another letter case of a real one) would create a new,
+    separate store, so the name must match an existing store or project folder exactly."""
+    from cc_session_tools.lib.pdata import init_paths, verify
+
+    root = init_paths.default_projects_root()
+    known = set(verify.discover_projects())
+    if root.is_dir():
+        known.update(p.name for p in root.iterdir() if p.is_dir())
+    return None if project in known else f"no project named {project!r}"
+
+
+def _cmd_pm(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from cc_session_tools.lib.pdata import service, store, verify
+
+    if args.verb == "due":
+        return _cmd_pm_due(args)
+    project: str | None = args.project
+    if project is not None:
+        try:
+            store.validate_project_name(project)
+        except ValueError as exc:
+            print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
+            return 2
+    if args.verb in ("adopt", "unadopt"):
+        assert project is not None  # --project is required by the parser
+        reason = _pdata_gate_reason(args.verb, project) or _unknown_project_reason(project)
+        if reason is not None:
+            print(f"ccst pm {args.verb}: {reason}", file=sys.stderr)
+            return 2
+    try:
+        if args.verb in ("adopt", "unadopt"):
+            return _cmd_pm_adopt(args)
+        return _cmd_pm_status(verify.discover_projects() if project is None else [project])
+    except (OSError, sqlite3.Error, ValueError, service.RecordNotFoundError) as exc:
+        print(f"ccst pm {args.verb}: {exc!r}", file=sys.stderr)
+        return 1
+
+
+def _cmd_pm_adopt(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib.pm import adoption, standard
+
+    if not args.write:
+        print(f"would {args.verb} {args.project}; re-run with --write")
+    elif args.verb == "adopt":
+        adoption.adopt(args.project)
+        print(f"adopted: {args.project}")
+    else:
+        adoption.unadopt(args.project)
+        print(f"not adopted: {args.project}")
+    if args.verb == "adopt":
+        for line in standard.violations(args.project):
+            print(f"  breaks the standard: {line}")
+    return 0
+
+
+def _cmd_pm_status(projects: list[str]) -> int:
+    import sqlite3
+
+    from cc_session_tools.lib.pm import standard
+
+    status = 0
+    for project in projects:
+        try:
+            state = "adopted" if standard.is_adopted(project) else "not adopted"
+            broken = standard.violations(project)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            print(f"ccst pm status: could not read {project}: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        print(f"{project}: {state}, {len(broken)} record(s) break the standard")
+        for line in broken:
+            print(f"  {line}")
+    return status
+
+
 def _cmd_pm_due(args: argparse.Namespace) -> int:
     import sqlite3
     from dataclasses import asdict
@@ -4309,6 +4397,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--days", type=_days_ahead, default=14, help="Look-ahead window, 0 to 3650 (default 14)",
     )
     pm_due_parser.add_argument("--format", choices=("table", "json"), default="table")
+    for verb, text in (
+        ("adopt", "Make a project follow the record standard: register its fields and reject bad "
+                  "writes from then on. Dry run unless --write"),
+        ("unadopt", "Stop checking a project's records. Dry run unless --write"),
+    ):
+        pm_adopt_parser = pm_sub.add_parser(verb, help=text, description=text + ".")
+        pm_adopt_parser.add_argument("--project", required=True, metavar="NAME")
+        pm_adopt_parser.add_argument("--write", action="store_true")
+    pm_status_parser = pm_sub.add_parser(
+        "status", help="Say whether a project follows the standard and list records that break it",
+    )
+    pm_status_target = pm_status_parser.add_mutually_exclusive_group(required=True)
+    pm_status_target.add_argument("--project", metavar="NAME")
+    pm_status_target.add_argument("--all-projects", action="store_true")
 
     # ---- sessions ----
     sessions_parser = sub.add_parser("sessions", help="sessions.db management commands")
@@ -4809,7 +4911,7 @@ def main() -> None:
             sys.exit(_cmd_gc_sweep_session_env(args))
 
     if args.noun == "pm":
-        sys.exit(_cmd_pm_due(args))
+        sys.exit(_cmd_pm(args))
 
     if args.noun == "pdata":
         sys.exit(_cmd_pdata(args))

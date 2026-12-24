@@ -581,7 +581,7 @@ def write(
                         record = service.add_record(
                             project=project, record_group=entry.db_group(),
                             content=row.content, file_path=row.file_path,
-                            fields=row.fields, created_at=row.created_at,
+                            fields=row.fields, created_at=row.created_at, check_standard=False,
                         )
                         created_ids.append(record.id)
                         rows_for_entry.append((record.id, row))

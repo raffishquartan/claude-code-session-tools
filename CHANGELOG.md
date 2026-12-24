@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.12.0] - 2026-12-24
+
+### Added
+
+- `ccst pm adopt`, `unadopt` and `status`. An adopted project's workstream and deadline writes are
+  checked, likely duplicates are warned about, and `ccst doctor` lists records that break the standard.
+
 ## [5.11.0] - 2026-12-24
 
 ### Added

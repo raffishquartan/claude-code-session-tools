@@ -1148,6 +1148,30 @@ def pdata_uuid_migration_remedy(project: str) -> str:
     )
 
 
+def check_pm_records(projects: list[str]) -> list[CheckResult]:
+    """WARN for each project that has adopted the record standard and holds records breaking it
+    (imports, merges from another machine and records older than adoption are not checked on
+    write). Read-only."""
+    from cc_session_tools.lib.pm import standard
+
+    results: list[CheckResult] = []
+    for project in projects:
+        name = f"pm:records:{project}"
+        try:
+            if not standard.is_adopted(project):
+                continue
+            broken = standard.violations(project)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            results.append(CheckResult(name=name, status=Status.WARN, reason=f"could not check: {exc}"))
+            continue
+        if broken:
+            results.append(CheckResult(
+                name=name, status=Status.WARN,
+                reason=f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project}`",
+            ))
+    return results or [CheckResult(name="pm:records", status=Status.OK, reason="no record problems")]
+
+
 def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
     """FAIL for each project whose pdata database still has format 3 (integer) record ids, or
     whose schema format and `pdata-uuid-ids` marker disagree. Every `ccst pdata` record verb,
@@ -1566,6 +1590,7 @@ def run_all_checks(
     if pdata_verify_projects is not None:
         results.extend(check_pdata_uuid_migration(pdata_verify_projects))
         results.extend(check_pdata_verify(pdata_verify_projects))
+        results.extend(check_pm_records(pdata_verify_projects))
 
     # Non-absolute project_dir rows in sessions.db - the uuid-migration check runs first,
     # since project-dir-absolute's own check degrades to a WARN pointing back at it when

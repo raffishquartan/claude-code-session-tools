@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from cc_session_tools.lib import machine_identity
 from cc_session_tools.lib.pdata import naming, repository, store, vector_clock_store
+from cc_session_tools.lib.pm import standard
 
 # op is deliberately \S+ here (not the literal alternation of valid ops) — matching only a
 # literal alternation would make an invalid op (e.g. "~=") fail to match the whole regex at all,
@@ -149,10 +150,12 @@ def add_record(
     fields: Mapping[str, str | None],
     created_at: int | None = None,
     record_id: str | None = None,
+    check_standard: bool = True,
 ) -> Record:
     """Insert one record. `record_id` is for records that are unique by meaning and must get
     the same id on every machine (ids.deterministic_record_id); every other record omits it and
-    gets a new random id."""
+    gets a new random id. `check_standard` is False only for imports of existing files, which
+    `ccst pm status` lists instead of refusing."""
     naming.validate_record_group(record_group)
     _validate_relative_file_path(file_path)
     ts = created_at if created_at is not None else int(time.time())
@@ -166,6 +169,8 @@ def add_record(
                 raise _unregistered_fields_error(
                     conn, project=project, record_group=record_group, unregistered=unregistered,
                 )
+            if check_standard:
+                standard.enforce(conn, project, record_group, fields, record_id=record_id)
             record_id = repository.insert_base_record(
                 conn, record_group=record_group, content=content, file_path=file_path,
                 created_at=ts, updated_at=ts, record_id=record_id,
@@ -441,6 +446,18 @@ def update_record(
             )
 
         with repository._immediate(conn):
+            # Only a field change is checked (moving a file must not be refused), and a stale
+            # version falls through to the conflict report below.
+            locked_row = repository.get_base_record(conn, record_id)
+            if (
+                fields and record_group in standard.GROUPS
+                and locked_row is not None and locked_row["version"] == expected_version
+            ):
+                current_ext = repository.get_extension_row(conn, record_group, record_id)
+                merged = {} if current_ext is None else {k: current_ext[k] for k in current_ext.keys()}
+                standard.enforce(
+                    conn, project, record_group, {**merged, **fields}, record_id=record_id,
+                )
             ok = repository.update_base_record(
                 conn, record_id=record_id, expected_version=expected_version,
                 content=content, file_path=file_path, updated_at=ts,
