@@ -25,7 +25,7 @@ def _log_failure(reason: str) -> None:
 
 def _reason(project: str, title: str, workstreams: list[tuple[str, str]]) -> str:
     command = shlex.join([
-        "ccst", "pdata", "add", "--project", project, "--group", "actions", "--content", title,
+        "ccst", "pdata", "add", "--project", project, "--group", "actions", f"--content={title}",
         "--field", f"title={title}", "--field", "state=open", "--field", "owner=user",
         "--field", "workstream_id=WS-NN",
     ])
@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         reason = _reason(project, " ".join(str(subject or "title").split()),
                          standard.open_workstreams(project))
+        if not standard.fields_registered(project, standard.ACTIONS):
+            reason = f"First run: ccst pm adopt --project {shlex.quote(project)} --write\n{reason}"
     except (OSError, sqlite3.Error, ValueError) as exc:
         _log_failure(type(exc).__name__)
         return 0

@@ -90,3 +90,27 @@ def test_an_unreadable_store_allows_the_task(
     store.db_path(P).parent.mkdir(parents=True)
     store.db_path(P).write_text("not a database")
     assert _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P)) == {}
+
+
+def test_a_project_adopted_before_actions_is_told_to_re_adopt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    service.add_record(project=P, record_group=standard.ADOPTION_GROUP, content="c", file_path=None,
+                       fields={}, record_id=standard.adoption_id(P))
+    reason = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P))["permissionDecisionReason"]
+    assert f"ccst pm adopt --project {P} --write" in reason
+
+
+def test_a_title_starting_with_a_dash_is_passed_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    adoption.adopt(P)
+    reason = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P), "-fix")["permissionDecisionReason"]
+    assert "--content=-fix" in reason
+
+
+def test_a_workstream_without_an_id_is_not_listed() -> None:
+    adoption.adopt(P)
+    adoption.unadopt(P)
+    _add("workstream-status", {"name": "legacy"})
+    assert standard.open_workstreams(P) == []

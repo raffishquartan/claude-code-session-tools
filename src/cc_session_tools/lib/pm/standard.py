@@ -197,6 +197,17 @@ def violations(project: str) -> list[str]:
         conn.close()
 
 
+def fields_registered(project: str, group: str) -> bool:
+    """False when the project was adopted before `group` joined the standard."""
+    conn = _readonly(project)
+    if conn is None:
+        return False
+    try:
+        return set(GROUPS[group].fields) <= set(repository.list_extension_columns(conn, group))
+    finally:
+        conn.close()
+
+
 def open_workstreams(project: str) -> list[tuple[str, str]]:
     """(ws_id, name) of every workstream that is not closed."""
     conn = _readonly(project)
@@ -206,7 +217,7 @@ def open_workstreams(project: str) -> list[tuple[str, str]]:
         return sorted(
             (row.get("ws_id", ""), row.get("name", ""))
             for _, row in _live_rows(conn, WORKSTREAMS)
-            if row.get("state") not in GROUPS[WORKSTREAMS].ended
+            if row.get("ws_id") and row.get("state") not in GROUPS[WORKSTREAMS].ended
         )
     finally:
         conn.close()
