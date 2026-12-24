@@ -27,6 +27,10 @@ record groups or fields unasked, and SHALL close deadlines rather than delete th
 - **WHEN** `ccst pdata update` exits 3
 - **THEN** the step shows the other change and asks again
 
+#### Scenario: Outside the projects root
+- **WHEN** the project is not under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`
+- **THEN** no pdata command runs and the step reports none applicable
+
 #### Scenario: Records unavailable
 - **WHEN** the schema command fails
 - **THEN** the step is skipped with the reason and no status file is edited

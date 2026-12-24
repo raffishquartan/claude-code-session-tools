@@ -32,6 +32,7 @@ RULES = [
     "writes nothing",
     "rows with no `kind`",
     "schema add-field",
+    "run no pdata command there",
 ]
 
 

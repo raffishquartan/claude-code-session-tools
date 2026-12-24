@@ -60,16 +60,18 @@ Run this at close-out, at the end of a mirroring run and at the end of an orches
 1. **Which were touched.** Those whose files this session wrote (WORKLOG), whose records it added or
    changed, whose correspondence or recordings it archived, or that the user named. In a shared
    project, another session's file changes do not count. Unsure ones go in the table as questions.
-2. **Where status lives.** `ccst pdata schema list --project <project> --format json`.
-   - The command fails (for example outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, or a store awaiting
-     migration): skip, and say why. Do not edit status files instead.
+2. **Where status lives.** Outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, stop with "none applicable":
+   run no pdata command there, because even a schema listing creates an empty store. Otherwise run
+   `ccst pdata schema list --project <project> --format json`.
+   - The command fails (for example a store awaiting migration): skip, and say why. Do not edit
+     status files instead.
    - No `workstream-status` group, or no rows: use the project's own status or index files.
    - Rows exist but none for a touched workstream: propose adding one.
 3. **Propose one table**: for each workstream the new state, summary and next action, and for its
    deadlines and follow-ups each new, moved, met or answered one. Note the `version` of every row you
    propose to change.
 4. **Fields.** If `ccst pdata schema show` lacks a field the table needs, propose the exact
-   `ccst pdata schema add-field --project <project> --group <group> --field <name>:TEXT --description <text>`
+   `ccst pdata schema add-field --project <project> --group <group> --field <name>:<TEXT or INTEGER> --description <text>`
    commands as their own row. If declined, put the information in the text and say so. 
    Never create a record group or add a field unasked.
 5. **Write after the user approves**, one record at a time:
