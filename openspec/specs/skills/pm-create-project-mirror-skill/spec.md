@@ -36,3 +36,11 @@ SHALL state its pattern as the default for its kind plus deviations, not as a co
 #### Scenario: New messaging-app mirror skill
 - **WHEN** a mirror skill is created for a messaging app and the project states no pattern
 - **THEN** the skill's storage section names the correspondence default from `file-names.md` and lists only its own deviations
+
+### Requirement: New mirror skills run the workstream update
+The mirror skill template's phase 9 SHALL run the shared workstream update step before the offers,
+keeping nine phases.
+
+#### Scenario: A new mirror skill is written
+- **WHEN** a skill is created from the template
+- **THEN** its phase 9 runs the update step and then makes the offers

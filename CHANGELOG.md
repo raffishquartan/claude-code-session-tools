@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.10.0] - 2026-12-24
+
+### Added
+
+- A written standard for workstream and deadline records, including follow-ups, in the
+  `pm-project-layout-reference` skill.
+
+### Changed
+
+- The close-out, mirroring and weekly orchestration skills update the workstreams and deadlines a
+  session touched, and write only after approval.
+
 ## [5.9.1] - 2026-12-23
 
 ### Added

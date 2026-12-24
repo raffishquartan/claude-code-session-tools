@@ -38,7 +38,7 @@ Shared parts live in `pm-project-mirror-reference` (key people, record order, cl
 | 6 | **Record.** pdata, coordination logs, workstreams, filing copies, WORKLOG. Orchestrator only, one at a time. | `pm-project-mirror-reference/references/closeout.md` section 2 |
 | 7 | **People.** List unknown participants; add only after the user confirms. | key-parties reference |
 | 8 | **Report.** Build the JSON, run the renderer, paste its output. | `references/capture.md` |
-| 9 | **Offers.** Cross-check, then `pm-update-central-files`, asked separately. | `pm-project-mirror-reference/references/closeout.md` |
+| 9 | **Workstreams, then offers.** Run the workstream update (`pm-project-layout-reference/references/records.md`) without being asked. Then offer the cross-check and `pm-update-central-files`, separately. | `pm-project-mirror-reference/references/closeout.md` |
 
 ## Hard stops
 
