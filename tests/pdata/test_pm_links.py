@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cc_session_tools.lib.pdata import service
+from cc_session_tools.lib.pdata import service, store
 from cc_session_tools.lib.pm import adoption, links, standard
 
 P = "project-alpha"
@@ -92,3 +92,69 @@ def test_show_errors() -> None:
     _setup()
     missing = _run("show", "WS-09", "--project", P)
     assert missing.returncode == 2 and "WS-09" in missing.stderr
+
+
+def _links() -> list[service.Record]:
+    return service.list_records(project=P, record_group="workstream-links")
+
+
+def test_spellings_of_one_path_make_one_link() -> None:
+    _setup()
+    meeting = _add("timeline", {})
+    for target in ("a/b.md", "./a/b.md", "a//b.md", " a/b.md ", meeting.id, meeting.id.upper()):
+        links.link(P, "WS-01", target)
+    assert len(_links()) == 2
+
+
+@pytest.mark.parametrize("target", [".", "", "  "])
+def test_a_target_naming_nothing_is_rejected(target: str) -> None:
+    _setup()
+    with pytest.raises(standard.StandardError, match="relative"):
+        links.link(P, "WS-01", target)
+
+
+def test_repeating_a_link_checks_the_workstream_and_repairs_a_retag() -> None:
+    _setup()
+    _add("workstream-status", {"ws_id": "WS-02", "name": "other", "state": "active", "summary": "s",
+                               "last_verified_at": "2027-01-01"})
+    record_id = links.link(P, "WS-01", "a.md")
+    record = service.get_record(project=P, record_id=record_id)
+    assert record is not None
+    service.update_record(project=P, record_id=record_id, expected_version=record.version,
+                          content=None, file_path=None, fields={"workstream_id": "WS-02"})
+    links.link(P, "WS-01", "a.md")
+    repaired = service.get_record(project=P, record_id=record_id)
+    assert repaired is not None and repaired.fields["workstream_id"] == "WS-01"
+    for row in service.list_records(project=P, record_group="workstream-status"):
+        service.delete_record(project=P, record_id=row.id, expected_version=row.version)
+    with pytest.raises(standard.StandardError, match="WS-01"):
+        links.link(P, "WS-01", "a.md")
+
+
+def test_removing_a_tag_added_by_hand_and_in_an_unadopted_project() -> None:
+    _setup()
+    _add("workstream-links", {"workstream_id": "WS-01", "target": "a.md"})
+    links.unlink(P, "ws-01", "./a.md")
+    assert _links() == []
+    with pytest.raises(standard.StandardError, match="adopt"):
+        links.unlink("project-bravo", "WS-01", "a.md")
+    assert not store.db_path("project-bravo").exists()
+
+
+def test_a_project_adopted_before_links_is_told_to_re_adopt() -> None:
+    service.add_record(project=P, record_group=standard.ADOPTION_GROUP, content="c", file_path=None,
+                       fields={}, record_id=standard.adoption_id(P))
+    with pytest.raises(standard.StandardError, match="adopt --project"):
+        links.link(P, "WS-01", "a.md")
+
+
+@pytest.mark.parametrize("folder", [".", "workstreams", "workstreams/../..", "workstreams/out"])
+def test_only_a_workstream_folder_inside_the_project_is_listed(folder: str, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("x")
+    (tmp_path / "projects" / P / "workstreams" / "out").symlink_to(outside)
+    adoption.adopt(P)
+    _add("workstream-status", {"ws_id": "WS-01", "name": "n", "state": "active", "summary": "s",
+                               "last_verified_at": "2027-01-01", "folder": folder})
+    assert links.view(P, "WS-01").files == []

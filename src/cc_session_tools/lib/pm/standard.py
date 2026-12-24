@@ -215,6 +215,18 @@ def fields_registered(project: str, group: str) -> bool:
         conn.close()
 
 
+def has_workstream(project: str, ws_id: str) -> bool:
+    conn = readonly(project)
+    if conn is None:
+        return False
+    try:
+        return any(
+            row.get("ws_id", "").lower() == ws_id.lower() for _, row in live_rows(conn, WORKSTREAMS)
+        )
+    finally:
+        conn.close()
+
+
 def open_workstreams(project: str) -> list[tuple[str, str]]:
     """(ws_id, name) of every workstream that is not closed."""
     conn = readonly(project)

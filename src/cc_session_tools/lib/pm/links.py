@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from cc_session_tools.lib.pdata import ids, init_paths, repository, service
 from cc_session_tools.lib.pm import standard
@@ -13,32 +13,70 @@ def _link_id(project: str, ws_id: str, target: str) -> str:
     return ids.deterministic_record_id(project, f"{standard.LINKS}:{ws_id.lower()}:{target}")
 
 
+def _normalised(target: str) -> str:
+    """One spelling per target, so `./a.md` and `a.md` are one link."""
+    text = target.strip()
+    if ids.is_record_id(text.lower()):
+        return text.lower()
+    path = PurePosixPath(text)
+    if not path.parts or path.is_absolute() or ".." in path.parts:
+        raise standard.StandardError(f"a file target must be project-relative: {target!r}")
+    return path.as_posix()
+
+
+def _require_links(project: str) -> None:
+    """Checked before any store is opened for writing, which would create a missing one."""
+    if not standard.is_adopted(project) or not standard.fields_registered(project, standard.LINKS):
+        raise standard.StandardError(
+            f"{project} cannot take links yet: run `ccst pm adopt --project {project} --write`"
+        )
+
+
 def link(project: str, ws_id: str, target: str) -> str:
     """Tag a record id or project-relative path with a workstream. Safe to repeat."""
-    if not standard.is_adopted(project):
-        raise standard.StandardError(f"{project} has not adopted the standard: run `ccst pm adopt`")
-    if ids.is_record_id(target):
-        if service.get_record(project=project, record_id=target) is None:
-            raise standard.StandardError(f"no record {target} in {project}")
-    elif PurePosixPath(target).is_absolute() or ".." in PurePosixPath(target).parts:
-        raise standard.StandardError(f"a file target must be project-relative: {target!r}")
+    _require_links(project)
+    target = _normalised(target)
+    if ids.is_record_id(target) and service.get_record(project=project, record_id=target) is None:
+        raise standard.StandardError(f"no record {target} in {project}")
+    if not standard.has_workstream(project, ws_id):
+        raise standard.StandardError(f"no workstream {ws_id} in {project}")
+    fields = {"workstream_id": ws_id, "target": target}
     record_id = _link_id(project, ws_id, target)
     existing = service.get_record(project=project, record_id=record_id, include_deleted=True)
     if existing is None:
         service.add_record(
             project=project, record_group=standard.LINKS, content=f"{ws_id} {target}",
-            file_path=None, fields={"workstream_id": ws_id, "target": target}, record_id=record_id,
+            file_path=None, fields=fields, record_id=record_id,
         )
-    elif existing.deleted_at is not None:
+        return record_id
+    if existing.deleted_at is not None:
         service.restore_record(project=project, record_id=record_id)
+    record = service.get_record(project=project, record_id=record_id)
+    assert record is not None
+    if (str(record.fields["workstream_id"]).lower(), record.fields["target"]) != (ws_id.lower(), target):
+        service.update_record(
+            project=project, record_id=record_id, expected_version=record.version,
+            content=None, file_path=None, fields=fields,
+        )
     return record_id
 
 
 def unlink(project: str, ws_id: str, target: str) -> None:
-    existing = service.get_record(project=project, record_id=_link_id(project, ws_id, target))
-    if existing is None:
+    """Take the tag off, including one added by hand with `ccst pdata add`."""
+    _require_links(project)
+    target = _normalised(target)
+    matches = [
+        record for record in service.list_records(project=project, record_group=standard.LINKS)
+        if str(record.fields.get("workstream_id", "")).lower() == ws_id.lower()
+        and record.fields.get("target") == target
+    ]
+    if not matches:
         raise standard.StandardError(f"{target} is not linked to {ws_id}")
-    service.delete_record(project=project, record_id=existing.id, expected_version=existing.version)
+    for record in matches:
+        try:
+            service.delete_record(project=project, record_id=record.id, expected_version=record.version)
+        except service.VersionConflictError as exc:
+            raise standard.StandardError(f"another session changed {record.id}: try again") from exc
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,11 +89,19 @@ class View:
 
 
 def _files_under(project: str, folder: str) -> list[str]:
-    root = init_paths.default_projects_root() / project
-    base = root / folder
-    if not folder or ".." in Path(folder).parts or Path(folder).is_absolute() or not base.is_dir():
+    """Only a folder below workstreams/ or workstreams-archived/ that resolves inside the project
+    is listed, so a bad `folder` value or a symlink cannot list anything else."""
+    parts = PurePosixPath(folder).parts
+    if len(parts) < 2 or parts[0] not in ("workstreams", "workstreams-archived") or ".." in parts:
         return []
-    return sorted(p.relative_to(root).as_posix() for p in base.rglob("*") if p.is_file())
+    root = (init_paths.default_projects_root() / project).resolve()
+    base = root.joinpath(*parts)
+    if not base.is_dir() or not base.resolve().is_relative_to(root):
+        return []
+    return sorted(
+        p.relative_to(root).as_posix() for p in base.rglob("*")
+        if p.is_file() and p.resolve().is_relative_to(root)
+    )
 
 
 def view(project: str, ws_id: str) -> View:
