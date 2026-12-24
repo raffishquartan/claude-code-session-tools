@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.11.0] - 2026-12-24
+
+### Added
+
+- `ccst pm due` lists overdue and due-soon deadlines and workstreams not checked recently.
+- A session-start hook, `pm-due-digest`, shows the current project's due items.
+
 ## [5.10.0] - 2026-12-24
 
 ### Added

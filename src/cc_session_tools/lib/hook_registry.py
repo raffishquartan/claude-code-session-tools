@@ -35,6 +35,7 @@ HOOK_VERBS: dict[str, str] = {
     "pdata-sync": "hooks.pdata_sync",
     "self-improvement-nudge": "hooks.self_improvement_nudge",
     "hooks-path-warning": "hooks.hooks_path_warning",
+    "pm-due-digest": "hooks.pm_due_digest",
 }
 
 
@@ -53,6 +54,7 @@ HOOK_DESCRIPTIONS: dict[str, str] = {
     "context-window-warning": "Nudges toward /compact when the context window passes 150k/200k tokens; silenced for the session by /context-override (Stop)",
     "pdata-sync": "Multi-laptop `ccst pdata` sync: rehydrates this project's DB from the published dump when it dominates local and the project isn't occupied by another live session (SessionStart), and publishes a fresh dump when local has new writes (SessionEnd); surfaces forks/checksum failures via Telegram + the catch-up digest",
     "self-improvement-nudge": "Shows one line, at most once a day, when a periodic configuration self-improvement review is due by age or signal count (reads `ccst self-improvement` state only; silent when the config repository's own bash nudge is installed) (SessionStart)",
+    "pm-due-digest": "Shows the current project's overdue and soon-due deadlines and stale workstreams (SessionStart); silent when there are none",
     "hooks-path-warning": "Warns, never blocks, when git's core.hooksPath names no folder so git silently runs no hooks: at session start and before `git commit` or `git push` (SessionStart + PreToolUse, Bash)",
 }
 

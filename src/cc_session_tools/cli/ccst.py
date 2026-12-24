@@ -3294,6 +3294,64 @@ def _cmd_context_override(args: argparse.Namespace) -> int:
 # ---------- arg parser ----------
 
 
+def _days_ahead(text: str) -> int:
+    from cc_session_tools.lib.pm import due
+
+    days = int(text)
+    if not 0 <= days <= due.MAX_DAYS:
+        raise argparse.ArgumentTypeError(f"must be between 0 and {due.MAX_DAYS}")
+    return days
+
+
+def _cmd_pm_due(args: argparse.Namespace) -> int:
+    import sqlite3
+    from dataclasses import asdict
+    from datetime import date
+
+    from cc_session_tools.lib.pdata import verify
+    from cc_session_tools.lib.pm import due
+
+    from cc_session_tools.lib.pdata import store
+
+    if args.project is not None:
+        try:
+            store.validate_project_name(args.project)
+        except ValueError as exc:
+            print(f"ccst pm due: {exc}", file=sys.stderr)
+            return 2
+
+    today = date.today()
+    projects = verify.discover_projects() if args.all_projects else [args.project]
+    reports: list[due.DueReport] = []
+    status = 0
+    for project in projects:
+        try:
+            report = due.collect(project, today=today, days=args.days)
+        except due.NoStoreError as exc:
+            print(f"ccst pm due: {exc}", file=sys.stderr)
+            return 2
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            print(f"ccst pm due: could not read {project}: {exc}", file=sys.stderr)
+            status = 1
+            continue
+        if not (args.all_projects and report.empty):
+            reports.append(report)
+
+    if args.format == "json":
+        print(json.dumps([asdict(r) for r in reports], default=date.isoformat, indent=2))
+        return status
+    for report in reports:
+        print(f"{report.project}: {due.counts_line(report)}")
+        for item in report.overdue + report.soon:
+            print(due.item_line(item, today=today))
+        for workstream in report.stale:
+            checked = workstream.last_verified_at or "never"
+            print(f"  stale {workstream.ws_id} {workstream.name} ({workstream.state}), checked {checked}")
+    if not reports and status == 0:
+        print("nothing due")
+    return status
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ccst",
@@ -4233,6 +4291,25 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     machine_identity_confirm_parser.add_argument("--name", required=True, metavar="NAME")
 
+    # ---- pm ----
+    pm_parser = sub.add_parser("pm", help="Project management records")
+    pm_sub = pm_parser.add_subparsers(dest="verb", metavar="<verb>")
+    pm_sub.required = True
+    pm_due_parser = pm_sub.add_parser(
+        "due",
+        help="List overdue and soon-due deadlines and stale workstreams (read-only)",
+        description="Read-only. Lists open deadlines records that are overdue or due within --days, "
+        "and workstreams not checked recently. Exit 2: no store for --project. Exit 1: a store "
+        "could not be read (the others are still listed).",
+    )
+    pm_due_target = pm_due_parser.add_mutually_exclusive_group(required=True)
+    pm_due_target.add_argument("--project", metavar="NAME")
+    pm_due_target.add_argument("--all-projects", action="store_true")
+    pm_due_parser.add_argument(
+        "--days", type=_days_ahead, default=14, help="Look-ahead window, 0 to 3650 (default 14)",
+    )
+    pm_due_parser.add_argument("--format", choices=("table", "json"), default="table")
+
     # ---- sessions ----
     sessions_parser = sub.add_parser("sessions", help="sessions.db management commands")
     sessions_sub = sessions_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -4730,6 +4807,9 @@ def main() -> None:
             sys.exit(_cmd_gc_prune(args))
         if args.verb == "sweep-session-env":
             sys.exit(_cmd_gc_sweep_session_env(args))
+
+    if args.noun == "pm":
+        sys.exit(_cmd_pm_due(args))
 
     if args.noun == "pdata":
         sys.exit(_cmd_pdata(args))
