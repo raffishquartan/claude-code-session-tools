@@ -23,6 +23,8 @@ from cc_session_tools import DISTRIBUTION_NAME
 from cc_session_tools.lib import bun_tools, hooks_path, update_check
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.hooks_install import set_gate_failure_mode
+from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR as GATE_SHELL_ACTIONS_ENV_VAR
+from cc_session_tools.lib.confirm_gate_exceptions import parse_shell_kinds
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
     GATED_TOOLS_ENV_VAR,
@@ -317,6 +319,21 @@ def check_confirm_gate_failure_mode(settings: dict[str, Any]) -> CheckResult:
             "`ccst hooks install --apply`",
         )
     return CheckResult(name=name, status=Status.OK, reason="matches the gated list")
+
+
+def check_confirm_gate_shell_actions(settings: dict[str, Any]) -> CheckResult:
+    """FAIL when ``settings.json`` names a kind of shell action the gate does not know."""
+    name = "confirm-8digit:shell-actions"
+    value = _settings_env_string(settings, GATE_SHELL_ACTIONS_ENV_VAR)
+    parsed = parse_shell_kinds(value if isinstance(value, str) else None)
+    if parsed.unknown:
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"unknown kind(s) {', '.join(parsed.unknown)}, so every kind is on",
+        )
+    on = ", ".join(sorted(parsed.kinds)) or "none"
+    return CheckResult(name=name, status=Status.OK, reason=f"kinds on in settings.json: {on}")
 
 
 def check_confirm_gate_exceptions(
@@ -1546,6 +1563,7 @@ def run_all_checks(
         results.append(check_hooks_path(git_directory))
 
     results.append(check_confirm_gate_failure_mode(settings_data))
+    results.append(check_confirm_gate_shell_actions(settings_data))
     results.append(
         check_confirm_gate_exceptions(
             settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR), env.get(GATED_TOOLS_ENV_VAR)

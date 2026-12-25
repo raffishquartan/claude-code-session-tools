@@ -329,6 +329,10 @@ class _Scan:
     # Names, in the line or a code text, that a writer could pick up unseen (_loose_names).
     loose_names: set[str] = field(default_factory=set)
     ctx:HookContext | None = None
+    # Every program in a command position with its arguments, and whether xargs adds more, and
+    # every word a redirection writes to. Read by hooks.shell_actions; no delete check uses them.
+    argvs: list[tuple[str, tuple[Word, ...], bool]] = field(default_factory=list)
+    redirect_targets: list[Word] = field(default_factory=list)
     # Commands behind a wrapper or `fd -x` that is read only to add refusals (_only_adding): those
     # commands' serial ids, whether one is being read, and whether one changed the directory.
     added_cids: set[int] = field(default_factory=set)

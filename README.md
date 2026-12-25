@@ -677,6 +677,47 @@ out or cannot start stops the call. Run that command after changing the gated li
 | `the code was typed more than 30 minutes ago` | Ask for a new code |
 | `transcript not found` | Run from a real Claude Code session |
 | Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
+
+#### Codes for shell commands
+
+Set `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS` in the `env` block of `~/.claude/settings.json` to the kinds of action that need a code,
+comma-separated, then run `ccst hooks install --apply`. None is on by default. A name that is not a kind turns every kind on.
+
+| Kind | Needs a code |
+|------|--------------|
+| `publish` | a push to a protected branch or of a tag; `git push --all`/`--tags`; a push whose destination cannot be worked out; `gh pr merge`, `gh release create/edit/upload`, `gh workflow run`, `gh repo create --push`, GitHub API merge, ref, release and content changes; `uv`/`npm`/`pnpm`/`yarn`/`cargo`/`poetry publish`, `twine upload`, `gem push`, `docker push`; `make`/`just`/`npm run` targets named `release`, `publish` or `deploy` |
+| `cloud-delete` | `aws` delete, terminate, purge and deregister operations, `s3 rm`/`rb`/`mv`/`sync --delete`; `gcloud`/`az` delete; `gsutil rm`; `bq rm`; `cdk`/`pulumi destroy`; `sam delete`; `serverless remove` |
+| `sharing` | making a repository or gist public; collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares and IAM grants |
+| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
+
+Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`. `Bash` and `Monitor` commands
+are read, including nested shells, wrappers, aliases, shell script files and `ccsched add --command`; `gate-config` also covers
+`Write`, `Edit` and `NotebookEdit`. The approval line shows what the command does, the command and its folder.
+
+**Check it**: `ccst doctor --all` shows `confirm-8digit:shell-actions` with the kinds that are on. Add a case such as
+`{"name": "push to main", "tool_name": "Bash", "tool_input": {"command": "git push origin main"}}` to the required list and run
+`ccst gate verify`. Name the branch in such cases: a bare `git push` is blocked there only because there is no repository.
+
+**What it does not stop.** The gate reads command text, so it catches mistakes, not a determined program: a script in another
+language, or a tool not listed above, can still act. MCP tools that do the same things (pushing files, merging, sharing, deleting)
+are not recognised: list them in `CCST_CONFIRM_8DIGIT_GATED_TOOLS`. Only rules on the server (branch protection, rulesets) hold
+against whoever has the access token.
+
+**Git push hook (optional backstop).** A `pre-push` git hook holding
+
+```sh
+#!/bin/sh
+exec ccst gate pre-push "$@"
+```
+
+refuses a push by a Claude Code session to a protected branch or tag unless a publish action was approved for that session and
+repository in the last 30 minutes, which catches pushes made by scripts. Pushes from your own terminal are not affected. A
+repository that sets its own `core.hooksPath` needs the hook there too.
+
+| Error | Fix |
+|-------|-----|
+| `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
+| `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 | WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
 | a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
@@ -1030,6 +1071,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
 | `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |
+| `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
+| `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |

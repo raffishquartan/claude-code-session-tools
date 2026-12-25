@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-25
+
+### Added
+
+- The 8-digit gate can require a code for shell commands, by kind of action: `publish`, `cloud-delete`, `sharing` and
+  `gate-config` (`CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`, off by default; `CCST_GATE_PROTECTED_BRANCHES`).
+- `ccst gate pre-push`, a git pre-push backstop for pushes made by scripts.
+- `ccst doctor` check `confirm-8digit:shell-actions`.
+
+### Changed
+
+- `ccst gate` commands no longer trigger the automatic install sync.
+
 ## [6.0.0] - 2026-12-25
 
 ### Changed

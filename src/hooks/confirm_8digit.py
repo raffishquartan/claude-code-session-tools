@@ -1,7 +1,9 @@
 """8-digit confirmation guard hook.
 
-Reads a CC PreToolUse JSON payload from stdin and decides whether a gated call runs. Configured
-exceptions short-circuit; otherwise all of these must hold:
+Reads a CC PreToolUse JSON payload from stdin and decides whether a gated call runs. A call is gated when its
+tool is listed, or when it is a shell command or file write whose action is of a configured kind
+(``CCST_CONFIRM_8DIGIT_SHELL_ACTIONS``, :mod:`hooks.shell_actions`). Configured exceptions
+short-circuit listed tools only; otherwise all of these must hold:
 
   1. The human's latest message is *exactly* 8 digits, typed less than 30 minutes ago.
   2. Exactly one assistant message asked for that code, asked for no other, and was sent within
@@ -48,14 +50,19 @@ from typing import Literal
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
     GATED_TOOLS_ENV_VAR,
+    PROTECTED_BRANCHES_ENV_VAR,
+    SHELL_ACTIONS_ENV_VAR,
     ExceptionRule,
     describe_rule,
     parse_exceptions,
     parse_gated_tools,
+    parse_protected_branches,
+    parse_shell_kinds,
 )
 from cc_session_tools.lib.scheduler.notify import post_json, send_telegram
 from hooks import gate_ledger
 from hooks.approval import action_id, approval_line, offer_holds
+from hooks.git_repo import repository_of
 from hooks.markers import markers_dir
 from hooks.transcript import (
     TranscriptNotFound,
@@ -232,17 +239,64 @@ def _notify(tool_name: str, outcome: str) -> None:
     )
 
 
+_SHELL_TOOLS = frozenset({"Bash", "Monitor"})
+_FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ShellRequest:
+    """What to approve for a shell command or file write, and the folders it pushes from."""
+
+    name: str
+    tool_input: dict[str, object]
+    push_folders: tuple[str, ...] = ()
+
+
+def _shell_request(
+    tool_name: str, tool_input: dict[str, object], folder: str, kinds: frozenset[str]
+) -> _ShellRequest | None:
+    """The request for a shell command or file write that needs a code, or None."""
+    # Imported here: the scanner is large, and most installations gate no shell action.
+    from hooks import shell_actions
+
+    if tool_name in _FILE_TOOLS:
+        path = str(tool_input.get(_FILE_TOOLS[tool_name], ""))
+        if shell_actions.GATE_CONFIG not in kinds or not shell_actions.is_gate_config(path, folder):
+            return None
+        return _ShellRequest(f"{tool_name}:{shell_actions.GATE_CONFIG}", tool_input)
+    command = str(tool_input.get("command", ""))
+    protected = parse_protected_branches(os.environ.get(PROTECTED_BRANCHES_ENV_VAR))
+    try:
+        actions = [a for a in shell_actions.detect_command(command, folder, protected) if a.kind in kinds]
+    except Exception as e:  # noqa: BLE001 - a code can still approve it, so a bug cannot lock the shell
+        return _ShellRequest(f"{tool_name}:unclassified", {
+            "command": command,
+            "does": f"something the gate could not work out ({type(e).__name__})",
+            "folder": folder,
+        })
+    if not actions:
+        return None
+    label = "+".join(sorted({a.kind for a in actions}))
+    return _ShellRequest(
+        f"{tool_name}:{label}",
+        {"command": command, "does": "; ".join(a.summary for a in actions), "folder": folder},
+        tuple(dict.fromkeys(a.folder for a in actions if a.folder)),
+    )
+
+
 def verify(
     hook_input: dict[str, object],
     gated_tools: list[str],
     exceptions: Sequence[ExceptionRule] = (),
+    shell_kinds: frozenset[str] = frozenset(),
 ) -> VerificationResult:
     tool_name = str(hook_input.get("tool_name", ""))
 
-    # 0. Only gated tools are subject to confirmation. Any other tool is
-    #    allowed unconditionally - this makes a no-matcher catch-all hook
-    #    registration safe (it would otherwise block every tool call).
-    if tool_name not in gated_tools:
+    # 0. Only listed tools, and shell or file tools while some kind of shell action is on, are
+    #    subject to confirmation. Any other call is allowed unconditionally - this makes a
+    #    no-matcher catch-all hook registration safe (it would otherwise block every tool call).
+    listed = tool_name in gated_tools
+    if not listed and not (shell_kinds and (tool_name in _SHELL_TOOLS or tool_name in _FILE_TOOLS)):
         return VerificationResult(exit_code=0, message="")
 
     tool_input = hook_input.get("tool_input")
@@ -254,13 +308,21 @@ def verify(
     # with `cd` — it is NOT reliable for locating the session transcript.
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
 
-    # 1. Configured exceptions short-circuit before any transcript lookup.
-    exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
-    if exception_reason is not None:
-        return VerificationResult(
-            exit_code=0,
-            message=f"[8digit-allow] {tool_name}: {exception_reason}",
-        )
+    push_folders: tuple[str, ...] = ()
+    if listed:
+        # 1. Configured exceptions short-circuit before any transcript lookup.
+        exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
+        if exception_reason is not None:
+            return VerificationResult(
+                exit_code=0,
+                message=f"[8digit-allow] {tool_name}: {exception_reason}",
+            )
+    else:
+        # Here the folder the command runs in matters, not the project's.
+        request = _shell_request(tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds)
+        if request is None:
+            return VerificationResult(exit_code=0, message="")
+        tool_name, tool_input, push_folders = request.name, request.tool_input, request.push_folders
 
     # 2. Read the approval from the transcript. A missing transcript ALWAYS
     #    blocks - we cannot verify the confirmation without it.
@@ -285,6 +347,7 @@ def verify(
         if gate_ledger.record_use(
             code, action_id(tool_name, tool_input), session_id, line, _now().isoformat()
         ):
+            _record_publishes(push_folders, session_id)
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 
@@ -294,6 +357,14 @@ def verify(
         "unchanged, in a code block, then 'Respond with NNNNNNNN' with a new code from the "
         f"generate-8digit-code skill. Proceed only if the user replies with those digits.\n{line}",
     )
+
+
+def _record_publishes(folders: tuple[str, ...], session_id: str) -> None:
+    """Tell the git pre-push hook which repositories this approval pushes from."""
+    for folder in folders:
+        repo = repository_of(folder)
+        if repo is not None:
+            gate_ledger.record_publish(session_id, repo, _now().isoformat())
 
 
 def _refuse(tool_name: str, detail: str) -> VerificationResult:
@@ -333,13 +404,20 @@ def _run() -> int:
         return 2 if _enforcing() else 0
     gated_tools = _gated_tools_from_env()
     parsed = parse_exceptions(os.environ.get(EXCEPTIONS_ENV_VAR))
+    shell = parse_shell_kinds(os.environ.get(SHELL_ACTIONS_ENV_VAR))
+    if shell.unknown:
+        print(
+            f"[8digit-warn] {SHELL_ACTIONS_ENV_VAR} has unknown kind(s) {', '.join(shell.unknown)}; "
+            f"every kind is on",
+            file=sys.stderr,
+        )
     if parsed.error is not None and str(data.get("tool_name", "")) in gated_tools:
         print(
             f"[8digit-warn] {EXCEPTIONS_ENV_VAR} is invalid ({parsed.error}); "
             f"no exceptions applied",
             file=sys.stderr,
         )
-    result = verify(data, gated_tools=gated_tools, exceptions=parsed.rules)
+    result = verify(data, gated_tools=gated_tools, exceptions=parsed.rules, shell_kinds=shell.kinds)
     if result.message:
         print(result.message, file=sys.stderr)
     return result.exit_code
