@@ -38,6 +38,13 @@ def _no_other_claude_processes(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_security_review(monkeypatch):
+    """The hard-deny hook reviews what its rules allow: no test may call a real model."""
+    monkeypatch.setenv("CCST_CLAUDE_BIN", "/nonexistent/claude")
+    monkeypatch.delenv("CCST_REVIEW_BLOCK", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _clean_session_root_env(monkeypatch, tmp_path_factory):
     """Make sure no inherited env vars from the developer's shell leak into
     tests. Tests that need roots set must do so explicitly.

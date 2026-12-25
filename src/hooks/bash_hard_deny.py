@@ -143,7 +143,7 @@ finds the command from its hash. Read refusals back with
 
 NOTE: deny rules in settings.json take precedence over this hook's "allow". So
 even if this hook approves a command, a matching deny rule will still block it.
-Other PreToolUse hooks (e.g. bash-security-review) run after this one.
+What the rules allow is then reviewed by ``hooks.bash_security_review``.
 """
 from __future__ import annotations
 
@@ -3816,6 +3816,16 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.flush()
         _exit_now(2)
         return 2
+
+    # The rules allow it; the review may still refuse. Imported here so a refusal by the rules
+    # never depends on the review loading.
+    try:
+        from hooks import bash_security_review
+
+        if bash_security_review.run(raw) == 2:
+            return 2
+    except Exception as exc:  # noqa: BLE001 - a broken review is an unavailable one
+        print(f"[security review unavailable: {type(exc).__name__}]", file=sys.stderr)
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
     # permission prompt for compound/piped commands that do not match individual

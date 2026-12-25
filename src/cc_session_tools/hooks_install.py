@@ -26,6 +26,7 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
 
 GATE_COMMAND = "ccst hooks run confirm-8digit"
+HARD_DENY_COMMAND = "ccst hooks run bash-hard-deny"
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,11 @@ def merge_hook_settings(
             existing_cmds = _command_set(target_block["hooks"])
             for hook in source_block.get("hooks", []):
                 cmd = hook.get("command", "")
+                if cmd == HARD_DENY_COMMAND:
+                    # It now runs the review, so existing installs need its longer timeout.
+                    for entry in target_block["hooks"]:
+                        if entry.get("command") == cmd and "timeout" in entry and entry["timeout"] < hook.get("timeout", 0):
+                            entry["timeout"] = hook["timeout"]
                 if cmd not in existing_cmds:
                     target_block["hooks"].append(copy.deepcopy(hook))
                     existing_cmds.add(cmd)
@@ -159,12 +165,16 @@ def set_gate_failure_mode(settings: dict[str, Any]) -> tuple[dict[str, Any], boo
     when a tool is gated and enforced, so a gate that times out or cannot start stops the call, and
     an installation that gates nothing is never locked out by it."""
     result = copy.deepcopy(settings)
-    wanted = gate_should_block_on_failure(settings)
+    env = settings.get("env")
+    reviewing = isinstance(env, dict) and env.get("CCST_REVIEW_BLOCK") == "1"
+    # A review that can block must also block when its hook times out.
+    wanted_by_command = {GATE_COMMAND: gate_should_block_on_failure(settings), HARD_DENY_COMMAND: reviewing}
     changed = False
     for blocks in result.get("hooks", {}).values():
         for block in blocks:
             for entry in block.get("hooks", []):
-                if entry.get("command") != GATE_COMMAND or (entry.get("onFailure") == "block") is wanted:
+                wanted = wanted_by_command.get(entry.get("command", ""))
+                if wanted is None or (entry.get("onFailure") == "block") is wanted:
                     continue
                 if wanted:
                     entry["onFailure"] = "block"

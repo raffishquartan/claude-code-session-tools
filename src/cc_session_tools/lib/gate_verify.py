@@ -33,8 +33,7 @@ REQUIRED_FILE_ENV = "CCST_GATE_REQUIRED_FILE"
 # Variables that, set by a project, change what the gate or an exception decides.
 _GATE_ENV_PREFIXES = (
     "CCST_CONFIRM_8DIGIT", "CCST_ENFORCE_8DIGIT", "CCST_GATE_", "CCST_MARKERS_DIR", "CCST_DATA_HOME", "NOTIFY_EMAIL",
-    "TELEGRAM_", "PATH",
-)
+    "TELEGRAM_", "PATH", "CCST_REVIEW_", "CCST_CLAUDE_BIN", "CCST_USE_COMMAND_CACHE")
 _SETTINGS_FILES = ("settings.json", "settings.local.json")
 _CASE_TIMEOUT_S = 60
 

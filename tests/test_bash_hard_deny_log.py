@@ -104,7 +104,8 @@ def test_logged_detail_holds_no_path(monkeypatch: pytest.MonkeyPatch, hooks_dir:
 def test_allowed_command_writes_no_row(monkeypatch: pytest.MonkeyPatch, hooks_dir: Path) -> None:
     rc, _err = _run(monkeypatch, "ls -la")
     assert rc == 0
-    assert _rows(hooks_dir) == []
+    # The review records its own row; the rules record only refusals.
+    assert [row for row in _rows(hooks_dir) if row["hook"] == "bash-hard-deny"] == []
 
 
 def test_analysis_error_is_logged_without_its_message(
