@@ -24,6 +24,10 @@ from cc_session_tools.lib import bun_tools, hooks_path, update_check
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.hooks_install import set_gate_failure_mode
 from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR as GATE_SHELL_ACTIONS_ENV_VAR
+from cc_session_tools.lib.confirm_gate_exceptions import (
+    BRANCH_PUSHES_ENV_VAR as GATE_BRANCH_PUSHES_ENV_VAR,
+)
+from cc_session_tools.lib.confirm_gate_exceptions import parse_branch_pushes_free
 from cc_session_tools.lib.confirm_gate_exceptions import parse_shell_kinds
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
@@ -333,7 +337,17 @@ def check_confirm_gate_shell_actions(settings: dict[str, Any]) -> CheckResult:
             reason=f"unknown kind(s) {', '.join(parsed.unknown)}, so every kind is on",
         )
     on = ", ".join(sorted(parsed.kinds)) or "none"
-    return CheckResult(name=name, status=Status.OK, reason=f"kinds on in settings.json: {on}")
+    pushes = _settings_env_string(settings, GATE_BRANCH_PUSHES_ENV_VAR)
+    text = pushes if isinstance(pushes, str) else ""
+    free = parse_branch_pushes_free(text)
+    reason = f"kinds on in settings.json: {on}; branch pushes: {'free' if free else 'code'}"
+    if not free and text.strip().lower() not in ("", "code"):
+        return CheckResult(
+            name=name,
+            status=Status.WARN,
+            reason=f"{reason} ({GATE_BRANCH_PUSHES_ENV_VAR}={text!r} is not free or code)",
+        )
+    return CheckResult(name=name, status=Status.OK, reason=reason)
 
 
 def check_confirm_gate_exceptions(

@@ -53,12 +53,14 @@ from typing import Literal
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
     GATED_TOOLS_ENV_VAR,
+    BRANCH_PUSHES_ENV_VAR,
     PROTECTED_BRANCHES_ENV_VAR,
     SHELL_ACTIONS_ENV_VAR,
     ExceptionRule,
     describe_rule,
     parse_exceptions,
     parse_gated_tools,
+    parse_branch_pushes_free,
     parse_protected_branches,
     parse_shell_kinds,
 )
@@ -368,7 +370,10 @@ def _shell_request(
     protected = parse_protected_branches(os.environ.get(PROTECTED_BRANCHES_ENV_VAR))
     noted: list[tuple[str, str]] | None = [] if shell_actions.OVERWRITE in kinds else None
     try:
-        detected = shell_actions.detect_command(command, folder, protected, noted)
+        detected = shell_actions.detect_command(
+            command, folder, protected, noted,
+            free_pushes=parse_branch_pushes_free(os.environ.get(BRANCH_PUSHES_ENV_VAR)),
+        )
     except Exception as e:  # noqa: BLE001 - a code can still approve it, so a bug cannot lock the shell
         if shell_actions.TERRAFORM in kinds and shell_actions.mentions_terraform_apply(command):
             return _ShellRequest(f"{tool_name}:terraform", {"command": command}, refusal=_TF_WAY)

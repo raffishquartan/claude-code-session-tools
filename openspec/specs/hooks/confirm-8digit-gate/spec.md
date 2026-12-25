@@ -101,6 +101,9 @@ SHALL be blocked unless a code approves it, or, where another requirement says s
 given. A name that is not a kind SHALL turn all kinds on. With the variable unset or empty no shell
 command SHALL be affected.
 
+When `CCST_GATE_BRANCH_PUSHES` is `free`, updating a branch is not a publish (see "Branch pushes can be freed of the
+code"); the scenarios below describe the default, `code`.
+
 #### Scenario: Push to a protected branch
 
 - **WHEN** `publish` is on and a command pushes to a protected branch, however the branch is
@@ -181,7 +184,8 @@ Configured exceptions SHALL NOT apply to shell actions.
 
 `ccst gate pre-push` SHALL refuse a push to a protected branch or tag made from a Claude Code
 session unless the gate approved a publish action for that session from the same repository in the last 30 minutes. Outside
-a Claude Code session it SHALL allow every push.
+a Claude Code session it SHALL allow every push. When `CCST_GATE_BRANCH_PUSHES` is `free`, it SHALL also allow a
+protected branch to be created or moved forward without an approval.
 
 #### Scenario: A script pushes to main
 
@@ -287,3 +291,35 @@ this session's `Write` or `Edit` last left, a temporary folder and a partial edi
 
 - **WHEN** a command runs `git reset --hard` with uncommitted changes
 - **THEN** it is blocked without a code
+
+### Requirement: Branch pushes can be freed of the code
+
+`CCST_GATE_BRANCH_PUSHES` SHALL be `code` unless set to `free`; any other value SHALL mean `code`. With `free`, the gate
+SHALL NOT ask for a code to update a branch by `git push`, a pull request merge, `gh repo sync`, or a GitHub API merge or
+file commit. It SHALL still ask for a code to force-push or delete a protected branch, for tags, releases, publications,
+API ref changes, and for a push whose refs cannot be known.
+
+#### Scenario: Freed push to main
+
+- **WHEN** the setting is `free` and a session runs `git push origin main` or `gh pr merge 5`
+- **THEN** no code is needed
+
+#### Scenario: Tag or release while freed
+
+- **WHEN** the setting is `free` and a session pushes a tag or creates a release
+- **THEN** the command is blocked without a code
+
+#### Scenario: Rewriting main while freed
+
+- **WHEN** the setting is `free` and a session force-pushes to or deletes a protected branch
+- **THEN** the command is blocked without a code
+
+#### Scenario: Push hook while freed
+
+- **WHEN** the setting is `free` and the push hook sees a fast-forward of `main` from a session
+- **THEN** it allows it, and it still refuses a tag, a deletion or a non-fast-forward of `main` without an approval
+
+#### Scenario: Unset
+
+- **WHEN** the setting is unset
+- **THEN** a push to `main` needs a code

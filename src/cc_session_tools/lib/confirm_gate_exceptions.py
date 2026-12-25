@@ -27,6 +27,7 @@ ENV_VAR = "CCST_CONFIRM_8DIGIT_EXCEPTIONS"
 GATED_TOOLS_ENV_VAR = "CCST_CONFIRM_8DIGIT_GATED_TOOLS"
 SHELL_ACTIONS_ENV_VAR = "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS"
 PROTECTED_BRANCHES_ENV_VAR = "CCST_GATE_PROTECTED_BRANCHES"
+BRANCH_PUSHES_ENV_VAR = "CCST_GATE_BRANCH_PUSHES"
 # The kinds of shell action the gate can ask about (hooks.shell_actions).
 SHELL_KINDS = ("publish", "cloud-delete", "sharing", "gate-config", "terraform", "overwrite")
 _DEFAULT_PROTECTED = "main,master"
@@ -122,6 +123,11 @@ def parse_shell_kinds(raw: str | None) -> ParsedShellKinds:
 def parse_protected_branches(raw: str | None) -> frozenset[str]:
     """Parse ``CCST_GATE_PROTECTED_BRANCHES``; unset or empty means main and master."""
     return frozenset(parse_gated_tools(raw) or parse_gated_tools(_DEFAULT_PROTECTED))
+
+
+def parse_branch_pushes_free(raw: str | None) -> bool:
+    """Parse ``CCST_GATE_BRANCH_PUSHES``: only ``free`` lets a branch move without a code."""
+    return (raw or "").strip().lower() == "free"
 
 
 def parse_exceptions(raw: str | None) -> ParsedExceptions:
