@@ -715,7 +715,7 @@ ccst tf apply x.tfplan ...   # that line, on its own; it asks for a code
 ```
 
 A session cannot apply a plan that destroys, replaces or forgets data stores, buckets, keys, secrets, queues, zones,
-registries, identities or containers of other resources; that removes more than 20 resources; or that runs provisioners
+registries, user identities or containers of other resources; that removes more than 20 resources; or that runs provisioners
 or provider actions. Run those in your own terminal. Add types with `CCST_TF_PROTECTED_TYPES` (comma-separated).
 In-place updates that lose data are only counted. `tofu` is chosen with `--program tofu`.
 

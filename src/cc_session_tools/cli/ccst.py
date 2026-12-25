@@ -498,7 +498,8 @@ def _cmd_tf_apply(args: argparse.Namespace) -> int:
 
     try:
         stated = tf_guard.Removals(
-            args.creates, args.updates, tuple(args.destroys), tuple(args.replaces), tuple(args.forgets)
+            args.creates, args.updates, tuple(args.destroys), tuple(args.replaces), tuple(args.forgets),
+            args.imports, args.moves,
         )
         return tf_guard.apply(args.program, args.chdir, args.plan, args.sha256, stated)
     except tf_guard.GuardError as error:
@@ -3880,10 +3881,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "review", help="Show what a saved plan destroys or replaces, and the command that applies it",
     )
     tf_review_parser.set_defaults(func=_cmd_tf_review)
-    tf_apply_parser = tf_sub.add_parser("apply", help="Apply a reviewed plan, only if it is unchanged")
+    tf_apply_parser = tf_sub.add_parser(
+        "apply", help="Apply a reviewed plan, only if it is unchanged", allow_abbrev=False,
+    )
     tf_apply_parser.add_argument("--sha256", required=True, help="The plan file's digest from the review")
     for flag, what in (("--creates", "creates"), ("--updates", "updates in place")):
         tf_apply_parser.add_argument(flag, type=int, required=True, metavar="N",
+                                     help=f"How many resources the plan {what}")
+    for flag, what in (("--imports", "imports"), ("--moves", "moves")):
+        tf_apply_parser.add_argument(flag, type=int, default=0, metavar="N",
                                      help=f"How many resources the plan {what}")
     for flag, what in (("--destroys", "destroys"), ("--replaces", "replaces"), ("--forgets", "stops managing")):
         tf_apply_parser.add_argument(flag, action="append", default=[], metavar="ADDRESS",

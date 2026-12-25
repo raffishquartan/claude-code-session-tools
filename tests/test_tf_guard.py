@@ -4,22 +4,38 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from cc_session_tools.lib.tf_guard import GuardError, Removals, apply_command, is_protected, summarise
 
-# The plan file holds the JSON that `show -json` prints; `apply` records what it was given.
+# The plan file is a zip holding the JSON that `show -json` prints, and configuration, as a real
+# one is. `apply` records what it was given. FAKE_TF picks how it misbehaves.
 _FAKE = """#!{python}
-import sys, pathlib
+import os, sys, pathlib, signal, time, zipfile
 args = [a for a in sys.argv[1:] if not a.startswith("-chdir=")]
+mode = os.environ.get("FAKE_TF", "")
 if args[:2] == ["show", "-json"]:
-    print(pathlib.Path(args[2]).read_text())
+    if mode == "fails":
+        sys.exit("boom")
+    print("not json" if mode == "garbage" else zipfile.ZipFile(args[2]).read("plan.json").decode())
 elif args[0] == "apply":
-    pathlib.Path({record!r}).write_text(" ".join(sys.argv[1:-1]) + "\\n" + pathlib.Path(args[1]).read_text())
+    record = pathlib.Path({record!r})
+    if mode == "slow":
+        got = []
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            signal.signal(getattr(signal, name), lambda n, f: got.append(signal.Signals(n).name))
+        record.write_text("started")
+        time.sleep(2)
+        record.write_text(" ".join(got))
+    else:
+        record.write_text(" ".join(sys.argv[1:-1]) + "\\n")
 else:
     sys.exit(2)
 """
@@ -57,8 +73,13 @@ def _ccst(work: Path, *args: str, extra: dict[str, str] | None = None) -> subpro
     )
 
 
-def _write(work: Path, plan: dict[str, object], name: str = "p.tfplan") -> str:
-    (work / name).write_text(json.dumps(plan))
+def _write(
+    work: Path, plan: dict[str, object], name: str = "p.tfplan", config: str = ""
+) -> str:
+    with zipfile.ZipFile(work / name, "w") as archive:
+        # A fixed time, so that the same plan has the same digest.
+        for member, text in (("plan.json", json.dumps(plan)), ("tfconfig/m-/main.tf", config)):
+            archive.writestr(zipfile.ZipInfo(member), text)
     return name
 
 
@@ -234,3 +255,133 @@ def test_in_a_session_apply_needs_a_used_code(work: Path, monkeypatch: pytest.Mo
 def test_a_missing_plan_is_an_error(work: Path) -> None:
     result = _ccst(work, "review", "nothing.tfplan")
     assert result.returncode == 1 and "nothing.tfplan" in result.stderr
+
+
+# ---------- found by code review ----------
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["aws_elasticache_replication_group", "aws_mq_broker", "azurerm_postgresql_flexible_server",
+     "azurerm_mysql_flexible_server", "azurerm_mssql_managed_instance", "azurerm_log_analytics_workspace",
+     "kubernetes_namespace_v1", "kubernetes_stateful_set_v1", "aws_organizations_organization",
+     "aws_directory_service_directory", "mongodbatlas_project", "azurerm_servicebus_namespace",
+     "azurerm_eventhub", "aws_iam_access_key"],
+)
+def test_more_protected_types(kind: str) -> None:
+    assert is_protected(kind)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["aws_ecs_cluster_capacity_providers", "aws_sns_topic_subscription", "aws_kms_alias",
+     "aws_db_event_subscription", "aws_rds_cluster_endpoint", "google_project_iam_member",
+     "google_project_service", "azurerm_private_dns_zone_virtual_network_link"],
+)
+def test_attachments_are_routine(kind: str) -> None:
+    assert not is_protected(kind)
+
+
+def test_imports_and_moves_are_counted(work: Path) -> None:
+    imported = _change("aws_instance.a", "no-op")
+    imported["change"] = {"actions": ["no-op"], "importing": {"id": "i-1"}}
+    moved = {**_change("aws_instance.b", "no-op"), "previous_address": "aws_instance.old"}
+    _write(work, _plan(imported, moved))
+    assert "--imports 1 --moves 1" in _ccst(work, "review", "p.tfplan").stdout
+    assert _apply(work).returncode == 1
+    assert _apply(work, "--imports", "1", "--moves", "1").returncode == 0
+
+
+def test_a_forgotten_resource_must_be_named(work: Path) -> None:
+    _write(work, _plan(_change("aws_instance.a", "forget")))
+    assert _apply(work).returncode == 1
+    assert _apply(work, "--forgets", "aws_instance.a").returncode == 0
+
+
+def test_a_removed_block_with_a_provisioner_is_refused(work: Path) -> None:
+    config = 'removed {\n  from = terraform_data.dead\n  provisioner "local-exec" {\n    when = destroy\n  }\n}\n'
+    _write(work, _plan(_change("terraform_data.dead", "delete")), config=config)
+    result = _apply(work, "--destroys", "terraform_data.dead")
+    assert result.returncode == 1 and "removed block" in result.stderr
+
+
+def test_the_review_shows_ids_of_removed_objects_only(work: Path) -> None:
+    def with_before(address: str, action: str, value: str) -> dict[str, object]:
+        change = _change(address, action)
+        change["change"] = {"actions": [action], "before": {"id": value}}
+        return change
+
+    _write(work, _plan(
+        with_before("aws_instance.gone", "delete", "i-gone"),
+        with_before("aws_instance.kept", "update", "i-kept"),
+        with_before("random_string.s", "delete", "hunter2"),
+    ))
+    out = _ccst(work, "review", "p.tfplan").stdout
+    assert "i-gone" in out and "i-kept" not in out and "hunter2" not in out
+
+
+@pytest.mark.parametrize(("mode", "reason"), [("fails", "show failed"), ("garbage", "did not print JSON")])
+def test_terraform_show_going_wrong(work: Path, mode: str, reason: str) -> None:
+    _write(work, _plan())
+    result = _apply(work, extra={"FAKE_TF": mode})
+    assert result.returncode == 1 and reason in result.stderr
+
+
+def test_terraform_not_installed(work: Path) -> None:
+    _write(work, _plan())
+    result = _apply(work, extra={"PATH": str(work / "nothing")})
+    assert result.returncode == 1 and "cannot run terraform" in result.stderr
+
+
+def test_more_types_from_the_environment(work: Path) -> None:
+    _write(work, _plan(_change("aws_instance.a", "delete")))
+    result = _apply(work, "--destroys", "aws_instance.a", extra={"CCST_TF_PROTECTED_TYPES": "aws_instance"})
+    assert result.returncode == 1 and "protected" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "setting", [{"CCST_ENFORCE_8DIGIT": "warn"}, {"CCST_CONFIRM_8DIGIT_SHELL_ACTIONS": "publish"}]
+)
+def test_no_record_is_needed_when_the_gate_does_not_enforce(work: Path, setting: dict[str, str]) -> None:
+    _write(work, _plan())
+    session = {
+        "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s1", "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS": "terraform",
+        "XDG_DATA_HOME": str(work / "data"), **setting,
+    }
+    assert _apply(work, extra=session).returncode == 0
+
+
+def test_an_old_approval_has_expired(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hooks.gate_ledger import record_tf_approval
+
+    _write(work, _plan())
+    monkeypatch.setenv("XDG_DATA_HOME", str(work / "data"))
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=11)
+    record_tf_approval("s1", _digest(work), then.isoformat())
+    session = {
+        "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "s1",
+        "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS": "terraform", "XDG_DATA_HOME": str(work / "data"),
+    }
+    assert "no code" in _apply(work, extra=session).stderr
+
+
+def test_an_apply_is_asked_to_stop_once_and_never_killed(work: Path) -> None:
+    _write(work, _plan())
+    env = {
+        **os.environ, "PATH": f"{work / 'bin'}{os.pathsep}{os.environ['PATH']}",
+        "CCST_NO_AUTO_SYNC": "1", "CLAUDECODE": "", "FAKE_TF": "slow",
+    }
+    child = subprocess.Popen(
+        [sys.executable, "-m", "cc_session_tools.cli.ccst", "tf", "apply", "p.tfplan", "--sha256",
+         _digest(work), "--creates", "0", "--updates", "0"],
+        cwd=work, env=env,
+    )
+    record = work / "applied"
+    deadline = time.monotonic() + 30
+    while not record.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        child.send_signal(signum)
+        time.sleep(0.2)
+    assert child.wait(timeout=30) == 0
+    assert record.read_text() == "SIGINT"

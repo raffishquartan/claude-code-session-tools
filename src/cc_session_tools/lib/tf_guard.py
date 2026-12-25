@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import shlex
 import signal
 import subprocess
 import tempfile
+import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,16 +39,18 @@ _APPROVAL_WINDOW = datetime.timedelta(minutes=10)
 _DATA_WORDS_RE = re.compile(
     r"(^|_)(db|database|bucket|table|cluster|cache|vault|kms|secret|disk|volume|file_system|"
     r"snapshot|user_pool|identity_pool|resource_group|warehouse|domain|queue|topic|stream|"
-    r"log_group|zone|repository|registry)(_|$)"
+    r"log_group|zone|repository|registry|replication_group|broker|directory|namespace|eventhub|"
+    r"workspace|postgresql|mysql|mssql|mariadb|organization|project)(_|$)"
 )
 # ...unless it is a setting attached to such a thing.
 _SETTING_RE = re.compile(
     r"(_(policy|rule|association|attachment|configuration|public_access_block|versioning|"
     r"notification|logging|ownership_controls|acl|permission|grant|parameter_group|subnet_group|"
-    r"option_group)$)|route_table"
+    r"option_group|subscription|alias|endpoint|link|capacity_providers|member|binding|"
+    r"project_usage_export_bucket)$)|route_table|^project_service$"
 )
 _PROTECTED_TYPES = frozenset("""
-    aws_ami aws_cloudcontrolapi_resource aws_cloudformation_stack aws_cloudformation_stack_set
+    aws_ami aws_iam_access_key aws_cloudcontrolapi_resource aws_cloudformation_stack aws_cloudformation_stack_set
     aws_cognito_user aws_eip aws_elasticsearch_domain aws_glacier_vault aws_iam_user
     aws_neptune_graph aws_organizations_account aws_redshiftserverless_namespace aws_s3_object
     aws_ssm_parameter aws_opensearchserverless_collection
@@ -55,7 +59,7 @@ _PROTECTED_TYPES = frozenset("""
     azurerm_storage_share
     google_bigquery_dataset google_filestore_instance google_project google_redis_instance
     google_spanner_instance google_bigtable_instance google_sql_database_instance
-    helm_release kubernetes_manifest kubernetes_namespace kubernetes_persistent_volume
+    helm_release kubernetes_manifest kubernetes_persistent_volume
     kubernetes_persistent_volume_claim kubernetes_stateful_set
     cloudflare_d1_database mongodbatlas_cluster vault_mount
     random_password random_id tls_private_key
@@ -75,6 +79,8 @@ class PlanSummary:
     destroys: tuple[str, ...]
     replaces: tuple[str, ...]
     forgets: tuple[str, ...]
+    imports: tuple[str, ...]
+    moves: tuple[str, ...]
     # Those of destroys, replaces and forgets that may not be applied by a session.
     protected: tuple[str, ...]
 
@@ -96,6 +102,8 @@ _INDEX_RE = re.compile(r'\[(?:"(?:[^"\\]|\\.)*"|\d+)\]')
 
 def is_protected(kind: str, extra: str | None = None) -> bool:
     """True if a session may not destroy a resource of type *kind*. *extra*: more type names."""
+    # `kubernetes_namespace_v1` is `kubernetes_namespace`.
+    kind = re.sub(r"_v\d+$", "", kind)
     if kind in _PROTECTED_TYPES or kind in {name.strip() for name in (extra or "").split(",")}:
         return True
     words = kind.partition("_")[2]
@@ -132,7 +140,8 @@ def summarise(plan: object, extra_types: str | None = None, now: datetime.dateti
     checked = _check_whole_plan(plan, now or datetime.datetime.now(datetime.timezone.utc))
     provisioned = _provisioned(checked.get("configuration", {}).get("root_module", {}))
     found: dict[str, set[str]] = {
-        k: set() for k in ("creates", "updates", "destroys", "replaces", "forgets", "protected")
+        k: set()
+        for k in ("creates", "updates", "destroys", "replaces", "forgets", "imports", "moves", "protected")
     }
     for change in checked.get("resource_changes", []):
         try:
@@ -146,6 +155,11 @@ def summarise(plan: object, extra_types: str | None = None, now: datetime.dateti
             raise GuardError(f"{address} has an action this command does not know: {list(actions)}")
         if {"create", "delete"} & set(actions) and _INDEX_RE.sub("", address) in provisioned:
             raise GuardError(f"{address} runs provisioners; run terraform apply in your own terminal")
+        # Terraform lists a plain import or move as "no-op".
+        if change["change"].get("importing"):
+            found["imports"].add(address)
+        if change.get("previous_address"):
+            found["moves"].add(address)
         shown = f"{address} (deposed {change['deposed']})" if change.get("deposed") else address
         for effect in _EFFECTS[actions]:
             found[effect].add(address if effect == "creates" else shown)
@@ -163,6 +177,8 @@ class Removals:
     destroys: tuple[str, ...] = ()
     replaces: tuple[str, ...] = ()
     forgets: tuple[str, ...] = ()
+    imports: int = 0
+    moves: int = 0
 
 
 def apply_command(program: str, chdir: str | None, plan: str, digest: str, stated: Removals) -> str:
@@ -172,6 +188,9 @@ def apply_command(program: str, chdir: str | None, plan: str, digest: str, state
     if program != "terraform":
         words += ["--program", program]
     words += ["--creates", str(stated.creates), "--updates", str(stated.updates)]
+    for flag, count in (("--imports", stated.imports), ("--moves", stated.moves)):
+        if count:
+            words += [flag, str(count)]
     for flag, addresses in (
         ("--destroys", stated.destroys), ("--replaces", stated.replaces), ("--forgets", stated.forgets)
     ):
@@ -218,6 +237,28 @@ def _show(program: str, chdir: str | None, copy: Path, content: bytes) -> tuple[
     return plan, summarise(plan, os.environ.get(TYPES_ENV_VAR))
 
 
+_REMOVED_RE = re.compile(r'^\s*removed\s*\{|"removed"\s*:', re.MULTILINE)
+_PROVISIONER_RE = re.compile(r'\bprovisioner\s+"|"provisioner"\s*:')
+
+
+def _refuse_removed_provisioners(content: bytes) -> None:
+    """``show -json`` leaves ``removed`` blocks out, with the commands they run on destroy, so
+    look in the configuration the plan file carries."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            texts = [
+                archive.read(name).decode(errors="replace")
+                for name in archive.namelist() if name.endswith((".tf", ".tf.json", ".tofu"))
+            ]
+    except (zipfile.BadZipFile, OSError) as error:
+        raise GuardError(f"cannot read the configuration in the plan file ({error})") from error
+    if any(_REMOVED_RE.search(t) and _PROVISIONER_RE.search(t) for t in texts):
+        raise GuardError(
+            "a removed block has a provisioner the review cannot show; "
+            "run terraform apply in your own terminal"
+        )
+
+
 def _refuse_unappliable(summary: PlanSummary) -> None:
     if summary.protected:
         raise GuardError(
@@ -237,10 +278,16 @@ def _identity(plan: Mapping[str, Any]) -> dict[str, str]:
     plans hold secrets."""
     found: dict[str, str] = {}
     for change in plan.get("resource_changes", []):
-        before = change.get("change", {}).get("before") or {}
-        value = before.get("arn") or before.get("id") or before.get("name")
-        if isinstance(value, str):
-            found[change["address"]] = value
+        detail = change.get("change", {})
+        if not {"delete", "forget"} & set(detail.get("actions", [])) or change.get("type", "").startswith("random_"):
+            continue
+        before = detail.get("before") or {}
+        sensitive = detail.get("before_sensitive") or {}
+        for key in ("arn", "id", "name"):
+            value = before.get(key)
+            if isinstance(value, str) and not (isinstance(sensitive, dict) and sensitive.get(key)):
+                found[change["address"]] = value
+                break
     return found
 
 
@@ -253,17 +300,19 @@ def review(program: str, chdir: str | None, plan: str) -> str:
     for title, addresses in (
         ("create", summary.creates), ("update in place", summary.updates),
         ("DESTROY", summary.destroys), ("REPLACE", summary.replaces),
-        ("stop managing", summary.forgets),
+        ("stop managing", summary.forgets), ("import", summary.imports), ("move", summary.moves),
     ):
         lines.append(f"{title}: {len(addresses)}")
         lines += [f"  {a}" + (f"  [{ids[a]}]" if a in ids else "") for a in addresses]
     try:
         _refuse_unappliable(summary)
+        _refuse_removed_provisioners(content)
     except GuardError as error:
         lines.append(f"Claude sessions cannot apply this plan: {error}")
         return "\n".join(lines)
     stated = Removals(
-        len(summary.creates), len(summary.updates), summary.destroys, summary.replaces, summary.forgets
+        len(summary.creates), len(summary.updates), summary.destroys, summary.replaces, summary.forgets,
+        len(summary.imports), len(summary.moves),
     )
     lines += [
         "To apply it, run this on its own (in the background if it may take over two minutes):",
@@ -289,15 +338,21 @@ def _require_approval(digest: str) -> None:
 
 
 def _run_to_the_end(command: list[str]) -> int:
-    """Run *command*, passing on interrupts and never killing it: a killed apply leaves
-    resources unrecorded and the state locked."""
+    """Run *command*, never killing it: a killed apply leaves resources unrecorded and the
+    state locked."""
     child = subprocess.Popen(command, env=_environment(), start_new_session=True)
+    asked = False
 
-    def forward(signum: int, _frame: object) -> None:
-        child.send_signal(signum)
+    def stop(_signum: int, _frame: object) -> None:
+        # One SIGINT asks Terraform to stop cleanly. It dies on SIGHUP, and exits at once on a
+        # second interrupt, so neither is passed on.
+        nonlocal asked
+        if not asked:
+            asked = True
+            child.send_signal(signal.SIGINT)
 
     signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    previous = {s: signal.signal(s, forward) for s in signals}
+    previous = {s: signal.signal(s, stop) for s in signals}
     try:
         return child.wait()
     finally:
@@ -314,6 +369,7 @@ def apply(program: str, chdir: str | None, plan: str, digest: str, stated: Remov
         copy = Path(folder, "plan.tfplan")
         _, summary = _show(program, chdir, copy, content)
         _refuse_unappliable(summary)
+        _refuse_removed_provisioners(content)
         checks = (
             ("--destroys", summary.destroys, stated.destroys),
             ("--replaces", summary.replaces, stated.replaces),
@@ -328,5 +384,8 @@ def apply(program: str, chdir: str | None, plan: str, digest: str, stated: Remov
         counts = (len(summary.creates), len(summary.updates))
         if counts != (stated.creates, stated.updates):
             raise GuardError(f"the plan has {counts[0]} creates and {counts[1]} updates")
+        moved = (len(summary.imports), len(summary.moves))
+        if moved != (stated.imports, stated.moves):
+            raise GuardError(f"the plan has {moved[0]} imports and {moved[1]} moves")
         _require_approval(digest)
         return _run_to_the_end(_command(program, chdir, "apply", str(copy)))

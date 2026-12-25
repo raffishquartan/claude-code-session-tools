@@ -220,7 +220,7 @@ apply command only for a plan that may be applied.
 
 `ccst tf apply` SHALL need a code, given only to a command that stands alone in the form the review
 prints. It SHALL apply only a private copy of a plan file whose digest, create and update counts and
-destroyed, replaced and forgotten addresses equal those in the command. In a Claude Code session it
+destroyed, replaced and forgotten addresses, and import and move counts, equal those in the command. In a Claude Code session it
 SHALL also require the gate's unspent record of a used code for that digest.
 
 #### Scenario: Computed argument
@@ -242,10 +242,13 @@ SHALL also require the gate's unspent record of a used code for that digest.
 ### Requirement: Some plans are never applied by a session
 
 `ccst tf apply` SHALL refuse a plan that destroys, replaces or forgets a protected resource type
-(data stores, buckets, keys, secrets, queues, zones, registries, identities and containers of other
+(data stores, buckets, keys, secrets, queues, zones, registries, user identities and containers of other
 resources), removes more than 20 resources, holds action invocations or deferred changes, creates or
 destroys a resource with provisioners, errored, is over 24 hours old, or has an action it does not
 know. `CCST_TF_PROTECTED_TYPES` SHALL add protected types and remove none.
+
+It SHALL also refuse a plan that destroys resources while a `removed` block in its configuration has a
+provisioner. A running apply SHALL receive at most one interrupt and SHALL NOT be killed.
 
 #### Scenario: Database replaced
 

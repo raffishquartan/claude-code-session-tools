@@ -699,7 +699,11 @@ _TF_RE = re.compile(_TF_NAMES + r"(?:[-_.]\d[\d.]*)?")
 _TF_APPLY_TEXT_RE = re.compile(
     r"\b" + _TF_NAMES + r"\b[^\n;|&]*?(?<![-\w])(?:apply|destroy)(?![-\w.])"
 )
-_TF_COMPUTED_TEXT_RE = re.compile(r"""\$\{?\w+\}?["']?\s+(?:apply|destroy)\b""")
+_TF_COMPUTED_TEXT_RE = re.compile(
+    r"""\$\{?\w+\}?["']?(?:\s+-\S+)*\s+(?:apply|destroy|state\s+(?:rm|mv|push))\b"""
+)
+_TF_NAME_TEXT_RE = re.compile(r"\b" + _TF_NAMES + r"\b")
+_TF_PRINTED_RE = re.compile(r"""\b(?:echo|printf)\s+(?:"[^"$`]*"|'[^']*')""")
 # `test` creates real infrastructure; `run --all` adds -auto-approve itself.
 _TF_REFUSED = frozenset({"apply", "destroy", "apply-all", "destroy-all", "test"})
 _TF_STATE = frozenset({"rm", "mv", "push", "replace-provider"})
@@ -707,54 +711,89 @@ _TF_CHANGES = frozenset({"force-unlock", "import", "taint", "untaint", "refresh"
 _TF_HELP = frozenset({"-help", "--help", "-h", "-version", "--version"})
 # Programs for which a word naming terraform is only text.
 _TF_TALKERS = frozenset(
-    {"echo", "printf", "grep", "rg", "git", "man", "which", "cat", "ls", "gh", "ccsched", "ccmsg", "ccst", "brew"}
+    {"echo", "printf", "grep", "rg", "git", "man", "which", "cat", "ls", "gh", "ccsched", "ccmsg", "ccst",
+     "brew", "cp", "mv", "mkdir", "touch", "find", "pytest"}
 )
-_TF_TARGET_RE = re.compile(r"(?:apply|destroy)|(?:tf|terraform)[-_:].*(?:apply|destroy)")
+# `apply`, or a longer target that names infrastructure or an environment too.
+_TF_TARGET_RE = re.compile(r"(?:^|[-_:])(?:apply|destroy)(?:[-_:]|$)")
+_TF_TARGET_HINT_RE = re.compile(r"(?:^|[-_:])(?:tf|terraform|infra|prod|production|staging)(?:[-_:]|$)")
+_TF_RUNNERS = frozenset({"make", "gmake", "just", "npm", "pnpm", "yarn", "task", "bun"})
 _TF_WORKFLOW_RE = re.compile(r"terraform|tofu|apply|destroy|infra", re.IGNORECASE)
+_TF_HARMLESS_WORKFLOW_RE = re.compile(r"plan|lint|validate|check", re.IGNORECASE)
+_TERRAGRUNT_VALUE_OPTS = frozenset({
+    "--working-dir", "--terragrunt-working-dir", "--queue-include-dir", "--queue-exclude-dir",
+    "--config", "--terragrunt-config", "--log-level",
+})
+_APPLY_ONCE = frozenset(
+    {"--sha256", "--chdir", "--program", "--creates", "--updates", "--imports", "--moves"}
+)
+_APPLY_FLAGS = _APPLY_ONCE | {"--destroys", "--replaces", "--forgets"}
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def mentions_terraform_apply(command: str) -> bool:
-    return _TF_APPLY_TEXT_RE.search(command) is not None
+    return _TF_APPLY_TEXT_RE.search(_TF_PRINTED_RE.sub("", command)) is not None
 
 
 def _refused(summary: str) -> Action:
     return Action(TERRAFORM, summary, refused=True)
 
 
+def _runs_terraform_elsewhere(name: str, values: list[str]) -> bool:
+    """True if another program is told to run terraform apply or destroy: `docker run
+    hashicorp/terraform apply`, `chamber exec x -- sh -c 'terraform destroy'`."""
+    if name in _TF_TALKERS or (name == "kubectl" and not {"exec", "run"} & set(values)):
+        return False
+    for i, value in enumerate(values):
+        if i and values[i - 1] == "-c" and mentions_terraform_apply(value):
+            return True
+        if _TF_RE.fullmatch(os.path.basename(value.split(":", 1)[0])):
+            after = [v for v in values[i + 1:] if not v.startswith("-chdir")]
+            if after[:1] in (["apply"], ["destroy"]):
+                return True
+    return False
+
+
 def _terraform_actions(name: str, args: tuple[Word, ...], from_xargs: bool) -> Iterator[Action]:
     values = [w.value for w in args]
+    # The usual alias for terraform.
+    if name == "tf" and _operands(values, frozenset())[:1] in (["apply"], ["destroy"]):
+        yield _refused(f"tf {_operands(values, frozenset())[0]}, which changes real infrastructure")
+        return
     if _TF_RE.fullmatch(name) is None:
-        if name in _TF_TALKERS:
-            return
-        # `docker run hashicorp/terraform apply`, `chamber exec x -- terraform destroy`.
-        for i, value in enumerate(values):
-            program = os.path.basename(value.split(":", 1)[0])
-            if _TF_RE.fullmatch(program) and {"apply", "destroy"} & set(values[i:]):
-                yield _refused(f"{name} runs terraform apply or destroy")
-                return
+        if _runs_terraform_elsewhere(name, values):
+            yield _refused(f"{name} runs terraform apply or destroy")
         return
-    if _TF_HELP & set(values):
+    # `--migrate-state=true` is `-migrate-state`.
+    flags = {
+        "-" + v.lstrip("-").split("=", 1)[0] for v in values if v.startswith("-") and not v.endswith("=false")
+    }
+    if flags & {"-help", "-h", "-version"}:
         return
-    words = [w for w in args if not w.value.startswith("-")]
-    if from_xargs or (words and _computed(words[0])):
+    wrapper = name.startswith("terragrunt")
+    value_opts = _TERRAGRUNT_VALUE_OPTS if wrapper else frozenset()
+    skipped = {i + 1 for i, v in enumerate(values) if v in value_opts}
+    words = [w for i, w in enumerate(args) if i not in skipped and not w.value.startswith("-")]
+    computed_word = any(_computed(w) for w in (words if wrapper else words[:1]))
+    if computed_word or (from_xargs and not words):
         yield _refused(f"{name} with a subcommand worked out when it runs")
         return
     plain = [w.value for w in words]
-    wrapper = name.startswith("terragrunt")
-    # A wrapper's subcommand may come anywhere: `run --all apply`, `run -- apply`.
-    subcommands = set(plain if wrapper else plain[:1])
-    if _TF_REFUSED & subcommands:
+    # A wrapper's subcommand may come anywhere: `run --all apply`, `run -- apply`. A folder may
+    # be called `test`, so that one counts only where the subcommand goes.
+    subcommands = set(plain) - {"test"} if wrapper else set(plain[:1])
+    tests = plain[:1] == ["test"] or (wrapper and plain[:2] == ["run", "test"])
+    if _TF_REFUSED & subcommands or tests:
         yield _refused(f"{name} {' '.join(plain[:3])}, which changes real infrastructure")
         return
     pairs = list(zip(plain, plain[1:]))
     if not wrapper:
         pairs = pairs[:1]
     changes = (
-        (any(a == "state" and b in _TF_STATE for a, b in pairs) and "-dry-run" not in values)
+        (any(a == "state" and b in _TF_STATE for a, b in pairs) and not _dry_run(values))
         or ("workspace", "delete") in pairs
         or bool(_TF_CHANGES & subcommands)
-        or (plain[:1] == ["init"] and bool({"-migrate-state", "-force-copy"} & set(values)))
+        or (plain[:1] == ["init"] and bool({"-migrate-state", "-force-copy"} & flags))
     )
     if not changes:
         return
@@ -765,18 +804,39 @@ def _terraform_actions(name: str, args: tuple[Word, ...], from_xargs: bool) -> I
         yield Action(TERRAFORM, f"{call}, which changes Terraform state")
 
 
+def _dry_run(values: list[str]) -> bool:
+    """True if ``state rm`` or ``mv`` only rehearses: the flag stands before the addresses."""
+    after = values[values.index("state") + 2:] if "state" in values else []
+    options = []
+    for value in after:
+        if not value.startswith("-"):
+            break
+        options.append(value.lstrip("-"))
+    return "dry-run" in options
+
+
+def _applying_target(word: str) -> bool:
+    if _TF_TARGET_RE.search(word) is None:
+        return False
+    return word in ("apply", "destroy") or _TF_TARGET_HINT_RE.search(word) is not None
+
+
+def _applying_workflow(name: str) -> bool:
+    if _TF_WORKFLOW_RE.search(name) is None:
+        return False
+    return _TF_HARMLESS_WORKFLOW_RE.search(name) is None or re.search("apply|destroy", name) is not None
+
+
 def _other_infra_actions(name: str, values: list[str]) -> Iterator[Action]:
     """Other ways to apply: other tools, build targets and remote triggers."""
     words = _words(name, values)
     applies = (
         (name == "cdktf" and words[:1] in (["deploy"], ["destroy"]))
-        or (name == "pulumi" and words[:1] == ["up"])
+        or (name == "npx" and words[:1] == ["cdktf-cli"] and words[1:2] in (["deploy"], ["destroy"]))
+        or (name == "pulumi" and words[:1] in (["up"], ["update"]))
         or (name == "atlantis" and words[:1] == ["apply"])
-        or (name in _TASK_RUNNERS and any(_TF_TARGET_RE.fullmatch(w) for w in words))
-        or (
-            name == "gh" and words[:2] == ["workflow", "run"] and len(words) > 2
-            and _TF_WORKFLOW_RE.search(words[2]) is not None
-        )
+        or (name in _TF_RUNNERS and any(_applying_target(w) for w in words))
+        or (name == "gh" and words[:2] == ["workflow", "run"] and len(words) > 2 and _applying_workflow(words[2]))
         or (name == "gh" and words[1:2] == ["comment"] and any("atlantis apply" in v for v in values))
     )
     if applies:
@@ -792,7 +852,11 @@ def _canonical_apply(command: str) -> str | None:
         return None
     if words[:3] != ["ccst", "tf", "apply"] or shlex.join(words) != command.strip():
         return None
-    if words.count("--sha256") != 1 or words[-1] == "--sha256":
+    flags = [w for w in words[3:] if w.startswith("--")]
+    # An option given twice, or abbreviated, would let the line say something other than what runs.
+    if any(f not in _APPLY_FLAGS for f in flags) or any(flags.count(f) > 1 for f in _APPLY_ONCE):
+        return None
+    if flags.count("--sha256") != 1 or words[-1] == "--sha256":
         return None
     digest = words[words.index("--sha256") + 1]
     return digest if _DIGEST_RE.fullmatch(digest) else None
@@ -886,7 +950,7 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
 
     if (scan.opaque or scan.unreadable) and (
         mentions_terraform_apply(command)
-        or ("terraform" in command and _TF_COMPUTED_TEXT_RE.search(command))
+        or (_TF_NAME_TEXT_RE.search(command) and _TF_COMPUTED_TEXT_RE.search(command))
     ):
         yield _refused("a command the gate cannot read, which mentions terraform apply or destroy")
 

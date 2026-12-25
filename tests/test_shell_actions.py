@@ -605,3 +605,46 @@ def test_terraform_free(command: str, repo: Path) -> None:
 def test_terraform_apply_in_a_script_is_refused(repo: Path) -> None:
     (repo / "up.sh").write_text("#!/bin/sh\nterraform apply -auto-approve\n")
     assert _refused("bash up.sh", repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker run img sh -c 'terraform apply'", "kubectl exec p -- sh -c 'terraform apply'",
+        "chamber exec svc -- bash -c 'terraform destroy'", "TF=terraform; $TF -chdir=infra apply",
+        "TF=tofu; $TF apply", "terragrunt run --all $ACTION", "tf apply", "terragrunt test",
+        f"{_APPLY} --creates 5", f"ccst tf apply p --sha256 {_DIGEST} --sha {_DIGEST} --creates 0 --updates 0",
+    ],
+)
+def test_terraform_refused_after_code_review(command: str, repo: Path) -> None:
+    assert _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "terraform init -migrate-state=true", "terraform init --migrate-state", "terraform init --force-copy=true",
+        "make apply-prod", "make tf-apply-prod", "make infra-apply", "npm run apply:prod",
+        "npm run infra:apply", "task apply", "bun run apply", "pulumi update", "npx cdktf-cli deploy",
+        "terraform state rm a.b -dry-run",
+    ],
+)
+def test_terraform_needs_a_code_after_code_review(command: str, repo: Path) -> None:
+    assert "terraform" in _kinds(command, repo) and not _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git ls-files '*.tf' | xargs terraform fmt -check",
+        "ls | xargs -I{} terraform -chdir={} validate", "terragrunt plan --working-dir test",
+        "terragrunt run --all plan --queue-include-dir test", "terragrunt hclfmt test",
+        "kubectl -n terraform apply -f x.yaml", "pytest tests/terraform -k apply",
+        "find terraform -name apply", "cp terraform apply", "terraform init -migrate-state=false",
+        "terraform state rm --dry-run a.b", "gh workflow run infra-lint.yml",
+        "gh workflow run terraform-plan.yml", "make apply-patches",
+        'source .env && terraform plan -out=x.tfplan && echo "next: terraform apply"',
+    ],
+)
+def test_terraform_free_after_code_review(command: str, repo: Path) -> None:
+    assert "terraform" not in _kinds(command, repo), command
