@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.17.2] - 2026-12-25
+
+### Documentation
+
+- Corrected the 5.17.1 entry: 5.10.0 to 5.17.0 were each published separately.
+
 ## [5.17.1] - 2026-12-24
 
 The project records feature was built across versions 5.10.0 to 5.17.0, each published separately.
