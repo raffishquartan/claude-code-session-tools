@@ -49,10 +49,11 @@ def _rank(key: str) -> tuple[int, str]:
     return (_FIRST_KEYS.index(key) if key in _FIRST_KEYS else len(_FIRST_KEYS), key)
 
 
-def approval_line(tool_name: str, tool_input: dict[str, object]) -> str:
+def approval_line(tool_name: str, tool_input: dict[str, object], *, show_all: bool = False) -> str:
+    """The line for a call. *show_all*: shorten nothing, for a call whose text is the action."""
     parts = [f"APPROVE {tool_name}"]
     parts += [
-        f"{_one_line(key, full=False)}={_one_line(tool_input[key], full=key not in _PROSE_KEYS)}"
+        f"{_one_line(key, full=False)}={_one_line(tool_input[key], full=show_all or key not in _PROSE_KEYS)}"
         for key in sorted(tool_input, key=_rank)
     ]
     return f"{' | '.join(parts)} [#{action_id(tool_name, tool_input)}]"

@@ -17,7 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cc_session_tools.lib.confirm_gate_exceptions import GATED_TOOLS_ENV_VAR, parse_gated_tools
+from cc_session_tools.lib.confirm_gate_exceptions import (
+    GATED_TOOLS_ENV_VAR,
+    SHELL_ACTIONS_ENV_VAR,
+    parse_gated_tools,
+    parse_shell_kinds,
+)
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
 
 GATE_COMMAND = "ccst hooks run confirm-8digit"
@@ -136,12 +141,15 @@ def prune_stale_hooks(
 
 
 def gate_should_block_on_failure(settings: dict[str, Any]) -> bool:
-    """True when ``settings.json`` gates at least one tool and does not set warn-only."""
+    """True when ``settings.json`` gates a tool or a shell action and does not set warn-only."""
     env = settings.get("env")
     if not isinstance(env, dict):
         return False
     gated = env.get(GATED_TOOLS_ENV_VAR)
-    if not isinstance(gated, str) or not parse_gated_tools(gated):
+    shell = env.get(SHELL_ACTIONS_ENV_VAR)
+    if not (isinstance(gated, str) and parse_gated_tools(gated)) and not (
+        isinstance(shell, str) and parse_shell_kinds(shell).kinds
+    ):
         return False
     return str(env.get("CCST_ENFORCE_8DIGIT", "block")).strip().lower() != "warn"
 

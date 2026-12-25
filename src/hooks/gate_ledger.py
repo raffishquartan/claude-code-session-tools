@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS uses (
     used_at TEXT NOT NULL,
     PRIMARY KEY (code, action_id)
 );
+CREATE TABLE IF NOT EXISTS publishes (
+    session_id TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    used_at TEXT NOT NULL
+);
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
@@ -43,6 +48,34 @@ def record_use(code: str, action_id: str, session_id: str, line: str, used_at: s
     finally:
         conn.close()
     return True
+
+
+def record_publish(session_id: str, repo: str, used_at: str) -> None:
+    """Record that *session_id* was approved to publish from the repository *repo*."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO publishes (session_id, repo, used_at) VALUES (?, ?, ?)",
+                (session_id, repo, used_at),
+            )
+    finally:
+        conn.close()
+
+
+def published_since(session_id: str, repo: str, since: str) -> bool:
+    """True if a publish from *repo* was approved for *session_id* at or after *since*."""
+    if not ledger_path().exists():
+        return False
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM publishes WHERE session_id = ? AND repo = ? AND used_at >= ?",
+            (session_id, repo, since),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
 
 
 def recent_uses(limit: int) -> list[sqlite3.Row]:

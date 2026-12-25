@@ -25,6 +25,11 @@ import re
 
 ENV_VAR = "CCST_CONFIRM_8DIGIT_EXCEPTIONS"
 GATED_TOOLS_ENV_VAR = "CCST_CONFIRM_8DIGIT_GATED_TOOLS"
+SHELL_ACTIONS_ENV_VAR = "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS"
+PROTECTED_BRANCHES_ENV_VAR = "CCST_GATE_PROTECTED_BRANCHES"
+# The kinds of shell action the gate can ask about (hooks.shell_actions).
+SHELL_KINDS = ("publish", "cloud-delete", "sharing", "gate-config")
+_DEFAULT_PROTECTED = "main,master"
 
 _ALLOWED_KEYS = frozenset({"tool", "marker", "self_send", "field_equals_env", "field_prefix"})
 # Same name rule as the marker-allow hook, so any marker a rule names can be refreshed silently.
@@ -98,6 +103,25 @@ def parse_gated_tools(raw: str | None) -> list[str]:
     """Parse ``CCST_CONFIRM_8DIGIT_GATED_TOOLS``: comma-separated tool names, whitespace around
     each trimmed, empty entries dropped. Unset or empty means no tool is gated."""
     return [name.strip() for name in (raw or "").split(",") if name.strip()]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParsedShellKinds:
+    kinds: frozenset[str]
+    unknown: tuple[str, ...]
+
+
+def parse_shell_kinds(raw: str | None) -> ParsedShellKinds:
+    """Parse ``CCST_CONFIRM_8DIGIT_SHELL_ACTIONS``, comma-separated. A name that is not a kind
+    turns every kind on, so a typing error cannot open the gate."""
+    names = [name.strip() for name in (raw or "").split(",") if name.strip()]
+    unknown = tuple(name for name in names if name not in SHELL_KINDS)
+    return ParsedShellKinds(frozenset(SHELL_KINDS if unknown else names), unknown)
+
+
+def parse_protected_branches(raw: str | None) -> frozenset[str]:
+    """Parse ``CCST_GATE_PROTECTED_BRANCHES``; unset or empty means main and master."""
+    return frozenset(parse_gated_tools(raw) or parse_gated_tools(_DEFAULT_PROTECTED))
 
 
 def parse_exceptions(raw: str | None) -> ParsedExceptions:

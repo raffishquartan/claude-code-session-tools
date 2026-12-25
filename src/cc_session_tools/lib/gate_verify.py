@@ -32,7 +32,7 @@ from cc_session_tools.lib.rules import encode_cwd
 REQUIRED_FILE_ENV = "CCST_GATE_REQUIRED_FILE"
 # Variables that, set by a project, change what the gate or an exception decides.
 _GATE_ENV_PREFIXES = (
-    "CCST_CONFIRM_8DIGIT", "CCST_ENFORCE_8DIGIT", "CCST_MARKERS_DIR", "CCST_DATA_HOME", "NOTIFY_EMAIL",
+    "CCST_CONFIRM_8DIGIT", "CCST_ENFORCE_8DIGIT", "CCST_GATE_", "CCST_MARKERS_DIR", "CCST_DATA_HOME", "NOTIFY_EMAIL",
     "TELEGRAM_", "PATH",
 )
 _SETTINGS_FILES = ("settings.json", "settings.local.json")

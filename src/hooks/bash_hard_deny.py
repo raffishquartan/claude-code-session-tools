@@ -1308,6 +1308,7 @@ def _scan_simple(
     if cmd.arithmetic:
         scan.opacity.append(_OPAQUE_ARITHMETIC)
     scan.decoded_words.extend(w.value for w in (*cmd.words, *cmd.herestrings))
+    scan.redirect_targets.extend(word for op, word in cmd.redirects if ">" in op)
     scan.serial += 1
     cid = scan.serial
     if scan.code_text is not None:
@@ -2040,6 +2041,7 @@ def _scan_command(
         scan.command_names.add(name)
         _note_family(name, cid, scan)
         rest = words[i + 1:]
+        scan.argvs.append((name, rest, from_xargs))
         if head.value in _HEADER_KEYWORDS:
             return
         if head.value == "function":

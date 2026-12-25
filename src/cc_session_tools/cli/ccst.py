@@ -470,6 +470,18 @@ def _cmd_gate_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_gate_pre_push(_args: argparse.Namespace) -> int:
+    from hooks.pre_push import check_push
+
+    refusal = check_push(
+        sys.stdin.read(), os.environ, datetime.datetime.now(datetime.timezone.utc), os.getcwd()
+    )
+    if refusal is None:
+        return 0
+    print(refusal, file=sys.stderr)
+    return 1
+
+
 def _project_dirs() -> list[Path]:
     """Every project folder under the configured session roots."""
     roots = [os.environ.get(v) for v in ("CLAUDE_SESSION_TOOLS_REPO_ROOT", "CLAUDE_SESSION_TOOLS_PROJ_ROOT")]
@@ -3831,6 +3843,11 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_verify_parser.add_argument("--if-configured", action="store_true",
                                     help="Succeed quietly when there is no required list")
 
+    gate_push_parser = gate_sub.add_parser(
+        "pre-push", help="Run as a git pre-push hook: refuse an unapproved push by a session",
+    )
+    gate_push_parser.add_argument("remote", nargs="*", help="The remote name and address git passes")
+
     # ---- telemetry ----
     telemetry_parser = sub.add_parser("telemetry", help="Telemetry management commands")
     telemetry_sub = telemetry_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -5050,6 +5067,8 @@ def main() -> None:
             sys.exit(_cmd_gate_log(args))
         if args.verb == "verify":
             sys.exit(_cmd_gate_verify(args))
+        if args.verb == "pre-push":
+            sys.exit(_cmd_gate_pre_push(args))
 
     if args.noun == "telemetry":
         if args.verb == "trim":

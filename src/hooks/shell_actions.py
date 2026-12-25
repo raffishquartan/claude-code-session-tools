@@ -1,0 +1,821 @@
+"""Which actions of a shell command, or of a file-writing tool, the confirmation gate asks about.
+
+``bash_hard_deny``'s scanner finds the programs a command really runs; the tables here say which of
+them publish, delete cloud data, share something outward or change the gate itself. This reads
+command text: it catches what an agent would plausibly type, not every way a program can act.
+"""
+from __future__ import annotations
+
+import functools
+import hashlib
+import os
+import re
+import shlex
+import subprocess
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from cc_session_tools.lib.confirm_gate_exceptions import SHELL_KINDS
+from hooks.bash_hard_deny import HookContext, _scan_whole, start_command
+from hooks.hard_deny_arguments import GIT_VALUE_OPTS
+from hooks.hard_deny_git import _spelled
+from hooks.hard_deny_languages import python_git_commands
+from hooks.hard_deny_scan_types import _Scan
+from hooks.shell_parse import Word
+
+PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG = SHELL_KINDS
+
+# How deep scripts and commands other programs run are followed.
+_MAX_DEPTH = 3
+_GIT_TIMEOUT_S = 2
+# For all of one command: well inside the hook's timeout.
+_GIT_BUDGET_S = 5.0
+_SCRIPT_LIMIT = 100_000
+
+
+@dataclass(frozen=True, slots=True)
+class Action:
+    kind: str
+    summary: str
+    # For a git push: the folder it pushes from.
+    folder: str | None = None
+    # Each script file the action was found in, with a fingerprint of its content.
+    scripts: tuple[str, ...] = ()
+
+
+# ---------- git queries ----------
+
+_git_deadline = [0.0]
+
+
+@functools.lru_cache(maxsize=None)
+def _git(folder: str, *args: str) -> str | None:
+    """The output of a read-only git command in *folder*, or None if it fails."""
+    if time.monotonic() > _git_deadline[0]:
+        raise TimeoutError("too many git queries for one command")
+    try:
+        result = subprocess.run(
+            ["git", "-C", folder, *args], capture_output=True, text=True, timeout=_GIT_TIMEOUT_S
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _aliases(folder: str | None) -> dict[str, str]:
+    listed = _git(folder or "/", "config", "--get-regexp", r"^alias\.") or ""
+    pairs = (line.partition(" ") for line in listed.splitlines())
+    return {key.removeprefix("alias."): value for key, _, value in pairs}
+
+
+# ---------- arguments ----------
+
+
+def _computed(word: Word) -> bool:
+    return word.dynamic or word.has_glob or word.brace
+
+
+def _operands(values: list[str], value_opts: frozenset[str]) -> list[str]:
+    """The words that are not options, or values of the options in *value_opts*."""
+    found: list[str] = []
+    skip = False
+    for value in values:
+        if skip:
+            skip = False
+        elif value.startswith("-"):
+            skip = value in value_opts
+        else:
+            found.append(value)
+    return found
+
+
+def _short_flag(value: str, letter: str) -> bool:
+    return value.startswith("-") and not value.startswith("--") and letter in value[1:]
+
+
+def _join(folder: str | None, path: str) -> str:
+    """*path* as an absolute path; under ``/?`` when it is relative to a folder nobody knows."""
+    path = os.path.expanduser(path)
+    return os.path.normpath(path if os.path.isabs(path) else os.path.join(folder or "/?", path))
+
+
+# ---------- publish: git ----------
+
+_PUSH_VALUE_OPTS = frozenset({"-o", "--push-option", "--receive-pack", "--exec"})
+_WIDE_PUSH_OPTS = {
+    "--all": "every branch", "--branches": "every branch", "--mirror": "every ref",
+    "--tags": "every tag", "--follow-tags": "reachable tags",
+}
+_TAG_VALUE_OPTS = frozenset({"--message", "--file", "--local-user"})
+_VERSION_RE = re.compile(r"v?\d+\.\d+")
+_PUSH_TEXT_RE = _spelled("push|send-pack")
+# A program name the shell computes, told to push.
+_COMPUTED_PUSH_RE = re.compile(r"""\$[^\s;|&]*["']?\s+push\b""")
+_MERGE_TEXT_RE = re.compile(r"\bgh\s+(pr\s+merge|release\s+(create|upload|edit))\b")
+# Words computed when the command runs, and always to the current branch.
+_CURRENT_BRANCH_WORDS = frozenset(
+    quote + command + quote
+    for quote in ("", '"')
+    for command in ("$(git branch --show-current)", "$(git rev-parse --abbrev-ref HEAD)")
+)
+
+
+@dataclass(slots=True)
+class _Line:
+    """What earlier commands of the line change before a push runs."""
+
+    # The branch a checkout or switch leads to, by repository; "" when it cannot be known.
+    branches: dict[str | None, str] = field(default_factory=dict)
+    tags: set[str] = field(default_factory=set)
+
+    @staticmethod
+    def repository(folder: str | None) -> str | None:
+        return (_git(folder, "rev-parse", "--show-toplevel") or folder) if folder else None
+
+    def current(self, folder: str | None) -> str | None:
+        key = self.repository(folder)
+        if key in self.branches:
+            return self.branches[key] or None
+        return _git(folder, "symbolic-ref", "--short", "HEAD") if folder else None
+
+
+def _switched_to(values: list[str], folder: str | None) -> str | None:
+    """The branch ``git checkout``/``switch`` moves to: "" if unknown, None if it stays."""
+    if "--" in values:
+        return None
+    for option in ("-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"):
+        if option in values[:-1]:
+            return values[values.index(option) + 1]
+    operands = [v for v in values if v == "-" or not v.startswith("-")]
+    if not operands:
+        return None
+    name = operands[0]
+    if folder and _git(folder, "rev-parse", "--verify", "-q", f"refs/heads/{name}") is not None:
+        return name
+    if folder and os.path.exists(_join(folder, name)):
+        return None
+    return ""
+
+
+def _push_targets(
+    args: tuple[Word, ...], folder: str | None, protected: frozenset[str], from_xargs: bool,
+    line: _Line, settings: dict[str, str],
+) -> Iterator[str]:
+    """What this ``git push`` publishes that needs a code. *settings*: its ``-c`` settings."""
+    operands: list[Word] = []
+    skip = has_repo_option = False
+    for word in args:
+        value = word.value
+        if skip:
+            skip = False
+        elif value.startswith("--"):
+            if value == "--dry-run":
+                return
+            name = value.split("=", 1)[0]
+            has_repo_option |= name == "--repo"
+            skip = value in _PUSH_VALUE_OPTS or value == "--repo"
+            if name in _WIDE_PUSH_OPTS:
+                yield _WIDE_PUSH_OPTS[name]
+        elif value.startswith("-") and len(value) > 1:
+            if "n" in value[1:].split("o", 1)[0]:
+                return
+            skip = value in _PUSH_VALUE_OPTS
+        else:
+            operands.append(word)
+    if from_xargs:
+        yield "refs taken from input"
+        return
+    current = line.current(folder)
+    values: list[str] = []
+    for word in operands:
+        if word.raw in _CURRENT_BRANCH_WORDS and current is not None:
+            values.append(current)
+        elif _computed(word):
+            yield "a destination worked out when it runs"
+            return
+        else:
+            values.append(word.value)
+    remote = "" if has_repo_option else (values[0] if values else "")
+    specs = values if has_repo_option else values[1:]
+
+    def setting(key: str) -> str | None:
+        return settings.get(key.lower()) or (_git(folder, "config", "--get", key) if folder else None)
+
+    mode = setting("push.default") or "simple"
+    if setting("push.followTags") == "true":
+        yield "reachable tags (push.followTags)"
+
+    def upstream(branch: str) -> str | None:
+        if folder is None or mode not in ("upstream", "tracking"):
+            return None
+        merge = _git(folder, "config", "--get", f"branch.{branch}.merge")
+        return merge.removeprefix("refs/heads/") if merge else None
+
+    if not specs:
+        if folder is None or current is None:
+            yield "the current branch, which the gate cannot work out"
+            return
+        if mode == "matching":
+            yield "every matching branch (push.default)"
+        if _git(folder, "config", "--get-regexp", r"^remote\..*\.(push|mirror)$") is not None or any(
+            re.fullmatch(r"remote\..*\.(push|mirror)", key) for key in settings
+        ):
+            yield "refs set by remote configuration"
+        for branch in {current, upstream(current) or current} & protected:
+            yield f"branch {branch}"
+        return
+
+    previous = ""
+    for spec in specs:
+        if previous == "tag" or spec == "tag":
+            previous = spec
+            yield "a tag"
+            continue
+        previous = spec
+        source, colon, target = spec.lstrip("+").partition(":")
+        if not colon:
+            target = source
+            if target in ("HEAD", "@"):
+                if current is None:
+                    yield "the current branch, which the gate cannot work out"
+                    continue
+                target = current
+            target = upstream(target) or target
+        elif not target:
+            yield "every matching branch" if not source else f"ref {source}"
+            continue
+        # git takes ``heads/x`` and ``tags/x`` as well as the full names.
+        name = target.removeprefix("refs/")
+        branch = name.removeprefix("heads/")
+        if "*" in target:
+            yield "every ref matching a pattern"
+        elif branch in protected:
+            yield f"branch {branch} of {remote or 'the default remote'}"
+        elif name.startswith("tags/") or _VERSION_RE.match(branch) or branch in line.tags or (
+            folder and _git(folder, "rev-parse", "--verify", "-q", f"refs/tags/{branch}") is not None
+        ):
+            yield f"tag {name.removeprefix('tags/')}"
+
+
+def _tag_created(values: list[str]) -> str | None:
+    """The name ``git tag`` creates, or None."""
+    if {"-l", "--list", "-d", "--delete", "-v"} & set(values):
+        return None
+    skip = False
+    for value in values:
+        if skip:
+            skip = False
+        elif value.startswith("-"):
+            # `-am` ends in an option that takes the next word.
+            skip = value in _TAG_VALUE_OPTS or (not value.startswith("--") and value[-1] in "mFu")
+        else:
+            return value
+    return None
+
+
+def _changes_hooks_path(values: list[str]) -> bool:
+    keys = [k for k, v in enumerate(values) if v.lower() == "core.hookspath"]
+    if not keys or {"--get", "--get-all", "get"} & set(values):
+        return False
+    return keys[0] + 1 < len(values) or bool({"--unset", "--unset-all", "unset"} & set(values))
+
+
+def _git_actions(
+    args: tuple[Word, ...], folder: str | None, protected: frozenset[str], from_xargs: bool, line: _Line
+) -> Iterator[Action]:
+    i = 0
+    settings: dict[str, str] = {}
+    while i < len(args) and args[i].value.startswith("-"):
+        option = args[i].value
+        following = args[i + 1] if i + 1 < len(args) else None
+        if option == "-C" and following is not None:
+            folder = None if _computed(following) else _join(folder, following.value)
+        elif option.startswith(("--git-dir", "--work-tree")):
+            folder = None
+        elif option == "-c" and following is not None:
+            key, _, value = following.value.partition("=")
+            settings[key.lower()] = value
+            if key.lower() == "core.hookspath":
+                yield Action(GATE_CONFIG, "runs git with other hooks")
+        i += 2 if option in GIT_VALUE_OPTS else 1
+    if i >= len(args):
+        return
+    subcommand, rest = args[i].value, args[i + 1:]
+    values = [w.value for w in rest]
+
+    if subcommand in ("checkout", "switch"):
+        moved = _switched_to(values, folder)
+        if moved is not None:
+            line.branches[line.repository(folder)] = moved
+    elif subcommand == "branch" and {"-m", "-M"} & set(values):
+        names = _operands(values, frozenset())
+        line.branches[line.repository(folder)] = names[-1] if names else ""
+    elif subcommand == "tag":
+        created = _tag_created(values)
+        if created:
+            line.tags.add(created)
+    elif subcommand == "config":
+        if _changes_hooks_path(values):
+            yield Action(GATE_CONFIG, "changes which git hooks run")
+    elif subcommand == "push":
+        if "--no-verify" in values:
+            yield Action(GATE_CONFIG, "skips the git push hooks")
+        for target in _push_targets(rest, folder, protected, from_xargs, line, settings):
+            yield Action(PUBLISH, f"git push of {target}", folder)
+    elif subcommand == "send-pack":
+        yield Action(PUBLISH, "git send-pack", folder)
+    else:
+        alias = settings.get(f"alias.{subcommand}") or _aliases(folder).get(subcommand)
+        if alias and "push" in alias:
+            yield Action(PUBLISH, f"git alias {subcommand!r}, which pushes", folder)
+
+
+# ---------- publish and sharing: gh ----------
+
+_GH_GLOBAL_VALUE_OPTS = frozenset({"-R", "--repo", "--hostname"})
+_GH_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_GH_FIELD_OPTS = frozenset({"-f", "-F", "--field", "--raw-field", "--input"})
+_GH_API_VALUE_OPTS = frozenset(
+    {"-X", "--method", "-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p",
+     "--preview"}
+)
+_API_PUBLISH_RE = re.compile(r"/(merges|pulls/[^/]+/merge|git/refs|releases|contents|dispatches)(/|$|\?)")
+_API_SHARING_RE = re.compile(
+    r"/(collaborators|branches/.+/protection|rulesets|hooks|keys|teams|invitations|memberships|"
+    r"transfer)(/|$|\?)"
+)
+_GQL_PUBLISH_RE = re.compile(r"mergePullRequest|createRef|updateRef|createCommitOnBranch|Release", re.IGNORECASE)
+_GQL_SHARING_RE = re.compile(r"BranchProtection|Ruleset|Collaborator|updateRepository|Visibility", re.IGNORECASE)
+_PUBLISHING_NAME_RE = re.compile(r"release|publish|deploy", re.IGNORECASE)
+
+
+def _gh_api_actions(args: tuple[Word, ...], command: str) -> Iterator[Action]:
+    method, fields, endpoint = "", [], None
+    skip_for = ""
+    for word in args:
+        value = word.value
+        name, eq, inline = value.partition("=")
+        if skip_for:
+            if skip_for in ("-X", "--method"):
+                method = value.upper()
+            elif skip_for in _GH_FIELD_OPTS:
+                fields.append((value, word))
+            skip_for = ""
+        elif value[:2] in ("-f", "-F") and len(value) > 2:
+            fields.append((value[2:], word))
+        elif value.startswith("-X") and len(value) > 2:
+            method = value[2:].lstrip("=").upper()
+        elif name == "--method" and eq:
+            method = inline.upper()
+        elif name in _GH_FIELD_OPTS and eq:
+            fields.append((f"@{inline}" if name == "--input" else inline, word))
+        elif value in _GH_FIELD_OPTS | _GH_API_VALUE_OPTS:
+            skip_for = value
+        elif not value.startswith("-") and endpoint is None:
+            endpoint = word
+    if endpoint is None:
+        return
+    text = " ".join(value for value, _ in fields)
+    if endpoint.value.endswith("graphql"):
+        unseen = any(
+            word.dynamic and value.startswith("query=") and (
+                "mutation" in command or "`" in word.raw or ("$(" in word.raw and "<<" not in word.raw)
+            )
+            for value, word in fields
+        )
+        if unseen or "=@" in text or any(w.value.startswith("--input") for w in args):
+            yield Action(PUBLISH, "a GitHub GraphQL request the gate cannot see")
+        elif "mutation" in text:
+            if _GQL_PUBLISH_RE.search(text):
+                yield Action(PUBLISH, "a GitHub GraphQL merge, ref or release change")
+            if _GQL_SHARING_RE.search(text):
+                yield Action(SHARING, "a GitHub GraphQL access change")
+        return
+    if (method or ("POST" if fields else "GET")) not in _GH_METHODS:
+        return
+    path = f"/{endpoint.value.lstrip('/')}"
+    if endpoint.dynamic:
+        yield Action(PUBLISH, "a GitHub API change to an address worked out when it runs")
+    if _API_PUBLISH_RE.search(path):
+        yield Action(PUBLISH, f"a GitHub API change to {endpoint.value}")
+    widens = any(
+        value == "private=false" or (value.startswith("visibility=") and value != "visibility=private")
+        for value, _ in fields
+    )
+    if _API_SHARING_RE.search(path) or widens:
+        yield Action(SHARING, f"a GitHub API change to {endpoint.value}")
+
+
+def _gh_actions(args: tuple[Word, ...], command: str) -> Iterator[Action]:
+    values = [w.value for w in args]
+    words = _operands(values, _GH_GLOBAL_VALUE_OPTS)
+    if words[:1] == ["api"]:
+        yield from _gh_api_actions(args[values.index("api") + 1:], command)
+        return
+    flags = set(values)
+    if flags & {"--help", "-h"}:
+        return
+    subcommand = tuple(words[:2])
+    if subcommand == ("pr", "merge"):
+        if "--disable-auto" not in flags:
+            yield Action(PUBLISH, "a pull request merge")
+    elif subcommand in (("release", "create"), ("release", "edit"), ("release", "upload")):
+        yield Action(PUBLISH, f"gh release {subcommand[1]}")
+    elif subcommand == ("workflow", "run"):
+        # A workflow given by number, or chosen at a prompt, may be any of them.
+        workflow = words[2] if len(words) > 2 else ""
+        if not workflow or workflow.isdigit() or _PUBLISHING_NAME_RE.search(workflow):
+            yield Action(PUBLISH, "a workflow run that may publish")
+    elif subcommand == ("repo", "create"):
+        if {"--public", "--public=true"} & flags:
+            yield Action(SHARING, "creating a public repository")
+        if "--push" in flags:
+            yield Action(PUBLISH, "creating a repository and pushing to it")
+    elif subcommand == ("repo", "sync") and len(words) > 2:
+        yield Action(PUBLISH, "updating a branch on GitHub (gh repo sync)")
+    elif subcommand == ("repo", "edit") and any(v.startswith("--visibility") for v in values):
+        yield Action(SHARING, "changing a repository's visibility")
+    elif subcommand == ("gist", "create"):
+        # A secret gist is still readable by anyone with its address.
+        yield Action(SHARING, "creating a gist")
+    elif words[:3] == ["repo", "deploy-key", "add"]:
+        yield Action(SHARING, "adding a deploy key")
+
+
+# ---------- value options by program ----------
+
+# Options that take the next word, so that the word is not read as a subcommand.
+_VALUE_OPTS = {
+    name: frozenset(options.split()) for name, options in {
+        "az": "--subscription --output -o --resource-group -g --name -n --query",
+        "bq": "--project_id --location --dataset_id --format --apilog",
+        "cargo": "--manifest-path --config --color",
+        "cdk": "--app -a --profile --context -c --output -o --role-arn",
+        "docker": "--context -H --host --config -l --log-level",
+        "gcloud": "--project --account --configuration --format --impersonate-service-account "
+                  "--verbosity --billing-project --region --zone",
+        "gsutil": "-o -h -u -i",
+        "just": "--justfile -f -d --working-directory",
+        "make": "-C -f -I -o -W",
+        "npm": "--workspace -w --prefix -C --registry --tag --access --otp",
+        "pnpm": "--filter -F -C --dir",
+        "poetry": "-C --directory -P --project",
+        "pulumi": "-C --cwd --stack -s --color",
+        "sam": "--profile --region --config-file --config-env",
+        "serverless": "--stage -s --region -r --config -c --aws-profile",
+        "uv": "--project --directory --python -p --config-file --cache-dir --color",
+        "yarn": "--cwd",
+    }.items()
+}
+_VALUE_OPTS["gmake"] = _VALUE_OPTS["make"]
+_VALUE_OPTS["sls"] = _VALUE_OPTS["serverless"]
+_PYTHON_RE = re.compile(r"(python[\d.]*|py)$")
+
+
+def _words(name: str, values: list[str]) -> list[str]:
+    words = _operands(values, _VALUE_OPTS.get(name, frozenset()))
+    return words[1:] if name == "cargo" and words[:1] and words[0].startswith("+") else words
+
+
+# ---------- publish: packages, images and build targets ----------
+
+_PUBLISHERS = {
+    "uv": ("publish",), "twine": ("upload",), "npm": ("publish",), "pnpm": ("publish",),
+    "yarn": ("publish",), "cargo": ("publish",), "poetry": ("publish",), "gem": ("push",),
+}
+_TASK_RUNNERS = frozenset({"make", "gmake", "just", "npm", "pnpm", "yarn"})
+# Build targets whose name says they publish, up to any ``:`` suffix.
+_RELEASE_TARGETS = frozenset({"release", "publish", "deploy"})
+
+
+def _publication_actions(name: str, values: list[str]) -> Iterator[Action]:
+    if _PYTHON_RE.match(name) and "-m" in values[:-1]:
+        i = values.index("-m")
+        name, values = values[i + 1], values[i + 2:]
+    if "--dry-run" in values:
+        return
+    words = _words(name, values)
+    publication = Action(PUBLISH, f"{' '.join([name, *words[:2]])}, a publication")
+    if tuple(words[:1]) == _PUBLISHERS.get(name) or (name == "yarn" and words[:2] == ["npm", "publish"]):
+        yield publication
+    elif name == "docker" and (
+        words[:1] == ["push"] or words[:2] in (["image", "push"], ["compose", "push"])
+        or ("--push" in values and "build" in words[:2])
+    ):
+        yield publication
+    elif name in _TASK_RUNNERS:
+        if name == "npm":
+            targets = words[1:] if words[:1] == ["run"] else []
+        else:
+            targets = words[1:] if words[:1] == ["run"] else words
+        if _RELEASE_TARGETS & {target.split(":", 1)[0] for target in targets}:
+            yield Action(PUBLISH, f"{name} {' '.join(words)}, which publishes by its name")
+
+
+# ---------- cloud ----------
+
+_AWS_VALUE_OPTS = frozenset({
+    "--profile", "--region", "--output", "--endpoint-url", "--query", "--color", "--ca-bundle",
+    "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format",
+})
+_AWS_DELETE_PREFIXES = ("delete-", "terminate-", "purge-", "batch-delete-", "admin-delete-", "deregister-")
+_AWS_DELETE_OPS = frozenset({"schedule-key-deletion", "batch-write-item", "delete"})
+_AWS_SHARING_OPS = frozenset({
+    "put-bucket-acl", "put-object-acl", "put-bucket-policy", "put-public-access-block",
+    "delete-public-access-block", "presign", "add-permission", "create-resource-share",
+    "associate-resource-share", "create-user", "create-access-key", "update-assume-role-policy",
+    "modify-snapshot-attribute", "modify-image-attribute", "modify-db-snapshot-attribute",
+    "modify-db-cluster-snapshot-attribute", "put-resource-policy", "set-repository-policy",
+    "create-function-url-config", "attach-user-policy", "attach-role-policy", "attach-group-policy",
+    "put-user-policy", "put-role-policy", "put-group-policy", "add-user-to-group", "create-login-profile",
+    "update-login-profile", "authorize-security-group-ingress", "put-key-policy", "create-grant",
+})
+
+
+def _aws_actions(values: list[str]) -> Iterator[Action]:
+    words = _operands(values, _AWS_VALUE_OPTS)
+    if len(words) < 2:
+        return
+    service, operation = words[0], words[1]
+    call = f"aws {service} {operation}"
+    deletes = (
+        operation.startswith(_AWS_DELETE_PREFIXES) or operation in _AWS_DELETE_OPS
+        or (service == "s3" and operation in ("rm", "rb"))
+        or (service == "s3" and operation == "sync" and "--delete" in values)
+        or (service == "s3" and operation == "mv" and words[2:3] and words[2].startswith("s3://"))
+    )
+    if deletes and not {"--dryrun", "--dry-run"} & set(values):
+        yield Action(CLOUD_DELETE, call)
+    public = any(
+        v.startswith(("--grant", "--acl=public"))
+        or (v == "--acl" and i + 1 < len(values) and values[i + 1].startswith("public"))
+        for i, v in enumerate(values)
+    )
+    if operation in _AWS_SHARING_OPS or public:
+        yield Action(SHARING, call)
+
+
+def _other_cloud_actions(name: str, values: list[str]) -> Iterator[Action]:
+    words = _words(name, values)
+    call = " ".join([name, *words[:4]])
+    deletes = shares = False
+    if name == "gcloud":
+        deletes = bool({"delete", "purge"} & set(words[:5])) or words[:2] == ["storage", "rm"]
+        shares = bool({"add-iam-policy-binding", "set-iam-policy", "sign-url", "signurl"} & set(words))
+        shares |= "--allow-unauthenticated" in values
+    elif name == "gsutil":
+        deletes = words[:1] in (["rm"], ["rb"]) or (
+            words[:1] == ["rsync"] and any(_short_flag(v, "d") for v in values)
+        )
+        shares = words[:1] == ["signurl"] or (
+            words[:1] in (["acl"], ["defacl"], ["iam"]) and words[1:2] in (["set"], ["ch"])
+        )
+    elif name == "bq":
+        deletes = words[:1] == ["rm"]
+    elif name == "az":
+        deletes = bool({"delete", "purge", "delete-batch"} & set(words))
+        shares = words[:3] == ["role", "assignment", "create"]
+    elif name in ("cdk", "pulumi"):
+        deletes = words[:1] == ["destroy"]
+    elif name == "sam":
+        deletes = words[:1] == ["delete"]
+    elif name in ("serverless", "sls"):
+        deletes = words[:1] == ["remove"]
+    if deletes:
+        yield Action(CLOUD_DELETE, call)
+    if shares:
+        yield Action(SHARING, call)
+
+
+# ---------- gate configuration ----------
+
+_CONFIG_FILE_RE = re.compile(
+    r"/\.claude/(settings(\.local)?\.json$|hooks(/|$))"
+    r"|/\.config/git/hooks(/|$)"
+    r"|/\.config/ccst/(gate-required\.json$|git-hooks(/|$))"
+    r"|/\.local/share/claude/gate\.db"
+)
+# Folders that hold those files: removing, moving or copying over one takes them with it.
+_CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/share/claude)/?$")
+# The files named in code, where the path may be put together from parts.
+_CONFIG_MENTION_RE = re.compile(
+    r"""\.claude['"]?\s*[/,)]+\s*['"]?(settings|hooks)|gate-required\.json|gate\.db|ccst/git-hooks|config/git/hooks"""
+)
+_CODE_WRITES_RE = re.compile(
+    r"""\bopen\((?:[^()]|\([^()]*\))*,\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]|"""
+    r"""\.open\(\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]|write_text|write_bytes|writeFile|"""
+    r"""\.unlink\(|\.rename\(|os\.replace|os\.remove|rmtree|shutil\.(copy|move)"""
+)
+# The ending that this package's name, current and former, shares.
+_PACKAGE_ENDING = "-session-tools"
+_PACKAGE_NAME_RE = re.compile(r"""^name\s*=\s*['"][\w-]*-session-tools['"]""", re.MULTILINE)
+_EVERY_WORD = frozenset({"tee", "truncate", "rm", "trash", "rmdir", "unlink", "chmod", "chown", "patch", "sponge"})
+_COPIERS = frozenset({"cp", "ln", "install", "rsync", "mv"})
+
+
+def is_gate_config(path: str, folder: str | None) -> bool:
+    return _CONFIG_FILE_RE.search(_join(folder, path)) is not None
+
+
+def _written_words(name: str, args: tuple[Word, ...]) -> list[Word]:
+    """The arguments naming what program *name* writes, moves or removes."""
+    values = [w.value for w in args]
+    words = [w for w in args if not w.value.startswith("-")]
+    if name == "mv":
+        return words
+    if name in _EVERY_WORD:
+        return words
+    if name in _COPIERS:
+        return words[-1:]
+    if name == "dd":
+        return [replace(w, value=w.value.removeprefix("of=")) for w in args if w.value.startswith("of=")]
+    if name in ("sed", "gsed", "perl", "yq"):
+        in_place = any(v.startswith("--in") or _short_flag(v, "i") for v in values)
+        return words if in_place else []
+    if name == "sqlite3":
+        return [] if "-readonly" in values else words
+    if name in ("curl", "wget"):
+        option = ("-o", "--output") if name == "curl" else ("-O", "--output-document")
+        return [args[i + 1] for i, v in enumerate(values[:-1]) if v in option]
+    return []
+
+
+def _file_actions(name: str, args: tuple[Word, ...], folder: str | None, command: str) -> bool:
+    """True if program *name* changes one of the gate's files."""
+    written = _written_words(name, args)
+    words = [w for w in args if not w.value.startswith("-")]
+    if any(is_gate_config(w.value, folder) for w in written):
+        return True
+    if any(_computed(w) for w in written) and _CONFIG_MENTION_RE.search(command):
+        return True
+    if name in _COPIERS and len(words) > 1:
+        destination = _join(folder, words[-1].value)
+        for source in words[:-1]:
+            if is_gate_config(f"{destination}/{os.path.basename(source.value)}", folder):
+                return True
+            # `config/`, `config/.` and `config/*` copy what is inside into the destination.
+            whole = source.value.endswith(("/", "/.")) or source.has_glob
+            if whole and _CONFIG_FOLDER_RE.search(destination):
+                return True
+    removed = words if name in ("rm", "trash") else words[:-1] if name == "mv" else []
+    return any(_CONFIG_FOLDER_RE.search(_join(folder, w.value)) for w in removed)
+
+
+def _this_package(path: str) -> bool:
+    try:
+        return _PACKAGE_NAME_RE.search(Path(path, "pyproject.toml").read_text(errors="replace")) is not None
+    except OSError:
+        return False
+
+
+def _tool_change_actions(name: str, values: list[str], folder: str | None) -> Iterator[Action]:
+    words = [v for v in values if not v.startswith("-")]
+    if name == "ccst" and "--apply" in values and (
+        words[:2] in (["hooks", "install"], ["hooks", "uninstall"])
+        or words[:1] in (["install-everything"], ["uninstall"])
+    ):
+        yield Action(GATE_CONFIG, f"ccst {' '.join(words[:2])} rewrites the hooks")
+    changes = ("install", "uninstall", "upgrade")
+    tool = (name == "uv" and words[:1] == ["tool"] and words[1:2] != [] and words[1] in changes) or (
+        name == "pipx" and words[:1] != [] and words[0] in changes
+    )
+    pip = name == "pip" and words[:1] != [] and words[0] in changes
+    named = any(_PACKAGE_ENDING in v for v in values)
+    checkout = tool and any(_this_package(_join(folder, v)) for v in words)
+    if (tool and ("--all" in values or named or checkout)) or (pip and named):
+        yield Action(GATE_CONFIG, "replaces or removes the installed gate")
+
+
+# ---------- the whole command ----------
+
+# `cd DIR` at the start of a line, DIR written literally, and what ends it.
+_CD_RE = re.compile(
+    r"""\s*cd[ \t]+(?:"(?P<double>[^"$`\\]*)"|'(?P<single>[^']*)'"""
+    r"""|(?P<bare>[^\s"'$`\\;&|<>()*?\[\]{}-][^\s"'$`\\;&|<>()*?\[\]{}]*))[ \t]*(?P<end>&&|;|\n)"""
+)
+
+
+def _folder_after_cd(command: str, cwd: str | None, scan: _Scan) -> str | None:
+    """Where the line's commands run, or None when a ``cd`` makes that unknowable."""
+    if not scan.cwd_changed:
+        return cwd
+    folder, position, count = cwd, 0, 0
+    while (match := _CD_RE.match(command, position)) is not None:
+        spelled = next(v for v in (match["double"], match["single"], match["bare"]) if v is not None)
+        folder = _join(folder, spelled)
+        # After `;` the line goes on even when the `cd` failed.
+        if match["end"] != "&&" and not os.path.isdir(folder):
+            return None
+        position, count = match.end(), count + 1
+    return folder if count == len(scan.cwd_words) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Script:
+    """A shell script a command runs: its text, or None when it is too large to read."""
+
+    label: str
+    text: str | None
+
+
+def _script(path: str, folder: str | None) -> _Script | None:
+    file = Path(_join(folder, path))
+    try:
+        if not file.is_file():
+            return None
+        with file.open("rb") as handle:
+            content = handle.read(_SCRIPT_LIMIT + 1)
+    except (OSError, ValueError):
+        return None
+    first = content.split(b"\n", 1)[0]
+    if not (file.suffix in (".sh", ".bash", ".zsh") or (first.startswith(b"#!") and b"sh" in first)):
+        return None
+    if len(content) > _SCRIPT_LIMIT:
+        return _Script(file.name, None)
+    label = f"{file.name} sha256:{hashlib.sha256(content).hexdigest()[:12]}"
+    return _Script(label, content.decode(errors="replace"))
+
+
+def _after(values: list[str], marker: str) -> str | None:
+    """The command line spelled by the words after *marker*."""
+    return shlex.join(values[values.index(marker) + 1:]) if marker in values else None
+
+
+def _nested_command(name: str, values: list[str]) -> str | None:
+    """A command given to a program the scanner does not read as running one."""
+    if name == "ccsched" and values[:1] in (["add"], ["edit"]) and "--command" in values:
+        return " ".join(values[values.index("--command") + 1:])
+    if name == "aws-vault":
+        return _after(values, "--")
+    return None
+
+
+def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: int) -> Iterator[Action]:
+    scan = _scan_whole(command, HookContext(cwd=cwd))
+    folder = _folder_after_cd(command, cwd, scan)
+
+    if scan.opaque or scan.unreadable:
+        # A push the gate has read is judged by what it says, not by the text around it.
+        read_a_push = any("push" in [w.value for w in args] for args, _ in scan.git_commands)
+        patterns = [_COMPUTED_PUSH_RE, _MERGE_TEXT_RE, *([] if read_a_push else [_PUSH_TEXT_RE])]
+        if any(r.search(command) for r in patterns):
+            yield Action(PUBLISH, "a command the gate cannot read, which mentions a push or release", folder)
+
+    line = _Line()
+    if any(n == "gh" and [w.value for w in a][:2] == ["pr", "checkout"] for n, a, _ in scan.argvs):
+        line.branches[line.repository(folder)] = ""
+    for args, from_xargs in scan.git_commands:
+        yield from _git_actions(args, folder, protected, from_xargs, line)
+
+    nested: list[str] = []
+    for name, args, _from_xargs in scan.argvs:
+        values = [w.value for w in args]
+        if name == "gh":
+            yield from _gh_actions(args, command)
+        elif name == "aws":
+            yield from _aws_actions(values)
+        elif name == "chezmoi" and values[:1] == ["git"]:
+            # Its repository is not the folder the line runs in.
+            git_args = tuple(w for w in args[1:] if w.value != "--")
+            yield from _git_actions(git_args, None, protected, False, _Line())
+        else:
+            yield from _other_cloud_actions(name, values)
+        yield from _publication_actions(name, values)
+        yield from _tool_change_actions(name, values, folder)
+        if _file_actions(name, args, folder, command):
+            yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")
+        nested += filter(None, [_nested_command(name, values)])
+
+    if any(
+        is_gate_config(w.value, folder) or (_computed(w) and _CONFIG_MENTION_RE.search(command))
+        for w in scan.redirect_targets
+    ):
+        yield Action(GATE_CONFIG, "writes to the gate's settings, hooks or records")
+    if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):
+        yield Action(GATE_CONFIG, "runs code that writes to the gate's settings, hooks or records")
+
+    if depth >= _MAX_DEPTH:
+        return
+    nested += scan.hidden_commands
+    nested += filter(None, map(python_git_commands, (*scan.python_code, *scan.python_files)))
+    for text in dict.fromkeys(nested):
+        yield from _actions(text, folder, protected, depth + 1)
+    for path in dict.fromkeys(e.path for e in scan.executions):
+        script = _script(path, folder)
+        if script is None:
+            continue
+        if script.text is None:
+            yield Action(PUBLISH, f"{script.label}, a script too large to read", folder)
+            continue
+        for action in _actions(script.text, folder, protected, depth + 1):
+            yield replace(action, scripts=(script.label, *action.scripts))
+
+
+def detect_command(command: str, cwd: str | None, protected: frozenset[str]) -> list[Action]:
+    """The actions of *command* that may need a code, run from *cwd*, without repeats."""
+    start_command()
+    _git.cache_clear()
+    _git_deadline[0] = time.monotonic() + _GIT_BUDGET_S
+    return list(dict.fromkeys(_actions(command, cwd, protected, 0)))
