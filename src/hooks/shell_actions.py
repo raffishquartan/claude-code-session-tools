@@ -25,7 +25,7 @@ from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
 from hooks.shell_parse import Word
 
-PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG = SHELL_KINDS
+PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM = SHELL_KINDS
 
 # How deep scripts and commands other programs run are followed.
 _MAX_DEPTH = 3
@@ -43,6 +43,10 @@ class Action:
     folder: str | None = None
     # Each script file the action was found in, with a fingerprint of its content.
     scripts: tuple[str, ...] = ()
+    # No code unlocks it.
+    refused: bool = False
+    # For `ccst tf apply`: the plan file's digest.
+    tf_digest: str = ""
 
 
 # ---------- git queries ----------
@@ -688,6 +692,123 @@ def _tool_change_actions(name: str, values: list[str], folder: str | None) -> It
         yield Action(GATE_CONFIG, "replaces or removes the installed gate")
 
 
+# ---------- terraform ----------
+
+_TF_NAMES = r"(?:terraform|tofu|terragrunt)"
+_TF_RE = re.compile(_TF_NAMES + r"(?:[-_.]\d[\d.]*)?")
+_TF_APPLY_TEXT_RE = re.compile(
+    r"\b" + _TF_NAMES + r"\b[^\n;|&]*?(?<![-\w])(?:apply|destroy)(?![-\w.])"
+)
+_TF_COMPUTED_TEXT_RE = re.compile(r"""\$\{?\w+\}?["']?\s+(?:apply|destroy)\b""")
+# `test` creates real infrastructure; `run --all` adds -auto-approve itself.
+_TF_REFUSED = frozenset({"apply", "destroy", "apply-all", "destroy-all", "test"})
+_TF_STATE = frozenset({"rm", "mv", "push", "replace-provider"})
+_TF_CHANGES = frozenset({"force-unlock", "import", "taint", "untaint", "refresh"})
+_TF_HELP = frozenset({"-help", "--help", "-h", "-version", "--version"})
+# Programs for which a word naming terraform is only text.
+_TF_TALKERS = frozenset(
+    {"echo", "printf", "grep", "rg", "git", "man", "which", "cat", "ls", "gh", "ccsched", "ccmsg", "ccst", "brew"}
+)
+_TF_TARGET_RE = re.compile(r"(?:apply|destroy)|(?:tf|terraform)[-_:].*(?:apply|destroy)")
+_TF_WORKFLOW_RE = re.compile(r"terraform|tofu|apply|destroy|infra", re.IGNORECASE)
+_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def mentions_terraform_apply(command: str) -> bool:
+    return _TF_APPLY_TEXT_RE.search(command) is not None
+
+
+def _refused(summary: str) -> Action:
+    return Action(TERRAFORM, summary, refused=True)
+
+
+def _terraform_actions(name: str, args: tuple[Word, ...], from_xargs: bool) -> Iterator[Action]:
+    values = [w.value for w in args]
+    if _TF_RE.fullmatch(name) is None:
+        if name in _TF_TALKERS:
+            return
+        # `docker run hashicorp/terraform apply`, `chamber exec x -- terraform destroy`.
+        for i, value in enumerate(values):
+            program = os.path.basename(value.split(":", 1)[0])
+            if _TF_RE.fullmatch(program) and {"apply", "destroy"} & set(values[i:]):
+                yield _refused(f"{name} runs terraform apply or destroy")
+                return
+        return
+    if _TF_HELP & set(values):
+        return
+    words = [w for w in args if not w.value.startswith("-")]
+    if from_xargs or (words and _computed(words[0])):
+        yield _refused(f"{name} with a subcommand worked out when it runs")
+        return
+    plain = [w.value for w in words]
+    wrapper = name.startswith("terragrunt")
+    # A wrapper's subcommand may come anywhere: `run --all apply`, `run -- apply`.
+    subcommands = set(plain if wrapper else plain[:1])
+    if _TF_REFUSED & subcommands:
+        yield _refused(f"{name} {' '.join(plain[:3])}, which changes real infrastructure")
+        return
+    pairs = list(zip(plain, plain[1:]))
+    if not wrapper:
+        pairs = pairs[:1]
+    changes = (
+        (any(a == "state" and b in _TF_STATE for a, b in pairs) and "-dry-run" not in values)
+        or ("workspace", "delete") in pairs
+        or bool(_TF_CHANGES & subcommands)
+        or (plain[:1] == ["init"] and bool({"-migrate-state", "-force-copy"} & set(values)))
+    )
+    if not changes:
+        return
+    call = f"{name} {' '.join(plain[:2])}"
+    if any(_computed(w) for w in args):
+        yield _refused(f"{call} with arguments worked out when it runs")
+    else:
+        yield Action(TERRAFORM, f"{call}, which changes Terraform state")
+
+
+def _other_infra_actions(name: str, values: list[str]) -> Iterator[Action]:
+    """Other ways to apply: other tools, build targets and remote triggers."""
+    words = _words(name, values)
+    applies = (
+        (name == "cdktf" and words[:1] in (["deploy"], ["destroy"]))
+        or (name == "pulumi" and words[:1] == ["up"])
+        or (name == "atlantis" and words[:1] == ["apply"])
+        or (name in _TASK_RUNNERS and any(_TF_TARGET_RE.fullmatch(w) for w in words))
+        or (
+            name == "gh" and words[:2] == ["workflow", "run"] and len(words) > 2
+            and _TF_WORKFLOW_RE.search(words[2]) is not None
+        )
+        or (name == "gh" and words[1:2] == ["comment"] and any("atlantis apply" in v for v in values))
+    )
+    if applies:
+        yield Action(TERRAFORM, f"{' '.join([name, *words[:3]])}, which may change infrastructure")
+
+
+def _canonical_apply(command: str) -> str | None:
+    """The plan digest if *command* is one ``ccst tf apply`` in the form ``ccst tf review``
+    prints, so that nothing in it is computed and nothing else runs with it."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if words[:3] != ["ccst", "tf", "apply"] or shlex.join(words) != command.strip():
+        return None
+    if words.count("--sha256") != 1 or words[-1] == "--sha256":
+        return None
+    digest = words[words.index("--sha256") + 1]
+    return digest if _DIGEST_RE.fullmatch(digest) else None
+
+
+def _runs_tf_apply(name: str, values: list[str]) -> bool:
+    if _TF_HELP & set(values) or name in ("echo", "printf", "grep", "rg", "git", "gh", "ccsched", "ccmsg"):
+        return False
+    if name == "ccst":
+        return values[:2] == ["tf", "apply"]
+    for i, value in enumerate(values):
+        if os.path.basename(value) == "ccst" or value.endswith("cli.ccst"):
+            return values[i + 1:i + 3] == ["tf", "apply"]
+    return False
+
+
 # ---------- the whole command ----------
 
 # `cd DIR` at the start of a line, DIR written literally, and what ends it.
@@ -763,6 +884,12 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         if any(r.search(command) for r in patterns):
             yield Action(PUBLISH, "a command the gate cannot read, which mentions a push or release", folder)
 
+    if (scan.opaque or scan.unreadable) and (
+        mentions_terraform_apply(command)
+        or ("terraform" in command and _TF_COMPUTED_TEXT_RE.search(command))
+    ):
+        yield _refused("a command the gate cannot read, which mentions terraform apply or destroy")
+
     line = _Line()
     if any(n == "gh" and [w.value for w in a][:2] == ["pr", "checkout"] for n, a, _ in scan.argvs):
         line.branches[line.repository(folder)] = ""
@@ -770,7 +897,7 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         yield from _git_actions(args, folder, protected, from_xargs, line)
 
     nested: list[str] = []
-    for name, args, _from_xargs in scan.argvs:
+    for name, args, from_xargs in scan.argvs:
         values = [w.value for w in args]
         if name == "gh":
             yield from _gh_actions(args, command)
@@ -783,6 +910,14 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         else:
             yield from _other_cloud_actions(name, values)
         yield from _publication_actions(name, values)
+        yield from _terraform_actions(name, args, from_xargs)
+        yield from _other_infra_actions(name, values)
+        if _runs_tf_apply(name, values):
+            digest = _canonical_apply(command) if depth == 0 else None
+            if digest is None:
+                yield _refused("ccst tf apply that is not alone on its line, as the review prints it")
+            else:
+                yield Action(TERRAFORM, "applies a reviewed Terraform plan", tf_digest=digest)
         yield from _tool_change_actions(name, values, folder)
         if _file_actions(name, args, folder, command):
             yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")

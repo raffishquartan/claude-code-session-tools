@@ -18,7 +18,7 @@ from hooks.pre_push import check_push
 
 from test_confirm_8digit import _assistant_text, _user, _write_transcript
 
-_ALL = frozenset({"publish", "cloud-delete", "sharing", "gate-config"})
+_ALL = frozenset({"publish", "cloud-delete", "sharing", "gate-config", "terraform"})
 _NOW = datetime.datetime(2026, 5, 10, 12, 1, tzinfo=datetime.timezone.utc)
 
 
@@ -243,3 +243,29 @@ def test_the_pre_push_command_refuses(tmp_path: Path) -> None:
         input=_PUSH_MAIN, cwd=repo, env=env, capture_output=True, text=True,
     )
     assert result.returncode == 1 and "no approval" in result.stderr
+
+
+def test_no_code_unlocks_a_raw_apply(tmp_path: Path) -> None:
+    result = _verify(_bash(tmp_path, "terraform apply"))
+    assert result.exit_code == 2 and "ccst tf review" in result.message
+    assert "APPROVE" not in result.message
+
+
+def test_an_approved_tf_apply_is_recorded_for_the_command(tmp_path: Path) -> None:
+    from hooks.gate_ledger import take_tf_approval
+
+    call = _bash(tmp_path, f"ccst tf apply p.tfplan --sha256 {'b' * 64} --creates 1 --updates 0")
+    _approve(tmp_path, call)
+    assert _verify(call).exit_code == 0
+    assert take_tf_approval(str(call["session_id"]), "b" * 64, "2000") is True
+
+
+def test_a_detector_fault_does_not_make_apply_approvable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: object) -> None:
+        raise RuntimeError("x")
+
+    monkeypatch.setattr("hooks.shell_actions.detect_command", broken)
+    result = _verify(_bash(tmp_path, "terraform apply"))
+    assert result.exit_code == 2 and "APPROVE" not in result.message

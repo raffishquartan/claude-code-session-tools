@@ -482,6 +482,30 @@ def _cmd_gate_pre_push(_args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_tf_review(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import tf_guard
+
+    try:
+        print(tf_guard.review(args.program, args.chdir, args.plan))
+    except tf_guard.GuardError as error:
+        print(f"ccst tf review: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_tf_apply(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import tf_guard
+
+    try:
+        stated = tf_guard.Removals(
+            args.creates, args.updates, tuple(args.destroys), tuple(args.replaces), tuple(args.forgets)
+        )
+        return tf_guard.apply(args.program, args.chdir, args.plan, args.sha256, stated)
+    except tf_guard.GuardError as error:
+        print(f"ccst tf apply: nothing applied: {error}", file=sys.stderr)
+        return 1
+
+
 def _project_dirs() -> list[Path]:
     """Every project folder under the configured session roots."""
     roots = [os.environ.get(v) for v in ("CLAUDE_SESSION_TOOLS_REPO_ROOT", "CLAUDE_SESSION_TOOLS_PROJ_ROOT")]
@@ -3848,6 +3872,28 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     gate_push_parser.add_argument("remote", nargs="*", help="The remote name and address git passes")
 
+    # ---- tf ----
+    tf_parser = sub.add_parser("tf", help="Review and apply a saved Terraform plan")
+    tf_sub = tf_parser.add_subparsers(dest="verb", metavar="<verb>")
+    tf_sub.required = True
+    tf_review_parser = tf_sub.add_parser(
+        "review", help="Show what a saved plan destroys or replaces, and the command that applies it",
+    )
+    tf_review_parser.set_defaults(func=_cmd_tf_review)
+    tf_apply_parser = tf_sub.add_parser("apply", help="Apply a reviewed plan, only if it is unchanged")
+    tf_apply_parser.add_argument("--sha256", required=True, help="The plan file's digest from the review")
+    for flag, what in (("--creates", "creates"), ("--updates", "updates in place")):
+        tf_apply_parser.add_argument(flag, type=int, required=True, metavar="N",
+                                     help=f"How many resources the plan {what}")
+    for flag, what in (("--destroys", "destroys"), ("--replaces", "replaces"), ("--forgets", "stops managing")):
+        tf_apply_parser.add_argument(flag, action="append", default=[], metavar="ADDRESS",
+                                     help=f"An address the plan {what} (repeatable)")
+    tf_apply_parser.set_defaults(func=_cmd_tf_apply)
+    for tf_verb in (tf_review_parser, tf_apply_parser):
+        tf_verb.add_argument("plan", help="The file written by terraform plan -out")
+        tf_verb.add_argument("--chdir", metavar="DIR", help="Passed to terraform as -chdir")
+        tf_verb.add_argument("--program", choices=("terraform", "tofu"), default="terraform")
+
     # ---- telemetry ----
     telemetry_parser = sub.add_parser("telemetry", help="Telemetry management commands")
     telemetry_sub = telemetry_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -5052,6 +5098,9 @@ def main() -> None:
             sys.exit(_cmd_skills_install(args))
         if args.verb == "uninstall":
             sys.exit(_cmd_skills_uninstall(args))
+
+    if args.noun == "tf":
+        sys.exit(args.func(args))
 
     if args.noun == "doctor":
         sys.exit(_cmd_doctor(args))

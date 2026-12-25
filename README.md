@@ -690,6 +690,7 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 | `publish` | a push to a protected branch or of a tag; `git push --all`/`--tags`; a push whose destination cannot be worked out; `gh pr merge`, `gh release create/edit/upload`, `gh workflow run` of a workflow named like a release, `gh repo create --push`, `gh repo sync <repo>`, GitHub API merge, ref, release and content changes; `uv`/`npm`/`pnpm`/`yarn`/`cargo`/`poetry publish`, `twine upload` (also as `python -m`), `gem push`, `docker push`; `make`/`just`/`npm run`/`yarn`/`pnpm` targets named `release`, `publish` or `deploy` |
 | `cloud-delete` | `aws` delete, terminate, purge and deregister operations, `s3 rm`/`rb`/`mv`/`sync --delete`; `gcloud`/`az` delete; `gsutil rm`; `bq rm`; `cdk`/`pulumi destroy`; `sam delete`; `serverless remove` |
 | `sharing` | making a repository public, creating any gist (a secret one is readable by whoever has its address); collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares, IAM, key and security group grants |
+| `terraform` | refused outright: `terraform`/`tofu`/`terragrunt` `apply`, `destroy` and `test` (see below). A code for: state and workspace removal, `import`, `taint`, `refresh`, `force-unlock`, `ccst tf apply`, `cdktf deploy`, `pulumi up`, `make`/`npm` targets and workflows named for apply or destroy |
 | `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
 
 Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`. `Bash` and `Monitor` commands
@@ -705,6 +706,24 @@ language, or a tool not listed above, can still act. MCP tools that do the same 
 are not recognised: list them in `CCST_CONFIRM_8DIGIT_GATED_TOOLS`. Only rules on the server (branch protection, rulesets) hold
 against whoever has the access token.
 
+**Applying Terraform.** With `terraform` on, a session changes infrastructure in three steps:
+
+```sh
+terraform plan -out=x.tfplan
+ccst tf review x.tfplan      # what it creates, updates, destroys and replaces, and the apply line
+ccst tf apply x.tfplan ...   # that line, on its own; it asks for a code
+```
+
+A session cannot apply a plan that destroys, replaces or forgets data stores, buckets, keys, secrets, queues, zones,
+registries, identities or containers of other resources; that removes more than 20 resources; or that runs provisioners
+or provider actions. Run those in your own terminal. Add types with `CCST_TF_PROTECTED_TYPES` (comma-separated).
+In-place updates that lose data are only counted. `tofu` is chosen with `--program tofu`.
+
+The only firm control is what the session's cloud credentials allow. Give sessions a read-only profile (for AWS, a role
+with the `ReadOnlyAccess` policy, set as `AWS_PROFILE` in the `env` block of the settings), keep write credentials for
+your own terminal, and check with `aws sts get-caller-identity` from a session. A guarded apply then needs you to
+give it write access for that run.
+
 **Git push hook (optional backstop).** A `pre-push` git hook holding
 
 ```sh
@@ -718,6 +737,10 @@ repository that sets its own `core.hooksPath` needs the hook there too.
 
 | Error | Fix |
 |-------|-----|
+| `No code unlocks this` for Terraform | Claude plans to a file, runs `ccst tf review`, then the printed `ccst tf apply` line |
+| `the plan removes protected resources` | run `terraform apply` yourself |
+| `no code has been used for this plan` | Claude runs the `ccst tf apply` line as a command of its own |
+| `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 
