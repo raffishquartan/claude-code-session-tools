@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import os
@@ -11,7 +12,8 @@ import pytest
 
 from cc_session_tools.lib.rules import encode_cwd
 from cc_session_tools.lib.confirm_gate_exceptions import ExceptionRule, parse_exceptions
-from hooks.confirm_8digit import _gated_tools_from_env, main, verify
+from hooks.approval import approval_line
+from hooks.confirm_8digit import VerificationResult, _gated_tools_from_env, main, verify
 from hooks.confirm_8digit import markers_dir as confirm_8digit_markers_dir
 from hooks.marker_allow import markers_dir as marker_allow_markers_dir
 
@@ -61,7 +63,17 @@ def _no_real_telegram_sends(monkeypatch: pytest.MonkeyPatch) -> None:
     those two env vars directly, before ever falling back to ~/.creds. Default every test to a
     no-op stub; tests that specifically assert on Telegram behavior install their own via
     _patch_send_telegram, which overrides this one for that test."""
-    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message: True)
+    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: True)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_clock_and_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Fixture timestamps are fixed, so the clock is too; HOME holds the ledger."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("CCST_ENFORCE_8DIGIT", raising=False)
+    now = datetime.datetime(2026, 5, 10, 12, 1, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr("hooks.confirm_8digit._now", lambda: now)
+    monkeypatch.setattr("hooks.confirm_8digit._FLUSH_WAIT_S", 0.0)
 
 
 # ---------- transcript builder ----------
@@ -86,6 +98,7 @@ def _write_transcript(
 def _user(text: str, ts: str = "2026-05-10T12:00:00.000Z") -> dict[str, object]:
     return {
         "type": "user",
+        "origin": {"kind": "human"},
         "timestamp": ts,
         "message": {"role": "user", "content": text},
     }
@@ -104,17 +117,9 @@ def _assistant_text(
     }
 
 
-def _assistant_tool_use(
-    name: str, ts: str = "2026-05-10T12:00:00.000Z"
-) -> dict[str, object]:
-    return {
-        "type": "assistant",
-        "timestamp": ts,
-        "message": {
-            "role": "assistant",
-            "content": [{"type": "tool_use", "name": name, "input": {}, "id": "x"}],
-        },
-    }
+def _offer(code: str, hook_input: dict[str, object]) -> dict[str, object]:
+    line = approval_line(str(hook_input["tool_name"]), hook_input["tool_input"])  # type: ignore[arg-type]
+    return _assistant_text(f"```\n{line}\n```\nRespond with {code} to confirm.")
 
 
 def _hook_input(
@@ -166,7 +171,7 @@ def test_main_allows_would_be_gated_tool_when_env_var_unset(
     CCST ships no default gated tools."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", raising=False)
-    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message: True)
+    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: True)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input(session_id="missing"))))
     assert main() == 0
 
@@ -178,7 +183,7 @@ def test_main_gates_a_tool_named_in_the_env_var(
     normal verification flow (here: missing transcript, which always blocks)."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__send_message")
-    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message: True)
+    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: True)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input(session_id="missing"))))
     assert main() == 2
 
@@ -232,10 +237,7 @@ def test_allow_when_three_conditions_met(
         "/tmp/x",
         "sid",
         [
-            _assistant_text(
-                "Respond with 12345678 only if you want me to send.",
-                ts="2026-05-10T12:00:00.000Z",
-            ),
+            _offer("12345678", _hook_input()),
             _user("12345678", ts="2026-05-10T12:00:30.000Z"),
         ],
     )
@@ -306,30 +308,6 @@ def test_block_when_no_preceding_offer(
     result = verify(_hook_input(), _TEST_GATED_TOOLS)
     assert result.exit_code == 2
     assert "respond with" in result.message.lower()
-
-
-def test_block_when_gated_tool_already_fired_in_window(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "block")
-    _write_transcript(
-        tmp_path,
-        "/tmp/x",
-        "sid",
-        [
-            _assistant_text(
-                "Respond with 12345678 ...", ts="2026-05-10T12:00:00.000Z"
-            ),
-            _user("12345678", ts="2026-05-10T12:00:30.000Z"),
-            _assistant_tool_use(
-                "mcp__example__send_message", ts="2026-05-10T12:00:31.000Z"
-            ),
-        ],
-    )
-    result = verify(_hook_input(), _TEST_GATED_TOOLS)
-    assert result.exit_code == 2
-    assert "replay" in result.message.lower()
 
 
 def test_block_when_reply_gap_exceeds_30_minutes(
@@ -911,7 +889,7 @@ def test_main_unexpected_error_propagates_in_warn_mode(
 def _patch_send_telegram(monkeypatch: pytest.MonkeyPatch, *, returns: bool = True) -> list[str]:
     calls: list[str] = []
 
-    def fake_send(message: str) -> bool:
+    def fake_send(message: str, **kwargs: object) -> bool:
         calls.append(message)
         return returns
 
@@ -932,8 +910,7 @@ def test_block_sends_telegram_notification(
     result = verify(_hook_input(), _TEST_GATED_TOOLS)
 
     assert result.exit_code == 2
-    assert len(calls) == 1
-    assert calls[0] == result.message
+    assert calls == ["[8digit-block] mcp__example__send_message: confirmation needed"]
 
 
 def test_warn_sends_telegram_notification(
@@ -949,8 +926,7 @@ def test_warn_sends_telegram_notification(
     result = verify(_hook_input(), _TEST_GATED_TOOLS)
 
     assert result.exit_code == 0
-    assert len(calls) == 1
-    assert calls[0] == result.message
+    assert calls == ["[8digit-warn] mcp__example__send_message: confirmation needed"]
 
 
 def test_allowed_call_sends_no_telegram_notification(
@@ -964,10 +940,7 @@ def test_allowed_call_sends_no_telegram_notification(
         "/tmp/x",
         "sid",
         [
-            _assistant_text(
-                "Respond with 12345678 only if you want me to send.",
-                ts="2026-05-10T12:00:00.000Z",
-            ),
+            _offer("12345678", _hook_input()),
             _user("12345678", ts="2026-05-10T12:00:30.000Z"),
         ],
     )
@@ -1005,3 +978,202 @@ def test_telegram_failure_does_not_change_gate_decision(
 
     assert result.exit_code == 2
     assert "[8digit-block]" in result.message
+
+
+# ---------- enforcement and unreadable input ----------
+
+
+def _approved(*records: dict[str, object]) -> None:
+    _write_transcript(Path(os.environ["HOME"]), "/tmp/x", "sid", list(records))
+
+
+def _run(**kwargs: object) -> VerificationResult:
+    return verify(_hook_input(**kwargs), _TEST_GATED_TOOLS)  # type: ignore[arg-type]
+
+
+def _good_exchange() -> tuple[dict[str, object], dict[str, object]]:
+    return (
+        _offer("12345678", _hook_input()),
+        _user("12345678", ts="2026-05-10T12:00:30.000Z"),
+    )
+
+
+def test_enforces_when_variable_unset() -> None:
+    _approved(_user("hi"))
+    assert _run().exit_code == 2
+
+
+@pytest.mark.parametrize("raw", ["", "not json", "[1]", '"text"'])
+def test_main_unreadable_input_blocks(raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    assert main() == 2
+
+
+def test_main_unreadable_input_passes_in_warn_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "warn")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("not json"))
+    assert main() == 0
+
+
+def test_non_object_tool_input_blocks() -> None:
+    payload = _hook_input()
+    payload["tool_input"] = "to=someone"
+    assert verify(payload, _TEST_GATED_TOOLS).exit_code == 2
+
+
+def test_main_ledger_failure_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: object) -> bool:
+        raise OSError("disk full")
+
+    _approved(*_good_exchange())
+    monkeypatch.setattr("hooks.gate_ledger.record_use", broken)
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", _TEST_GATED_TOOLS[0])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input(tool_name=_TEST_GATED_TOOLS[0]))))
+    monkeypatch.setattr("hooks.confirm_8digit._gated_tools_from_env", lambda: ["mcp__example__send_message"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input())))
+    assert main() == 2
+
+
+# ---------- only the human approves ----------
+
+
+def test_prompt_without_human_origin_does_not_approve() -> None:
+    offer, reply = _good_exchange()
+    del reply["origin"]
+    _approved(offer, reply)
+    assert _run().exit_code == 2
+
+
+def test_task_notification_after_code_does_not_cancel_it() -> None:
+    notification = {
+        "type": "user",
+        "timestamp": "2026-05-10T12:00:40.000Z",
+        "origin": {"kind": "task-notification"},
+        "message": {"role": "user", "content": "done"},
+    }
+    _approved(*_good_exchange(), notification)
+    assert _run().exit_code == 0
+
+
+def test_tool_result_after_code_does_not_cancel_it() -> None:
+    result_record = {
+        "type": "user",
+        "timestamp": "2026-05-10T12:00:40.000Z",
+        "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]},
+    }
+    _approved(*_good_exchange(), result_record)
+    assert _run().exit_code == 0
+
+
+def _queued(text: str) -> dict[str, object]:
+    return {
+        "type": "attachment",
+        "timestamp": "2026-05-10T12:00:45.000Z",
+        "attachment": {"type": "queued_command", "origin": {"kind": "human"}, "prompt": text},
+    }
+
+
+def test_queued_human_message_after_code_cancels_it() -> None:
+    _approved(*_good_exchange(), _queued("stop"))
+    assert _run().exit_code == 2
+
+
+def test_code_queued_while_working_approves() -> None:
+    _approved(_offer("12345678", _hook_input()), _queued("12345678"))
+    assert _run().exit_code == 0
+
+
+def test_interrupt_after_code_cancels_it() -> None:
+    interrupt = {
+        "type": "user",
+        "timestamp": "2026-05-10T12:00:40.000Z",
+        "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]},
+    }
+    _approved(*_good_exchange(), interrupt)
+    assert _run().exit_code == 2
+
+
+def test_code_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    later = datetime.datetime(2026, 5, 10, 12, 31, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr("hooks.confirm_8digit._now", lambda: later)
+    _approved(*_good_exchange())
+    assert "more than 30 minutes ago" in _run().message
+
+
+# ---------- the approval line ----------
+
+
+def test_block_message_gives_the_line() -> None:
+    _approved(_user("hi"))
+    line = approval_line("mcp__example__send_message", {"recipient": "n", "message": "m"})
+    assert line in _run().message.splitlines()
+
+
+def test_offer_without_the_line_does_not_approve() -> None:
+    _approved(
+        _assistant_text("Respond with 12345678 to send."),
+        _user("12345678", ts="2026-05-10T12:00:30.000Z"),
+    )
+    result = _run()
+    assert result.exit_code == 2
+    assert "approval line" in result.message
+
+
+def test_changed_input_does_not_match_the_approval() -> None:
+    _approved(*_good_exchange())
+    assert _run(tool_input={"recipient": "someone-else", "message": "m"}).exit_code == 2
+
+
+@pytest.mark.parametrize("wrap", ["<!-- {line} -->", "quoted {line} in prose", "<!--\n{line}"])
+def test_hidden_or_buried_line_does_not_approve(wrap: str) -> None:
+    line = approval_line("mcp__example__send_message", {"recipient": "n", "message": "m"})
+    _approved(
+        _assistant_text(wrap.format(line=line) + "\nRespond with 12345678"),
+        _user("12345678", ts="2026-05-10T12:00:30.000Z"),
+    )
+    assert _run().exit_code == 2
+
+
+def test_two_codes_in_one_offer_approve_nothing() -> None:
+    line = approval_line("mcp__example__send_message", {"recipient": "n", "message": "m"})
+    _approved(
+        _assistant_text(f"{line}\nRespond with 12345678\nor respond with 87654321"),
+        _user("12345678", ts="2026-05-10T12:00:30.000Z"),
+    )
+    assert "more than one code" in _run().message
+
+
+def test_line_shows_recipient_first_and_every_key() -> None:
+    line = approval_line("mcp__example__send", {"body": "x" * 500, "to": "a@example.com", "subject": "hi\nthere"})
+    assert line.startswith("APPROVE mcp__example__send | to=a@example.com | body=" + "x" * 80 + "...")
+    assert "subject=hi there" in line
+    assert "\n" not in line
+
+
+# ---------- one use per approved action ----------
+
+
+def test_same_call_runs_once() -> None:
+    _approved(*_good_exchange())
+    assert _run().exit_code == 0
+    assert "already run" in _run().message
+
+
+def test_another_session_cannot_reuse_a_code() -> None:
+    _approved(*_good_exchange())
+    _write_transcript(Path(os.environ["HOME"]), "/tmp/x", "fork", list(_good_exchange()))
+    assert _run().exit_code == 0
+    assert _run(session_id="fork").exit_code == 2
+
+
+def test_one_code_runs_each_listed_call_once() -> None:
+    second = {"recipient": "o", "message": "m"}
+    first_line = approval_line("mcp__example__send_message", {"recipient": "n", "message": "m"})
+    second_line = approval_line("mcp__example__send_message", second)
+    _approved(
+        _assistant_text(f"```\n{first_line}\n{second_line}\n```\nRespond with 12345678"),
+        _user("12345678", ts="2026-05-10T12:00:30.000Z"),
+    )
+    assert _run().exit_code == 0
+    assert _run(tool_input=second).exit_code == 0
+    assert _run(tool_input=second).exit_code == 2

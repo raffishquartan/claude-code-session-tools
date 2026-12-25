@@ -138,6 +138,7 @@ from cc_session_tools import __version__
 from cc_session_tools.hooks_install import (
     load_json,
     merge_hook_settings,
+    set_gate_failure_mode,
     prune_stale_hooks,
     write_json_atomic,
 )
@@ -452,6 +453,21 @@ def _cmd_skills_uninstall(args: argparse.Namespace) -> int:
     return 1 if errors else 0
 
 
+# ---------- gate ----------
+
+
+def _cmd_gate_log(args: argparse.Namespace) -> int:
+    from hooks.gate_ledger import recent_uses
+
+    uses = recent_uses(args.limit)
+    if not uses:
+        print("No approvals have been used.")
+        return 0
+    for row in uses:
+        print(f"{row['used_at'][:19]}  {row['session_id'][:8]}  {row['line']}")
+    return 0
+
+
 # ---------- hooks install ----------
 
 
@@ -495,6 +511,7 @@ def _cmd_hooks_install(args: argparse.Namespace) -> int:
     # fires on every event it was bound to.
     pruned, removals = prune_stale_hooks(target)
     merged, additions = merge_hook_settings(source_settings=source, target_settings=pruned)
+    merged, failure_mode_changed = set_gate_failure_mode(merged)
 
     inventory = _bundle_inventory(source)
     added_keys = {(a.event, a.matcher, a.command) for a in additions}
@@ -506,7 +523,10 @@ def _cmd_hooks_install(args: argparse.Namespace) -> int:
             matcher_label = f" [{r.matcher}]" if r.matcher else ""
             print(f"  - remove  {r.event}{matcher_label}: {r.command}")
 
-    if not additions and not removals:
+    if failure_mode_changed:
+        print("\n8-digit gate: updating whether a failed or timed-out gate blocks the call (onFailure).")
+
+    if not additions and not removals and not failure_mode_changed:
         print("\nAlready up to date — nothing to add.")
         return 0
 
@@ -3763,6 +3783,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Fragments dir to remove from (may repeat; default: ~/.shellrc.d)",
     )
 
+    # ---- gate ----
+    gate_parser = sub.add_parser("gate", help="The 8-digit confirmation gate")
+    gate_sub = gate_parser.add_subparsers(dest="verb", metavar="<verb>")
+    gate_sub.required = True
+    gate_log_parser = gate_sub.add_parser("log", help="List the approvals that have been used, newest first")
+    gate_log_parser.add_argument("--limit", type=int, default=20, metavar="N", help="Rows to show (default 20)")
+    gate_log_parser.set_defaults(func=_cmd_gate_log)
+
     # ---- telemetry ----
     telemetry_parser = sub.add_parser("telemetry", help="Telemetry management commands")
     telemetry_sub = telemetry_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -4976,6 +5004,10 @@ def main() -> None:
             sys.exit(_cmd_shell_install(args))
         if args.verb == "uninstall":
             sys.exit(_cmd_shell_uninstall(args))
+
+    if args.noun == "gate":
+        if args.verb == "log":
+            sys.exit(_cmd_gate_log(args))
 
     if args.noun == "telemetry":
         if args.verb == "trim":

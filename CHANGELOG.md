@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-25
+
+### Changed
+
+- **Breaking:** the 8-digit gate enforces by default. Set `CCST_ENFORCE_8DIGIT=warn` for the old warn-only behaviour.
+- **Breaking:** a code approves only the actions whose approval lines are shown with it. The gate prints the line when it blocks a call.
+- While a tool is gated and enforced, the gate's registration sets `onFailure: "block"`, so a gate that times out or cannot start
+  stops the call. This needs Claude Code 2.1.295 or later. If `ccst` itself is broken, every tool call is then blocked: remove
+  `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json` from a terminal.
+- Telegram notices from the gate name the tool only.
+
+### Added
+
+- `ccst gate log` lists the approvals that have been used.
+- `ccst doctor` check `confirm-8digit:on-failure`.
+
+### Fixed
+
+- A code could be reused by subagents, could approve a different action from the one offered, and could be supplied by a prompt
+  that did not come from the user.
+- Malformed hook input no longer lets a gated call through.
+
 ## [5.17.2] - 2026-12-25
 
 ### Documentation

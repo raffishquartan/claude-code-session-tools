@@ -452,7 +452,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   8-digit code and you type it back in your own message before the call runs. Gate tools
   with `CCST_CONFIRM_8DIGIT_GATED_TOOLS="tool_a,tool_b"` (none are gated by default). A code
   that came from another agent or a file never counts. The author uses this to stop Claude
-  Code from merging PR's without consent. Nothing is exempt from the code unless you
+  Code from merging PR's without consent. A code approves only the actions shown beside it
+  (see [What a code approves](#what-a-code-approves)). Nothing is exempt from the code unless you
   configure an exception (see [Confirmation gate exceptions](#confirmation-gate-exceptions)).
 - **`context-window-warning`** - a non-blocking nudge toward `/compact` at 150k and 200k
   tokens. Its percentage uses the context window Claude Code reports to the hook (Claude Code
@@ -627,6 +628,32 @@ exceptions at all (fail closed), and each gated call prints the reason. In block
 reads both variables from `~/.claude/settings.json` `env`, else its own shell; a value set only
 in `settings.local.json`, project or managed settings is applied by Claude Code but not seen by
 doctor.
+
+### What a code approves
+
+When the gate blocks a call it prints an approval line naming the tool, every input value (each cut to 80 characters) and an
+identifier of the exact input. Claude shows that line in a code block with a new code; you type the code. The call then runs
+once. A code is refused when:
+
+- the line is missing, edited, or inside an HTML comment, or the message offers two codes
+- your reply is anything but the eight digits, or you typed something else or interrupted afterwards
+- more than 30 minutes passed between the offer and your reply, or between your reply and the call
+- the code has already run that exact call, in any session or subagent (`ccst gate log` lists uses)
+
+Only messages the transcript marks as yours count, so a prompt fed in by another process does not.
+
+**Failing closed.** The gate enforces unless `CCST_ENFORCE_8DIGIT=warn`. While a tool is gated and enforced,
+`ccst hooks install --apply` sets `onFailure: "block"` on its registration (Claude Code 2.1.295 or later), so a gate that times
+out or cannot start stops the call. Run that command after changing the gated list or the mode; `ccst doctor` FAILs
+`confirm-8digit:on-failure` until you do.
+
+| Error | Fix |
+|-------|-----|
+| `the offer does not hold this call's approval line` | Claude shows the printed line unchanged, in a code block, with a new code |
+| `has already run this exact call` | Ask for a new code |
+| `the code was typed more than 30 minutes ago` | Ask for a new code |
+| `transcript not found` | Run from a real Claude Code session |
+| Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
 
 | Message                                                            | Fix                                                                                     |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |

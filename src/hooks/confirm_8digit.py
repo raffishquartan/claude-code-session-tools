@@ -1,21 +1,16 @@
 """8-digit confirmation guard hook.
 
-Reads a CC PreToolUse JSON payload from stdin and decides whether to allow,
-warn, or block the tool call. The decision rests on three transcript-based
-checks (configured exceptions short-circuit them):
+Reads a CC PreToolUse JSON payload from stdin and decides whether a gated call runs. Configured
+exceptions short-circuit; otherwise all of these must hold:
 
-  1. The latest user turn in the parent transcript is *exactly* 8 digits.
-  2. The assistant turn immediately preceding that user turn offered the
-     same 8-digit code via "Respond with ... <code>".
-  3. No gated tool has already fired *after* that user turn (replay defence).
+  1. The human's latest message is *exactly* 8 digits, typed less than 30 minutes ago.
+  2. The assistant message before it asked for that code and no other, within 30 minutes.
+  3. That message holds this call's approval line (:mod:`hooks.approval`) as a whole line.
+  4. That code has not already run this exact call (:mod:`hooks.gate_ledger`).
 
-If all three hold and the assistant-to-user reply gap is under 30 minutes,
-the call is allowed. Otherwise the hook either prints a warning (default,
-``CCST_ENFORCE_8DIGIT=warn``) or blocks with exit 2 (``=block``) - and, either
-way, pushes the same message as a Telegram notification via
-``lib.scheduler.notify.send_telegram`` (best-effort; never changes the exit
-code or stderr message on its own failure), so the block/warn reaches the
-user even when they are away from the terminal.
+Otherwise the call is blocked with exit 2 and the message says what to show the user. Only
+``CCST_ENFORCE_8DIGIT=warn`` lets it through with a warning. Either way a short Telegram
+notification is sent (best-effort, tool name only).
 
 Exceptions come only from the ``CCST_CONFIRM_8DIGIT_EXCEPTIONS`` env var (a JSON
 array of rules, see :mod:`cc_session_tools.lib.confirm_gate_exceptions`); CCST
@@ -32,16 +27,16 @@ ships in a public repo and which tools a deployment considers sensitive
 enough to gate is that deployment's own configuration, not CCST's. When the
 variable is unset, no tool is gated.
 
-Fail-safe: when the transcript cannot be located the hook ALWAYS exits 2
-with a clear message, regardless of CCST_ENFORCE_8DIGIT, because we cannot
-verify confirmation without it. With ``CCST_ENFORCE_8DIGIT=block``, any
-unexpected error also exits 2: Claude Code treats every other non-zero exit
-as non-blocking, so a crash would otherwise let the gated call through.
+Fail-safe: a missing transcript always exits 2, and while enforcing so do unreadable input and
+any unexpected error: Claude Code treats every other non-zero exit as non-blocking, so a crash
+would otherwise let the call through. A hook that times out or cannot start is covered by
+``onFailure: block`` on the registration.
 """
 from __future__ import annotations
 
 import dataclasses
 import datetime
+import functools
 import json
 import os
 import sys
@@ -57,19 +52,24 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
     parse_exceptions,
     parse_gated_tools,
 )
-from cc_session_tools.lib.scheduler.notify import send_telegram
+from cc_session_tools.lib.scheduler.notify import post_json, send_telegram
+from hooks import gate_ledger
+from hooks.approval import action_id, approval_line, offer_holds
 from hooks.markers import markers_dir
 from hooks.transcript import (
     TranscriptNotFound,
     Turn,
-    find_intervening_gated_call,
-    find_preceding_assistant_offer,
+    find_preceding_offer,
     find_recent_8digit,
     load_transcript,
+    offered_codes,
 )
 
 _MARKER_TTL_S = 60 * 60  # 1 hour
-_GAP_LIMIT_S = 30 * 60  # 30 minutes between offer and reply
+_GAP_LIMIT_S = 30 * 60  # 30 minutes between offer and reply, and between reply and call
+_FLUSH_WAIT_S = 1.0  # the transcript can lag behind the conversation
+_FLUSH_POLL_S = 0.1
+_TELEGRAM_TIMEOUT_S = 3
 
 
 def _gated_tools_from_env() -> list[str]:
@@ -160,35 +160,62 @@ def _check_exceptions(
     return None
 
 
-# ---------- gap check ----------
+# ---------- approval check ----------
+
+
+def _enforcing() -> bool:
+    return os.environ.get("CCST_ENFORCE_8DIGIT", "block").strip().lower() != "warn"
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone.utc)
 
 
 def _parse_iso(ts: str) -> datetime.datetime | None:
     try:
         return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except (ValueError, TypeError):
+    except ValueError:
         return None
 
 
-def _gap_ok(turns: list[Turn], user_idx: int) -> bool:
-    """True iff the most recent assistant turn before user_idx is within
-    ``_GAP_LIMIT_S`` of the user turn. Missing/unparseable timestamps fail
-    closed (return False)."""
+def _within_gap(earlier: datetime.datetime, later: datetime.datetime) -> bool:
+    return (later - earlier).total_seconds() <= _GAP_LIMIT_S
+
+
+def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]:
+    """The code that approves *line*, or the reasons there is none."""
+    found = find_recent_8digit(turns)
+    if found is None:
+        return None, ["the user's latest message is not exactly 8 digits"]
+    code, user_idx = found
+    offer = find_preceding_offer(turns, user_idx)
+    if offer is None or code not in offered_codes(offer):
+        return None, [f"no preceding assistant 'Respond with {code}' offer"]
+    failures: list[str] = []
+    if offered_codes(offer) != {code}:
+        failures.append("the offer asks for more than one code")
+    if not offer_holds(offer, line):
+        failures.append("the offer does not hold this call's approval line")
     user_ts = _parse_iso(turns[user_idx].timestamp)
-    if user_ts is None:
-        return False
-    for idx in range(user_idx - 1, -1, -1):
-        if turns[idx].role == "assistant":
-            asst_ts = _parse_iso(turns[idx].timestamp)
-            if asst_ts is None:
-                return False
-            return (user_ts - asst_ts).total_seconds() <= _GAP_LIMIT_S
-        if turns[idx].role == "user":
-            return False
-    return False
+    offer_ts = next(
+        (_parse_iso(t.timestamp) for t in reversed(turns[:user_idx]) if t.role == "assistant"), None
+    )
+    if user_ts is None or offer_ts is None or not _within_gap(offer_ts, user_ts):
+        failures.append("assistant-to-user reply gap exceeds 30 minutes (or timestamps unparseable)")
+    elif not _within_gap(user_ts, _now()):
+        failures.append("the code was typed more than 30 minutes ago")
+    return (None, failures) if failures else (code, [])
 
 
 # ---------- main verify logic ----------
+
+
+def _notify(tool_name: str, outcome: str) -> None:
+    # Tool name only: the input may hold message text or addresses.
+    send_telegram(
+        f"[8digit-{outcome}] {tool_name}: confirmation needed",
+        post=functools.partial(post_json, timeout=_TELEGRAM_TIMEOUT_S),
+    )
 
 
 def verify(
@@ -197,20 +224,21 @@ def verify(
     exceptions: Sequence[ExceptionRule] = (),
 ) -> VerificationResult:
     tool_name = str(hook_input.get("tool_name", ""))
-    tool_input_raw = hook_input.get("tool_input")
-    tool_input = tool_input_raw if isinstance(tool_input_raw, dict) else {}
-    session_id = str(hook_input.get("session_id", ""))
-    # Prefer CLAUDE_PROJECT_DIR (always the project root) over hook_input["cwd"],
-    # which for Bash tool calls reflects the bash working directory and changes
-    # with `cd` — it is NOT reliable for locating the session transcript.
-    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
-    enforce = os.environ.get("CCST_ENFORCE_8DIGIT", "warn").strip().lower()
 
     # 0. Only gated tools are subject to confirmation. Any other tool is
     #    allowed unconditionally - this makes a no-matcher catch-all hook
     #    registration safe (it would otherwise block every tool call).
     if tool_name not in gated_tools:
         return VerificationResult(exit_code=0, message="")
+
+    tool_input = hook_input.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return _refuse(tool_name, "the tool input is not an object")
+    session_id = str(hook_input.get("session_id", ""))
+    # Prefer CLAUDE_PROJECT_DIR (always the project root) over hook_input["cwd"],
+    # which for Bash tool calls reflects the bash working directory and changes
+    # with `cd` — it is NOT reliable for locating the session transcript.
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
 
     # 1. Configured exceptions short-circuit before any transcript lookup.
     exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
@@ -220,72 +248,56 @@ def verify(
             message=f"[8digit-allow] {tool_name}: {exception_reason}",
         )
 
-    # 2. Locate transcript. Missing transcript ALWAYS blocks - we cannot
-    #    verify the confirmation without it.
+    # 2. Read the approval from the transcript. A missing transcript ALWAYS
+    #    blocks - we cannot verify the confirmation without it.
+    line = approval_line(tool_name, tool_input)
+    deadline = time.monotonic() + _FLUSH_WAIT_S
     try:
-        turns = load_transcript(session_id=session_id, cwd=cwd)
+        code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line)
+        while code is None and time.monotonic() < deadline:
+            time.sleep(_FLUSH_POLL_S)
+            code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line)
     except TranscriptNotFound as e:
-        message = (
-            f"[8digit-block] cannot verify 8-digit confirmation for "
-            f"{tool_name}: transcript not found ({e}). Re-run from a real "
-            f"Claude Code session, or set the appropriate skill marker."
-        )
-        send_telegram(message)
-        return VerificationResult(exit_code=2, message=message)
-
-    # 3. Three-part verification.
-    failures: list[str] = []
-    found = find_recent_8digit(turns)
-    if found is None:
-        failures.append("latest user turn is not exactly 8 digits")
-        verified = False
-        user_idx = -1
-        code = ""
-    else:
-        code, user_idx = found
-        if not find_preceding_assistant_offer(turns, user_idx, code):
-            failures.append(
-                f"no preceding assistant 'Respond with {code}' offer"
-            )
-        if find_intervening_gated_call(turns, user_idx, gated_tools):
-            failures.append(
-                "a gated tool has already fired after this user turn (replay)"
-            )
-        if not _gap_ok(turns, user_idx):
-            failures.append(
-                "assistant-to-user reply gap exceeds 30 minutes "
-                "(or timestamps unparseable)"
-            )
-        verified = not failures
-
-    if verified:
+        _notify(tool_name, "block")
         return VerificationResult(
-            exit_code=0,
-            message=f"[8digit-allow] {tool_name}: code {code} verified",
+            exit_code=2,
+            message=f"[8digit-block] cannot verify 8-digit confirmation for "
+            f"{tool_name}: transcript not found ({e}). Re-run from a real "
+            f"Claude Code session, or set the appropriate skill marker.",
         )
 
-    detail = "; ".join(failures) if failures else "verification failed"
-    if enforce == "block":
-        message = (
-            f"[8digit-block] {tool_name}: {detail}. Generate a fresh "
-            f"8-digit code, share it as 'Respond with NNNNNNNN ...', and "
-            f"only proceed if the user replies with exactly that string."
-        )
-        send_telegram(message)
-        return VerificationResult(exit_code=2, message=message)
-    message = (
-        f"[8digit-warn] {tool_name}: {detail}. "
-        f"(Set CCST_ENFORCE_8DIGIT=block to enforce.)"
+    # 3. Spend the approval.
+    if code is not None:
+        if gate_ledger.record_use(
+            code, action_id(tool_name, tool_input), session_id, line, _now().isoformat()
+        ):
+            return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
+        failures = [f"code {code} has already run this exact call"]
+
+    return _refuse(
+        tool_name,
+        "; ".join(failures) + ". To ask for approval, send one message holding this line, "
+        "unchanged, in a code block, then 'Respond with NNNNNNNN' with a new code from the "
+        f"generate-8digit-code skill. Proceed only if the user replies with those digits.\n{line}",
     )
-    send_telegram(message)
-    return VerificationResult(exit_code=0, message=message)
+
+
+def _refuse(tool_name: str, detail: str) -> VerificationResult:
+    if _enforcing():
+        _notify(tool_name, "block")
+        return VerificationResult(exit_code=2, message=f"[8digit-block] {tool_name}: {detail}")
+    _notify(tool_name, "warn")
+    return VerificationResult(
+        exit_code=0,
+        message=f"[8digit-warn] {tool_name}: {detail}\n(CCST_ENFORCE_8DIGIT=warn: not enforced.)",
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     try:
         return _run()
     except Exception as e:
-        if os.environ.get("CCST_ENFORCE_8DIGIT", "warn").strip().lower() != "block":
+        if not _enforcing():
             raise
         print(
             f"[8digit-block] unexpected error in the confirmation gate "
@@ -298,13 +310,13 @@ def main(argv: list[str] | None = None) -> int:
 def _run() -> int:
     raw = sys.stdin.read()
     try:
-        data = json.loads(raw) if raw.strip() else {}
+        data = json.loads(raw)
     except json.JSONDecodeError as e:
-        print(f"[8digit-warn] malformed hook input JSON: {e}", file=sys.stderr)
-        return 0
+        print(f"[8digit-block] malformed hook input JSON: {e}", file=sys.stderr)
+        return 2 if _enforcing() else 0
     if not isinstance(data, dict):
-        print("[8digit-warn] hook input is not a JSON object", file=sys.stderr)
-        return 0
+        print("[8digit-block] hook input is not a JSON object", file=sys.stderr)
+        return 2 if _enforcing() else 0
     gated_tools = _gated_tools_from_env()
     parsed = parse_exceptions(os.environ.get(EXCEPTIONS_ENV_VAR))
     if parsed.error is not None and str(data.get("tool_name", "")) in gated_tools:
