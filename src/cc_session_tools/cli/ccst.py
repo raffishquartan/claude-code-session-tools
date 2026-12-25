@@ -91,6 +91,7 @@ Current subcommands:
                                  Run from a plain terminal, not inside Claude Code
                                  — the delete steps are blocked by bash-hard-deny.
   gate log                       List the 8-digit approvals that have been used.
+  gate verify                    Check that every action on the required list still needs a code.
   claude-md install [--section ID]  Add/update the managed section(s) in
                                  ~/.claude/CLAUDE.md (messaging, workflow, agents,
                                  confirm-gate, date-format). Omit --section for all five.
@@ -467,6 +468,35 @@ def _cmd_gate_log(args: argparse.Namespace) -> int:
     for row in uses:
         print(f"{row['used_at'][:19]}  {row['session_id'][:8]}  {row['line']}")
     return 0
+
+
+def _project_dirs() -> list[Path]:
+    """Every project folder under the configured session roots."""
+    roots = [os.environ.get(v) for v in ("CLAUDE_SESSION_TOOLS_REPO_ROOT", "CLAUDE_SESSION_TOOLS_PROJ_ROOT")]
+    return [d for root in roots if root and Path(root).is_dir() for d in sorted(Path(root).iterdir()) if d.is_dir()]
+
+
+def _cmd_gate_verify(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import gate_verify
+
+    path = Path(args.required) if args.required else gate_verify.required_file()
+    if not path.exists():
+        print(f"No list of actions that need a code at {path}.")
+        return 0 if args.if_configured else 1
+    try:
+        results = gate_verify.verify_cases(
+            gate_verify.load_cases(path),
+            Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
+            _project_dirs(),
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for result in results:
+        print(f"{'OK  ' if result.ok else 'FAIL'}  {result.name}: {result.detail}")
+    failed = sum(not r.ok for r in results)
+    print(f"{len(results) - failed} passed, {failed} failed")
+    return 1 if failed else 0
 
 
 # ---------- hooks install ----------
@@ -3793,6 +3823,13 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_log_parser = gate_sub.add_parser("log", help="List the approvals that have been used, newest first")
     gate_log_parser.add_argument("--limit", type=int, default=20, metavar="N", help="Rows to show (default 20)")
     gate_log_parser.set_defaults(func=_cmd_gate_log)
+    gate_verify_parser = gate_sub.add_parser(
+        "verify", help="Check that every action on your required list is still blocked without a code",
+    )
+    gate_verify_parser.add_argument("--required", default=None, metavar="PATH",
+                                    help="The required list (default: ~/.config/ccst/gate-required.json)")
+    gate_verify_parser.add_argument("--if-configured", action="store_true",
+                                    help="Succeed quietly when there is no required list")
 
     # ---- telemetry ----
     telemetry_parser = sub.add_parser("telemetry", help="Telemetry management commands")
@@ -5011,6 +5048,8 @@ def main() -> None:
     if args.noun == "gate":
         if args.verb == "log":
             sys.exit(_cmd_gate_log(args))
+        if args.verb == "verify":
+            sys.exit(_cmd_gate_verify(args))
 
     if args.noun == "telemetry":
         if args.verb == "trim":

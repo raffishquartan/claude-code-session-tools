@@ -222,6 +222,9 @@ def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]
 
 
 def _notify(tool_name: str, outcome: str) -> None:
+    # `ccst gate verify` runs the gate with no code on purpose and must send nothing.
+    if os.environ.get("CCST_NO_NOTIFY"):
+        return
     # Tool name only: the input may hold message text or addresses.
     send_telegram(
         f"[8digit-{outcome}] {tool_name}: confirmation needed",

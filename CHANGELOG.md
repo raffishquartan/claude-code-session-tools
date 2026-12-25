@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `ccst gate log` lists the approvals that have been used.
+- `ccst gate verify`, and a daily job, check that each action on your required list is still blocked without a code.
 - `ccst doctor` check `confirm-8digit:on-failure`.
 
 ### Fixed
