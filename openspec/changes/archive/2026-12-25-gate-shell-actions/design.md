@@ -20,7 +20,8 @@ through wrappers, nested shells, `eval`, `xargs` and `find -exec`.
 5. **A code binds the command and the folder**, not the tool's description or timeout.
 6. **Configured exceptions do not apply to shell actions.** They are keyed on tool names and
    fields and were never written with a command in mind.
-7. **Script files run by the command are read one level deep** when they are shell scripts.
+7. **Shell script files run by the command are read**, up to three deep; one too large to read
+   counts as `publish`, and the approval binds each script's content.
 8. **The push hook trusts the ledger for a short window** (30 minutes, same session and repository). It is a
    backstop for pushes made by scripts, not a second proof. Outside a Claude Code session it does
    nothing. Installing it into git is left to the installer: global git hook settings are personal

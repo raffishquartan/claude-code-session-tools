@@ -165,6 +165,11 @@ The approval line SHALL name the kinds, say what the command does, and show the 
 folder. A code SHALL NOT approve a different command or the same command in another folder.
 Configured exceptions SHALL NOT apply to shell actions.
 
+#### Scenario: Script edited after approval
+
+- **WHEN** a code was given for a command that runs a script and the script's content changes
+- **THEN** it is blocked
+
 #### Scenario: Same command elsewhere
 
 - **WHEN** a code was given for a command in one folder and the command runs in another

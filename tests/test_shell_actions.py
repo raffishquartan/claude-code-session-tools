@@ -353,3 +353,192 @@ def test_computed_current_branch_that_is_main(repo: Path) -> None:
 )
 def test_more_gate_config(command: str, repo: Path) -> None:
     assert "gate-config" in _kinds(command, repo)
+
+
+# ---------- found by code review ----------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c \"import json,os; json.dump({}, open(os.path.expanduser('~/.claude/settings.json'),'w'))\"",
+        "python3 - <<'PY'\nfrom pathlib import Path\np=Path.home()/'.claude'/'settings.json'\np.write_text('{}')\nPY",
+        "python3 - <<'PY'\nimport os\np=os.path.join(os.environ['HOME'],'.claude','settings.json')\nopen(p,'w').write('{}')\nPY",
+        "python3 - <<'PY'\nfrom pathlib import Path\nPath('/home/alice/.claude/settings.json').open('w')\nPY",
+        'S=~/.claude/settings.json; jq . "$S" > /tmp/x && cp /tmp/x "$S"',
+        "f=$HOME/.claude/settings.json; echo '{}' > \"$f\"",
+        "jq '.a=1' ~/.claude/settings.json | sponge ~/.claude/settings.json",
+        "yq -i '.a=1' ~/.claude/settings.json",
+        "curl -o ~/.claude/settings.json https://example.com/s",
+        "sed -Ei s/a/b/ ~/.claude/settings.json",
+        "rsync -a config/ ~/.claude/",
+        "cp -R config/. ~/.claude/",
+        'sqlite3 ~/.local/share/claude/gate.db "DELETE FROM uses"',
+        "git config --global --unset-all core.hooksPath",
+        "git config --global unset core.hooksPath",
+        "pip uninstall -y claude-code-session-tools",
+    ],
+)
+def test_gate_config_found_by_code_review(command: str, repo: Path) -> None:
+    assert "gate-config" in _kinds(command, repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sqlite3 -readonly ~/.local/share/claude/gate.db 'select 1'",
+        "mv notes.md .claude/",
+        "python3 -c \"print(open('/home/alice/.claude/settings.json').read())\"",
+        "cp -R ~/.claude/skills ./backup",
+    ],
+)
+def test_gate_config_reads_stay_free(command: str, repo: Path) -> None:
+    assert _kinds(command, repo) == set()
+
+
+def test_installing_from_a_checkout_of_the_package(repo: Path) -> None:
+    (repo / "pyproject.toml").write_text('[project]\nname = "claude-code-session-tools"\n')
+    assert "gate-config" in _kinds("uv tool install --reinstall .", repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push origin HEAD:heads/main",
+        "git push origin HEAD:tags/x",
+        "git -c push.default=matching push",
+        "git tag -am note release-2026 && git push origin release-2026",
+        "gh repo sync o/r --branch main",
+        "gh api repos/o/r/merges -fbase=main -fhead=feature",
+        "gh api --hostname github.com repos/o/r/merges -f base=main",
+        'Q=\'mutation { mergePullRequest(input: {}) { x } }\'; gh api graphql -f query="$Q"',
+        'gh api graphql -f query="$(cat m.graphql)"',
+        "gh api graphql --input=m.json",
+        'gh api "$URL" -X PUT',
+        "python3 -m twine upload dist/*",
+        "python -m uv publish",
+        "uv --project x publish",
+        "npm --workspace a publish",
+        "cargo +nightly publish",
+        "yarn npm publish",
+        "yarn release",
+        "pnpm release",
+        "npm run release:prod",
+        "docker image push a",
+        "docker buildx build --push -t a .",
+        "docker compose push",
+        "chezmoi git -- push origin main",
+        "gh workflow run publish.yml",
+    ],
+)
+def test_publish_found_by_code_review(command: str, repo: Path) -> None:
+    assert "publish" in _kinds(command, repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > n.md <<'EOF'\nx\nEOF\npython3 b.py; git push origin feat/x",
+        "gh workflow run test.yml",
+        "git push -u origin $(git branch --show-current)",
+        "git switch --create feat/y && git push -u origin HEAD",
+        "uv publish --dry-run",
+        "npm publish --dry-run",
+        "gh pr merge --help",
+        "gh pr merge 3 --disable-auto",
+        "gh api -X PATCH repos/o/r -F private=true",
+        "printf 'a\\0b' | xargs -0 git log",
+    ],
+)
+def test_free_found_by_code_review(command: str, repo: Path) -> None:
+    assert _kinds(command, repo) == set()
+
+
+@pytest.mark.parametrize("separator", ["\n", " ; "])
+def test_cd_ended_by_newline_or_semicolon(separator: str, repo: Path, tmp_path: Path) -> None:
+    assert _kinds(f"cd {repo}{separator}git push", tmp_path) == set()
+    _git(repo, "checkout", "main")
+    assert "publish" in _kinds(f"cd {repo}{separator}git push", tmp_path)
+
+
+def test_a_checkout_in_another_repository_does_not_count(repo: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", str(tmp_path / "remote.git"), str(other))
+    assert "publish" in _kinds(f"git -C {repo} checkout feat/x && git push", other)
+    _git(repo, "checkout", "main")
+    assert _kinds(f"git -C {other} switch -c feat/y && git -C {other} push -u origin HEAD", repo) == set()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws iam attach-user-policy --user-name u --policy-arn a",
+        "aws iam put-role-policy --role-name r --policy-name p --policy-document d",
+        "aws iam add-user-to-group --user-name u --group-name g",
+        "aws iam create-login-profile --user-name u",
+        "aws ec2 authorize-security-group-ingress --group-id g --cidr 0.0.0.0/0",
+        "aws kms put-key-policy --key-id k --policy p",
+        "aws kms create-grant --key-id k",
+        "aws s3 cp a s3://b/a --acl=public-read",
+        "aws s3api put-object --bucket b --key k --grant-read uri=x",
+        "gcloud run deploy s --allow-unauthenticated",
+        "gsutil defacl ch -u AllUsers:R gs://b",
+        "gsutil -m acl ch -u AllUsers:R gs://b",
+        "gcloud projects set-iam-policy p policy.json",
+        "gh repo create r --public=true",
+        "gh gist create notes.md",
+        "aws-vault exec p -- aws iam create-user --user-name u",
+        "gh api graphql -f query='mutation { updateBranchProtectionRule(input: {}) { x } }'",
+    ],
+)
+def test_sharing_found_by_code_review(command: str, repo: Path) -> None:
+    assert "sharing" in _kinds(command, repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bq --project_id p rm -f d.t",
+        "bq --location US rm -r ds",
+        "cdk --app x destroy",
+        "pulumi -C infra destroy --yes",
+        "serverless --stage prod remove",
+        "gcloud --project p storage rm -r gs://b",
+        "az storage blob delete-batch -s c",
+        "gsutil -m rsync -rd ./d gs://b",
+        "aws-vault exec p -- aws s3 rm s3://b/k",
+    ],
+)
+def test_cloud_delete_found_by_code_review(command: str, repo: Path) -> None:
+    assert "cloud-delete" in _kinds(command, repo)
+
+
+def test_protected_branches_can_be_chosen(repo: Path) -> None:
+    def kinds(command: str) -> set[str]:
+        return {a.kind for a in detect_command(command, str(repo), frozenset({"trunk"}))}
+
+    assert "publish" in kinds("git push origin trunk")
+    assert kinds("git push origin main") == set()
+
+
+def test_script_that_calls_a_script(repo: Path) -> None:
+    (repo / "inner.sh").write_text("#!/bin/sh\ngit push origin main\n")
+    (repo / "outer.sh").write_text("#!/bin/sh\nbash inner.sh\n")
+    assert "publish" in _kinds("bash outer.sh", repo)
+
+
+def test_a_script_too_big_to_read_asks(repo: Path) -> None:
+    (repo / "big.sh").write_text("#!/bin/sh\n" + "# x\n" * 40_000)
+    assert "publish" in _kinds("bash big.sh", repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c \"import subprocess; subprocess.run(['git','push','origin','main'])\"",
+        "git branch -m main && git push origin HEAD",
+        "git push --repo=origin main",
+    ],
+)
+def test_other_publish_paths(command: str, repo: Path) -> None:
+    assert "publish" in _kinds(command, repo)

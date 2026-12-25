@@ -245,11 +245,13 @@ _FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_pat
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _ShellRequest:
-    """What to approve for a shell command or file write, and the folders it pushes from."""
+    """What to approve for a shell command or file write, and the folders it may push from."""
 
     name: str
     tool_input: dict[str, object]
     push_folders: tuple[str, ...] = ()
+    # Shorten nothing on the approval line: the file's new text is the action.
+    show_all: bool = False
 
 
 def _shell_request(
@@ -263,7 +265,7 @@ def _shell_request(
         path = str(tool_input.get(_FILE_TOOLS[tool_name], ""))
         if shell_actions.GATE_CONFIG not in kinds or not shell_actions.is_gate_config(path, folder):
             return None
-        return _ShellRequest(f"{tool_name}:{shell_actions.GATE_CONFIG}", tool_input)
+        return _ShellRequest(f"{tool_name}:{shell_actions.GATE_CONFIG}", tool_input, show_all=True)
     command = str(tool_input.get("command", ""))
     protected = parse_protected_branches(os.environ.get(PROTECTED_BRANCHES_ENV_VAR))
     try:
@@ -273,15 +275,21 @@ def _shell_request(
             "command": command,
             "does": f"something the gate could not work out ({type(e).__name__})",
             "folder": folder,
-        })
+        }, (folder,))
     if not actions:
         return None
     label = "+".join(sorted({a.kind for a in actions}))
-    return _ShellRequest(
-        f"{tool_name}:{label}",
-        {"command": command, "does": "; ".join(a.summary for a in actions), "folder": folder},
-        tuple(dict.fromkeys(a.folder for a in actions if a.folder)),
-    )
+    request: dict[str, object] = {
+        "command": command,
+        "does": "; ".join(dict.fromkeys(a.summary for a in actions)),
+        "folder": folder,
+    }
+    # A code for a script is for the script as it was read.
+    scripts = dict.fromkeys(script for a in actions for script in a.scripts)
+    if scripts:
+        request["script"] = "; ".join(scripts)
+    publishes = [a.folder or folder for a in actions if a.kind == shell_actions.PUBLISH]
+    return _ShellRequest(f"{tool_name}:{label}", request, tuple(dict.fromkeys(publishes)))
 
 
 def verify(
@@ -296,7 +304,8 @@ def verify(
     #    subject to confirmation. Any other call is allowed unconditionally - this makes a
     #    no-matcher catch-all hook registration safe (it would otherwise block every tool call).
     listed = tool_name in gated_tools
-    if not listed and not (shell_kinds and (tool_name in _SHELL_TOOLS or tool_name in _FILE_TOOLS)):
+    shell = bool(shell_kinds) and (tool_name in _SHELL_TOOLS or tool_name in _FILE_TOOLS)
+    if not listed and not shell:
         return VerificationResult(exit_code=0, message="")
 
     tool_input = hook_input.get("tool_input")
@@ -308,8 +317,19 @@ def verify(
     # with `cd` — it is NOT reliable for locating the session transcript.
     cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
 
+    # A shell action comes first, so that no exception for a listed tool covers it. The folder
+    # the command runs in matters here, not the project's.
+    request = None
+    if shell:
+        request = _shell_request(tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds)
     push_folders: tuple[str, ...] = ()
-    if listed:
+    show_all = False
+    if request is not None:
+        tool_name, tool_input = request.name, request.tool_input
+        push_folders, show_all = request.push_folders, request.show_all
+    elif not listed:
+        return VerificationResult(exit_code=0, message="")
+    else:
         # 1. Configured exceptions short-circuit before any transcript lookup.
         exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
         if exception_reason is not None:
@@ -317,16 +337,10 @@ def verify(
                 exit_code=0,
                 message=f"[8digit-allow] {tool_name}: {exception_reason}",
             )
-    else:
-        # Here the folder the command runs in matters, not the project's.
-        request = _shell_request(tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds)
-        if request is None:
-            return VerificationResult(exit_code=0, message="")
-        tool_name, tool_input, push_folders = request.name, request.tool_input, request.push_folders
 
     # 2. Read the approval from the transcript. A missing transcript ALWAYS
     #    blocks - we cannot verify the confirmation without it.
-    line = approval_line(tool_name, tool_input)
+    line = approval_line(tool_name, tool_input, show_all=show_all)
     deadline = time.monotonic() + _FLUSH_WAIT_S
     try:
         code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line)

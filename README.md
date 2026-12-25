@@ -677,6 +677,8 @@ out or cannot start stops the call. Run that command after changing the gated li
 | `the code was typed more than 30 minutes ago` | Ask for a new code |
 | `transcript not found` | Run from a real Claude Code session |
 | Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
+| WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
+| a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
 #### Codes for shell commands
 
@@ -685,10 +687,10 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 
 | Kind | Needs a code |
 |------|--------------|
-| `publish` | a push to a protected branch or of a tag; `git push --all`/`--tags`; a push whose destination cannot be worked out; `gh pr merge`, `gh release create/edit/upload`, `gh workflow run`, `gh repo create --push`, GitHub API merge, ref, release and content changes; `uv`/`npm`/`pnpm`/`yarn`/`cargo`/`poetry publish`, `twine upload`, `gem push`, `docker push`; `make`/`just`/`npm run` targets named `release`, `publish` or `deploy` |
+| `publish` | a push to a protected branch or of a tag; `git push --all`/`--tags`; a push whose destination cannot be worked out; `gh pr merge`, `gh release create/edit/upload`, `gh workflow run` of a workflow named like a release, `gh repo create --push`, `gh repo sync <repo>`, GitHub API merge, ref, release and content changes; `uv`/`npm`/`pnpm`/`yarn`/`cargo`/`poetry publish`, `twine upload` (also as `python -m`), `gem push`, `docker push`; `make`/`just`/`npm run`/`yarn`/`pnpm` targets named `release`, `publish` or `deploy` |
 | `cloud-delete` | `aws` delete, terminate, purge and deregister operations, `s3 rm`/`rb`/`mv`/`sync --delete`; `gcloud`/`az` delete; `gsutil rm`; `bq rm`; `cdk`/`pulumi destroy`; `sam delete`; `serverless remove` |
-| `sharing` | making a repository or gist public; collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares and IAM grants |
-| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
+| `sharing` | making a repository public, creating any gist (a secret one is readable by whoever has its address); collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares, IAM, key and security group grants |
+| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
 
 Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`. `Bash` and `Monitor` commands
 are read, including nested shells, wrappers, aliases, shell script files and `ccsched add --command`; `gate-config` also covers
@@ -718,8 +720,6 @@ repository that sets its own `core.hooksPath` needs the hook there too.
 |-------|-----|
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
-| WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
-| a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
 ### Other hooks
 

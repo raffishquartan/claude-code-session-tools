@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import datetime
+import os
+import sys
 import subprocess
 from pathlib import Path
 
@@ -188,3 +190,56 @@ def test_another_kind_of_approval_does_not_open_the_push(tmp_path: Path) -> None
 )
 def test_pre_push_leaves_other_pushes_alone(refs: str, env: dict[str, str], tmp_path: Path) -> None:
     assert check_push(refs, env, _NOW, str(tmp_path)) is None
+
+
+# ---------- found by code review ----------
+
+
+def test_an_exception_on_a_listed_tool_does_not_cover_a_shell_action(tmp_path: Path) -> None:
+    result = verify(
+        _bash(tmp_path, "gh pr merge 5"), gated_tools=["Bash"],
+        exceptions=(ExceptionRule(tool="Bash"),), shell_kinds=_ALL,
+    )
+    assert result.exit_code == 2 and "APPROVE Bash:publish" in result.message
+
+
+def test_editing_a_script_voids_its_code(tmp_path: Path) -> None:
+    script = tmp_path / "ship.sh"
+    script.write_text("#!/bin/sh\ngh pr merge 5\n")
+    _approve(tmp_path, _bash(tmp_path, "bash ship.sh"))
+    script.write_text("#!/bin/sh\ngh pr merge 5\necho more\n")
+    assert _verify(_bash(tmp_path, "bash ship.sh")).exit_code == 2
+
+
+def test_the_line_for_a_settings_write_hides_nothing(tmp_path: Path) -> None:
+    content = "x" * 150 + " disableAllHooks " + "z" * 150
+    path = str(tmp_path / ".claude" / "settings.json")
+    result = _verify(_call(tmp_path, "Write", {"file_path": path, "content": content}))
+    assert "disableAllHooks" in result.message
+
+
+@pytest.mark.parametrize("command", ["gh repo create o/r --private --push", "make release"])
+def test_every_approved_publish_opens_the_push_hook(tmp_path: Path, command: str) -> None:
+    repo = _repo(tmp_path / "a")
+    call = {**_bash(tmp_path, command), "cwd": str(repo)}
+    _approve(tmp_path, call)
+    assert _verify(call).exit_code == 0
+    assert check_push(_PUSH_MAIN, _ENV, _NOW, str(repo)) is None
+
+
+def test_an_approval_of_another_kind_does_not_open_the_push_hook(tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "a")
+    call = {**_bash(tmp_path, "gh gist create notes.md"), "cwd": str(repo)}
+    _approve(tmp_path, call)
+    assert _verify(call).exit_code == 0
+    assert check_push(_PUSH_MAIN, _ENV, _NOW, str(repo)) is not None
+
+
+def test_the_pre_push_command_refuses(tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "a")
+    env = {**os.environ, **_ENV, "CCST_NO_AUTO_SYNC": "1"}
+    result = subprocess.run(
+        [sys.executable, "-m", "cc_session_tools.cli.ccst", "gate", "pre-push", "origin", "url"],
+        input=_PUSH_MAIN, cwd=repo, env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 1 and "no approval" in result.stderr
