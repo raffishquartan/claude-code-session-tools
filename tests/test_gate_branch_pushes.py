@@ -9,6 +9,7 @@ import pytest
 
 from cc_session_tools.lib.confirm_gate_exceptions import parse_branch_pushes_free
 from cc_session_tools.lib.doctor import Status, check_confirm_gate_shell_actions
+from hooks.confirm_8digit import verify
 from hooks.pre_push import check_push
 from hooks.shell_actions import detect_command
 
@@ -82,6 +83,12 @@ def test_branch_updates_need_no_code_when_freed(command: str, repo: Path) -> Non
     "git config push.followTags true && git push origin main", 'cd "$X" && git push',
     'cd "$X" && git push origin main', "gh pr merge 5 --admin --merge",
     'git push origin main; eval "$X git push origin v1.0"',
+    "gh pr merge 5 --admin=true --merge", "git --config-env push.followTags=V push origin main",
+    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.followTags GIT_CONFIG_VALUE_0=true git push origin main",
+    "GIT_DIR=/other/.git git push origin main",
+    "git remote add --mirror=push up ../other && git push up",
+    "git -c core.hooksPath=/dev/null push origin main",
+    "gh api -X PUT repos/o/r/releases/5 -f tag_name=v1",
 ])
 def test_destructive_pushes_tags_and_publications_still_need_a_code(command: str, repo: Path) -> None:
     assert _publishes(command, repo, free=True)
@@ -104,6 +111,42 @@ def test_configuration_that_changes_what_is_pushed_keeps_the_code(
 ) -> None:
     _git(repo, "config", key, value)
     assert _publishes(command, repo, free=True)
+
+
+@pytest.mark.parametrize("command", [
+    "source .venv/bin/activate && git push origin feat/x",
+    "make test && git push origin feat/x",
+    "set -a; source .env; set +a; git push -u origin feat/x",
+    'cd "$(git rev-parse --show-toplevel)" && git push -u origin feat/x',
+    "git config push.autoSetupRemote true && git push origin feat/x",
+    "git -c push.followTags= push origin feat/x",
+])
+def test_free_never_asks_where_the_default_does_not(command: str, repo: Path) -> None:
+    assert not _publishes(command, repo, free=False)
+    assert not _publishes(command, repo, free=True)
+
+
+@pytest.mark.parametrize("command", [
+    "source .venv/bin/activate && pytest -q && git push origin main",
+    "make lint && gh pr merge 5 --merge",
+    "git config push.autoSetupRemote true && git push origin main",
+    'gh api -X PUT repos/o/r/contents/docs/releases/x.md -f message=m -f content=c',
+])
+def test_ordinary_lines_to_main_are_freed(command: str, repo: Path) -> None:
+    assert not _publishes(command, repo, free=True)
+
+
+@pytest.mark.parametrize(("value", "code"), [("", 2), ("free", 0)])
+def test_the_variable_reaches_the_gate(
+    value: str, code: int, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CCST_GATE_BRANCH_PUSHES", value)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.delenv("CCST_ENFORCE_8DIGIT", raising=False)
+    monkeypatch.setattr("hooks.confirm_8digit._FLUSH_WAIT_S", 0.0)
+    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: True)
+    call = {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}, "session_id": "s1", "cwd": str(repo)}
+    assert verify(call, gated_tools=[], shell_kinds=frozenset({"publish"})).exit_code == code
 
 
 def _env(**extra: str) -> dict[str, str]:

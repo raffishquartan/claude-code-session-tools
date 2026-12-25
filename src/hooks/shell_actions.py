@@ -134,6 +134,13 @@ _PUSH_TEXT_RE = _spelled("push|send-pack")
 # A program name the shell computes, told to push.
 _COMPUTED_PUSH_RE = re.compile(r"""\$[^\s;|&]*["']?\s+push\b""")
 _MERGE_TEXT_RE = re.compile(r"\bgh\s+(pr\s+merge|release\s+(create|upload|edit))\b")
+# A push or pull request merge standing as its own command, which the gate has read in full.
+_PLAIN_UPDATE_RE = re.compile(
+    r"""(^|[;&|\n]\s*)(?:git\s+(?:-C\s+\S+\s+)?push|gh\s+pr\s+merge)\b"""
+    r"""(?:[^;&|\n"'$`]|"[^"$`]*"|'[^']*')*(?=$|[;&|\n])"""
+)
+# Environment that moves git to another repository or configuration.
+_GIT_ENV_RE = re.compile(r"\bGIT_(?:CONFIG\w*|DIR)=")
 # Words computed when the command runs, and always to the current branch.
 _CURRENT_BRANCH_WORDS = frozenset(
     quote + command + quote
@@ -190,7 +197,7 @@ def _abbreviates(word: str, option: str) -> bool:
 def _sets_push_config(values: list[str]) -> bool:
     if {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"} & set(values):
         return False
-    return any(v.lower().startswith(("push.", "remote.")) for v in values[:-1])
+    return any(re.fullmatch(r"push\.(followtags|default)|remote\..*\.(push|mirror)", v.lower()) for v in values[:-1])
 
 
 def _destructive(option: str) -> bool:
@@ -234,7 +241,7 @@ def _push_targets(
         yield "refs taken from input"
         return
     if free and folder is None:
-        yield "from a folder the gate cannot work out"
+        yield "refs from a folder the gate cannot work out"
         return
     if free and line.reconfigured:
         yield "refs set by configuration changed earlier in the line"
@@ -260,8 +267,7 @@ def _push_targets(
         follow = folder and _git(folder, "config", "--type=bool", "--get", "push.followTags")
         followed = follow == "true"
     else:
-        # A setting given with no value is true.
-        followed = follow.lower() not in ("false", "no", "off", "0")
+        followed = follow.lower() not in ("", "false", "no", "off", "0")
     if followed:
         yield "reachable tags (push.followTags)"
 
@@ -364,11 +370,14 @@ def _git_actions(
         following = args[i + 1] if i + 1 < len(args) else None
         if option == "-C" and following is not None:
             folder = None if _computed(following) else _join(folder, following.value)
+        elif option.startswith("--config-env"):
+            line.reconfigured = True
         elif option.startswith(("--git-dir", "--work-tree")):
             folder = None
         elif option == "-c" and following is not None:
-            key, _, value = following.value.partition("=")
-            settings[key.lower()] = value
+            key, separator, value = following.value.partition("=")
+            # A setting given with no value is true; with an empty one it is false.
+            settings[key.lower()] = value if separator else "true"
             if key.lower() == "core.hookspath":
                 yield Action(GATE_CONFIG, "runs git with other hooks")
         i += 2 if option in GIT_VALUE_OPTS else 1
@@ -388,6 +397,8 @@ def _git_actions(
         tagged = _tag_created(values)
         if tagged:
             line.tags.add(tagged)
+    elif subcommand == "remote" and any(v.startswith("--mirror") for v in values):
+        line.reconfigured = True
     elif subcommand == "config":
         line.reconfigured |= _sets_push_config(values)
         if _changes_hooks_path(values):
@@ -397,7 +408,17 @@ def _git_actions(
             yield Action(GATE_CONFIG, "skips the git push hooks")
             if free:
                 yield Action(PUBLISH, "git push that skips the push hook", folder)
-        for target in _push_targets(rest, folder, protected, from_xargs, line, settings, free):
+        elif free and "core.hookspath" in settings:
+            yield Action(PUBLISH, "git push that skips the push hook", folder)
+
+        def targets(free_pushes: bool) -> list[str]:
+            return list(_push_targets(rest, folder, protected, from_xargs, line, settings, free_pushes))
+
+        found = targets(free)
+        # Freeing pushes must never ask where the default would not.
+        if free and found and not targets(False):
+            found = []
+        for target in found:
             yield Action(PUBLISH, f"git push of {target}", folder)
     elif subcommand == "send-pack":
         yield Action(PUBLISH, "git send-pack", folder)
@@ -424,7 +445,8 @@ _API_SHARING_RE = re.compile(
 # What only moves a branch forward, and what names, removes or publishes something.
 _GQL_BRANCH_RE = re.compile(r"mergePullRequest|createCommitOnBranch", re.IGNORECASE)
 _GQL_REF_RE = re.compile(r"createRef|updateRef|deleteRef|Release", re.IGNORECASE)
-_API_REF_RE = re.compile(r"/(git/refs|releases|dispatches)(/|$|\?)")
+# The API changes that only move a branch forward; anything else published still needs a code.
+_API_BRANCH_RE = re.compile(r"/repos/[^/]+/[^/]+/(merges|pulls/[^/]+/merge|contents)(/|$|\?)")
 _GQL_SHARING_RE = re.compile(r"BranchProtection|Ruleset|Collaborator|updateRepository|Visibility", re.IGNORECASE)
 _PUBLISHING_NAME_RE = re.compile(r"release|publish|deploy", re.IGNORECASE)
 
@@ -476,7 +498,7 @@ def _gh_api_actions(args: tuple[Word, ...], command: str, free: bool) -> Iterato
     path = f"/{endpoint.value.lstrip('/')}"
     if endpoint.dynamic:
         yield Action(PUBLISH, "a GitHub API change to an address worked out when it runs")
-    if _API_PUBLISH_RE.search(path) and (not free or _API_REF_RE.search(path)):
+    if _API_PUBLISH_RE.search(path) and not (free and _API_BRANCH_RE.search(path)):
         yield Action(PUBLISH, f"a GitHub API change to {endpoint.value}")
     widens = any(
         value == "private=false" or (value.startswith("visibility=") and value != "visibility=private")
@@ -498,7 +520,9 @@ def _gh_actions(args: tuple[Word, ...], command: str, free: bool) -> Iterator[Ac
     subcommand = tuple(words[:2])
     if subcommand == ("pr", "merge"):
         # --admin merges past the server's branch rules.
-        if "--disable-auto" not in flags and (not free or "--admin" in flags):
+        if "--disable-auto" not in flags and (
+            not free or any(v == "--admin" or v.startswith("--admin=") for v in values)
+        ):
             yield Action(PUBLISH, "a pull request merge")
     elif subcommand in (("release", "create"), ("release", "edit"), ("release", "upload")):
         yield Action(PUBLISH, f"gh release {subcommand[1]}")
@@ -1137,10 +1161,12 @@ def _actions(
 
     if scan.opaque or scan.unreadable:
         # A push the gate has read is judged by what it says, not by the text around it.
-        # With pushes free, a readable one raises no action, so it cannot stand in for the hidden text.
+        # With pushes free, a readable one raises no action, so it cannot stand in for hidden text:
+        # the plain pushes and merges are taken out and what is left is looked at.
         read_a_push = not free and any("push" in [w.value for w in args] for args, _ in scan.git_commands)
         patterns = [_COMPUTED_PUSH_RE, _MERGE_TEXT_RE, *([] if read_a_push else [_PUSH_TEXT_RE])]
-        if any(r.search(command) for r in patterns):
+        text = _PLAIN_UPDATE_RE.sub(r"\1", command) if free else command
+        if any(r.search(text) for r in patterns):
             yield Action(PUBLISH, "a command the gate cannot read, which mentions a push or release", folder)
 
     if (scan.opaque or scan.unreadable) and (
@@ -1149,7 +1175,7 @@ def _actions(
     ):
         yield _refused("a command the gate cannot read, which mentions terraform apply or destroy")
 
-    line = _Line()
+    line = _Line(reconfigured=bool(_GIT_ENV_RE.search(command)))
     if any(n == "gh" and [w.value for w in a][:2] == ["pr", "checkout"] for n, a, _ in scan.argvs):
         line.branches[line.repository(folder)] = ""
     for args, from_xargs in scan.git_commands:

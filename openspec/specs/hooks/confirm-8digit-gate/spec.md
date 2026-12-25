@@ -297,7 +297,8 @@ this session's `Write` or `Edit` last left, a temporary folder and a partial edi
 `CCST_GATE_BRANCH_PUSHES` SHALL be `code` unless set to `free`; any other value SHALL mean `code`. With `free`, the gate
 SHALL NOT ask for a code to update a branch by `git push`, a pull request merge, `gh repo sync`, or a GitHub API merge or
 file commit. It SHALL still ask for a code to force-push or delete a protected branch, for tags, releases, publications,
-API ref changes, and for a push whose refs cannot be known.
+API ref changes, `gh pr merge --admin`, a push that skips the push hook, and a push to a protected or unknown
+destination whose refs or folder cannot be known. `free` SHALL NOT ask for a code where `code` would not.
 
 #### Scenario: Freed push to main
 
