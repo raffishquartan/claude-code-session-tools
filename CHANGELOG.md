@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-25
+
+### Added
+
+- `CCST_REVIEW_BLOCK=1`: a `dangerous` review verdict blocks the command unless an 8-digit code approves it.
+
+### Changed
+
+- The security review is part of the `bash-hard-deny` hook and runs only on commands its rules allow.
+  `bash-security-review` is no longer a hook; `ccst hooks install --apply` removes its entry and
+  lengthens the merged hook's timeout.
+
 ## [6.3.0] - 2026-12-25
 
 ### Added

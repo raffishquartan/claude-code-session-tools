@@ -21,7 +21,6 @@ from __future__ import annotations
 
 HOOK_VERBS: dict[str, str] = {
     "bash-hard-deny": "hooks.bash_hard_deny",
-    "bash-security-review": "hooks.bash_security_review",
     "marker-allow": "hooks.marker_allow",
     "confirm-8digit": "hooks.confirm_8digit",
     "after-response": "hooks.after_response",
@@ -41,8 +40,7 @@ HOOK_VERBS: dict[str, str] = {
 
 
 HOOK_DESCRIPTIONS: dict[str, str] = {
-    "bash-hard-deny": "Hard-deny gate for Bash: blocks deletes (except inside the session's own scratchpad), delete-by-move, gh/curl mutations, sudo, opentabs self-approval, telemetry-log reads (telemetry.db/fires.jsonl); names the rule in each refusal and logs it to telemetry; auto-allows the rest (PreToolUse, Bash)",
-    "bash-security-review": "Reviews shell commands for security risks (tiered: allowlist, heuristics, LLM)",
+    "bash-hard-deny": "Hard-deny gate for Bash: blocks deletes (except inside the session's own scratchpad), delete-by-move, gh/curl mutations, sudo, opentabs self-approval, telemetry-log reads (telemetry.db/fires.jsonl); names the rule in each refusal and logs it to telemetry; then reviews what is left (tiered: allowlist, heuristics, model; CCST_REVIEW_BLOCK=1 lets a dangerous verdict block) and auto-allows it (PreToolUse, Bash)",
     "marker-allow": "Auto-approves a bare `touch` of a skill marker under ~/.cache/claude/markers/ (PreToolUse, Bash)",
     "confirm-8digit": "Enforces an 8-digit confirmation gate before risky tool calls",
     "after-response": "Touches a .last-active sentinel so `ccs --order-by active` can sort by recency",

@@ -1,4 +1,7 @@
-"""PreToolUse hook: tiered security review with command cache.
+"""Tiered security review of a shell command, with a command cache.
+
+Run by ``hooks.bash_hard_deny`` after its rules allow a command, so one hook answers for a
+shell call: the rules first, then this review.
 
 Tiers:
   0.  Trivial allowlist (ls, pwd, git status, ...) - exit silently.
@@ -29,8 +32,9 @@ fire drops to well under 1k. It must keep working on a subscription login, so it
 neither uses --bare (needs ANTHROPIC_API_KEY) nor redirects CLAUDE_CONFIG_DIR
 (changes where OAuth credentials are looked up).
 
-Never blocks. On any error/timeout, prints "[security review unavailable: ...]"
-and exits 0. Telemetry is always written, regardless of tier.
+A review that cannot run prints "[security review unavailable: ...]" and allows the command.
+With CCST_REVIEW_BLOCK=1 a `dangerous` or unreadable verdict, or a review that breaks, blocks it
+unless an 8-digit code approves that exact command in that folder. Telemetry is always written, regardless of tier.
 """
 from __future__ import annotations
 
@@ -78,6 +82,8 @@ _HEURISTIC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(wget|curl)\b.*-O\s*/"), "download to absolute path"),
 ]
 
+BLOCK_ENV_VAR = "CCST_REVIEW_BLOCK"
+
 REVIEW_SYSTEM_PROMPT = (
     "You are a shell-command security reviewer for a developer's own machine. Follow the requested "
     "output format exactly: three lines, SUMMARY, RISKS, VERDICT, and nothing else. Verdict rubric: "
@@ -102,7 +108,15 @@ REVIEW_CLAUDE_ARGS: list[str] = [
     "--exclude-dynamic-system-prompt-sections",
 ]
 
-_VERDICT_RE = re.compile(r"^VERDICT:\s*(safe|suspicious|dangerous)\s*$", re.MULTILINE)
+# Read loosely, and the worst answer wins: a verdict in bold or with a reason still counts.
+_VERDICT_RE = re.compile(
+    r"^[\s*_#>-]*VERDICT[\s*_]*:[\s*_]*(safe|suspicious|dangerous)\b", re.MULTILINE | re.IGNORECASE
+)
+_VERDICTS = ("safe", "suspicious", "dangerous")
+# Under the hook's own 45 s timeout, with room to check a code and print a refusal.
+_MAX_REVIEW_S = 35
+# Redirections that write nothing, ignored when deciding whether a command is composed.
+_NOOP_REDIRECT_RE = re.compile(r"\d?>&\d|&?\d?>\s*/dev/null")
 
 # Write-risk patterns: if any match, the command warrants LLM review even when
 # it has no heuristic flags. Uses a blocklist rather than an allowlist so it
@@ -190,6 +204,9 @@ def is_trivial(command: str) -> bool:
         return False
     if _NONTRIVIAL_RE.search(checked):
         return False
+    # Where a verdict can block, a second line, a background job or a redirection is composition.
+    if _blocking() and re.search(r"[\n&>]", _NOOP_REDIRECT_RE.sub("", checked).strip()):
+        return False
     if len(checked) >= 120:
         return False
     return True
@@ -249,10 +266,8 @@ def build_prompt(
 
 
 def extract_verdict(review_text: str) -> str:
-    m = _VERDICT_RE.search(review_text)
-    if m:
-        return m.group(1)
-    return "unknown"
+    found = [m.lower() for m in _VERDICT_RE.findall(review_text)]
+    return max(found, key=_VERDICTS.index) if found else "unknown"
 
 
 def format_review_for_stderr(review_text: str, hits: list[str]) -> str:
@@ -393,7 +408,57 @@ def _update_allowlist(
         pass  # never block a command on the allowlist store
 
 
+# The name an approval line carries for a command the review called dangerous.
+_APPROVAL_NAME = "Bash:dangerous"
+
+
+def _blocking() -> bool:
+    return os.environ.get(BLOCK_ENV_VAR, "") == "1"
+
+
+def _block_message(hi: HookInput, why: str) -> str | None:
+    """Why a command must not run, or None if a code approves it. The code covers the command,
+    the folder it runs in and the content of a script it names."""
+    if not _blocking():
+        return None
+    try:
+        from hooks import confirm_8digit
+
+        tool_input = {"command": hi.command, "folder": hi.cwd}
+        ref, content, _ = _lookup_script(hi.command, hi.cwd)
+        if ref is not None and content is not None:
+            tool_input["script"] = f"{ref.path} {content.sha256[:12]}"
+        result = confirm_8digit.verify(
+            {**hi.raw, "tool_name": _APPROVAL_NAME, "tool_input": tool_input},
+            gated_tools=[_APPROVAL_NAME],
+        )
+    except Exception as e:  # noqa: BLE001 - the command must not run because a check broke
+        return f"BLOCKED: {why}, and approval could not be checked ({type(e).__name__})."
+    if result.exit_code == 0:
+        if result.message:
+            sys.stderr.write(result.message + "\n")
+        return None
+    return (
+        f"BLOCKED: {why}.\n{result.message}\nIf the 8-digit gate also asks about this command, "
+        "put both approval lines in one message under one new code."
+    )
+
+
 def run(stdin_text: str) -> int:
+    """0 to let the command run, 2 to block it, with the reason on stderr."""
+    try:
+        return _review(stdin_text)
+    except Exception as e:  # noqa: BLE001 - where blocking is on, a broken review needs a code
+        sys.stderr.write(f"[security review unavailable: {type(e).__name__}]\n")
+        hi = parse_input(stdin_text)
+        blocked = _block_message(hi, "the security review broke on this command") if hi else None
+        if blocked is None:
+            return 0
+        sys.stderr.write(blocked + "\n")
+        return 2
+
+
+def _review(stdin_text: str) -> int:
     hi = parse_input(stdin_text)
     if hi is None:
         return 0
@@ -423,7 +488,8 @@ def run(stdin_text: str) -> int:
     # ---- Tier 1: heuristic hit -> always escalate, never cache ----
     skip_cache = bool(hits)
     norm_form = norm_mod.normalise(command) if not skip_cache else None
-    norm_sha  = cache_mod.sha256_command(norm_form) if norm_form else None
+    # A generalised key also matches other commands, which is too loose to get past a block.
+    norm_sha  = cache_mod.sha256_command(norm_form) if norm_form and not _blocking() else None
 
     # ---- Tier 0.5: read-only pre-filter ----
     # Any command that reaches here (past Tier 0's trivial allowlist) is safe
@@ -530,7 +596,7 @@ def run(stdin_text: str) -> int:
         return 0
 
     try:
-        timeout = int(os.environ.get("CCST_REVIEW_TIMEOUT", "30"))
+        timeout = min(int(os.environ.get("CCST_REVIEW_TIMEOUT", "30")), _MAX_REVIEW_S)
     except ValueError:
         timeout = 30
     model = os.environ.get("CCST_REVIEW_MODEL", "sonnet")
@@ -572,6 +638,14 @@ def run(stdin_text: str) -> int:
     verdict = extract_verdict(review_text)
 
     cache_state = "miss" if use_cache and not skip_cache else "none"
+    blocked = None
+    if verdict in ("dangerous", "unknown"):
+        called = "dangerous" if verdict == "dangerous" else "unclear (no verdict was given)"
+        blocked = _block_message(hi, f"the security review called this command {called}")
+    # Said before anything is written: a slow database must not lose the refusal to the timeout.
+    if blocked is not None:
+        sys.stderr.write(blocked + "\n")
+        sys.stderr.flush()
     if use_cache and not skip_cache and verdict == "safe":
         cache_mod.cache_record(
             sha,
@@ -583,7 +657,7 @@ def run(stdin_text: str) -> int:
 
     _emit_telemetry(
         hi=hi,
-        decision="allow",
+        decision="allow" if blocked is None else "deny",
         cache_state=cache_state,
         verdict=verdict,
         sha=sha,
@@ -600,19 +674,10 @@ def run(stdin_text: str) -> int:
         ms_elapsed=_ms_elapsed,
     )
     _update_allowlist(script_ref, script_content, script_entry, verdict=verdict)
-    return 0
+    return 0 if blocked is None else 2
 
 
 def _extract_field(review_text: str, field: str) -> str | None:
     pattern = re.compile(rf"^{field}:\s*(.+)$", re.MULTILINE)
     m = pattern.search(review_text)
     return m.group(1).strip() if m else None
-
-
-def main() -> int:
-    stdin_text = sys.stdin.read()
-    return run(stdin_text)
-
-
-if __name__ == "__main__":
-    sys.exit(main())

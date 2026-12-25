@@ -130,7 +130,7 @@ def _connect() -> sqlite3.Connection:
 
 
 def sha256_command(command: str) -> str:
-    return hashlib.sha256(command.encode()).hexdigest()
+    return hashlib.sha256(command.encode(errors="surrogatepass")).hexdigest()
 
 
 def _now() -> str:

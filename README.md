@@ -443,11 +443,21 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   logged to telemetry (rule, command hash and trigger identifiers, never the command text):
   `ccst telemetry query --hook bash-hard-deny --decision deny --detail` lists recent refusals
   and `ccst telemetry recover <hash>` finds a refused command in its session transcript.
-- **`bash-security-review`** - a tiered review of shell commands: a fast allowlist and
-  command cache, read-only pre-filters and heuristics, and an LLM-backed review only for
-  anything unusual. Results are cached so the common case stays fast. Use
-  `ccst hooks allowlist list` to see what is pre-approved and the `update-command-cache`
-  skill to curate the cache.
+  **Security review.** What the rules allow, the same hook then reviews in tiers: a fast
+  allowlist and command cache, read-only pre-filters and heuristics, and a model call only for
+  anything unusual. A model that is missing or times out allows the command. To let a `dangerous`
+  verdict (or an unreadable one, or a broken review) block, set `CCST_REVIEW_BLOCK=1` in the `env` section of `~/.claude/settings.json`; the refusal
+  prints the line an 8-digit code approves. Use `ccst hooks allowlist list` to see what is
+  pre-approved and the `update-command-cache` skill to curate the cache. Run
+  `ccst hooks install --apply` after setting it, so a hook that times out blocks too. Commands
+  starting with `python3`, `npm`, `node` and similar are not sent to the model. With
+  `CCST_ENFORCE_8DIGIT=warn` nothing blocks.
+
+  | Symptom | Fix |
+  |---------|-----|
+  | `ccst hooks run: unknown hook 'bash-security-review'` | `ccst hooks install --apply` removes the old entry |
+  | `[security review unavailable: ...]` | Check `claude` is on `PATH` (or `CCST_CLAUDE_BIN`); the command ran |
+  | A safe command is called `dangerous` | Approve it with the code, or unset `CCST_REVIEW_BLOCK` |
 - **`confirm-8digit`** - for tools you choose to gate, Claude must show you a fresh random
   8-digit code and you type it back in your own message before the call runs. Gate tools
   with `CCST_CONFIRM_8DIGIT_GATED_TOOLS="tool_a,tool_b"` (none are gated by default). A code

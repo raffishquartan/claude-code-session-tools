@@ -94,7 +94,6 @@ def test_hooks_install_bundle_all_hooks(tmp_path: Path) -> None:
                 all_cmds.add(h.get("command", ""))
     expected = {
         "ccst hooks run bash-hard-deny",
-        "ccst hooks run bash-security-review",
         "ccst hooks run marker-allow",
         "ccst hooks run confirm-8digit",
         "ccst hooks run after-response",
@@ -161,12 +160,12 @@ def test_hooks_install_invalid_hook_name_errors(tmp_path: Path) -> None:
     assert "not found" in result.stderr.lower() or "known" in result.stderr.lower()
 
 
-def test_hooks_install_hook_bash_security_review(tmp_path: Path) -> None:
-    """--hook bash-security-review installs a Bash-matcher hook."""
+def test_hooks_install_hook_bash_hard_deny(tmp_path: Path) -> None:
+    """--hook bash-hard-deny installs a Bash-matcher hook."""
     tgt = tmp_path / "settings.json"
     _write(tgt, {})
     result = _run(
-        "hooks", "install", "--hook", "bash-security-review", "--target", str(tgt), "--apply"
+        "hooks", "install", "--hook", "bash-hard-deny", "--target", str(tgt), "--apply"
     )
     assert result.returncode == 0, result.stderr
     written = json.loads(tgt.read_text())
@@ -175,7 +174,7 @@ def test_hooks_install_hook_bash_security_review(tmp_path: Path) -> None:
         for block in blocks:
             for h in block.get("hooks", []):
                 all_cmds.add(h.get("command", ""))
-    assert "ccst hooks run bash-security-review" in all_cmds
+    assert "ccst hooks run bash-hard-deny" in all_cmds
 
 
 def test_hooks_install_explicit_source_still_works(tmp_path: Path) -> None:
@@ -211,16 +210,16 @@ def test_bundle_json_has_correct_events() -> None:
     }
 
 
-def test_bundle_json_bash_security_review_has_bash_matcher() -> None:
+def test_bundle_json_bash_hard_deny_has_bash_matcher() -> None:
     bundle_path = Path(__file__).parent.parent / "src" / "cc_session_tools" / "config" / "hooks-bundle.json"
     bundle = json.loads(bundle_path.read_text())
     found = False
     for block in bundle["hooks"]["PreToolUse"]:
         cmds = [h["command"] for h in block.get("hooks", [])]
-        if "ccst hooks run bash-security-review" in cmds:
+        if "ccst hooks run bash-hard-deny" in cmds:
             assert block.get("matcher") == "Bash"
             found = True
-    assert found, "bash-security-review not found in PreToolUse"
+    assert found, "bash-hard-deny not found in PreToolUse"
 
 
 def test_bundle_json_confirm_8digit_has_no_matcher() -> None:
@@ -238,7 +237,7 @@ def test_bundle_json_confirm_8digit_has_no_matcher() -> None:
 # ---------- table output ----------
 
 ALL_HOOK_NAMES = (
-    "bash-security-review",
+    "bash-hard-deny",
     "marker-allow",
     "confirm-8digit",
     "after-response",
@@ -316,7 +315,7 @@ def test_hooks_install_table_shows_event_names(tmp_path: Path) -> None:
     _write(tgt, {})
     result = _run("hooks", "install", "--target", str(tgt))
     out = result.stdout
-    assert "PreToolUse[Bash]" in out  # bash-security-review's matcher
+    assert "PreToolUse[Bash]" in out  # bash-hard-deny's matcher
     assert "SessionStart" in out
     assert "UserPromptSubmit" in out
     assert "Stop" in out
@@ -331,7 +330,7 @@ def test_hooks_install_table_shows_descriptions(tmp_path: Path) -> None:
     def text(name: str) -> str:
         return " ".join(" ".join(_record(result.stdout, name)[2:]).split())
 
-    assert "shell commands" in text("bash-security-review")
+    assert "scratchpad" in text("bash-hard-deny")
     assert "8-digit confirmation" in text("confirm-8digit")
     assert "last-active" in text("after-response")
     assert "session tag" in text("session-tag")

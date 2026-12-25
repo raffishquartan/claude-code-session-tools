@@ -10,7 +10,7 @@ Current subcommands:
                                  Manage the bash-security-review reviewed-script allowlist.
   hooks run <name>               Run a Claude Code hook by name.
                                  Available hooks: bash-hard-deny,
-                                 bash-security-review, marker-allow,
+                                 marker-allow,
                                  confirm-8digit, after-response, worklog-guard,
                                  session-tag.
   skills install                 Symlink bundled skills into ~/.claude/skills/.
@@ -591,10 +591,13 @@ def _cmd_hooks_install(args: argparse.Namespace) -> int:
             matcher_label = f" [{r.matcher}]" if r.matcher else ""
             print(f"  - remove  {r.event}{matcher_label}: {r.command}")
 
-    if failure_mode_changed:
-        print("\n8-digit gate: updating whether a failed or timed-out gate blocks the call (onFailure).")
+    if merged != pruned and not additions and not failure_mode_changed:
+        print("\nLengthening the bash-hard-deny hook's timeout, which now includes the security review.")
 
-    if not additions and not removals and not failure_mode_changed:
+    if failure_mode_changed:
+        print("\n8-digit gate: updating whether a failed or timed-out check blocks the call (onFailure).")
+
+    if merged == target:
         print("\nAlready up to date — nothing to add.")
         return 0
 
