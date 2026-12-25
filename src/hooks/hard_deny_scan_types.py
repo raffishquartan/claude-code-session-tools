@@ -333,6 +333,8 @@ class _Scan:
     # every word a redirection writes to. Read by hooks.shell_actions; no delete check uses them.
     argvs: list[tuple[str, tuple[Word, ...], bool]] = field(default_factory=list)
     redirect_targets: list[Word] = field(default_factory=list)
+    # Those a redirection replaces the content of, rather than appends to.
+    truncated_targets: list[Word] = field(default_factory=list)
     # Commands behind a wrapper or `fd -x` that is read only to add refusals (_only_adding): those
     # commands' serial ids, whether one is being read, and whether one changed the directory.
     added_cids: set[int] = field(default_factory=set)

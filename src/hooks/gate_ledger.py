@@ -6,6 +6,7 @@ subagent cannot reuse what the main session used.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 
 from cc_session_tools.lib.db import connect
@@ -24,6 +25,12 @@ CREATE TABLE IF NOT EXISTS publishes (
     session_id TEXT NOT NULL,
     repo TEXT NOT NULL,
     used_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writes (
+    session_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (session_id, path, sha256)
 );
 CREATE TABLE IF NOT EXISTS tf_approvals (
     session_id TEXT NOT NULL,
@@ -110,6 +117,35 @@ def take_tf_approval(session_id: str, digest: str, since: str) -> bool:
     finally:
         conn.close()
     return taken > 0
+
+
+def record_writes(session_id: str, writes: Iterable[tuple[str, str]]) -> None:
+    """Record files *session_id* wrote: (path, hash of the content it left), with an empty hash
+    for a file it created."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.executemany(
+                "INSERT OR IGNORE INTO writes (session_id, path, sha256) VALUES (?, ?, ?)",
+                [(session_id, path, sha) for path, sha in writes],
+            )
+    finally:
+        conn.close()
+
+
+def wrote(session_id: str, path: str, sha256: str) -> bool:
+    """True if *session_id* created *path*, or last left it holding content with this hash."""
+    if not ledger_path().exists():
+        return False
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM writes WHERE session_id = ? AND path = ? AND sha256 IN ('', ?)",
+            (session_id, path, sha256),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row is not None
 
 
 def recent_uses(limit: int) -> list[sqlite3.Row]:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import itertools
 import os
 import re
 import shlex
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cc_session_tools.lib.confirm_gate_exceptions import SHELL_KINDS
+from hooks import overwrite
 from hooks.bash_hard_deny import HookContext, _scan_whole, start_command
 from hooks.hard_deny_arguments import GIT_VALUE_OPTS
 from hooks.hard_deny_git import _spelled
@@ -25,7 +27,7 @@ from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
 from hooks.shell_parse import Word
 
-PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM = SHELL_KINDS
+PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
 
 # How deep scripts and commands other programs run are followed.
 _MAX_DEPTH = 3
@@ -47,6 +49,8 @@ class Action:
     refused: bool = False
     # For `ccst tf apply`: the plan file's digest.
     tf_digest: str = ""
+    # For an overwrite: each file whose content would be lost, and why.
+    files: tuple[tuple[str, str], ...] = ()
 
 
 # ---------- git queries ----------
@@ -66,6 +70,13 @@ def _git(folder: str, *args: str) -> str | None:
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def fresh_git() -> overwrite.Git:
+    """The git query function, with a new cache and time budget, for one call of the gate."""
+    _git.cache_clear()
+    _git_deadline[0] = time.monotonic() + _GIT_BUDGET_S
+    return _git
 
 
 def _aliases(folder: str | None) -> dict[str, str]:
@@ -287,7 +298,8 @@ def _changes_hooks_path(values: list[str]) -> bool:
 
 
 def _git_actions(
-    args: tuple[Word, ...], folder: str | None, protected: frozenset[str], from_xargs: bool, line: _Line
+    args: tuple[Word, ...], folder: str | None, protected: frozenset[str], from_xargs: bool, line: _Line,
+    created: list[str] | None,
 ) -> Iterator[Action]:
     i = 0
     settings: dict[str, str] = {}
@@ -309,6 +321,13 @@ def _git_actions(
     subcommand, rest = args[i].value, args[i + 1:]
     values = [w.value for w in rest]
 
+    if created is not None and folder is not None:
+        if discarded := overwrite.git_discards(subcommand, values, folder, _git):
+            yield Action(
+                OVERWRITE, f"git {subcommand} discards uncommitted work",
+                files=tuple((p, "uncommitted changes") for p in discarded),
+            )
+
     if subcommand in ("checkout", "switch"):
         moved = _switched_to(values, folder)
         if moved is not None:
@@ -317,9 +336,9 @@ def _git_actions(
         names = _operands(values, frozenset())
         line.branches[line.repository(folder)] = names[-1] if names else ""
     elif subcommand == "tag":
-        created = _tag_created(values)
-        if created:
-            line.tags.add(created)
+        tagged = _tag_created(values)
+        if tagged:
+            line.tags.add(tagged)
     elif subcommand == "config":
         if _changes_hooks_path(values):
             yield Action(GATE_CONFIG, "changes which git hooks run")
@@ -873,6 +892,70 @@ def _runs_tf_apply(name: str, values: list[str]) -> bool:
     return False
 
 
+# ---------- overwrite ----------
+
+# A folder copied over another may hold any number of files.
+_MAX_COPIED = 2000
+
+
+def _written_over(
+    scan: _Scan, folder: str | None, command: str
+) -> Iterator[tuple[str, bool]]:
+    """Each file the line writes over in full, with whether what it then holds is new content
+    rather than a copy of another file's."""
+    assigned = overwrite.assignments(command)
+
+    def path_of(word: Word) -> str | None:
+        computed = _computed(word)
+        value = word.raw.replace('"', "") if computed else word.value
+        return overwrite.target(folder, value, computed, assigned)
+
+    written = list(scan.truncated_targets)
+    for name, args, from_xargs in scan.argvs:
+        values = [w.value for w in args]
+        if from_xargs:
+            continue
+        if name == "truncate" or (
+            name == "tee" and not any(v == "--append" or _short_flag(v, "a") for v in values)
+        ):
+            written += [w for i, w in enumerate(args) if not w.value.startswith("-") and values[i - 1:i] != ["-s"]]
+        elif name == "dd":
+            written += [replace(w, value=w.value[3:]) for w in args if w.value.startswith("of=")]
+        elif name in ("curl", "wget", "sort"):
+            written += _output_words(name, args)
+        elif name in ("cp", "mv", "install", "rsync", "ln"):
+            filled = [(path_of(w) or "") if _computed(w) else w.value for w in args]
+            if all(filled):
+                for path in itertools.islice(overwrite.copied(name, filled, folder), _MAX_COPIED):
+                    yield path, False
+    for path in filter(None, map(path_of, written)):
+        yield path, True
+    if scan.runs_code:
+        for value in overwrite.code_targets(command):
+            if (named := overwrite.real(folder, value)) is not None:
+                yield named, True
+
+
+def _output_words(name: str, args: tuple[Word, ...]) -> Iterator[Word]:
+    """The arguments of ``curl``, ``wget`` or ``sort`` naming the file they write."""
+    short, long = ("O", "--output-document") if name == "wget" else ("o", "--output")
+    for i, word in enumerate(args):
+        value = word.value
+        # `-o x`, `-sSLo x`, `--output x`, `--output=x`.
+        if value == long or (value.startswith("-") and not value.startswith("--") and value.endswith(short)):
+            yield from args[i + 1:i + 2]
+        elif value.startswith(f"{long}="):
+            yield replace(word, value=value.split("=", 1)[1])
+
+
+def _overwrite_action(paths: list[tuple[str, bool]], created: list[str]) -> Iterator[Action]:
+    """The action for those of *paths* that lose content; new files of new content go into
+    *created*, so that a moved or copied file is never taken for the session's own."""
+    created += [path for path, new in paths if new and not os.path.exists(path)]
+    if lost := overwrite.limited([path for path, _ in paths], _git):
+        yield Action(OVERWRITE, "replaces content git cannot restore", files=tuple(lost))
+
+
 # ---------- the whole command ----------
 
 # `cd DIR` at the start of a line, DIR written literally, and what ends it.
@@ -937,7 +1020,9 @@ def _nested_command(name: str, values: list[str]) -> str | None:
     return None
 
 
-def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: int) -> Iterator[Action]:
+def _actions(
+    command: str, cwd: str | None, protected: frozenset[str], depth: int, created: list[str] | None
+) -> Iterator[Action]:
     scan = _scan_whole(command, HookContext(cwd=cwd))
     folder = _folder_after_cd(command, cwd, scan)
 
@@ -958,7 +1043,7 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
     if any(n == "gh" and [w.value for w in a][:2] == ["pr", "checkout"] for n, a, _ in scan.argvs):
         line.branches[line.repository(folder)] = ""
     for args, from_xargs in scan.git_commands:
-        yield from _git_actions(args, folder, protected, from_xargs, line)
+        yield from _git_actions(args, folder, protected, from_xargs, line, created)
 
     nested: list[str] = []
     for name, args, from_xargs in scan.argvs:
@@ -970,7 +1055,7 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         elif name == "chezmoi" and values[:1] == ["git"]:
             # Its repository is not the folder the line runs in.
             git_args = tuple(w for w in args[1:] if w.value != "--")
-            yield from _git_actions(git_args, None, protected, False, _Line())
+            yield from _git_actions(git_args, None, protected, False, _Line(), None)
         else:
             yield from _other_cloud_actions(name, values)
         yield from _publication_actions(name, values)
@@ -995,12 +1080,15 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
     if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):
         yield Action(GATE_CONFIG, "runs code that writes to the gate's settings, hooks or records")
 
+    if created is not None:
+        yield from _overwrite_action(list(_written_over(scan, folder, command)), created)
+
     if depth >= _MAX_DEPTH:
         return
     nested += scan.hidden_commands
     nested += filter(None, map(python_git_commands, (*scan.python_code, *scan.python_files)))
     for text in dict.fromkeys(nested):
-        yield from _actions(text, folder, protected, depth + 1)
+        yield from _actions(text, folder, protected, depth + 1, created)
     for path in dict.fromkeys(e.path for e in scan.executions):
         script = _script(path, folder)
         if script is None:
@@ -1008,13 +1096,15 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         if script.text is None:
             yield Action(PUBLISH, f"{script.label}, a script too large to read", folder)
             continue
-        for action in _actions(script.text, folder, protected, depth + 1):
+        for action in _actions(script.text, folder, protected, depth + 1, None):
             yield replace(action, scripts=(script.label, *action.scripts))
 
 
-def detect_command(command: str, cwd: str | None, protected: frozenset[str]) -> list[Action]:
-    """The actions of *command* that may need a code, run from *cwd*, without repeats."""
+def detect_command(
+    command: str, cwd: str | None, protected: frozenset[str], created: list[str] | None = None
+) -> list[Action]:
+    """The actions of *command* that may need a code, run from *cwd*, without repeats. With a
+    *created* list, overwrites are looked for and the files the command creates are added."""
     start_command()
-    _git.cache_clear()
-    _git_deadline[0] = time.monotonic() + _GIT_BUDGET_S
-    return list(dict.fromkeys(_actions(command, cwd, protected, 0)))
+    fresh_git()
+    return list(dict.fromkeys(_actions(command, cwd, protected, 0, created)))

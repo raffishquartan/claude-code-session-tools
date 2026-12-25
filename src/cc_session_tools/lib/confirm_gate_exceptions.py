@@ -28,7 +28,7 @@ GATED_TOOLS_ENV_VAR = "CCST_CONFIRM_8DIGIT_GATED_TOOLS"
 SHELL_ACTIONS_ENV_VAR = "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS"
 PROTECTED_BRANCHES_ENV_VAR = "CCST_GATE_PROTECTED_BRANCHES"
 # The kinds of shell action the gate can ask about (hooks.shell_actions).
-SHELL_KINDS = ("publish", "cloud-delete", "sharing", "gate-config", "terraform")
+SHELL_KINDS = ("publish", "cloud-delete", "sharing", "gate-config", "terraform", "overwrite")
 _DEFAULT_PROTECTED = "main,master"
 
 _ALLOWED_KEYS = frozenset({"tool", "marker", "self_send", "field_equals_env", "field_prefix"})

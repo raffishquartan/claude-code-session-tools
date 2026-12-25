@@ -18,7 +18,7 @@ from hooks.pre_push import check_push
 
 from test_confirm_8digit import _assistant_text, _user, _write_transcript
 
-_ALL = frozenset({"publish", "cloud-delete", "sharing", "gate-config", "terraform"})
+_ALL = frozenset({"publish", "cloud-delete", "sharing", "gate-config", "terraform", "overwrite"})
 _NOW = datetime.datetime(2026, 5, 10, 12, 1, tzinfo=datetime.timezone.utc)
 
 
