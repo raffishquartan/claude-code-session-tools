@@ -9,7 +9,7 @@ from cc_session_tools.lib.rules import encode_cwd
 from hooks.transcript import (
     TranscriptNotFound,
     Turn,
-    find_preceding_offer,
+    find_offers,
     find_recent_8digit,
     load_transcript,
 )
@@ -141,22 +141,14 @@ def test_find_recent_8digit_returns_only_latest_user_turn() -> None:
     assert find_recent_8digit(turns) is None
 
 
-# ---------- find_preceding_offer ----------
+# ---------- find_offers ----------
 
 
-def test_find_preceding_offer_returns_last_text() -> None:
+def test_find_offers_returns_each_message_asking_for_the_code() -> None:
     turns = [
-        Turn(role="assistant", content="Respond with 12345678", timestamp="t"),
-        Turn(role="assistant", content="", timestamp="t"),
-        Turn(role="user", content="12345678", timestamp="t"),
+        Turn(role="assistant", content="Respond with 12345678", timestamp="a"),
+        Turn(role="assistant", content="working", timestamp="b"),
+        Turn(role="user", content="Respond with 12345678", timestamp="c"),
+        Turn(role="assistant", content="respond with `12345678`", timestamp="d"),
     ]
-    assert find_preceding_offer(turns, user_idx=2) == "Respond with 12345678"
-
-
-def test_find_preceding_offer_stops_at_an_earlier_user_turn() -> None:
-    turns = [
-        Turn(role="assistant", content="Respond with 12345678", timestamp="t"),
-        Turn(role="user", content="no", timestamp="t"),
-        Turn(role="user", content="12345678", timestamp="t"),
-    ]
-    assert find_preceding_offer(turns, user_idx=2) is None
+    assert [turn.timestamp for turn in find_offers(turns, "12345678")] == ["a", "d"]

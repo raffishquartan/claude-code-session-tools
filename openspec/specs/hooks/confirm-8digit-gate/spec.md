@@ -30,8 +30,10 @@ list is configured and enforcement is on, the installed registration SHALL set `
 
 ### Requirement: A code approves named actions only
 Each gated call SHALL have an approval line naming the tool, every input key with its shortened value (recipient keys first) and
-an identifier of the exact input. A code SHALL approve a call only when the assistant message that offered it holds that line as a
-whole line outside any HTML comment, and offers no other code.
+an identifier of the exact input. Recipients, paths, commands and URLs SHALL be shown in full, and any other shortened value SHALL
+show its length and end. A code SHALL approve a call only when exactly one assistant message offered it, that message offers no
+other code, holds the line as a whole line in a fenced code block, and has no raw HTML, HTML comment or link definition outside
+its blocks. Refusing a tool call after the code SHALL cancel it.
 
 #### Scenario: Line missing from the offer
 - **WHEN** the offer does not contain the call's approval line

@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 
 from cc_session_tools.lib.db import connect
+from cc_session_tools.lib.paths import data_home
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS uses (
@@ -25,7 +26,7 @@ _BUSY_MS = 2000
 
 
 def ledger_path() -> Path:
-    return Path.home() / ".local" / "share" / "claude" / "gate.db"
+    return data_home() / "gate.db"
 
 
 def record_use(code: str, action_id: str, session_id: str, line: str, used_at: str) -> bool:

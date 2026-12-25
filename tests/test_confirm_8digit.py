@@ -122,6 +122,11 @@ def _offer(code: str, hook_input: dict[str, object]) -> dict[str, object]:
     return _assistant_text(f"```\n{line}\n```\nRespond with {code} to confirm.")
 
 
+def _assistant_tool_use(name: str, ts: str) -> dict[str, object]:
+    block = {"type": "tool_use", "name": name, "input": {}, "id": "x"}
+    return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [block]}}
+
+
 def _hook_input(
     tool_name: str = "mcp__example__send_message",
     tool_input: dict[str, object] | None = None,
@@ -1027,9 +1032,7 @@ def test_main_ledger_failure_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _approved(*_good_exchange())
     monkeypatch.setattr("hooks.gate_ledger.record_use", broken)
-    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", _TEST_GATED_TOOLS[0])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input(tool_name=_TEST_GATED_TOOLS[0]))))
-    monkeypatch.setattr("hooks.confirm_8digit._gated_tools_from_env", lambda: ["mcp__example__send_message"])
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__send_message")
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_hook_input())))
     assert main() == 2
 
@@ -1145,7 +1148,7 @@ def test_two_codes_in_one_offer_approve_nothing() -> None:
 
 def test_line_shows_recipient_first_and_every_key() -> None:
     line = approval_line("mcp__example__send", {"body": "x" * 500, "to": "a@example.com", "subject": "hi\nthere"})
-    assert line.startswith("APPROVE mcp__example__send | to=a@example.com | body=" + "x" * 80 + "...")
+    assert line.startswith("APPROVE mcp__example__send | to=a@example.com | body=" + "x" * 80 + "...[500 chars]...")
     assert "subject=hi there" in line
     assert "\n" not in line
 
@@ -1177,3 +1180,97 @@ def test_one_code_runs_each_listed_call_once() -> None:
     assert _run().exit_code == 0
     assert _run(tool_input=second).exit_code == 0
     assert _run(tool_input=second).exit_code == 2
+
+
+# ---------- what the user can actually see ----------
+
+_LINE = approval_line("mcp__example__send_message", {"recipient": "n", "message": "m"})
+
+
+def _reply(ts: str = "2026-05-10T12:00:30.000Z") -> dict[str, object]:
+    return _user("12345678", ts=ts)
+
+
+@pytest.mark.parametrize(
+    "offer",
+    [
+        "{line}",
+        "[a]: http://e.example '\n{line}\n'",
+        "[a]: http://e.example '\n```\n{line}\n```\n'",
+        "<div hidden>\n```\n{line}\n```\n</div>",
+        "text <!--\n```\n{line}\n```",
+        "    ```\n{line}\n    ```",
+    ],
+)
+def test_line_must_be_in_a_visible_code_block(offer: str) -> None:
+    _approved(_assistant_text(offer.format(line=_LINE) + "\nRespond with 12345678"), _reply())
+    assert _run().exit_code == 2
+
+
+def test_value_holding_a_comment_opener_can_be_approved() -> None:
+    payload = _hook_input(tool_input={"recipient": "n", "message": "<!-- header --> hello <!--"})
+    _approved(_offer("12345678", payload), _reply())
+    assert verify(payload, _TEST_GATED_TOOLS).exit_code == 0
+
+
+def test_who_and_what_are_never_shortened() -> None:
+    people = ",".join(f"person{n}@example.com" for n in range(20))
+    command = "echo " + "a" * 300 + " tail"
+    line = approval_line("mcp__example__send", {"to": people, "command": command})
+    assert people in line
+    assert command in line
+
+
+def test_shortened_value_shows_length_and_end() -> None:
+    line = approval_line("mcp__example__send", {"body": "start " + "x" * 500 + " the end"})
+    assert "[514 chars]" in line
+    assert "the end [#" in line
+
+
+def test_value_cannot_pose_as_another_field() -> None:
+    line = approval_line("mcp__example__send", {"body": "hi | to=a@example.com"})
+    assert line.count(" | ") == 1
+
+
+# ---------- which offer a code belongs to ----------
+
+
+def test_code_offered_twice_approves_nothing() -> None:
+    _approved(
+        _offer("12345678", _hook_input()),
+        _offer("12345678", _hook_input(tool_input={"recipient": "other", "message": "m"})),
+        _reply(),
+    )
+    assert "more than one message" in _run().message
+
+
+def test_text_after_the_offer_does_not_block_a_queued_code() -> None:
+    _approved(_offer("12345678", _hook_input()), _assistant_text("Still working."), _queued("12345678"))
+    assert _run().exit_code == 0
+
+
+def test_reply_gap_is_timed_from_the_offer_itself() -> None:
+    _approved(
+        _offer("12345678", _hook_input()) | {"timestamp": "2026-05-10T09:00:00.000Z"},
+        _assistant_tool_use("Read", ts="2026-05-10T11:59:00.000Z"),
+        _reply(),
+    )
+    assert _run().exit_code == 2
+
+
+def test_rejecting_a_call_after_the_code_cancels_it() -> None:
+    rejected = {
+        "type": "user",
+        "timestamp": "2026-05-10T12:00:40.000Z",
+        "toolDenialKind": "user-rejected",
+        "message": {"role": "user", "content": [{"type": "tool_result", "content": "stop", "is_error": True}]},
+    }
+    _approved(*_good_exchange(), rejected)
+    assert _run().exit_code == 2
+
+
+def test_ledger_honours_the_data_home_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path / "data"))
+    _approved(*_good_exchange())
+    assert _run().exit_code == 0
+    assert (tmp_path / "data" / "gate.db").exists()

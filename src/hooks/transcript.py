@@ -107,6 +107,9 @@ def _parse_turn(record: dict[str, object]) -> Turn | None:
     if not isinstance(msg, dict):
         return None
     text = _extract_text(msg.get("content"))
+    # Refusing a tool call, with or without a reason, withdraws whatever was approved before it.
+    if record.get("toolDenialKind") == "user-rejected":
+        return Turn("interrupt", text, timestamp)
     if rtype == "user" and text.startswith("[Request interrupted"):
         return Turn("interrupt", text, timestamp)
     if record.get("isMeta") is True:
@@ -181,18 +184,11 @@ def find_recent_8digit(turns: list[Turn]) -> tuple[str, int] | None:
     return None
 
 
-def find_preceding_offer(turns: list[Turn], user_idx: int) -> str | None:
-    """The text of the last assistant message with any text before ``user_idx``, or None if an
-    earlier user message comes first."""
-    for idx in range(user_idx - 1, -1, -1):
-        turn = turns[idx]
-        if turn.role == "user":
-            return None
-        if turn.role == "assistant" and turn.content.strip():
-            return turn.content
-    return None
-
-
 def offered_codes(offer: str) -> set[str]:
     """Every code the message asks the user to respond with."""
     return set(_ASSISTANT_OFFER_PATTERN.findall(offer))
+
+
+def find_offers(turns: list[Turn], code: str) -> list[Turn]:
+    """The assistant messages that ask the user to respond with *code*."""
+    return [t for t in turns if t.role == "assistant" and code in offered_codes(t.content)]

@@ -90,6 +90,7 @@ Current subcommands:
   migrate all                    Run every one-shot migration above in sequence.
                                  Run from a plain terminal, not inside Claude Code
                                  — the delete steps are blocked by bash-hard-deny.
+  gate log                       List the 8-digit approvals that have been used.
   claude-md install [--section ID]  Add/update the managed section(s) in
                                  ~/.claude/CLAUDE.md (messaging, workflow, agents,
                                  confirm-gate, date-format). Omit --section for all five.
@@ -801,6 +802,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.messaging.store import store_root         # Phase 2
     from cc_session_tools.lib.sessions_db import default_db_path as sessions_db_path  # Phase 4 (full .db path)
     from cc_session_tools.lib import telemetry_store                    # Phase 5 (db_path() -> full .db path)
+    from hooks.gate_ledger import ledger_path as gate_ledger_path
     from hooks.cache import _db_path as command_cache_db_path      # Phase 6 (replaces deleted _DEFAULT_DB)
     from cc_session_tools.lib.claude_flags import _cache_file as claude_flags_file  # Phase 6 (full .json path)
 
@@ -811,6 +813,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "telemetry": telemetry_store.db_path(),
         "command-cache": command_cache_db_path(),
         "claude-flags": claude_flags_file(),
+        "gate": gate_ledger_path(),
     }
 
     from cc_session_tools.lib.paths import data_home

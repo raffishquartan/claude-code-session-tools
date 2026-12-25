@@ -624,19 +624,29 @@ marker rule for a tool whose every call you want to approve yourself.
 FAILs with the reason when the value is invalid, and WARNs when a rule names a tool that is not
 in `CCST_CONFIRM_8DIGIT_GATED_TOOLS` (such a rule never applies). An invalid value applies no
 exceptions at all (fail closed), and each gated call prints the reason. In block mode
-(`CCST_ENFORCE_8DIGIT=block`) any unexpected error inside the hook also blocks the call. Doctor
+(the default) any unexpected error inside the hook also blocks the call. Doctor
 reads both variables from `~/.claude/settings.json` `env`, else its own shell; a value set only
 in `settings.local.json`, project or managed settings is applied by Claude Code but not seen by
 doctor.
 
+| Message                                                            | Fix                                                                                     |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `... is invalid (not valid JSON: ...)`                             | check the escaping: every `"` inside the string is `\"`                                 |
+| `... is invalid (must be a JSON array of rule objects)`            | wrap the rules in `[ ... ]`, even a single rule                                         |
+| `... entry N has unknown key(s) ...`                               | remove or correct the key; only the five keys above are accepted                        |
+| `... entry N needs "marker" or "self_send" ...`                    | add a condition; to exempt a tool always, remove it from `CCST_CONFIRM_8DIGIT_GATED_TOOLS` |
+| `... entry N "marker" must be a plain file name ...`               | use a bare name (letters, digits, `.`, `_`, `-`), not a path                            |
+| `... is invalid (... must be ...)` for a key set to `null`         | remove the key; `null` is never read as "absent"                                        |
+
 ### What a code approves
 
-When the gate blocks a call it prints an approval line naming the tool, every input value (each cut to 80 characters) and an
-identifier of the exact input. Claude shows that line in a code block with a new code; you type the code. The call then runs
+When the gate blocks a call it prints an approval line naming the tool, every input value and an
+identifier of the exact input. Recipients, paths, commands and URLs are shown in full; other long values show their start, length and end. Claude shows that line in a code block with a new code; you type the code. The call then runs
 once. A code is refused when:
 
-- the line is missing, edited, or inside an HTML comment, or the message offers two codes
-- your reply is anything but the eight digits, or you typed something else or interrupted afterwards
+- the line is missing, edited or not in a code block, or the message holds raw HTML or a link definition outside one
+- the message offers two codes, or the code was offered in an earlier message too
+- your reply is anything but the eight digits, or you typed something else, interrupted or refused a call afterwards
 - more than 30 minutes passed between the offer and your reply, or between your reply and the call
 - the code has already run that exact call, in any session or subagent (`ccst gate log` lists uses)
 
@@ -654,15 +664,6 @@ out or cannot start stops the call. Run that command after changing the gated li
 | `the code was typed more than 30 minutes ago` | Ask for a new code |
 | `transcript not found` | Run from a real Claude Code session |
 | Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
-
-| Message                                                            | Fix                                                                                     |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `... is invalid (not valid JSON: ...)`                             | check the escaping: every `"` inside the string is `\"`                                 |
-| `... is invalid (must be a JSON array of rule objects)`            | wrap the rules in `[ ... ]`, even a single rule                                         |
-| `... entry N has unknown key(s) ...`                               | remove or correct the key; only the five keys above are accepted                        |
-| `... entry N needs "marker" or "self_send" ...`                    | add a condition; to exempt a tool always, remove it from `CCST_CONFIRM_8DIGIT_GATED_TOOLS` |
-| `... entry N "marker" must be a plain file name ...`               | use a bare name (letters, digits, `.`, `_`, `-`), not a path                            |
-| `... is invalid (... must be ...)` for a key set to `null`         | remove the key; `null` is never read as "absent"                                        |
 | WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
 | a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
@@ -994,6 +995,7 @@ flag.
 | `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
+| `gate`               | `log`: the 8-digit approvals that have been used                          |
 | `gc`                 | `report` and `prune` orphaned per-session data                            |
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |
@@ -1014,6 +1016,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live    |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
+| `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |

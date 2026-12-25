@@ -4,8 +4,9 @@ Reads a CC PreToolUse JSON payload from stdin and decides whether a gated call r
 exceptions short-circuit; otherwise all of these must hold:
 
   1. The human's latest message is *exactly* 8 digits, typed less than 30 minutes ago.
-  2. The assistant message before it asked for that code and no other, within 30 minutes.
-  3. That message holds this call's approval line (:mod:`hooks.approval`) as a whole line.
+  2. Exactly one assistant message asked for that code, asked for no other, and was sent within
+     30 minutes before the reply. A code offered once proves which message the user read.
+  3. That message holds this call's approval line (:mod:`hooks.approval`) in a code block.
   4. That code has not already run this exact call (:mod:`hooks.gate_ledger`).
 
 Otherwise the call is blocked with exit 2 and the message says what to show the user. Only
@@ -59,7 +60,7 @@ from hooks.markers import markers_dir
 from hooks.transcript import (
     TranscriptNotFound,
     Turn,
-    find_preceding_offer,
+    find_offers,
     find_recent_8digit,
     load_transcript,
     offered_codes,
@@ -188,18 +189,19 @@ def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]
     if found is None:
         return None, ["the user's latest message is not exactly 8 digits"]
     code, user_idx = found
-    offer = find_preceding_offer(turns, user_idx)
-    if offer is None or code not in offered_codes(offer):
+    offers = find_offers(turns[:user_idx], code)
+    if not offers:
         return None, [f"no preceding assistant 'Respond with {code}' offer"]
+    if len(offers) > 1:
+        return None, [f"code {code} was offered in more than one message"]
+    offer = offers[0].content
     failures: list[str] = []
     if offered_codes(offer) != {code}:
         failures.append("the offer asks for more than one code")
     if not offer_holds(offer, line):
-        failures.append("the offer does not hold this call's approval line")
+        failures.append("the offer does not hold this call's approval line in a code block")
     user_ts = _parse_iso(turns[user_idx].timestamp)
-    offer_ts = next(
-        (_parse_iso(t.timestamp) for t in reversed(turns[:user_idx]) if t.role == "assistant"), None
-    )
+    offer_ts = _parse_iso(offers[0].timestamp)
     if user_ts is None or offer_ts is None or not _within_gap(offer_ts, user_ts):
         failures.append("assistant-to-user reply gap exceeds 30 minutes (or timestamps unparseable)")
     elif not _within_gap(user_ts, _now()):
