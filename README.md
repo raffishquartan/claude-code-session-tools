@@ -641,10 +641,12 @@ doctor.
 ### What a code approves
 
 When the gate blocks a call it prints an approval line naming the tool, every input value and an
-identifier of the exact input. Recipients, paths, commands and URLs are shown in full; other long values show their start, length and end. Claude shows that line in a code block with a new code; you type the code. The call then runs
+identifier of the exact input. Only prose (a message body, content or description) is shortened, showing its start, length and end. Claude shows that line in a code block with a new code; you type the code. The call then runs
 once. A code is refused when:
 
-- the line is missing, edited or not in a code block, or the message holds raw HTML or a link definition outside one
+- the line is missing, edited or not in a code block that starts at the left margin
+- outside code blocks the message holds `<`, `]:`, an indented fence or another eight-digit number, or it holds control or invisible characters
+- you replied, interrupted or refused a call between the offer and the code
 - the message offers two codes, or the code was offered in an earlier message too
 - your reply is anything but the eight digits, or you typed something else, interrupted or refused a call afterwards
 - more than 30 minutes passed between the offer and your reply, or between your reply and the call

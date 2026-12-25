@@ -195,11 +195,20 @@ def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]
     if len(offers) > 1:
         return None, [f"code {code} was offered in more than one message"]
     offer = offers[0].content
+    # Anything the user said or refused after the offer withdraws it.
+    since = turns[turns.index(offers[0]) + 1 : user_idx]
+    if any(turn.role != "assistant" for turn in since):
+        return None, ["the user replied or refused something after the offer"]
+    if sum(code in turn.content for turn in turns[:user_idx] if turn.role == "assistant") > 1:
+        return None, [f"code {code} appears in more than one message"]
     failures: list[str] = []
     if offered_codes(offer) != {code}:
         failures.append("the offer asks for more than one code")
-    if not offer_holds(offer, line):
-        failures.append("the offer does not hold this call's approval line in a code block")
+    if not offer_holds(offer, line, code):
+        failures.append(
+            "the offer does not hold this call's approval line in a code block, or has something "
+            "outside it that is not allowed (<, ]:, an indented fence, another eight-digit number)"
+        )
     user_ts = _parse_iso(turns[user_idx].timestamp)
     offer_ts = _parse_iso(offers[0].timestamp)
     if user_ts is None or offer_ts is None or not _within_gap(offer_ts, user_ts):

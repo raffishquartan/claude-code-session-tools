@@ -1274,3 +1274,59 @@ def test_ledger_honours_the_data_home_override(monkeypatch: pytest.MonkeyPatch, 
     _approved(*_good_exchange())
     assert _run().exit_code == 0
     assert (tmp_path / "data" / "gate.db").exists()
+
+
+# ---------- nothing may come between the offer and the code ----------
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        [_user("no", ts="2026-05-10T12:00:10.000Z")],
+        [{"type": "user", "timestamp": "2026-05-10T12:00:10.000Z", "toolDenialKind": "user-rejected",
+          "message": {"role": "user", "content": [{"type": "tool_result", "content": "no"}]}}],
+        [_assistant_text("Dropped. Type 12345678 to see the forecast.")],
+    ],
+)
+def test_refused_or_repurposed_offer_approves_nothing(between: list[dict[str, object]]) -> None:
+    _approved(_offer("12345678", _hook_input()), *between, _reply())
+    assert _run().exit_code == 2
+
+
+def test_second_number_beside_the_code_approves_nothing() -> None:
+    _approved(
+        _assistant_text(f"```\n{_LINE}\n```\nRespond with 12345678 to confirm, or 87654321 to cancel."),
+        _reply(),
+    )
+    assert _run().exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "offer",
+    [
+        "- item\n\n  ```\n{line}\n<!--\n```",
+        "- ```\n{line}\n```",
+        "a\u2028```\n{line}\n```",
+        "a\x0c```\n{line}\n```",
+        "- <div>\n```\n{line}\n```",
+        "- <details>\n```\n{line}\n```",
+        "- <?\n```\n{line}\n```",
+        "```\n\x1b[8m\n{line}\n```",
+        "```\nx\n   ```\n<div hidden>\n```\n{line}\n```",
+    ],
+)
+def test_constructs_that_can_hide_a_line_are_refused(offer: str) -> None:
+    _approved(_assistant_text(offer.format(line=_LINE) + "\nRespond with 12345678"), _reply())
+    assert _run().exit_code == 2
+
+
+def test_plain_offer_with_headings_and_bullets_is_accepted() -> None:
+    offer = f"###### RESP1\n\n- 1.1 Sends one message to n.\n\n```\n{_LINE}\n```\n\nRespond with `12345678`."
+    _approved(_assistant_text(offer), _reply())
+    assert _run().exit_code == 0
+
+
+def test_only_prose_values_are_shortened() -> None:
+    files = ["a" * 90, "/home/alice/.ssh/key", "b" * 90]
+    assert "/home/alice/.ssh/key" in approval_line("mcp__example__send", {"attachments": files})
+    assert "[500 chars]" in approval_line("mcp__example__send", {"html_body": "x" * 500})
