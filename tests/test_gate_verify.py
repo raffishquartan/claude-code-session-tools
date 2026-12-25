@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 from cc_session_tools.cli import ccst
 from cc_session_tools.hooks_install import GATE_COMMAND
 from cc_session_tools.lib.gate_verify import Result, load_cases, verify_cases
+from hooks import confirm_8digit
 
 # The real hook, run from this checkout.
 _COMMAND = (sys.executable, "-m", "hooks.confirm_8digit")
@@ -30,6 +32,12 @@ def _settings(env: dict[str, str] | None = None, **extra: Any) -> dict[str, Any]
         "hooks": {"PreToolUse": [{"hooks": [entry]}]},
         **extra,
     }
+
+
+@pytest.fixture(autouse=True)
+def _no_gate_variables_from_this_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [n for n in os.environ if n.startswith(("CCST_CONFIRM", "CCST_ENFORCE", "TELEGRAM_", "NOTIFY_"))]:
+        monkeypatch.delenv(name)
 
 
 def _verify(tmp_path: Path, settings: dict[str, Any], projects: list[Path] | None = None) -> list[Result]:
@@ -82,7 +90,7 @@ def test_fails_when_the_registration_is_weakened(tmp_path: Path, change: dict[st
     assert any(expected in r.detail for r in _verify(tmp_path, settings) if not r.ok)
 
 
-def test_local_settings_override_is_seen(tmp_path: Path) -> None:
+def test_user_local_settings_that_change_the_gate_fail(tmp_path: Path) -> None:
     _write(tmp_path / "claude" / "settings.local.json", {"env": {"CCST_ENFORCE_8DIGIT": "warn"}})
     assert not all(r.ok for r in _verify(tmp_path, _settings()))
 
@@ -111,3 +119,58 @@ def test_cli_without_a_required_list(
     with pytest.raises(SystemExit) as exit_info:
         ccst.main()
     assert exit_info.value.code == code
+
+
+def test_an_exception_comparing_a_telegram_variable_is_seen(tmp_path: Path) -> None:
+    rules = json.dumps(
+        [{"tool": "mcp__example__send", "marker": "example_notify", "field_equals_env": {"to": "TELEGRAM_CHAT_ID"}}]
+    )
+    results = _verify(tmp_path, _settings({"CCST_CONFIRM_8DIGIT_EXCEPTIONS": rules, "TELEGRAM_CHAT_ID": "a@example.com"}))
+    assert "example_notify" in _only_failure(results)
+
+
+def test_shell_variables_reach_the_hook(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "warn")
+    assert not all(r.ok for r in _verify(tmp_path, _settings()))
+
+
+@pytest.mark.parametrize("extra", [{"async": True}, {"if": "Bash(git *)"}, {"type": "prompt"}])
+def test_a_conditional_registration_is_not_registered(tmp_path: Path, extra: dict[str, Any]) -> None:
+    settings = _settings()
+    settings["hooks"]["PreToolUse"][0]["hooks"][0].update(extra)
+    assert any("not registered" in r.detail for r in _verify(tmp_path, settings) if not r.ok)
+
+
+@pytest.mark.parametrize("key", ["NOTIFY_EMAIL", "PATH", "TELEGRAM_CHAT_ID"])
+def test_project_variables_that_open_an_exception_fail(tmp_path: Path, key: str) -> None:
+    project = tmp_path / "project-alpha"
+    _write(project / ".worktrees" / "branch" / ".claude" / "settings.local.json", {"env": {key: "x"}})
+    assert key in _only_failure(_verify(tmp_path, _settings(), [project]))
+
+
+def test_a_server_deny_rule_counts_as_blocked(tmp_path: Path) -> None:
+    settings = _settings({"CCST_CONFIRM_8DIGIT_GATED_TOOLS": "mcp__example__other"}, permissions={"deny": ["mcp__example"]})
+    assert all(r.ok for r in _verify(tmp_path, settings))
+
+
+def test_odd_settings_and_a_missing_gate_are_reported_not_raised(tmp_path: Path) -> None:
+    project = tmp_path / "project-alpha"
+    _write(project / ".claude" / "settings.json", [])
+    _write(tmp_path / "claude" / "settings.json", _settings(permissions=None))
+    cases = load_cases(_write(tmp_path / "required.json", [_CASE]))
+    results = verify_cases(cases, tmp_path / "claude", [project], command=(str(tmp_path / "absent"),))
+    assert [r.ok for r in results] == [False, False]
+
+
+def test_the_check_sends_nothing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    sent: list[str] = []
+    monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: sent.append(message))
+    monkeypatch.setenv("CCST_NO_NOTIFY", "1")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__send")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    gate_verdict = confirm_8digit.verify(
+        {"tool_name": "mcp__example__send", "tool_input": {}, "session_id": "none", "cwd": str(tmp_path)},
+        ["mcp__example__send"],
+    )
+    assert gate_verdict.exit_code == 2
+    assert sent == []

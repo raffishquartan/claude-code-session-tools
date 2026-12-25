@@ -485,7 +485,9 @@ def _cmd_gate_verify(args: argparse.Namespace) -> int:
         return 0 if args.if_configured else 1
     try:
         results = gate_verify.verify_cases(
-            gate_verify.load_cases(path), Path.home() / ".claude", _project_dirs()
+            gate_verify.load_cases(path),
+            Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
+            _project_dirs(),
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

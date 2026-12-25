@@ -66,6 +66,7 @@ BUNDLED_CCSCHED_JOBS: tuple[BundledJob, ...] = (
         surface=True,
         # Exits 1 when an action on the owner's list would run without a code, which must be seen.
         command=("ccst", "gate", "verify", "--if-configured"),
+        success_exit_codes=(0, 1),
     ),
     BundledJob(
         job_id="pdata-verify-all",
