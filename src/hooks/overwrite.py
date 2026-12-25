@@ -6,6 +6,7 @@ for itself is not seen.
 """
 from __future__ import annotations
 
+import filecmp
 import glob
 import hashlib
 import os
@@ -17,8 +18,14 @@ from pathlib import Path
 # Runs a read-only git command in a folder; None if it fails.
 Git = Callable[..., "str | None"]
 
-# More files than this are named only by number, and taken to be unrecoverable.
-_MAX_CHECKED = 100
+# Options of rsync, cp and friends whose value is the next word, not a file to copy.
+_VALUE_FLAGS = frozenset({
+    "--exclude", "--include", "--exclude-from", "--include-from", "--filter", "--rsh", "--log-file",
+    "--backup-dir", "--suffix", "--chmod", "--chown",
+})
+_TARGET_DIR = "--target-directory"
+# For rsync alone: `-e` and `-f` take a value there, and are plain flags for `cp` and `mv`.
+_RSYNC_VALUE_FLAGS = frozenset({"-e", "-f"})
 _ASSIGNMENT_RE = re.compile(r"""(?:^|[;&\n]\s*|\s)([A-Za-z_]\w*)=("[^"$`\\]*"|'[^']*'|[^\s;&|"'$`\\()<>]+)""")
 _VARIABLE_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _NO_CLOBBER = frozenset({"--no-clobber", "--ignore-existing", "--dry-run"})
@@ -51,27 +58,64 @@ def real(folder: str | None, path: str) -> str | None:
 
 
 def file_digest(path: str) -> str:
-    with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
-def loss(path: str, git: Git) -> str | None:
-    """Why replacing the file at *path* would lose content for good, or None if it would not."""
-    if any(path == root or path.startswith(root + os.sep) for root in temp_roots()):
-        return None
+    """A hash of the file's content, or a marker when it cannot be read."""
     try:
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            return None
+        with open(path, "rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
     except OSError:
-        return None
-    folder, name = os.path.split(path)
-    listed = git(folder, "ls-files", "-v", "--error-unmatch", "--", name)
-    if listed is None:
-        return "not in git"
-    # Lower case: assume-unchanged; S: skip-worktree. Status says nothing about either.
-    if listed[:1].islower() or listed[:1] == "S":
-        return "hidden from git status"
-    return "uncommitted changes" if git(folder, "status", "--porcelain", "--", name) != "" else None
+        return "unreadable"
+
+
+def _disposable(path: str) -> bool:
+    """Not a file, empty, or in a temporary folder: nothing there to lose."""
+    if any(path == root or path.startswith(root + os.sep) for root in temp_roots()):
+        return True
+    try:
+        return not os.path.isfile(path) or os.path.getsize(path) == 0
+    except OSError:
+        return True
+
+
+def _work_tree(folder: str) -> str | None:
+    while True:
+        if os.path.exists(os.path.join(folder, ".git")):
+            return folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+def losses(paths: list[str], git: Git) -> list[tuple[str, str]]:
+    """Each of *paths* whose content would be lost for good, with why. Asks git once or twice for
+    each repository, however many files there are."""
+    found: list[tuple[str, str]] = []
+    listings: dict[str, tuple[dict[str, str], set[str] | None]] = {}
+    for path in dict.fromkeys(paths):
+        if _disposable(path):
+            continue
+        top = _work_tree(os.path.dirname(path))
+        if top is None:
+            found.append((path, "not in git"))
+            continue
+        if top not in listings:
+            tracked = git(top, "ls-files", "-v", "-z") or ""
+            changed = git(top, "diff", "--name-only", "-z", "--no-renames", "HEAD")
+            listings[top] = (
+                {entry[2:]: entry[0] for entry in tracked.split("\0") if entry},
+                None if changed is None else set(changed.split("\0")),
+            )
+        flags, changed_names = listings[top]
+        name = os.path.relpath(path, top)
+        flag = flags.get(name)
+        if flag is None:
+            found.append((path, "not in git"))
+        # Lower case: assume-unchanged; S: skip-worktree. git says nothing about either.
+        elif flag.islower() or flag == "S":
+            found.append((path, "hidden from git status"))
+        elif changed_names is None or name in changed_names:
+            found.append((path, "uncommitted changes"))
+    return found
 
 
 def _resolve(word: str, assigned: dict[str, str]) -> str | None:
@@ -121,22 +165,60 @@ def _sources(folder: str | None, value: str) -> list[str]:
     return [m + "/" if value.endswith(("/", "/.")) else m for m in matches]
 
 
+def _operands(name: str, values: list[str]) -> tuple[list[str], str | None]:
+    """The file words of a copying command, and its target folder if an option names one."""
+    words: list[str] = []
+    target_dir = None
+    expects = ""
+    for value in values:
+        if expects:
+            target_dir = value if expects in ("-t", _TARGET_DIR) else target_dir
+            expects = ""
+        elif value in _VALUE_FLAGS or value in ("-t", _TARGET_DIR) or (name == "rsync" and value in _RSYNC_VALUE_FLAGS):
+            expects = value
+        elif value.startswith(f"{_TARGET_DIR}="):
+            target_dir = value.split("=", 1)[1]
+        elif not value.startswith("-"):
+            words.append(value)
+    return words, target_dir
+
+
+def _overwrites(source: str, path: str) -> Iterator[str]:
+    """*path*, unless writing *source* there changes nothing."""
+    if not (os.path.isfile(source) and os.path.isfile(path) and _same(source, path)):
+        yield os.path.realpath(path)
+
+
+def _same(source: str, path: str) -> bool:
+    try:
+        return os.path.samefile(source, path) or filecmp.cmp(source, path, shallow=False)
+    except OSError:
+        return False
+
+
 def copied(name: str, values: list[str], folder: str | None) -> Iterator[str]:
     """The files that ``cp``, ``mv``, ``install``, ``rsync`` or ``ln`` would write over."""
     flags = {v for v in values if v.startswith("-")}
     short = "".join(f[1:] for f in flags if not f.startswith("--"))
     # `-n` is no-clobber for cp and mv, and a rehearsal for rsync.
-    if flags & _NO_CLOBBER or ("n" in short and name in ("cp", "mv", "rsync")) or (name == "ln" and not any("f" in f for f in flags if not f.startswith("--"))):
+    if flags & _NO_CLOBBER or ("n" in short and name in ("cp", "mv", "rsync")):
         return
-    words = [v for v in values if not v.startswith("-")]
-    target_dir = next((values[i + 1] for i, v in enumerate(values[:-1]) if v in ("-t", "--target-directory")), None)
+    if name == "ln" and not ("f" in short or "--force" in flags):
+        return
+    words, target_dir = _operands(name, values)
     if target_dir is not None:
-        words = [w for w in words if w != target_dir] + [target_dir]
+        words.append(target_dir)
     if len(words) < 2:
         return
-    destination = real(folder, words[-1])
-    if destination is None:
+    last = os.path.expanduser(words[-1])
+    if not os.path.isabs(last):
+        if folder is None:
+            return
+        last = os.path.join(folder, last)
+    # `ln` and `mv` replace a link itself, not the file it points to.
+    if name in ("ln", "mv") and os.path.islink(last):
         return
+    destination = os.path.realpath(last)
     for word in words[:-1]:
         for source in _sources(folder, word):
             into = os.path.join(destination, os.path.basename(source.rstrip("/")))
@@ -144,26 +226,45 @@ def copied(name: str, values: list[str], folder: str | None) -> Iterator[str]:
                 contents = source.endswith("/") and name in ("cp", "rsync")
                 # `cp -R a b` writes b/a when b exists, and b itself when it does not.
                 base = destination if contents or not os.path.isdir(destination) else into
-                if "--delete" in flags:
-                    yield from _files_under(base)
+                written = set()
                 for found in _files_under(source):
-                    yield os.path.realpath(os.path.join(base, os.path.relpath(found, source)))
+                    path = os.path.join(base, os.path.relpath(found, source))
+                    written.add(os.path.realpath(path))
+                    yield from _overwrites(found, path)
+                if "--delete" in flags:
+                    yield from (p for p in _files_under(base) if os.path.realpath(p) not in written)
             else:
-                yield os.path.realpath(into if os.path.isdir(destination) else destination)
+                path = into if os.path.isdir(destination) else destination
+                if name == "ln":
+                    yield os.path.realpath(path)
+                else:
+                    yield from _overwrites(source, path)
 
 
 def git_discards(subcommand: str, values: list[str], folder: str, git: Git) -> list[str]:
     """The files whose uncommitted content this git command would throw away."""
+    return [p for p in _discards(subcommand, values, folder, git) if not _disposable(p)]
+
+
+def _discards(subcommand: str, values: list[str], folder: str, git: Git) -> list[str]:
     flags = {v for v in values if v.startswith("-")}
     short = "".join(f[1:] for f in flags if not f.startswith("--"))
     top = git(folder, "rev-parse", "--show-toplevel")
     if top is None:
         return []
 
+    def needed(*args: str) -> str:
+        """The answer of a query that must not be taken for "nothing" when it fails."""
+        answer = git(*args)
+        if answer is None:
+            raise ValueError("git could not say what would be discarded")
+        return answer
+
     def changed(*paths: str, staged_too: bool) -> list[str]:
         """The files with uncommitted content. *staged_too*: what is staged goes as well."""
-        diff = ("diff", "--name-only", "-z", "--diff-filter=MA" if staged_too else "--diff-filter=M")
-        listed = git(folder, *diff, *(["HEAD"] if staged_too else []), "--", *paths) or ""
+        # Without --no-renames an edited file that was also renamed is left out.
+        diff = ("diff", "--name-only", "-z", "--no-renames", f"--diff-filter={'MAT' if staged_too else 'MT'}")
+        listed = needed(folder, *diff, *(["HEAD"] if staged_too else []), "--", *paths)
         return [os.path.join(top, name) for name in listed.split("\0") if name]
 
     def clobbered(ref: str) -> list[str]:
@@ -181,9 +282,13 @@ def git_discards(subcommand: str, values: list[str], folder: str, git: Git) -> l
     if subcommand == "rm" and forced and "--cached" not in flags and operands:
         return changed(*operands, staged_too=True)
     if subcommand == "clean" and ("f" in short or "--force" in flags) and not ("n" in short or "--dry-run" in flags):
-        rehearsal = [v for v in values if v != "--force"]
-        rehearsal = [v if v.startswith("--") or not v.startswith("-") else v.replace("f", "") for v in rehearsal]
-        listed = git(folder, "-c", "core.quotePath=false", "clean", "-n", *[v for v in rehearsal if v != "-"]) or ""
+        # A rehearsal of the same command: without --force, and not quiet, or it prints nothing.
+        rehearsal = [v for v in values if v not in ("--force", "--quiet")]
+        rehearsal = [
+            v if v.startswith("--") or not v.startswith("-") else v.replace("f", "").replace("q", "")
+            for v in rehearsal
+        ]
+        listed = needed(folder, "-c", "core.quotePath=false", "clean", "-n", *[v for v in rehearsal if v != "-"])
         found = []
         for line in listed.splitlines():
             path = os.path.join(folder, line.removeprefix("Would remove "))
@@ -205,10 +310,3 @@ def git_discards(subcommand: str, values: list[str], folder: str, git: Git) -> l
         from_ref = any(not v.startswith("-") for v in before)
         return changed(*paths, staged_too=from_ref) if paths else []
     return []
-
-
-def limited(paths: list[str], git: Git) -> list[tuple[str, str]]:
-    """Each of *paths* that would be lost, with why. Past the limit, all count as lost."""
-    unique = list(dict.fromkeys(paths))
-    found = [(p, why) for p in unique[:_MAX_CHECKED] if (why := loss(p, git)) is not None]
-    return found + [(p, "not checked") for p in unique[_MAX_CHECKED:] if os.path.isfile(p)]

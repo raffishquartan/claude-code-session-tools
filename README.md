@@ -731,8 +731,10 @@ files. It covers `Write`; `>` redirections, `tee`, `cp`, `mv`, `rsync`, `install
 `curl -o`, `wget -O`, literal writes in inline Python; and `git restore`, `checkout`, `reset --hard`, `clean -f`,
 `switch -f` and `rm -f`.
 
-No code is needed for: a file committed and unchanged; a file the session created (even if you edit it later); content
-the session's `Write` or `Edit` last left; identical content; partial edits and appends; temporary folders. It does not
+No code is needed for: a file committed and unchanged; a file the session created (even if you edit it later, and
+recorded before the command runs, so also if that command then fails); content
+the session's `Write` or `Edit` last left; identical content; partial edits and appends; temporary folders. Saving a copy, `git stash` or `git commit` earlier
+on the same line does not count: run them first, as their own command. It does not
 see what a program writes for itself, `tar`, `unzip`, `git stash drop`, or a path computed when the command runs.
 
 **Git push hook (optional backstop).** A `pre-push` git hook holding

@@ -37,6 +37,7 @@ would otherwise let the call through. A hook that times out or cannot start is c
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import datetime
 import functools
@@ -273,16 +274,28 @@ _TF_WAY = (
 _MAX_NAMED = 20
 
 
-def _owned(session_id: str, path: str) -> bool:
-    return gate_ledger.wrote(session_id, path, overwrite.file_digest(path))
+def _owned(writes: dict[str, set[str]], path: str) -> bool:
+    """True if the session created *path*, or last left it holding what it holds now."""
+    held = writes.get(path)
+    return held is not None and ("" in held or overwrite.file_digest(path) in held)
+
+
+def _version(path: str) -> str:
+    try:
+        status = os.stat(path)
+    except OSError:
+        return "gone"
+    return f"{path}:{status.st_size}:{status.st_mtime_ns}"
 
 
 def _replaces(files: Sequence[tuple[str, str]]) -> dict[str, object]:
     """The fields that say which files lose content, and bind the code to what they hold now."""
     names = [f"{path} ({why})" for path, why in files[:_MAX_NAMED]]
     if len(files) > _MAX_NAMED:
-        names.append(f"and {len(files) - _MAX_NAMED} more")
-    held = "".join(overwrite.file_digest(path) for path, _ in files if os.path.isfile(path))
+        folders = collections.Counter(os.path.dirname(path) for path, _ in files[_MAX_NAMED:])
+        rest = ", ".join(f"{count} in {folder}" for folder, count in folders.most_common())
+        names.append(f"and {len(files) - _MAX_NAMED} more: {rest}")
+    held = "".join(_version(path) for path, _ in files)
     return {"REPLACES": ", ".join(names), "content_now": hashlib.sha256(held.encode()).hexdigest()[:12]}
 
 
@@ -319,13 +332,13 @@ def _file_request(
                 else _edited(tool_name, tool_input, text)
             )
             left = after.encode(errors="surrogateescape")
-            why = overwrite.loss(path, shell_actions.fresh_git())
+            lost = overwrite.losses([path], shell_actions.fresh_git())
             if left != current:
-                if why is None or _owned(session_id, path):
+                if not lost or _owned(gate_ledger.writes_of(session_id), path):
                     writes.append((path, hashlib.sha256(left).hexdigest()))
                 elif tool_name == "Write":
                     labels.append(shell_actions.OVERWRITE)
-                    files.append((path, why))
+                    files.extend(lost)
                     writes.append((path, hashlib.sha256(left).hexdigest()))
     if not labels:
         return _ShellRequest("", {}, writes=tuple(writes)) if writes else None
@@ -345,12 +358,17 @@ def _shell_request(
     from hooks import shell_actions
 
     if tool_name in _FILE_TOOLS:
-        return _file_request(tool_name, tool_input, folder, kinds, session_id)
+        try:
+            return _file_request(tool_name, tool_input, folder, kinds, session_id)
+        except Exception as e:  # noqa: BLE001 - a code can still approve it
+            return _ShellRequest(f"{tool_name}:unclassified", {
+                **tool_input, "does": f"something the gate could not work out ({type(e).__name__})",
+            })
     command = str(tool_input.get("command", ""))
     protected = parse_protected_branches(os.environ.get(PROTECTED_BRANCHES_ENV_VAR))
-    created: list[str] | None = [] if shell_actions.OVERWRITE in kinds else None
+    noted: list[tuple[str, str]] | None = [] if shell_actions.OVERWRITE in kinds else None
     try:
-        detected = shell_actions.detect_command(command, folder, protected, created)
+        detected = shell_actions.detect_command(command, folder, protected, noted)
     except Exception as e:  # noqa: BLE001 - a code can still approve it, so a bug cannot lock the shell
         if shell_actions.TERRAFORM in kinds and shell_actions.mentions_terraform_apply(command):
             return _ShellRequest(f"{tool_name}:terraform", {"command": command}, refusal=_TF_WAY)
@@ -359,11 +377,13 @@ def _shell_request(
             "does": f"something the gate could not work out ({type(e).__name__})",
             "folder": folder,
         }, (folder,))
-    writes = tuple((path, "") for path in created or [])
+    writes = tuple(noted or [])
+    owned: dict[str, set[str]] | None = None
     actions = []
     for action in (a for a in detected if a.kind in kinds):
         if action.kind == shell_actions.OVERWRITE:
-            lost = tuple((p, why) for p, why in action.files if not (os.path.isfile(p) and _owned(session_id, p)))
+            owned = gate_ledger.writes_of(session_id) if owned is None else owned
+            lost = tuple((p, why) for p, why in action.files if not _owned(owned, p))
             if not lost:
                 continue
             action = dataclasses.replace(action, files=lost)

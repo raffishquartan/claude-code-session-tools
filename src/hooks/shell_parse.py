@@ -445,7 +445,8 @@ class _Parser:
         if not (words or here or self._arithmetic_seen) and self._group is not None:
             self._close_group(terminator)
         self._group = None
-        if words or here or self._arithmetic_seen:
+        # A redirection with no command (`> file`) still empties the file.
+        if words or here or self._arithmetic_seen or any(">" in op for op, _ in self._redirects):
             for doc in self._pending:
                 if doc.owner is None:
                     doc.owner = len(self.commands)

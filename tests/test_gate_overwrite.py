@@ -232,3 +232,100 @@ def test_more_shell_writes_that_lose_content(repo: Path, command: str) -> None:
 )
 def test_more_shell_writes_that_lose_nothing(repo: Path, command: str) -> None:
     assert _verify(_bash(repo, command)).exit_code == 0, command
+
+
+# ---------- found by code review ----------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git clean -fdq", "git clean -q -f", '> notes.md', "echo a; > notes.md",
+        'mv "$tmp" notes.md', 'cp "$SRC" notes.md', "F=notes.md; dd if=kept.md of=$F",
+        'F=notes.md; curl --output="$F" https://example.com/x', "curl -onotes.md https://example.com/x",
+    ],
+)
+def test_review_commands_that_lose_content(repo: Path, command: str) -> None:
+    assert _verify(_bash(repo, command)).exit_code == 2, command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd sub && echo x > n.md && cd ..", "(cd sub && echo x > n.md)",
+        "cd sub && git reset --hard && cd ..", "(cd sub && git reset --hard)",
+    ],
+)
+def test_a_cd_that_cannot_be_followed(repo: Path, command: str) -> None:
+    (repo / "sub").mkdir()
+    (repo / "sub" / "n.md").write_text("only copy\n")
+    assert _verify(_bash(repo, command)).exit_code == 2, command
+
+
+def test_an_edited_renamed_file(repo: Path) -> None:
+    _git(repo, "checkout", "--", "dirty.md")
+    _git(repo, "mv", "kept.md", "moved.md")
+    (repo / "moved.md").write_text("committed\nand more\n")
+    result = _verify(_bash(repo, "git reset --hard"))
+    assert result.exit_code == 2 and "moved.md" in result.message
+
+
+def test_a_file_moved_onto_stops_being_the_sessions_own(repo: Path) -> None:
+    assert _verify(_bash(repo, "echo x > out.md")).exit_code == 0
+    (repo / "out.md").write_text("x\n")
+    assert _verify(_bash(repo, "mv notes.md out.md")).exit_code == 0
+    (repo / "notes.md").rename(repo / "out.md")
+    assert _verify(_bash(repo, "echo y > out.md")).exit_code == 2
+
+
+def test_a_remote_command_creates_nothing_here(repo: Path) -> None:
+    assert _verify(_bash(repo, "ssh host 'echo x > later.md'")).exit_code == 0
+    (repo / "later.md").write_text("only copy\n")
+    assert _verify(_bash(repo, "echo y > later.md")).exit_code == 2
+
+
+@pytest.mark.parametrize("call", ["shell", "write"])
+def test_an_unreadable_file_can_still_be_approved(repo: Path, call: str) -> None:
+    (repo / "notes.md").chmod(0)
+    made = _bash(repo, "mv kept.md notes.md") if call == "shell" else _write(repo, "notes.md")
+    result = _verify(made)
+    (repo / "notes.md").chmod(0o644)
+    assert result.exit_code == 2 and "APPROVE " in result.message
+
+
+def test_replacing_a_link_loses_nothing(repo: Path) -> None:
+    (repo / "link.md").symlink_to(repo / "notes.md")
+    assert _verify(_bash(repo, "ln -sf kept.md link.md")).exit_code == 0
+    assert _verify(_bash(repo, "cp kept.md link.md")).exit_code == 2
+
+
+def test_an_identical_copy_loses_nothing(repo: Path) -> None:
+    (repo / "same.md").write_text("only copy\n")
+    assert _verify(_bash(repo, "cp notes.md same.md")).exit_code == 0
+
+
+def test_an_excluded_name_is_not_a_source(repo: Path) -> None:
+    (repo / "src").mkdir()
+    (repo / "dst").mkdir()
+    (repo / "dst" / "notes.md").write_text("only copy\n")
+    command = "rsync -a --exclude notes.md kept.md src/ dst/"
+    assert _verify(_bash(repo, command)).exit_code == 0
+
+
+def test_many_committed_files_are_free(repo: Path) -> None:
+    (repo / "many").mkdir()
+    for n in range(150):
+        (repo / "many" / f"{n}.md").write_text("one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "many")
+    assert _verify(_bash(repo, "cp kept.md many/1.md")).exit_code == 0
+    (repo / "src").mkdir()
+    for n in range(150):
+        (repo / "src" / f"{n}.md").write_text("two\n")
+    assert _verify(_bash(repo, "cp src/* many/")).exit_code == 0
+
+
+def test_git_discards_in_a_temporary_folder_are_free(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hooks.overwrite.temp_roots", lambda: (str(repo),))
+    assert _verify(_bash(repo, "git reset --hard")).exit_code == 0
+    assert _verify(_bash(repo, "git clean -fd")).exit_code == 0
