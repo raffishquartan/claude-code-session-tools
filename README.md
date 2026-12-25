@@ -691,6 +691,7 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 | `cloud-delete` | `aws` delete, terminate, purge and deregister operations, `s3 rm`/`rb`/`mv`/`sync --delete`; `gcloud`/`az` delete; `gsutil rm`; `bq rm`; `cdk`/`pulumi destroy`; `sam delete`; `serverless remove` |
 | `sharing` | making a repository public, creating any gist (a secret one is readable by whoever has its address); collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares, IAM, key and security group grants |
 | `terraform` | refused outright: `terraform`/`tofu`/`terragrunt` `apply`, `destroy` and `test` (see below). A code for: state and workspace removal, `import`, `taint`, `refresh`, `force-unlock`, `ccst tf apply`, `cdktf deploy`, `pulumi up`, `make`/`npm` targets and workflows named for apply or destroy |
+| `overwrite` | replacing or discarding content git cannot restore (see below) |
 | `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
 
 Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`. `Bash` and `Monitor` commands
@@ -723,6 +724,18 @@ The only firm control is what the session's cloud credentials allow. Give sessio
 with the `ReadOnlyAccess` policy, set as `AWS_PROFILE` in the `env` block of the settings), keep write credentials for
 your own terminal, and check with `aws sts get-caller-identity` from a session. A guarded apply then needs you to
 give it write access for that run.
+
+**Replacing files.** With `overwrite` on, a code is needed to replace the content of a file that is not in git, is
+ignored, has uncommitted changes or is hidden from `git status`. The approval line starts with `REPLACES=` and names the
+files. It covers `Write`; `>` redirections, `tee`, `cp`, `mv`, `rsync`, `install`, `ln -f`, `truncate`, `dd`, `sort -o`,
+`curl -o`, `wget -O`, literal writes in inline Python; and `git restore`, `checkout`, `reset --hard`, `clean -f`,
+`switch -f` and `rm -f`.
+
+No code is needed for: a file committed and unchanged; a file the session created (even if you edit it later, and
+recorded before the command runs, so also if that command then fails); content
+the session's `Write` or `Edit` last left; identical content; partial edits and appends; temporary folders. Saving a copy, `git stash` or `git commit` earlier
+on the same line does not count: run them first, as their own command. It does not
+see what a program writes for itself, `tar`, `unzip`, `git stash drop`, or a path computed when the command runs.
 
 **Git push hook (optional backstop).** A `pre-push` git hook holding
 

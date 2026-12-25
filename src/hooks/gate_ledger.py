@@ -6,6 +6,7 @@ subagent cannot reuse what the main session used.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 
 from cc_session_tools.lib.db import connect
@@ -24,6 +25,12 @@ CREATE TABLE IF NOT EXISTS publishes (
     session_id TEXT NOT NULL,
     repo TEXT NOT NULL,
     used_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writes (
+    session_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    PRIMARY KEY (session_id, path, sha256)
 );
 CREATE TABLE IF NOT EXISTS tf_approvals (
     session_id TEXT NOT NULL,
@@ -110,6 +117,42 @@ def take_tf_approval(session_id: str, digest: str, since: str) -> bool:
     finally:
         conn.close()
     return taken > 0
+
+
+# In place of a hash: the session no longer owns the file.
+DISOWN = "-"
+
+
+def record_writes(session_id: str, writes: Iterable[tuple[str, str]]) -> None:
+    """Record what *session_id* did to files, in order: (path, hash of the content it left), an
+    empty hash for a file it created, or ``DISOWN`` for one that now holds another's content."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            for path, sha in writes:
+                if sha == DISOWN:
+                    conn.execute("DELETE FROM writes WHERE session_id = ? AND path = ?", (session_id, path))
+                else:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO writes (session_id, path, sha256) VALUES (?, ?, ?)",
+                        (session_id, path, sha),
+                    )
+    finally:
+        conn.close()
+
+
+def writes_of(session_id: str) -> dict[str, set[str]]:
+    """Each file *session_id* wrote, with the hashes recorded for it."""
+    found: dict[str, set[str]] = {}
+    if not ledger_path().exists():
+        return found
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        for path, sha in conn.execute("SELECT path, sha256 FROM writes WHERE session_id = ?", (session_id,)):
+            found.setdefault(path, set()).add(sha)
+    finally:
+        conn.close()
+    return found
 
 
 def recent_uses(limit: int) -> list[sqlite3.Row]:

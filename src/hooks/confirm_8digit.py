@@ -37,14 +37,17 @@ would otherwise let the call through. A hook that times out or cannot start is c
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import datetime
 import functools
+import hashlib
 import json
 import os
 import sys
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal
 
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as EXCEPTIONS_ENV_VAR
@@ -62,6 +65,7 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
 from cc_session_tools.lib.scheduler.notify import post_json, send_telegram
 from hooks import gate_ledger
 from hooks.approval import action_id, approval_line, offer_holds
+from hooks import overwrite
 from hooks.git_repo import repository_of
 from hooks.markers import markers_dir
 from hooks.transcript import (
@@ -256,6 +260,8 @@ class _ShellRequest:
     refusal: str = ""
     # Saved Terraform plans the call applies.
     tf_digests: tuple[str, ...] = ()
+    # Files the call writes, to record as the session's own once it is allowed.
+    writes: tuple[tuple[str, str], ...] = ()
 
 
 _TF_WAY = (
@@ -264,22 +270,105 @@ _TF_WAY = (
 )
 
 
-def _shell_request(
-    tool_name: str, tool_input: dict[str, object], folder: str, kinds: frozenset[str]
+# How many files an approval line names before giving a number.
+_MAX_NAMED = 20
+
+
+def _owned(writes: dict[str, set[str]], path: str) -> bool:
+    """True if the session created *path*, or last left it holding what it holds now."""
+    held = writes.get(path)
+    return held is not None and ("" in held or overwrite.file_digest(path) in held)
+
+
+def _version(path: str) -> str:
+    try:
+        status = os.stat(path)
+    except OSError:
+        return "gone"
+    return f"{path}:{status.st_size}:{status.st_mtime_ns}"
+
+
+def _replaces(files: Sequence[tuple[str, str]]) -> dict[str, object]:
+    """The fields that say which files lose content, and bind the code to what they hold now."""
+    names = [f"{path} ({why})" for path, why in files[:_MAX_NAMED]]
+    if len(files) > _MAX_NAMED:
+        folders = collections.Counter(os.path.dirname(path) for path, _ in files[_MAX_NAMED:])
+        rest = ", ".join(f"{count} in {folder}" for folder, count in folders.most_common())
+        names.append(f"and {len(files) - _MAX_NAMED} more: {rest}")
+    held = "".join(_version(path) for path, _ in files)
+    return {"REPLACES": ", ".join(names), "content_now": hashlib.sha256(held.encode()).hexdigest()[:12]}
+
+
+def _edited(tool_name: str, tool_input: dict[str, object], before: str) -> str:
+    """The content an ``Edit`` or ``MultiEdit`` call leaves."""
+    edits = tool_input.get("edits") if tool_name == "MultiEdit" else [tool_input]
+    for edit in edits if isinstance(edits, list) else []:
+        count = -1 if edit.get("replace_all") else 1
+        before = before.replace(str(edit.get("old_string", "")), str(edit.get("new_string", "")), count)
+    return before
+
+
+def _file_request(
+    tool_name: str, tool_input: dict[str, object], folder: str, kinds: frozenset[str], session_id: str
 ) -> _ShellRequest | None:
-    """The request for a shell command or file write that needs a code, or None."""
+    from hooks import shell_actions
+
+    raw = str(tool_input.get(_FILE_TOOLS[tool_name], ""))
+    labels: list[str] = []
+    files: list[tuple[str, str]] = []
+    writes: list[tuple[str, str]] = []
+    if shell_actions.GATE_CONFIG in kinds and shell_actions.is_gate_config(raw, folder):
+        labels.append(shell_actions.GATE_CONFIG)
+    path = overwrite.real(folder or None, raw)
+    # A notebook call edits one cell, so only the other tools can replace or take over a file.
+    if shell_actions.OVERWRITE in kinds and path is not None and tool_name != "NotebookEdit":
+        if not os.path.exists(path):
+            writes.append((path, ""))
+        else:
+            current = Path(path).read_bytes()
+            text = current.decode(errors="surrogateescape")
+            after = (
+                str(tool_input.get("content", "")) if tool_name == "Write"
+                else _edited(tool_name, tool_input, text)
+            )
+            left = after.encode(errors="surrogateescape")
+            lost = overwrite.losses([path], shell_actions.fresh_git())
+            if left != current:
+                if not lost or _owned(gate_ledger.writes_of(session_id), path):
+                    writes.append((path, hashlib.sha256(left).hexdigest()))
+                elif tool_name == "Write":
+                    labels.append(shell_actions.OVERWRITE)
+                    files.extend(lost)
+                    writes.append((path, hashlib.sha256(left).hexdigest()))
+    if not labels:
+        return _ShellRequest("", {}, writes=tuple(writes)) if writes else None
+    request = {**tool_input, **(_replaces(files) if files else {})}
+    return _ShellRequest(
+        f"{tool_name}:{'+'.join(labels)}", request,
+        show_all=shell_actions.GATE_CONFIG in labels, writes=tuple(writes),
+    )
+
+
+def _shell_request(
+    tool_name: str, tool_input: dict[str, object], folder: str, kinds: frozenset[str], session_id: str
+) -> _ShellRequest | None:
+    """What a shell command or file write needs: a request with a name needs a code; one with an
+    empty name only records writes; None needs nothing."""
     # Imported here: the scanner is large, and most installations gate no shell action.
     from hooks import shell_actions
 
     if tool_name in _FILE_TOOLS:
-        path = str(tool_input.get(_FILE_TOOLS[tool_name], ""))
-        if shell_actions.GATE_CONFIG not in kinds or not shell_actions.is_gate_config(path, folder):
-            return None
-        return _ShellRequest(f"{tool_name}:{shell_actions.GATE_CONFIG}", tool_input, show_all=True)
+        try:
+            return _file_request(tool_name, tool_input, folder, kinds, session_id)
+        except Exception as e:  # noqa: BLE001 - a code can still approve it
+            return _ShellRequest(f"{tool_name}:unclassified", {
+                **tool_input, "does": f"something the gate could not work out ({type(e).__name__})",
+            })
     command = str(tool_input.get("command", ""))
     protected = parse_protected_branches(os.environ.get(PROTECTED_BRANCHES_ENV_VAR))
+    noted: list[tuple[str, str]] | None = [] if shell_actions.OVERWRITE in kinds else None
     try:
-        actions = [a for a in shell_actions.detect_command(command, folder, protected) if a.kind in kinds]
+        detected = shell_actions.detect_command(command, folder, protected, noted)
     except Exception as e:  # noqa: BLE001 - a code can still approve it, so a bug cannot lock the shell
         if shell_actions.TERRAFORM in kinds and shell_actions.mentions_terraform_apply(command):
             return _ShellRequest(f"{tool_name}:terraform", {"command": command}, refusal=_TF_WAY)
@@ -288,8 +377,19 @@ def _shell_request(
             "does": f"something the gate could not work out ({type(e).__name__})",
             "folder": folder,
         }, (folder,))
+    writes = tuple(noted or [])
+    owned: dict[str, set[str]] | None = None
+    actions = []
+    for action in (a for a in detected if a.kind in kinds):
+        if action.kind == shell_actions.OVERWRITE:
+            owned = gate_ledger.writes_of(session_id) if owned is None else owned
+            lost = tuple((p, why) for p, why in action.files if not _owned(owned, p))
+            if not lost:
+                continue
+            action = dataclasses.replace(action, files=lost)
+        actions.append(action)
     if not actions:
-        return None
+        return _ShellRequest("", {}, writes=writes) if writes else None
     if refused := [a.summary for a in actions if a.refused]:
         return _ShellRequest(
             f"{tool_name}:terraform", {"command": command},
@@ -301,6 +401,8 @@ def _shell_request(
         "does": "; ".join(dict.fromkeys(a.summary for a in actions)),
         "folder": folder,
     }
+    if files := list(dict.fromkeys(f for a in actions for f in a.files)):
+        request |= _replaces(files)
     # A code for a script is for the script as it was read.
     scripts = dict.fromkeys(script for a in actions for script in a.scripts)
     if scripts:
@@ -308,7 +410,7 @@ def _shell_request(
     publishes = [a.folder or folder for a in actions if a.kind == shell_actions.PUBLISH]
     return _ShellRequest(
         f"{tool_name}:{label}", request, tuple(dict.fromkeys(publishes)),
-        tf_digests=tuple(a.tf_digest for a in actions if a.tf_digest),
+        tf_digests=tuple(a.tf_digest for a in actions if a.tf_digest), writes=writes,
     )
 
 
@@ -341,7 +443,15 @@ def verify(
     # the command runs in matters here, not the project's.
     request = None
     if shell:
-        request = _shell_request(tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds)
+        request = _shell_request(
+            tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds, session_id
+        )
+    writes: tuple[tuple[str, str], ...] = ()
+    if request is not None and not request.name:
+        # Nothing here needs a code; remember what the session writes, unless the tool is listed.
+        writes, request = request.writes, None
+        if not listed:
+            gate_ledger.record_writes(session_id, writes)
     push_folders: tuple[str, ...] = ()
     tf_digests: tuple[str, ...] = ()
     show_all = False
@@ -351,12 +461,14 @@ def verify(
         tool_name, tool_input = request.name, request.tool_input
         push_folders, show_all = request.push_folders, request.show_all
         tf_digests = request.tf_digests
+        writes = request.writes
     elif not listed:
         return VerificationResult(exit_code=0, message="")
     else:
         # 1. Configured exceptions short-circuit before any transcript lookup.
         exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
         if exception_reason is not None:
+            gate_ledger.record_writes(session_id, writes)
             return VerificationResult(
                 exit_code=0,
                 message=f"[8digit-allow] {tool_name}: {exception_reason}",
@@ -386,6 +498,7 @@ def verify(
             code, action_id(tool_name, tool_input), session_id, line, _now().isoformat()
         ):
             _record_publishes(push_folders, session_id)
+            gate_ledger.record_writes(session_id, writes)
             for digest in tf_digests:
                 gate_ledger.record_tf_approval(session_id, digest, _now().isoformat())
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")

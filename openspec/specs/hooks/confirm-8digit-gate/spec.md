@@ -96,7 +96,7 @@ of the real ledger or markers.
 ### Requirement: Shell actions of configured kinds need a code
 
 When `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS` names one or more kinds (`publish`, `cloud-delete`,
-`sharing`, `gate-config`, `terraform`), a shell command that performs an action of a named kind
+`sharing`, `gate-config`, `terraform`, `overwrite`), a shell command that performs an action of a named kind
 SHALL be blocked unless a code approves it, or, where another requirement says so, whatever code is
 given. A name that is not a kind SHALL turn all kinds on. With the variable unset or empty no shell
 command SHALL be affected.
@@ -265,3 +265,25 @@ that apply SHALL need a code.
 
 - **WHEN** a session runs `terraform state rm aws_instance.a`
 - **THEN** it is blocked until a code for that command is given
+
+### Requirement: Replacing unrecoverable content needs a code
+
+With the `overwrite` shell action on, a call that would replace or discard the content of an existing
+non-empty file that git cannot restore SHALL be blocked unless a code approves it, on an approval
+line whose first field names the files. A file this session created by writing new content to it, content
+this session's `Write` or `Edit` last left, a temporary folder and a partial edit SHALL NOT need one.
+
+#### Scenario: Untracked file
+
+- **WHEN** `Write` targets an existing untracked file the session did not create
+- **THEN** it is blocked without a code
+
+#### Scenario: Committed file
+
+- **WHEN** a command redirects into a tracked file with no uncommitted changes
+- **THEN** no code is asked
+
+#### Scenario: Discarding changes
+
+- **WHEN** a command runs `git reset --hard` with uncommitted changes
+- **THEN** it is blocked without a code

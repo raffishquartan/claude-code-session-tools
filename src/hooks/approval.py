@@ -17,6 +17,7 @@ _VALUE_LIMIT = 80
 _TAIL = 40
 # Shown first: the keys that say who or what is affected.
 _FIRST_KEYS = (
+    "REPLACES",
     "to", "cc", "bcc", "recipient", "recipients", "chat_id", "jid", "channel", "phone",
     "phone_number", "attendees", "invitees", "guests", "share_with", "email", "path", "file_path",
     "attachments", "command", "url",

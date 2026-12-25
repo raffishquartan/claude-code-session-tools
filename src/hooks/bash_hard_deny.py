@@ -1309,6 +1309,10 @@ def _scan_simple(
         scan.opacity.append(_OPAQUE_ARITHMETIC)
     scan.decoded_words.extend(w.value for w in (*cmd.words, *cmd.herestrings))
     scan.redirect_targets.extend(word for op, word in cmd.redirects if ">" in op)
+    scan.truncated_targets.extend(
+        word for op, word in cmd.redirects
+        if op in (">", ">|", "&>") or (op == ">&" and not word.value.isdigit() and word.value != "-")
+    )
     scan.serial += 1
     cid = scan.serial
     if scan.code_text is not None:

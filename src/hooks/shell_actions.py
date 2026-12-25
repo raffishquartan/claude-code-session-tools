@@ -8,16 +8,18 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import itertools
 import os
 import re
 import shlex
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cc_session_tools.lib.confirm_gate_exceptions import SHELL_KINDS
+from hooks import gate_ledger, overwrite
 from hooks.bash_hard_deny import HookContext, _scan_whole, start_command
 from hooks.hard_deny_arguments import GIT_VALUE_OPTS
 from hooks.hard_deny_git import _spelled
@@ -25,7 +27,7 @@ from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
 from hooks.shell_parse import Word
 
-PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM = SHELL_KINDS
+PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
 
 # How deep scripts and commands other programs run are followed.
 _MAX_DEPTH = 3
@@ -47,6 +49,8 @@ class Action:
     refused: bool = False
     # For `ccst tf apply`: the plan file's digest.
     tf_digest: str = ""
+    # For an overwrite: each file whose content would be lost, and why.
+    files: tuple[tuple[str, str], ...] = ()
 
 
 # ---------- git queries ----------
@@ -59,13 +63,23 @@ def _git(folder: str, *args: str) -> str | None:
     """The output of a read-only git command in *folder*, or None if it fails."""
     if time.monotonic() > _git_deadline[0]:
         raise TimeoutError("too many git queries for one command")
+    # A query that times out raises: an unanswered question must not read as "nothing there".
     try:
         result = subprocess.run(
             ["git", "-C", folder, *args], capture_output=True, text=True, timeout=_GIT_TIMEOUT_S
         )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired as e:
+        raise TimeoutError("git did not answer in time") from e
+    except (OSError, ValueError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def fresh_git() -> overwrite.Git:
+    """The git query function, with a new cache and time budget, for one call of the gate."""
+    _git.cache_clear()
+    _git_deadline[0] = time.monotonic() + _GIT_BUDGET_S
+    return _git
 
 
 def _aliases(folder: str | None) -> dict[str, str]:
@@ -317,9 +331,9 @@ def _git_actions(
         names = _operands(values, frozenset())
         line.branches[line.repository(folder)] = names[-1] if names else ""
     elif subcommand == "tag":
-        created = _tag_created(values)
-        if created:
-            line.tags.add(created)
+        tagged = _tag_created(values)
+        if tagged:
+            line.tags.add(tagged)
     elif subcommand == "config":
         if _changes_hooks_path(values):
             yield Action(GATE_CONFIG, "changes which git hooks run")
@@ -873,6 +887,120 @@ def _runs_tf_apply(name: str, values: list[str]) -> bool:
     return False
 
 
+# ---------- overwrite ----------
+
+# A folder copied over another may hold any number of files.
+_MAX_COPIED = 2000
+
+
+def _written_over(
+    scan: _Scan, folder: str | None, command: str
+) -> Iterator[tuple[str, bool]]:
+    """Each file the line writes over in full, with whether what it then holds is new content
+    rather than a copy of another file's."""
+    assigned = overwrite.assignments(command)
+
+    def path_of(word: Word) -> str | None:
+        computed = _computed(word)
+        value = word.raw.replace('"', "") if computed else word.value
+        return overwrite.target(folder, value, computed, assigned)
+
+    def part_of(word: Word, start: int) -> Word:
+        """The word after its first *start* characters, as in ``of=name``."""
+        return replace(word, value=word.value[start:], raw=word.raw[word.raw.find("=") + 1:])
+
+    written = list(scan.truncated_targets)
+    for name, args, from_xargs in scan.argvs:
+        values = [w.value for w in args]
+        if from_xargs:
+            continue
+        if name == "truncate" or (
+            name == "tee" and not any(v == "--append" or _short_flag(v, "a") for v in values)
+        ):
+            written += [w for i, w in enumerate(args) if not w.value.startswith("-") and values[i - 1:i] != ["-s"]]
+        elif name == "dd":
+            written += [part_of(w, 3) for w in args if w.value.startswith("of=")]
+        elif name in ("curl", "wget", "sort"):
+            written += _output_words(name, args, part_of)
+        elif name in ("cp", "mv", "install", "rsync", "ln"):
+            # A source nobody can know does not hide what is written over.
+            filled = [(path_of(w) or "/nonexistent/unknown") if _computed(w) else w.value for w in args]
+            for path in itertools.islice(overwrite.copied(name, filled, folder), _MAX_COPIED):
+                yield path, False
+    for path in filter(None, map(path_of, written)):
+        yield path, True
+    if scan.runs_code:
+        for value in overwrite.code_targets(command):
+            if (named := overwrite.real(folder, value)) is not None:
+                yield named, True
+
+
+def _output_words(
+    name: str, args: tuple[Word, ...], part_of: Callable[[Word, int], Word]
+) -> Iterator[Word]:
+    """The arguments of ``curl``, ``wget`` or ``sort`` naming the file they write."""
+    short, long = ("O", "--output-document") if name == "wget" else ("o", "--output")
+    for i, word in enumerate(args):
+        value = word.value
+        # `-o x`, `-sSLo x`, `--output x`, `--output=x`, `-ox`.
+        if value == long or (value.startswith("-") and not value.startswith("--") and value.endswith(short)):
+            yield from args[i + 1:i + 2]
+        elif value.startswith(f"{long}="):
+            yield part_of(word, len(long) + 1)
+        elif value.startswith(f"-{short}") and len(value) > 2:
+            yield part_of(word, 2)
+
+
+def _discards(args: tuple[Word, ...], folder: str) -> Iterator[Action]:
+    """The uncommitted work one git command would throw away, run from *folder*."""
+    i = 0
+    while i < len(args) and args[i].value.startswith("-"):
+        option = args[i].value
+        if option == "-C" and i + 1 < len(args) and not _computed(args[i + 1]):
+            folder = _join(folder, args[i + 1].value)
+        i += 2 if option in GIT_VALUE_OPTS else 1
+    if i >= len(args):
+        return
+    subcommand = args[i].value
+    values = [w.value for w in args[i + 1:]]
+    if discarded := overwrite.git_discards(subcommand, values, folder, _git):
+        yield Action(
+            OVERWRITE, f"git {subcommand} discards uncommitted work",
+            files=tuple((p, "uncommitted changes") for p in discarded),
+        )
+
+
+def _candidate_folders(cwd: str | None, scan: _Scan) -> list[str]:
+    """Every folder the line may run in, for a line whose ``cd`` cannot be followed."""
+    found = [cwd] if cwd else []
+    previous = cwd
+    for word in scan.cwd_words:
+        if not _computed(word):
+            previous = _join(previous, word.value)
+            found += [_join(cwd, word.value), previous]
+    return [f for f in dict.fromkeys(found) if os.path.isdir(f)]
+
+
+def _overwrite_actions(
+    scan: _Scan, cwd: str | None, folder: str | None, command: str, writes: list[tuple[str, str]]
+) -> Iterator[Action]:
+    """What the line replaces or discards that git cannot restore. *writes* collects what to
+    record: a file of new content that the line creates, and a file that stops being the
+    session's own because another is copied or moved onto it."""
+    known = folder is not None and not any(name == "ssh" for name, _, _ in scan.argvs)
+    paths: dict[str, bool] = {}
+    for candidate in [folder] if folder is not None else _candidate_folders(cwd, scan):
+        for path, new in _written_over(scan, candidate, command):
+            paths[path] = paths.get(path, True) and new
+        for args, _ in scan.git_commands:
+            yield from _discards(args, candidate)
+    # A file is only taken for the session's own where the folder is certain.
+    writes += [(p, "") for p, new in paths.items() if new and known and not os.path.exists(p)]
+    writes += [(p, gate_ledger.DISOWN) for p, new in paths.items() if not new]
+    if lost := overwrite.losses(list(paths), _git):
+        yield Action(OVERWRITE, "replaces content git cannot restore", files=tuple(lost))
+
+
 # ---------- the whole command ----------
 
 # `cd DIR` at the start of a line, DIR written literally, and what ends it.
@@ -937,7 +1065,9 @@ def _nested_command(name: str, values: list[str]) -> str | None:
     return None
 
 
-def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: int) -> Iterator[Action]:
+def _actions(
+    command: str, cwd: str | None, protected: frozenset[str], depth: int, writes: list[tuple[str, str]] | None
+) -> Iterator[Action]:
     scan = _scan_whole(command, HookContext(cwd=cwd))
     folder = _folder_after_cd(command, cwd, scan)
 
@@ -995,12 +1125,16 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
     if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):
         yield Action(GATE_CONFIG, "runs code that writes to the gate's settings, hooks or records")
 
+    if writes is not None:
+        yield from _overwrite_actions(scan, cwd, folder, command, writes)
+
     if depth >= _MAX_DEPTH:
         return
     nested += scan.hidden_commands
     nested += filter(None, map(python_git_commands, (*scan.python_code, *scan.python_files)))
     for text in dict.fromkeys(nested):
-        yield from _actions(text, folder, protected, depth + 1)
+        remote = any(n == "ssh" for n, _, _ in scan.argvs)
+        yield from _actions(text, folder, protected, depth + 1, None if remote else writes)
     for path in dict.fromkeys(e.path for e in scan.executions):
         script = _script(path, folder)
         if script is None:
@@ -1008,13 +1142,15 @@ def _actions(command: str, cwd: str | None, protected: frozenset[str], depth: in
         if script.text is None:
             yield Action(PUBLISH, f"{script.label}, a script too large to read", folder)
             continue
-        for action in _actions(script.text, folder, protected, depth + 1):
+        for action in _actions(script.text, folder, protected, depth + 1, None):
             yield replace(action, scripts=(script.label, *action.scripts))
 
 
-def detect_command(command: str, cwd: str | None, protected: frozenset[str]) -> list[Action]:
-    """The actions of *command* that may need a code, run from *cwd*, without repeats."""
+def detect_command(
+    command: str, cwd: str | None, protected: frozenset[str], writes: list[tuple[str, str]] | None = None
+) -> list[Action]:
+    """The actions of *command* that may need a code, run from *cwd*, without repeats. With a
+    *writes* list, overwrites are looked for and what to record about its files is added."""
     start_command()
-    _git.cache_clear()
-    _git_deadline[0] = time.monotonic() + _GIT_BUDGET_S
-    return list(dict.fromkeys(_actions(command, cwd, protected, 0)))
+    fresh_git()
+    return list(dict.fromkeys(_actions(command, cwd, protected, 0, writes)))
