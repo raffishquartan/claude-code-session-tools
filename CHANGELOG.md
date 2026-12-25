@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [5.17.1] - 2026-12-24
 
-This is the first published release of the project records feature. Versions 5.10.0 to 5.17.0 were
-built together and are included in it. To start using it, read
+The project records feature was built across versions 5.10.0 to 5.17.0, each published separately.
+Use 5.17.1 or later, which the guide describes. To start using it, read
 [the guide](docs/project-management.md). Upgrading changes nothing in a project until you run
 `ccst pm adopt --write` there; the session-start list of due items is the exception, and appears for
 any project that already has a `deadlines` or `workstream-status` group.
