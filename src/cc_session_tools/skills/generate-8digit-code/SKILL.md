@@ -32,11 +32,21 @@ The script prints exactly one 8-digit zero-padded decimal string followed by a n
 
 ## How to present the code to the user
 
-After generating the code, say exactly:
+The `confirm-8digit` gate approves named actions only. When it blocks a call it prints an approval line beginning `APPROVE`. Send one
+message that says in plain words what will happen, holds every approval line unchanged on its own line in a code block, and then:
 
-> Respond with `NNNNNNNN` to confirm. Do not proceed until the user has replied with exactly that string.
+> Respond with `NNNNNNNN` to confirm.
 
-Replace `NNNNNNNN` with the output of the script. Then wait for the user's reply. Only continue if the reply is exactly the 8 digits, nothing else.
+For example:
+
+```
+APPROVE mcp__example__send_message | recipient=alice | message=hello [#0123456789ab]
+```
+
+- Put all the lines and the code in the same text block, with no other code anywhere in the message.
+- One code runs each listed call once. A changed input has a different line and needs a new approval.
+- Do not proceed until the user has replied with exactly the eight digits and nothing else.
+- For a confirmation the gate does not check, state the exact action beside the code in the same way.
 
 ## Why the script path works
 

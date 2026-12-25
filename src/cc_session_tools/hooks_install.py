@@ -17,7 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cc_session_tools.lib.confirm_gate_exceptions import GATED_TOOLS_ENV_VAR, parse_gated_tools
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
+
+GATE_COMMAND = "ccst hooks run confirm-8digit"
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,37 @@ def prune_stale_hooks(
         del result["hooks"]
 
     return result, removals
+
+
+def gate_should_block_on_failure(settings: dict[str, Any]) -> bool:
+    """True when ``settings.json`` gates at least one tool and does not set warn-only."""
+    env = settings.get("env")
+    if not isinstance(env, dict):
+        return False
+    gated = env.get(GATED_TOOLS_ENV_VAR)
+    if not isinstance(gated, str) or not parse_gated_tools(gated):
+        return False
+    return str(env.get("CCST_ENFORCE_8DIGIT", "block")).strip().lower() != "warn"
+
+
+def set_gate_failure_mode(settings: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Return (settings, changed) with ``onFailure: block`` on the 8-digit gate's entry exactly
+    when a tool is gated and enforced, so a gate that times out or cannot start stops the call, and
+    an installation that gates nothing is never locked out by it."""
+    result = copy.deepcopy(settings)
+    wanted = gate_should_block_on_failure(settings)
+    changed = False
+    for blocks in result.get("hooks", {}).values():
+        for block in blocks:
+            for entry in block.get("hooks", []):
+                if entry.get("command") != GATE_COMMAND or (entry.get("onFailure") == "block") is wanted:
+                    continue
+                if wanted:
+                    entry["onFailure"] = "block"
+                else:
+                    del entry["onFailure"]
+                changed = True
+    return result, changed
 
 
 def load_json(path: Path) -> dict[str, Any]:

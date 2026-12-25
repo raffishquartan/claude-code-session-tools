@@ -65,14 +65,14 @@ def _credentials() -> tuple[str, str] | None:
     return token, chat_id
 
 
-def _default_post(url: str, data: bytes) -> None:
+def post_json(url: str, data: bytes, *, timeout: float = 10) -> None:
     req = urllib.request.Request(
         url, data=data, headers={"Content-Type": "application/json"}, method="POST",
     )
-    urllib.request.urlopen(req, timeout=10)  # noqa: S310 -- fixed https host, not user input
+    urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 -- fixed https host, not user input
 
 
-def send_telegram(message: str, *, post: Poster = _default_post) -> bool:
+def send_telegram(message: str, *, post: Poster = post_json) -> bool:
     """Best-effort send. Returns False (and logs) on missing credentials or any
     transport failure — never raises, so a broken notification path can't crash
     the scheduler worker it's meant to be reporting a failure from."""
@@ -94,7 +94,7 @@ def send_telegram(message: str, *, post: Poster = _default_post) -> bool:
     return True
 
 
-def suspended(job_id: str, consecutive_failures: int, *, post: Poster = _default_post) -> bool:
+def suspended(job_id: str, consecutive_failures: int, *, post: Poster = post_json) -> bool:
     """The one-time push fired when a job crosses the auto-suspend threshold."""
     message = (
         f"[cc-scheduler] {job_id} auto-suspended after {consecutive_failures} "
@@ -118,7 +118,7 @@ def _push_message(job_id: str, outcome: Outcome, detail: str | None) -> str:
 
 
 def push_outcome(
-    job_id: str, outcome: Outcome, detail: str | None = None, *, post: Poster = _default_post,
+    job_id: str, outcome: Outcome, detail: str | None = None, *, post: Poster = post_json,
 ) -> bool:
     """Best-effort push for one worker-completion outcome (§ visibility fix).
     Fires unconditionally for every FAILED and RAN outcome the worker

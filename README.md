@@ -452,7 +452,8 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   8-digit code and you type it back in your own message before the call runs. Gate tools
   with `CCST_CONFIRM_8DIGIT_GATED_TOOLS="tool_a,tool_b"` (none are gated by default). A code
   that came from another agent or a file never counts. The author uses this to stop Claude
-  Code from merging PR's without consent. Nothing is exempt from the code unless you
+  Code from merging PR's without consent. A code approves only the actions shown beside it
+  (see [What a code approves](#what-a-code-approves)). Nothing is exempt from the code unless you
   configure an exception (see [Confirmation gate exceptions](#confirmation-gate-exceptions)).
 - **`context-window-warning`** - a non-blocking nudge toward `/compact` at 150k and 200k
   tokens. Its percentage uses the context window Claude Code reports to the hook (Claude Code
@@ -623,7 +624,7 @@ marker rule for a tool whose every call you want to approve yourself.
 FAILs with the reason when the value is invalid, and WARNs when a rule names a tool that is not
 in `CCST_CONFIRM_8DIGIT_GATED_TOOLS` (such a rule never applies). An invalid value applies no
 exceptions at all (fail closed), and each gated call prints the reason. In block mode
-(`CCST_ENFORCE_8DIGIT=block`) any unexpected error inside the hook also blocks the call. Doctor
+(the default) any unexpected error inside the hook also blocks the call. Doctor
 reads both variables from `~/.claude/settings.json` `env`, else its own shell; a value set only
 in `settings.local.json`, project or managed settings is applied by Claude Code but not seen by
 doctor.
@@ -636,6 +637,35 @@ doctor.
 | `... entry N needs "marker" or "self_send" ...`                    | add a condition; to exempt a tool always, remove it from `CCST_CONFIRM_8DIGIT_GATED_TOOLS` |
 | `... entry N "marker" must be a plain file name ...`               | use a bare name (letters, digits, `.`, `_`, `-`), not a path                            |
 | `... is invalid (... must be ...)` for a key set to `null`         | remove the key; `null` is never read as "absent"                                        |
+
+### What a code approves
+
+When the gate blocks a call it prints an approval line naming the tool, every input value and an
+identifier of the exact input. Only prose (a message body, content or description) is shortened, showing its start, length and end. Claude shows that line in a code block with a new code; you type the code. The call then runs
+once. A code is refused when:
+
+- the line is missing, edited or not in a code block that starts at the left margin
+- outside code blocks the message holds `<`, `]:`, an indented fence or another eight-digit number, or it holds control or invisible characters
+- you replied, interrupted or refused a call between the offer and the code
+- the message offers two codes, or the code was offered in an earlier message too
+- your reply is anything but the eight digits, or you typed something else, interrupted or refused a call afterwards
+- more than 30 minutes passed between the offer and your reply, or between your reply and the call
+- the code has already run that exact call, in any session or subagent (`ccst gate log` lists uses)
+
+Only messages the transcript marks as yours count, so a prompt fed in by another process does not.
+
+**Failing closed.** The gate enforces unless `CCST_ENFORCE_8DIGIT=warn`. While a tool is gated and enforced,
+`ccst hooks install --apply` sets `onFailure: "block"` on its registration (Claude Code 2.1.295 or later), so a gate that times
+out or cannot start stops the call. Run that command after changing the gated list or the mode; `ccst doctor` FAILs
+`confirm-8digit:on-failure` until you do.
+
+| Error | Fix |
+|-------|-----|
+| `the offer does not hold this call's approval line` | Claude shows the printed line unchanged, in a code block, with a new code |
+| `has already run this exact call` | Ask for a new code |
+| `the code was typed more than 30 minutes ago` | Ask for a new code |
+| `transcript not found` | Run from a real Claude Code session |
+| Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
 | WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
 | a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
 
@@ -967,6 +997,7 @@ flag.
 | `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
+| `gate`               | `log`: the 8-digit approvals that have been used                          |
 | `gc`                 | `report` and `prune` orphaned per-session data                            |
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |
@@ -987,6 +1018,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live    |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
+| `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |

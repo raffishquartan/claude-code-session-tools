@@ -269,7 +269,7 @@ wheels = [
 
 [[package]]
 name = "claude-code-session-tools"
-version = "5.17.2"
+version = "6.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

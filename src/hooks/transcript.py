@@ -46,10 +46,9 @@ class TranscriptNotFound(Exception):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Turn:
-    role: str
+    role: str  # "user" (typed or queued by the human), "assistant" or "interrupt"
     content: str
     timestamp: str
-    tool_name: str = ""
 
 
 def _transcript_path(session_id: str, cwd: str) -> Path:
@@ -78,27 +77,46 @@ def _extract_text(content: object) -> str:
     return ""
 
 
+def _is_human(origin: object) -> bool:
+    return isinstance(origin, dict) and origin.get("kind") == "human"
+
+
 def _parse_turn(record: dict[str, object]) -> Turn | None:
-    """Convert a raw JSONL record into a Turn, or None if not a turn we track."""
+    """Convert a raw JSONL record into a Turn, or None if not a turn we track.
+
+    A user turn is only what the transcript marks as coming from the human: a typed prompt, or one
+    queued while the assistant worked. Tool results, hook feedback, task and agent notifications
+    and prompts fed in by another process carry no such mark.
+    """
     rtype = record.get("type")
-    if rtype not in ("user", "assistant"):
-        return None
-    if record.get("isMeta") is True:
-        return None
     timestamp = record.get("timestamp")
     if not isinstance(timestamp, str):
+        return None
+    if rtype == "attachment":
+        attachment = record.get("attachment")
+        if (
+            isinstance(attachment, dict)
+            and attachment.get("type") == "queued_command"
+            and _is_human(attachment.get("origin"))
+        ):
+            return Turn("user", _extract_text(attachment.get("prompt")), timestamp)
+        return None
+    if rtype not in ("user", "assistant"):
         return None
     msg = record.get("message")
     if not isinstance(msg, dict):
         return None
-    content_field = msg.get("content")
-    text = _extract_text(content_field)
-    return Turn(
-        role=str(rtype),
-        content=text,
-        timestamp=timestamp,
-        tool_name="",
-    )
+    text = _extract_text(msg.get("content"))
+    # Refusing a tool call, with or without a reason, withdraws whatever was approved before it.
+    if record.get("toolDenialKind") == "user-rejected":
+        return Turn("interrupt", text, timestamp)
+    if rtype == "user" and text.startswith("[Request interrupted"):
+        return Turn("interrupt", text, timestamp)
+    if record.get("isMeta") is True:
+        return None
+    if rtype == "user" and not _is_human(record.get("origin")):
+        return None
+    return Turn(str(rtype), text, timestamp)
 
 
 def _read_turns_once(path: Path) -> list[Turn]:
@@ -119,31 +137,6 @@ def _read_turns_once(path: Path) -> list[Turn]:
                 continue
             if not isinstance(rec, dict):
                 continue
-            # tool_use blocks live INSIDE assistant messages, but we also
-            # surface them as synthetic Turn entries for replay-defence
-            # walks (find_intervening_gated_call).
-            if rec.get("type") == "assistant" and not rec.get("isMeta"):
-                msg = rec.get("message")
-                if isinstance(msg, dict):
-                    blocks = msg.get("content")
-                    if isinstance(blocks, list):
-                        ts = rec.get("timestamp", "")
-                        if isinstance(ts, str):
-                            for blk in blocks:
-                                if (
-                                    isinstance(blk, dict)
-                                    and blk.get("type") == "tool_use"
-                                ):
-                                    name = blk.get("name")
-                                    if isinstance(name, str):
-                                        turns.append(
-                                            Turn(
-                                                role="tool_use",
-                                                content="",
-                                                timestamp=ts,
-                                                tool_name=name,
-                                            )
-                                        )
             t = _parse_turn(rec)
             if t is not None:
                 turns.append(t)
@@ -180,50 +173,22 @@ _EIGHT_DIGITS = re.compile(r"^\d{8}$")
 
 
 def find_recent_8digit(turns: list[Turn]) -> tuple[str, int] | None:
-    """Return ``(code, index)`` if the latest user turn's content is exactly
-    eight digits and nothing else (whitespace stripped). Otherwise None."""
-    last_user_idx: int | None = None
+    """Return ``(code, index)`` if the human's latest message is exactly eight digits (whitespace
+    stripped) and nothing interrupted the work after it. Otherwise None."""
     for idx in range(len(turns) - 1, -1, -1):
+        if turns[idx].role == "interrupt":
+            return None
         if turns[idx].role == "user":
-            last_user_idx = idx
-            break
-    if last_user_idx is None:
-        return None
-    text = turns[last_user_idx].content.strip()
-    if _EIGHT_DIGITS.match(text):
-        return text, last_user_idx
+            text = turns[idx].content.strip()
+            return (text, idx) if _EIGHT_DIGITS.match(text) else None
     return None
 
 
-def find_preceding_assistant_offer(
-    turns: list[Turn], user_idx: int, code: str
-) -> bool:
-    """Return True iff the assistant turn immediately preceding ``user_idx``
-    contains an offer phrase ``Respond with ... <code>`` (case-insensitive,
-    any non-digit characters between)."""
-    # Walk backwards from user_idx-1 looking for the most recent assistant
-    # turn (skipping interleaved tool_use / non-turn entries).
-    for idx in range(user_idx - 1, -1, -1):
-        t = turns[idx]
-        if t.role == "assistant":
-            for match in _ASSISTANT_OFFER_PATTERN.finditer(t.content):
-                if match.group(1) == code:
-                    return True
-            return False
-        if t.role == "user":
-            # Hit an earlier user turn with no assistant in between - no offer.
-            return False
-    return False
+def offered_codes(offer: str) -> set[str]:
+    """Every code the message asks the user to respond with."""
+    return set(_ASSISTANT_OFFER_PATTERN.findall(offer))
 
 
-def find_intervening_gated_call(
-    turns: list[Turn], user_idx: int, gated_tools: list[str]
-) -> bool:
-    """Return True iff any ``tool_use`` turn AFTER ``user_idx`` invokes a
-    tool in ``gated_tools``. Used as replay-defence so a single 8-digit code
-    cannot authorise more than one gated call."""
-    gated = set(gated_tools)
-    for t in turns[user_idx + 1:]:
-        if t.role == "tool_use" and t.tool_name in gated:
-            return True
-    return False
+def find_offers(turns: list[Turn], code: str) -> list[Turn]:
+    """The assistant messages that ask the user to respond with *code*."""
+    return [t for t in turns if t.role == "assistant" and code in offered_codes(t.content)]

@@ -9,8 +9,7 @@ from cc_session_tools.lib.rules import encode_cwd
 from hooks.transcript import (
     TranscriptNotFound,
     Turn,
-    find_intervening_gated_call,
-    find_preceding_assistant_offer,
+    find_offers,
     find_recent_8digit,
     load_transcript,
 )
@@ -37,6 +36,7 @@ def _write_transcript(
 def _user(text: str, ts: str = "2026-05-10T12:00:00.000Z") -> dict[str, object]:
     return {
         "type": "user",
+        "origin": {"kind": "human"},
         "timestamp": ts,
         "message": {"role": "user", "content": text},
     }
@@ -141,81 +141,14 @@ def test_find_recent_8digit_returns_only_latest_user_turn() -> None:
     assert find_recent_8digit(turns) is None
 
 
-# ---------- find_preceding_assistant_offer ----------
+# ---------- find_offers ----------
 
 
-def test_find_preceding_offer_match() -> None:
+def test_find_offers_returns_each_message_asking_for_the_code() -> None:
     turns = [
-        Turn(
-            role="assistant",
-            content="Respond with 12345678 only if you want to send.",
-            timestamp="t",
-        ),
-        Turn(role="user", content="12345678", timestamp="t"),
+        Turn(role="assistant", content="Respond with 12345678", timestamp="a"),
+        Turn(role="assistant", content="working", timestamp="b"),
+        Turn(role="user", content="Respond with 12345678", timestamp="c"),
+        Turn(role="assistant", content="respond with `12345678`", timestamp="d"),
     ]
-    assert find_preceding_assistant_offer(turns, user_idx=1, code="12345678") is True
-
-
-def test_find_preceding_offer_no_match_for_different_code() -> None:
-    turns = [
-        Turn(role="assistant", content="Respond with 11111111", timestamp="t"),
-        Turn(role="user", content="22222222", timestamp="t"),
-    ]
-    assert find_preceding_assistant_offer(turns, user_idx=1, code="22222222") is False
-
-
-def test_find_preceding_offer_no_assistant_before() -> None:
-    turns = [Turn(role="user", content="12345678", timestamp="t")]
-    assert find_preceding_assistant_offer(turns, user_idx=0, code="12345678") is False
-
-
-# ---------- find_intervening_gated_call ----------
-
-
-def test_find_intervening_gated_call_present() -> None:
-    turns = [
-        Turn(role="user", content="12345678", timestamp="t"),
-        Turn(
-            role="tool_use",
-            content="",
-            timestamp="t",
-            tool_name="mcp__example__send_message",
-        ),
-    ]
-    assert (
-        find_intervening_gated_call(
-            turns, user_idx=0, gated_tools=["mcp__example__send_message"]
-        )
-        is True
-    )
-
-
-def test_find_intervening_gated_call_absent() -> None:
-    turns = [
-        Turn(role="user", content="12345678", timestamp="t"),
-        Turn(role="tool_use", content="", timestamp="t", tool_name="Read"),
-    ]
-    assert (
-        find_intervening_gated_call(
-            turns, user_idx=0, gated_tools=["mcp__example__send_message"]
-        )
-        is False
-    )
-
-
-def test_find_intervening_gated_call_only_after_user_idx() -> None:
-    turns = [
-        Turn(
-            role="tool_use",
-            content="",
-            timestamp="t",
-            tool_name="mcp__example__send_message",
-        ),
-        Turn(role="user", content="12345678", timestamp="t"),
-    ]
-    assert (
-        find_intervening_gated_call(
-            turns, user_idx=1, gated_tools=["mcp__example__send_message"]
-        )
-        is False
-    )
+    assert [turn.timestamp for turn in find_offers(turns, "12345678")] == ["a", "d"]

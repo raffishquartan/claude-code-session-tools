@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from cc_session_tools import DISTRIBUTION_NAME
 from cc_session_tools.lib import bun_tools, hooks_path, update_check
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
+from cc_session_tools.hooks_install import set_gate_failure_mode
 from cc_session_tools.lib.confirm_gate_exceptions import ENV_VAR as GATE_EXCEPTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
     GATED_TOOLS_ENV_VAR,
@@ -303,6 +304,19 @@ _GATE_SOURCES_NOTE = (
 def _settings_env_string(settings: dict[str, Any], var: str) -> object:
     env_block = settings.get("env")
     return env_block.get(var) if isinstance(env_block, dict) else None
+
+
+def check_confirm_gate_failure_mode(settings: dict[str, Any]) -> CheckResult:
+    """FAIL when the gate's ``onFailure`` setting does not match what ``settings.json`` gates."""
+    name = "confirm-8digit:on-failure"
+    if set_gate_failure_mode(settings)[1]:
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason="the gate's onFailure setting does not match the gated list; run "
+            "`ccst hooks install --apply`",
+        )
+    return CheckResult(name=name, status=Status.OK, reason="matches the gated list")
 
 
 def check_confirm_gate_exceptions(
@@ -1531,6 +1545,7 @@ def run_all_checks(
     if git_directory is not None:
         results.append(check_hooks_path(git_directory))
 
+    results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(
         check_confirm_gate_exceptions(
             settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR), env.get(GATED_TOOLS_ENV_VAR)
