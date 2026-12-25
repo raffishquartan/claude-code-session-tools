@@ -28,11 +28,11 @@ def claude_settings_path() -> Path:
     return Path.home() / ".claude" / "settings.json"
 
 
-def claude_projects_dir() -> Path:
+def claude_projects_dir(home: Path | None = None) -> Path:
     """Claude Code's transcript root, ~/.claude/projects (one <encoded-cwd>
     directory per project, holding <uuid>.jsonl and <uuid>/subagents/*.jsonl).
     Resolved on each call so tests that redirect Path.home() see their own."""
-    return Path.home() / ".claude" / "projects"
+    return (home or Path.home()) / ".claude" / "projects"
 
 
 def claude_live_sessions_dir() -> Path:

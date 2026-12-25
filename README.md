@@ -654,6 +654,17 @@ once. A code is refused when:
 
 Only messages the transcript marks as yours count, so a prompt fed in by another process does not.
 
+**Checking it stays that way.** List the actions that must need a code in `~/.config/ccst/gate-required.json`
+(or the file named by `CCST_GATE_REQUIRED_FILE`), then run `ccst gate verify`:
+
+```json
+[{"name": "send mail", "tool_name": "mcp__example__send", "tool_input": {"to": "a@example.com"}}]
+```
+
+Each action is passed to the installed hook with your user settings and no code, with every exception marker fresh. It FAILs if the
+call would run, if the registration was weakened, or if a project's settings change the gate. A bundled job runs it daily. Use a
+recipient that is not yourself, or the self-send exception applies.
+
 **Failing closed.** The gate enforces unless `CCST_ENFORCE_8DIGIT=warn`. While a tool is gated and enforced,
 `ccst hooks install --apply` sets `onFailure: "block"` on its registration (Claude Code 2.1.295 or later), so a gate that times
 out or cannot start stops the call. Run that command after changing the gated list or the mode; `ccst doctor` FAILs
@@ -997,7 +1008,7 @@ flag.
 | `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
-| `gate`               | `log`: the 8-digit approvals that have been used                          |
+| `gate`               | `log` used approvals; `verify` that listed actions still need a code      |
 | `gc`                 | `report` and `prune` orphaned per-session data                            |
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |

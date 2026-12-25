@@ -58,6 +58,16 @@ BUNDLED_CCSCHED_JOBS: tuple[BundledJob, ...] = (
         command=("ccst", "pdata", "reconcile-session-output", "--all-projects"),
     ),
     BundledJob(
+        job_id="ccst-gate-verify",
+        cadence="daily@09:00",
+        coalesce="one",
+        catchup_window="7d",
+        timeout="600s",
+        surface=True,
+        # Exits 1 when an action on the owner's list would run without a code, which must be seen.
+        command=("ccst", "gate", "verify", "--if-configured"),
+    ),
+    BundledJob(
         job_id="pdata-verify-all",
         cadence="daily@03:00",
         coalesce="one",
