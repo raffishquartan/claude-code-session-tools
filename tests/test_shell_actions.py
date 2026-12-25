@@ -542,3 +542,109 @@ def test_a_script_too_big_to_read_asks(repo: Path) -> None:
 )
 def test_other_publish_paths(command: str, repo: Path) -> None:
     assert "publish" in _kinds(command, repo)
+
+
+# ---------- terraform ----------
+
+_DIGEST = "a" * 64
+_APPLY = f"ccst tf apply p.tfplan --sha256 {_DIGEST} --creates 1 --updates 0 --destroys 'aws_instance.a[\"x\"]'"
+
+
+def _refused(command: str, cwd: Path) -> bool:
+    return any(a.refused for a in detect_command(command, str(cwd), frozenset({"main"})))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "terraform apply", "terraform -chdir=infra apply -auto-approve p.tfplan", "tofu destroy",
+        "terraform-1.9 apply", "/opt/bin/terraform apply", "terraform test", "terragrunt run --all apply",
+        "terragrunt run -- apply", "terragrunt apply-all", "terraform $ACTION",
+        "echo apply | xargs terraform", "docker run -v .:/w hashicorp/terraform:1.9 apply",
+        "chamber exec svc -- terraform destroy", "bash -c 'terraform apply'",
+        "aws-vault exec p -- terraform apply", "T=terraform; $T apply",
+        "terraform apply && git push origin main",
+        "ccst tf apply p --sha256 $(shasum -a 256 p) --creates 0 --updates 0",
+        f"{_APPLY} && echo done", f"cp other p.tfplan; {_APPLY}", f"CCST_TF_PROTECTED_TYPES= {_APPLY}",
+        f"uv run {_APPLY}", f"python3 -m cc_session_tools.cli.{_APPLY}",
+        f"ccst tf apply p --sha256 {_DIGEST} --creates 0 --updates 0 --destroys $LIST",
+        "terraform state rm $(terraform state list)",
+    ],
+)
+def test_terraform_refused(command: str, repo: Path) -> None:
+    assert _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        _APPLY, "terraform state rm aws_instance.a", "terraform state mv a b", "terraform workspace delete x",
+        "terraform force-unlock 1", "terraform import a.b i", "terraform init -migrate-state",
+        "make apply", "make tf-destroy", "npm run tf:apply", "cdktf deploy", "pulumi up",
+        "gh workflow run terraform-apply.yml", "gh pr comment 3 --body 'atlantis apply'",
+    ],
+)
+def test_terraform_needs_a_code(command: str, repo: Path) -> None:
+    assert "terraform" in _kinds(command, repo) and not _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "terraform plan -destroy -out=x.tfplan", "terraform init", "terraform validate",
+        "terraform apply -help", "terraform state list", "terraform state rm -dry-run a.b",
+        "terraform show -json p", "grep -r 'terraform apply' .", "echo terraform apply",
+        "git commit -m 'run terraform apply later'", "ccst tf review p.tfplan", "ccst tf apply --help",
+        "ls terraform/apply",
+    ],
+)
+def test_terraform_free(command: str, repo: Path) -> None:
+    assert _kinds(command, repo) == set(), command
+
+
+def test_terraform_apply_in_a_script_is_refused(repo: Path) -> None:
+    (repo / "up.sh").write_text("#!/bin/sh\nterraform apply -auto-approve\n")
+    assert _refused("bash up.sh", repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "docker run img sh -c 'terraform apply'", "kubectl exec p -- sh -c 'terraform apply'",
+        "chamber exec svc -- bash -c 'terraform destroy'", "TF=terraform; $TF -chdir=infra apply",
+        "TF=tofu; $TF apply", "terragrunt run --all $ACTION", "tf apply", "terragrunt test",
+        f"{_APPLY} --creates 5", f"ccst tf apply p --sha256 {_DIGEST} --sha {_DIGEST} --creates 0 --updates 0",
+    ],
+)
+def test_terraform_refused_after_code_review(command: str, repo: Path) -> None:
+    assert _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "terraform init -migrate-state=true", "terraform init --migrate-state", "terraform init --force-copy=true",
+        "make apply-prod", "make tf-apply-prod", "make infra-apply", "npm run apply:prod",
+        "npm run infra:apply", "task apply", "bun run apply", "pulumi update", "npx cdktf-cli deploy",
+        "terraform state rm a.b -dry-run",
+    ],
+)
+def test_terraform_needs_a_code_after_code_review(command: str, repo: Path) -> None:
+    assert "terraform" in _kinds(command, repo) and not _refused(command, repo), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git ls-files '*.tf' | xargs terraform fmt -check",
+        "ls | xargs -I{} terraform -chdir={} validate", "terragrunt plan --working-dir test",
+        "terragrunt run --all plan --queue-include-dir test", "terragrunt hclfmt test",
+        "kubectl -n terraform apply -f x.yaml", "pytest tests/terraform -k apply",
+        "find terraform -name apply", "cp terraform apply", "terraform init -migrate-state=false",
+        "terraform state rm --dry-run a.b", "gh workflow run infra-lint.yml",
+        "gh workflow run terraform-plan.yml", "make apply-patches",
+        'source .env && terraform plan -out=x.tfplan && echo "next: terraform apply"',
+    ],
+)
+def test_terraform_free_after_code_review(command: str, repo: Path) -> None:
+    assert "terraform" not in _kinds(command, repo), command

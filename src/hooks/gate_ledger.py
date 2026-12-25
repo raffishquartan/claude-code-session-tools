@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS publishes (
     repo TEXT NOT NULL,
     used_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tf_approvals (
+    session_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    used_at TEXT NOT NULL
+);
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
@@ -76,6 +81,35 @@ def published_since(session_id: str, repo: str, since: str) -> bool:
     finally:
         conn.close()
     return row is not None
+
+
+def record_tf_approval(session_id: str, digest: str, used_at: str) -> None:
+    """Record that *session_id* was approved to apply the plan with *digest*."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO tf_approvals (session_id, digest, used_at) VALUES (?, ?, ?)",
+                (session_id, digest, used_at),
+            )
+    finally:
+        conn.close()
+
+
+def take_tf_approval(session_id: str, digest: str, since: str) -> bool:
+    """Spend the approval to apply the plan with *digest* given at or after *since*, if any."""
+    if not ledger_path().exists():
+        return False
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            taken = conn.execute(
+                "DELETE FROM tf_approvals WHERE session_id = ? AND digest = ? AND used_at >= ?",
+                (session_id, digest, since),
+            ).rowcount
+    finally:
+        conn.close()
+    return taken > 0
 
 
 def recent_uses(limit: int) -> list[sqlite3.Row]:

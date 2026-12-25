@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-25
+
+### Added
+
+- A `terraform` shell action kind: raw apply and destroy are refused, and changes to state need a code.
+- `ccst tf review` and `ccst tf apply`: apply a saved plan only as reviewed, with a code whose line names what is
+  destroyed or replaced; plans removing data-bearing resources are refused.
+
 ## [6.1.0] - 2026-12-25
 
 ### Added

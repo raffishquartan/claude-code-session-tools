@@ -252,6 +252,16 @@ class _ShellRequest:
     push_folders: tuple[str, ...] = ()
     # Shorten nothing on the approval line: the file's new text is the action.
     show_all: bool = False
+    # Why no code unlocks the call; empty when one does.
+    refusal: str = ""
+    # Saved Terraform plans the call applies.
+    tf_digests: tuple[str, ...] = ()
+
+
+_TF_WAY = (
+    "No code unlocks this. Make a plan (terraform plan -out=x.tfplan), run `ccst tf review x.tfplan`, "
+    "then run the `ccst tf apply` line it prints as a command of its own."
+)
 
 
 def _shell_request(
@@ -271,6 +281,8 @@ def _shell_request(
     try:
         actions = [a for a in shell_actions.detect_command(command, folder, protected) if a.kind in kinds]
     except Exception as e:  # noqa: BLE001 - a code can still approve it, so a bug cannot lock the shell
+        if shell_actions.TERRAFORM in kinds and shell_actions.mentions_terraform_apply(command):
+            return _ShellRequest(f"{tool_name}:terraform", {"command": command}, refusal=_TF_WAY)
         return _ShellRequest(f"{tool_name}:unclassified", {
             "command": command,
             "does": f"something the gate could not work out ({type(e).__name__})",
@@ -278,6 +290,11 @@ def _shell_request(
         }, (folder,))
     if not actions:
         return None
+    if refused := [a.summary for a in actions if a.refused]:
+        return _ShellRequest(
+            f"{tool_name}:terraform", {"command": command},
+            refusal=f"{'; '.join(dict.fromkeys(refused))}. {_TF_WAY}",
+        )
     label = "+".join(sorted({a.kind for a in actions}))
     request: dict[str, object] = {
         "command": command,
@@ -289,7 +306,10 @@ def _shell_request(
     if scripts:
         request["script"] = "; ".join(scripts)
     publishes = [a.folder or folder for a in actions if a.kind == shell_actions.PUBLISH]
-    return _ShellRequest(f"{tool_name}:{label}", request, tuple(dict.fromkeys(publishes)))
+    return _ShellRequest(
+        f"{tool_name}:{label}", request, tuple(dict.fromkeys(publishes)),
+        tf_digests=tuple(a.tf_digest for a in actions if a.tf_digest),
+    )
 
 
 def verify(
@@ -323,10 +343,14 @@ def verify(
     if shell:
         request = _shell_request(tool_name, tool_input, str(hook_input.get("cwd", "")), shell_kinds)
     push_folders: tuple[str, ...] = ()
+    tf_digests: tuple[str, ...] = ()
     show_all = False
+    if request is not None and request.refusal:
+        return _refuse(request.name, request.refusal)
     if request is not None:
         tool_name, tool_input = request.name, request.tool_input
         push_folders, show_all = request.push_folders, request.show_all
+        tf_digests = request.tf_digests
     elif not listed:
         return VerificationResult(exit_code=0, message="")
     else:
@@ -362,6 +386,8 @@ def verify(
             code, action_id(tool_name, tool_input), session_id, line, _now().isoformat()
         ):
             _record_publishes(push_folders, session_id)
+            for digest in tf_digests:
+                gate_ledger.record_tf_approval(session_id, digest, _now().isoformat())
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 

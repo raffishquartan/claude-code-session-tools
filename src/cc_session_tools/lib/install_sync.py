@@ -138,7 +138,7 @@ def get_synced_version(*, path: Path | None = None) -> str | None:
         conn.close()
 
 
-_EXEMPT_NOUNS = frozenset({"install-everything", "doctor", "repair", "migrate", "sessions", "gate"})
+_EXEMPT_NOUNS = frozenset({"install-everything", "doctor", "repair", "migrate", "sessions", "gate", "tf"})
 
 _EXEMPT_VERBS = frozenset({"install", "uninstall"})
 
