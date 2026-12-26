@@ -35,7 +35,7 @@ def _allowed(command: str) -> bool:
     [
         ("'{print $1}'", True), ("plain", True), ('"quoted text"', True), ("-F:", True),
         ("{a,b}", False), ("*.txt", False), ("~/x", False), ("$X", False), ('$"text"', False),
-        ("x$(date)", False),
+        ("x$(date)", False), ("{}", True), ("-I{}", True), ("-I{,x}", False), ("-I{}{a,b}", False),
     ],
 )
 def test_is_literal(word: str, literal: bool) -> None:
@@ -112,6 +112,73 @@ def test_read_only_awk_keeps_its_line_eligible_for_other_checks() -> None:
     assert bash_hard_deny._scan_whole("awk -f p.awk notes.txt").opaque
 
 
+# ---- find and xargs in a read-only line ----
+
+
+@pytest.mark.parametrize("command", [
+    "find . -name '*.md' -print0 | xargs -0 stat -f '%z %N' | awk '{s+=$1} END {print s}'",
+    "find . -type f -not -path './.git/*' | xargs -n 50 stat -f '%m %N' | sort -rn | awk '{print $2}' | head",
+    "find src \\( -name '*.py' -o -name '*.sh' \\) | xargs -P4 -n1 wc -l | awk '{print $1}'",
+    "grep -rl foo src | xargs wc -l | awk '{print $2}'",
+    "ls | xargs -I{} stat -f '%z {}' {} | awk '{print $1}'",
+    "awk '{print $1}' list.txt | xargs -n1 basename",
+    "find . -name '*.py' | xargs du -k | sort -n | awk '{print $1, $2}'",
+    "find . -name '*.py' | xargs grep -n 'os.remove' | awk -F: '{print $1}'",
+    "make test; find . -name '*.log' | xargs tail -n 5; echo rm",
+])
+def test_a_listing_piped_through_read_only_programs_is_allowed(command: str) -> None:
+    assert _allowed(command)
+
+
+@pytest.mark.parametrize("command", [
+    # find that deletes, runs a program or writes a file
+    "find . -name x -delete | awk '{print}'",
+    "find . -exec rm {} \\; | awk '{print}'",
+    "find . -execdir sh -c 'rm x' \\; | awk '{print}'",
+    "find . -ok rm {} \\; | awk '{print}'",
+    "find . -name -print -delete | awk '{print}'",
+    "find . -fprint s.sh | awk '{print}'; echo rm",
+    "find . -fprintf Makefile 'x: ; rm x'; make x",
+    "find . -newer | awk '{print}'; echo rm",
+    # xargs running a program that can delete, write or run code
+    "find . | xargs rm | awk '{print}'",
+    "find . | xargs sh -c 'rm \"$@\"' | awk '{print}'",
+    "find . | xargs env stat | awk '{print}'",
+    "find . | xargs sort | awk '{print}'",
+    "find . | xargs uniq | awk '{print}'",
+    "find . | xargs tee | awk '{print}'",
+    "find . | xargs git log | awk '{print}'",
+    "find . | xargs make | awk '{print}'",
+    "find . | xargs find | awk '{print}'",
+    "find . | xargs xargs | awk '{print}'",
+    "find . | xargs | awk '{print}'",
+    # xargs options that change the program or read elsewhere
+    "echo rm | xargs -I stat stat x | awk '{print}'",
+    "echo rm | xargs -Istat stat x | awk '{print}'",
+    "echo rm | xargs -I{} {} x | awk '{print}'",
+    "echo rm | xargs -I | awk '{print}'",
+    "echo x | xargs -n stat rm x | awk '{print}'",
+    "echo x | xargs -J % stat % | awk '{print}'",
+    "echo x | xargs -a names.txt stat | awk '{print}'",
+    "echo x | xargs --arg-file=names.txt stat | awk '{print}'",
+    "echo x | xargs $OPTS stat | awk '{print}'",
+    # zsh's stat builtin setting a variable
+    "stat -A path f; awk '{print}' f; echo rm",
+    "stat -LH path f; awk '{print}' f; echo rm",
+    # a runner's own words may not mention xargs
+    "ssh host-alpha 'find . | xargs wc -l'",
+    # after a pipe from a command held in a variable
+    "CMD=ls; $CMD | find . -exec sh x.sh \\;; echo rm",
+    # the listing reaches code or a file
+    "find . -name '*.sh' | xargs cat | sh",
+    "find . | xargs cat > run.sh; awk '{print}' f; echo rm",
+    "find . | xargs echo | make -f -; echo rm",
+    "ssh host-alpha 'find . | xargs rm'",
+])
+def test_a_listing_that_can_delete_write_or_run_code_stays_blocked(command: str) -> None:
+    assert not _allowed(command)
+
+
 # ---- runner in a read-only line ----
 
 
@@ -178,6 +245,7 @@ def test_runner_line_that_can_feed_it_stays_blocked(command: str) -> None:
 
 @pytest.mark.parametrize("command", [
     'CMD="uv run pytest"; $CMD; echo done',
+    "CMD=ls; $CMD | du -k notes.txt",
     "A=ls B=pwd; $A -la; ${B}",
 ])
 def test_fixed_command_variable_is_allowed(command: str) -> None:

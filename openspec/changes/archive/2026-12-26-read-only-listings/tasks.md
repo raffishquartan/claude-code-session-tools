@@ -1,0 +1,3 @@
+- [x] 1.1 Tests: nine listing lines that are refused today, and hostile variants for `find`, `xargs` options, `xargs` programs and output
+- [x] 1.2 `find`, `xargs`, `stat`, `du`, `basename` and `dirname` as companions
+- [x] 1.3 CHANGELOG, version 6.7.1, `uv lock`
