@@ -49,9 +49,11 @@ Do not set `effort` unless the user or another instruction asks for it.
 
 ## When to pass `model`
 
-- `general-purpose`, `Explore`, `Plan` and agents with no type: always pass it. Without it they
+- `general-purpose`, `claude`, `Explore`, `Plan` and agents with no type: always pass it. Without it they
   normally run on the session's model, which may be far more than the task needs.
 - `web-fetch`, `claude-code-guide` and `statusline-setup` choose their own model: leave it out.
+- A custom agent (one the user or a plugin defined): leave it out if its definition sets a model, since
+  `model` on the call overrides that. Pass it if the definition sets none.
 - `fork` always runs on the session's model.
 - An agent that will dispatch its own agents: put the choices for those in its prompt.
 - When another skill names a model for a dispatch, follow that skill.
@@ -61,17 +63,18 @@ Do not set `effort` unless the user or another instruction asks for it.
 Put it on the first line of the prompt, after a session tag if there is one:
 
 ```
-Model: sonnet. Review the migration file for safety issues.
+Model: sonnet. Summarise the open questions in the design notes.
 ```
 
 The choice is then visible in `prompt.md` and the transcript.
 
 ## Keeping this skill current
 
-`model` names a family, and the alias moves to newer releases by itself. (It can resolve to a different
-version where a provider, an organisation or an environment variable pins one; some providers map
-`haiku` to an older model with a 200,000-token window.) The advice above does not move by itself: it was
-written for the models in the "Reviewed as" column.
+`model` names a family, and the alias moves to newer releases by itself. It can still resolve to another
+version: a session on a model of the same family passes on its own version, a provider, organisation or
+environment variable can pin one, and some providers map `haiku` to an older model with a 200,000-token
+window. The advice above does not move by itself: it was written for the models in the "Reviewed as"
+column.
 
 - If the session has been told of a newer model in one of these families than the table shows, tell
   the user once that this skill needs a review, and use the table meanwhile.

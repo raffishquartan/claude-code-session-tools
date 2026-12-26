@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 from cc_session_tools.cli import ccst
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "src" / "cc_session_tools" / "skills" / "select-agent-model" / "SKILL.md"
 PRICING = ROOT / "src" / "claude_code_usage" / "data" / "pricing.json"
 
+# Fixture values for reading and comparing; the tests of the shipped record read the record itself.
 FAMILIES = {
     "fable": "claude-fable-5-2",
     "opus": "claude-opus-5-6",
@@ -136,10 +138,18 @@ def test_a_bad_status_is_an_error() -> None:
         model_review.fetch_model_list()
 
 
-def test_a_network_failure_is_an_error() -> None:
-    import httpx
-
-    with patch("httpx.get", side_effect=httpx.ConnectError("down")), pytest.raises(ModelListError):
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("down"),
+        ImportError("socksio is not installed"),
+        ValueError("unknown proxy scheme"),
+        FileNotFoundError("certificate file"),
+    ],
+    ids=["network", "socks-proxy", "proxy-scheme", "certificate-file"],
+)
+def test_a_request_that_cannot_be_made_is_an_error(failure: Exception) -> None:
+    with patch("httpx.get", side_effect=failure), pytest.raises(ModelListError, match=type(failure).__name__):
         model_review.fetch_model_list()
 
 
@@ -209,9 +219,9 @@ def test_check_opted_out(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Capture
 # ---------- the skill ----------
 
 
-@pytest.mark.parametrize("family", sorted(FAMILIES))
-def test_skill_has_a_row_for_each_family(family: str) -> None:
-    assert re.search(rf"^\| `{family}` \| `{FAMILIES[family]}` \|", SKILL.read_text(), re.M)
+def test_skill_has_a_row_for_each_recorded_family() -> None:
+    rows = re.findall(r"^\| `([a-z]+)` \| `(claude-[a-z0-9-]+)` \|", SKILL.read_text(), re.M)
+    assert dict(rows) == model_review.load_record().families
 
 
 def test_skill_leaves_fable_to_the_user_and_names_the_check() -> None:

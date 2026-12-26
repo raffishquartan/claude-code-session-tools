@@ -302,7 +302,7 @@ def status_lines(
     env = os.environ if env is None else env
     moment = now or datetime.now(timezone.utc)
     cache = read_cache(path=path)
-    if env.get(OPT_OUT_ENV, "") not in ("", "0"):
+    if is_opted_out(env):
         state = f"off ({OPT_OUT_ENV} is set)"
     elif env.get("CI"):
         state = "off (CI is set)"

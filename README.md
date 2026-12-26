@@ -25,10 +25,10 @@ that appear once you use it all day, across many projects, for weeks:
 
 CCST fixes each of those with small, boring, local tools. Everything is a command line
 program plus a handful of Claude Code hooks and skills. There is no server, no account and
-no network service. The outbound calls it makes on its own are a daily
-[look at PyPI](#up-to-date-notice) for a newer release and a weekly
-[look at the published Claude model list](#model-advice-check-ccst-models), which one variable turns
-off, and Telegram notifications if you opt in. All state is SQLite under `~/.local/share/claude/`.
+no network service. Apart from running Claude Code itself, the outbound calls it makes on its own are
+looks at PyPI for a newer release (the [up-to-date notice](#up-to-date-notice) and `ccst doctor`), a
+weekly look at the [published Claude model list](#model-advice-check-ccst-models), and Telegram
+notifications if you opt in. `CCST_NO_UPDATE_CHECK=1` turns off the notice and the model list check. All state is SQLite under `~/.local/share/claude/`.
 
 If you run Claude Code only a few times a week for one-off questions or just 1 or 2 coding
 sessions on different code bases at the same time then you do not need this. If you run

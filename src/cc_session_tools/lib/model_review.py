@@ -80,7 +80,9 @@ def fetch_model_list() -> dict[str, str]:
             follow_redirects=True,
             headers={"User-Agent": USER_AGENT},
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ImportError, ValueError, OSError) as exc:
+        # Beyond network errors: httpx raises the last three for a SOCKS proxy without its extra
+        # package, a proxy address it cannot use, and a certificate file that is missing.
         raise ModelListError(f"the request failed ({type(exc).__name__})") from exc
     if reply.status_code != 200:
         raise ModelListError(f"the page answered with status {reply.status_code}")
