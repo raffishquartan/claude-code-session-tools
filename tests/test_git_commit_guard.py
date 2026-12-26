@@ -16,20 +16,25 @@ _SRC = Path(__file__).resolve().parent.parent / "src"
 
 @pytest.fixture
 def env(tmp_path: Path) -> dict[str, str]:
-    """A session's environment, with a `ccst` on the PATH that runs this checkout."""
+    """A session's environment, with a `ccst` on the PATH that runs this checkout. Nothing else is taken
+    from the real one, which pytest would print, secrets included, when a test fails."""
     tool = tmp_path / "bin" / "ccst"
     tool.parent.mkdir()
     tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m cc_session_tools.cli.ccst "$@"\n')
     tool.chmod(0o755)
     (tmp_path / "repos").mkdir()
-    kept = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CCST_", "CLAUDE"))}
-    return kept | {
+    return {
         "PATH": f"{tool.parent}:{os.environ['PATH']}", "PYTHONPATH": str(_SRC), "HOME": str(tmp_path),
         "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "CLAUDECODE": "1",
         "GIT_AUTHOR_NAME": "alice", "GIT_AUTHOR_EMAIL": "alice@example.com",
         "GIT_COMMITTER_NAME": "alice", "GIT_COMMITTER_EMAIL": "alice@example.com",
         "CLAUDE_SESSION_TOOLS_REPO_ROOT": str(tmp_path / "repos"), "CCST_DATA_HOME": str(tmp_path / "data"),
     }
+
+
+def _outside_a_session(env: dict[str, str]) -> dict[str, str]:
+    """The user's own environment, where `ccst` need not be on the PATH."""
+    return {k: v for k, v in env.items() if k != "CLAUDECODE"} | {"PATH": "/usr/bin:/bin"}
 
 
 def _run(env: dict[str, str], cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -81,9 +86,7 @@ def test_a_merge_commit_on_main_is_refused(env: dict[str, str], repo: Path) -> N
 
 
 def test_the_user_can_commit(env: dict[str, str], repo: Path) -> None:
-    del env["CLAUDECODE"]
-    env["PATH"] = os.environ["PATH"]  # and does not need ccst
-    assert _commit(env, repo).returncode == 0
+    assert _commit(_outside_a_session(env), repo).returncode == 0
 
 
 @pytest.mark.parametrize("change", [
@@ -129,35 +132,49 @@ def test_an_existing_hook_is_kept_and_the_line_to_add_is_shown(env: dict[str, st
     assert str(hook) in out and git_hooks.lines_to_add("pre-commit") in out
 
 
-def _paste(hook: Path, rest: str) -> None:
+def _paste(env: dict[str, str], hook: Path, rest: str) -> None:
+    """Follow the installer's advice: put the lines as printed under the first lines of an existing hook."""
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\n" + git_hooks.lines_to_add(hook.name) + rest)
+    hook.write_text("#!/bin/sh\nset -eu\n")
+    printed = _install(env).split(f"yours, not changed  {hook}\n")[1].split("near its top:\n\n")[1].split("\n\n")[0]
+    hook.write_text(f"#!/bin/sh\nset -eu\n{printed}\n{rest}")
     hook.chmod(0o755)
-
-
-def _outside_a_session(env: dict[str, str]) -> dict[str, str]:
-    """The user's own environment, where `ccst` need not be on the PATH."""
-    return {k: v for k, v in env.items() if k != "CLAUDECODE"} | {"PATH": "/usr/bin:/bin"}
+    assert f"installed  {hook}" in _install(env)
 
 
 def test_the_lines_to_add_guard_an_existing_commit_hook(env: dict[str, str]) -> None:
     repo = _repo(env)
-    _paste(repo / ".git" / "hooks" / "pre-commit", "echo mine >&2\n")
+    _paste(env, repo / ".git" / "hooks" / "pre-commit", "echo mine >&2\n")
     refused, made = _commit(env, repo), _commit(_outside_a_session(env), repo)
     assert refused.returncode != 0 and "mine" not in refused.stderr
     assert made.returncode == 0 and "mine" in made.stderr
-    assert f"installed  {repo / '.git' / 'hooks' / 'pre-commit'}" in _install(env)
 
 
 @pytest.mark.parametrize("in_session", [True, False])
-def test_the_lines_to_add_leave_a_push_hook_its_input(env: dict[str, str], in_session: bool) -> None:
+@pytest.mark.parametrize("refs", ["", "refs/heads/a 1 refs/heads/a 2\nrefs/heads/$(b) 1 refs/heads/`b` 2\n"])
+def test_the_lines_to_add_leave_a_push_hook_its_input(env: dict[str, str], refs: str, in_session: bool) -> None:
     hook = _repo(env) / ".git" / "hooks" / "pre-push"
-    _paste(hook, "cat\n")
-    refs = "refs/heads/a 1 refs/heads/a 2\nrefs/heads/b 1 refs/heads/b 2\n"
+    _paste(env, hook, "cat\necho end\n")
     result = subprocess.run(
         [str(hook)], input=refs, env=env if in_session else _outside_a_session(env), capture_output=True, text=True,
     )
-    assert (result.returncode, result.stdout) == (0, refs), result.stderr
+    assert (result.returncode, result.stdout) == (0, f"{refs}end\n"), result.stderr
+
+
+@pytest.mark.parametrize("pasted", [True, False])
+def test_a_push_to_main_is_refused_in_a_session_only(env: dict[str, str], pasted: bool) -> None:
+    hook = _repo(env) / ".git" / "hooks" / "pre-push"
+    if pasted:
+        _paste(env, hook, "")
+    else:
+        _install(env, "--apply")
+    gated = env | {"CCST_CONFIRM_8DIGIT_SHELL_ACTIONS": "publish"}
+    refs = f"refs/heads/main {'1' * 40} refs/heads/main {'2' * 40}\n"
+    codes = [
+        subprocess.run([str(hook), "origin", "x"], input=refs, env=e, cwd=hook.parent, capture_output=True, text=True).returncode
+        for e in (gated, _outside_a_session(gated))
+    ]
+    assert codes == [1, 0]
 
 
 @pytest.mark.parametrize("scope", ["--global", "--local"])
@@ -210,6 +227,30 @@ def test_variables_git_sets_for_a_hook_do_not_hide_repositories(env: dict[str, s
     alpha, bravo = _repo(env), _repo(env, "project-bravo")
     out = _install(env | {"GIT_DIR": str(alpha / ".git")})
     assert str(alpha) in out and str(bravo) in out
+
+
+def test_a_folder_that_cannot_be_searched_is_passed_over(env: dict[str, str]) -> None:
+    repo = _repo(env)
+    closed = Path(env["HOME"]) / "repos" / "closed"
+    closed.mkdir(mode=0)
+    out = _install(env, "--apply")
+    closed.chmod(0o755)
+    assert f"added  {repo / '.git' / 'hooks' / 'pre-commit'}" in out
+
+
+def test_only_the_repositorys_own_folder_is_written_to_or_cleaned(env: dict[str, str]) -> None:
+    custom, linked = _repo(env, "project-alpha"), _repo(env, "project-bravo")
+    _run(env, custom, "git", "config", "core.hooksPath", ".git/custom")
+    (linked / ".githooks").mkdir()
+    if (linked / ".git" / "hooks").exists():
+        (linked / ".git" / "hooks").rename(linked / ".git" / "old-hooks")
+    (linked / ".git" / "hooks").symlink_to(linked / ".githooks")
+    mine = linked / ".githooks" / "pre-commit"
+    mine.write_text(git_hooks.hook_text("pre-commit"))
+    _install(env, "--apply")
+    assert not (custom / ".git" / "custom").exists()
+    _install(env, "--apply", verb="uninstall-hooks")
+    assert mine.exists()
 
 
 def test_a_tag_named_like_the_branch_does_not_turn_the_guard_off(env: dict[str, str], repo: Path) -> None:

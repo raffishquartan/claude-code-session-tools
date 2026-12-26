@@ -33,7 +33,7 @@ The hook SHALL allow every commit in a repository whose git configuration has `c
 ### Requirement: The installer adds missing hooks and changes no existing one
 `ccst gate install-hooks` SHALL list the state of `pre-commit`, `pre-merge-commit` and `pre-push` in each hooks folder git uses for the
 repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`. With `--apply` it SHALL add each one that is missing from a repository's own
-`.git/hooks`. It SHALL NOT change a file that exists or write to a folder outside the repository's `.git`.
+`.git/hooks`. It SHALL NOT change a file that exists or write to any other folder.
 
 #### Scenario: Several repositories share one folder
 - **WHEN** `core.hooksPath` is set for all repositories
@@ -45,7 +45,8 @@ repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`. With `--apply` it 
 
 ### Requirement: The installer shows how to add what it does not write
 For a hook that exists without the call, or that git cannot run, the installer SHALL print the lines to add. For a hook missing from a
-folder outside the repository's `.git` it SHALL print the file to create. The lines SHALL do nothing outside a session.
+folder other than the repository's own `.git/hooks` it SHALL print the file to create. Pasted as printed, the lines SHALL change nothing
+outside a session, also in a hook that uses `set -eu`.
 
 #### Scenario: Another hook is there
 - **WHEN** a repository has its own `pre-commit` hook

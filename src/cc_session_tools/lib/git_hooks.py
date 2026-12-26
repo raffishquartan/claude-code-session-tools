@@ -22,7 +22,7 @@ class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
-    NOT_OURS = "not ours to add"  # missing, in a folder outside the repository's .git
+    NOT_OURS = "not ours to add"  # missing, in a folder other than the repository's own .git/hooks
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
 
 
@@ -42,14 +42,18 @@ def hook_text(hook: str) -> str:
 
 
 def lines_to_add(hook: str) -> str:
-    """What to put near the top of a shell hook that already exists. git gives a push hook its
-    input once, so that one is read, checked and handed on to the rest of the file."""
+    """What to put near the top of a shell hook that already exists; it must keep its line starts.
+
+    git gives a push hook its input once, so that one is read, checked and handed on to the rest of
+    the file, as nothing at all when it was empty. The hook may use `set -eu`.
+    """
     if HOOKS[hook] == "pre-commit":
-        return '[ -z "$CLAUDECODE" ] || ccst gate pre-commit || exit 1\n'
+        return '[ -z "${CLAUDECODE:-}" ] || ccst gate pre-commit || exit 1\n'
     return (
         "refs=$(cat)\n"
-        "[ -z \"$CLAUDECODE\" ] || printf '%s\\n' \"$refs\" | ccst gate pre-push || exit 1\n"
+        "[ -z \"${CLAUDECODE:-}\" ] || printf '%s\\n' \"$refs\" | ccst gate pre-push || exit 1\n"
         "exec <<EOF\n$refs\nEOF\n"
+        '[ -n "$refs" ] || exec </dev/null\n'
     )
 
 
@@ -68,7 +72,14 @@ def _hooks_folder(repo: Path) -> Path | None:
 
 def _repositories(repo_root: Path) -> list[Path]:
     # A linked worktree or submodule has a .git file: its hooks belong to another repository.
-    return sorted(p for p in repo_root.iterdir() if (p / ".git").is_dir())
+    # os.path.isdir, unlike Path.is_dir, says no for a folder it may not look into.
+    return sorted(p for p in repo_root.iterdir() if os.path.isdir(p / ".git"))
+
+
+def _own_folder(repo: Path) -> Path | None:
+    """The repository's own hooks folder, or None when it is a link to somewhere else."""
+    folder = (repo / ".git" / "hooks").resolve()
+    return folder if folder.is_relative_to((repo / ".git").resolve()) else None
 
 
 def _state(path: Path, *, own_folder: bool) -> State:
@@ -90,9 +101,8 @@ def survey(repo_root: Path) -> list[HookFile]:
         if folder is None:
             found[repo] = State.UNKNOWN
             continue
-        own_folder = folder.resolve().is_relative_to((repo / ".git").resolve())
         for hook in HOOKS:
-            found[folder / hook] = _state(folder / hook, own_folder=own_folder)
+            found[folder / hook] = _state(folder / hook, own_folder=folder.resolve() == _own_folder(repo))
     return [HookFile(path, state) for path, state in found.items()]
 
 
@@ -105,8 +115,8 @@ def _holds_our_text(path: Path) -> bool:
 
 def written(repo_root: Path) -> list[Path]:
     """The hook files that hold exactly what :func:`add` writes, also where git now uses another folder."""
-    candidates = [repo / ".git" / "hooks" / hook for repo in _repositories(repo_root) for hook in HOOKS]
-    return [path for path in candidates if _holds_our_text(path)]
+    folders = [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
+    return [folder / hook for folder in folders for hook in HOOKS if _holds_our_text(folder / hook)]
 
 
 def add(path: Path) -> None:

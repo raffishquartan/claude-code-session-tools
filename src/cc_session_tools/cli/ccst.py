@@ -133,7 +133,6 @@ import math
 import os
 import subprocess
 import sys
-import textwrap
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -534,10 +533,10 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
                 ok &= change(hook.path, "added", git_hooks.add)
             elif hook.state is State.OTHER:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
-                print(textwrap.indent(git_hooks.lines_to_add(name), " " * 6), end="")
+                print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
             elif hook.state is State.NOT_OURS:
-                print(f"not added  {hook.path}\n    This folder is outside the repository's .git. To add the hook, create the file, executable, with:")
-                print(textwrap.indent(git_hooks.hook_text(name), " " * 6), end="")
+                print(f"not added  {hook.path}\n    This is not the repository's own .git/hooks. To add the hook, create the file, executable, with:")
+                print(f"\n{git_hooks.hook_text(name)}")
             elif hook.state is State.UNKNOWN:
                 print(f"skipped, git cannot read it  {hook.path}")
             else:

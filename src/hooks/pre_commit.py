@@ -36,6 +36,7 @@ def check_commit(env: Mapping[str, str], folder: str) -> str | None:
         return None
     return (
         f"[git-guard] a session must not commit on {branch}. Move to a branch first, which keeps the changes: "
-        f"`git switch -c <type>/<name>`. If a merge or pull is under way, run `git merge --abort` before that. "
+        f"`git switch -c <type>/<name>`. That is not possible during a merge or pull: `git merge --abort` first, which "
+        f"discards any conflict resolution, and merge again on the branch. "
         f"If {branch} is the working branch of this repository, the user can run `git config {ALLOW_KEY} true` in it."
     )
