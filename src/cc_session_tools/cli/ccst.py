@@ -2567,7 +2567,7 @@ def _cmd_update_check_status(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.update_check_refresh import refresh
 
     if args.refresh:
-        if os.environ.get(update_check.OPT_OUT_ENV, "") not in ("", "0"):
+        if update_check.is_opted_out(os.environ):
             print(
                 f"{update_check.OPT_OUT_ENV} is set; --refresh looks it up once anyway.",
                 file=sys.stderr,
@@ -2588,21 +2588,15 @@ def _cmd_update_check_status(args: argparse.Namespace) -> int:
 # ---------- models status / check ----------
 
 
-def _models_check_opted_out() -> bool:
-    from cc_session_tools.lib.update_check import OPT_OUT_ENV
-
-    return os.environ.get(OPT_OUT_ENV, "") not in ("", "0")
-
-
 def _cmd_models_status() -> int:
     from cc_session_tools.lib import model_review
-    from cc_session_tools.lib.update_check import OPT_OUT_ENV
+    from cc_session_tools.lib.update_check import OPT_OUT_ENV, is_opted_out
 
     record = model_review.load_record()
     print(f"{model_review.SKILL_NAME} reviewed: {record.reviewed_at}")
     for family, model in record.families.items():
         print(f"  {family}: {model}")
-    print(f"check: off ({OPT_OUT_ENV} is set)" if _models_check_opted_out() else "check: on")
+    print(f"check: off ({OPT_OUT_ENV} is set)" if is_opted_out(os.environ) else "check: on")
     return 0
 
 
@@ -2610,9 +2604,9 @@ def _cmd_models_check() -> int:
     """Everything goes to stdout: the job runner discards stderr of a run that did not crash."""
     from cc_session_tools.lib import model_review
     from cc_session_tools.lib.model_review import CheckExit
-    from cc_session_tools.lib.update_check import OPT_OUT_ENV, UPGRADE_COMMAND
+    from cc_session_tools.lib.update_check import OPT_OUT_ENV, UPGRADE_COMMAND, is_opted_out
 
-    if _models_check_opted_out():
+    if is_opted_out(os.environ):
         print(f"ccst models check: off ({OPT_OUT_ENV} is set)")
         return CheckExit.UP_TO_DATE
     record = model_review.load_record()

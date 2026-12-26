@@ -106,10 +106,12 @@ def fetch_latest_version(timeout: float = LOOKUP_TIMEOUT_S) -> LookupResult:
     return LookupResult(latest, None)
 
 
+def is_opted_out(env: dict[str, str] | os._Environ[str]) -> bool:
+    return env.get(OPT_OUT_ENV, "") not in ("", "0")
+
+
 def is_enabled(env: dict[str, str] | os._Environ[str]) -> bool:
-    if env.get(OPT_OUT_ENV, "") not in ("", "0"):
-        return False
-    return not env.get("CI")
+    return not is_opted_out(env) and not env.get("CI")
 
 
 def is_exempt(noun: str | None, verb: str | None) -> bool:
