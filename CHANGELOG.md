@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.9.0] - 2026-12-26
+
+### Added
+
+- `ccs --where` searches with an expression: `name:`, `path:`, `uuid:`, `content:`, `machine:` and `model:` terms, numbers such as
+  `msgs:>10` or `tokens:>=100000`, `AND`, `OR`, `NOT` and parentheses.
+- `ccs --records json|csv` prints one record per session with message, tool and exact token counts and the models used, read from the
+  transcript. `--group-by FIELD` sums them.
+
+### Fixed
+
+- `ccs --days 0` lists today's sessions; it was ignored.
+- A session is called empty (`ccs --emptiness`, the `delete-sessions` skill) only when none of its transcripts has a message you typed. For
+  a forked session one transcript was read. Messages typed while Claude was working now count, and so does a line that cannot be understood.
+- A damaged transcript line no longer stops `ccs --emptiness`.
+
 ## [6.8.0] - 2026-12-26
 
 ### Added

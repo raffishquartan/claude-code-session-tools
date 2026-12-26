@@ -197,6 +197,9 @@ ccs --global                              # every session, across every project
 ccs login --global                        # by name
 ccs "rate limit" --contents --global      # full text in working/ and out/
 ccs "stack trace" --messages              # full text of transcripts in the current project
+ccs --where '(name:api OR name:web) AND NOT content:"roll back" AND msgs:>10' --global
+ccs --days 30 --records csv --global      # a table: names, times, messages, tools, tokens, models
+ccs --days 30 --records json --group-by path --global   # the same, summed per project
 ccs --order-by active -n 5 --global       # your 5 most recently active sessions anywhere
 ccs --since 2026-10-01 --emptiness exclude --json --global
 ```
@@ -205,9 +208,26 @@ Filters cover date ranges (`--since`, `--before`, `--days`), sessions you never 
 (`--emptiness`), and hook-spawned review sessions (`--exclude-hooks`). Output can be JSON or
 null-delimited for `xargs -0`. Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the default.
 
+`--where` takes terms joined by `AND`, `OR`, `NOT` (in capitals) and parentheses; two terms side by side mean `AND`.
+
+| Term | Matches when |
+|------|--------------|
+| `prod`, `name:prod`, `path:`, `machine:`, `model:` | the name, project folder, a machine it ran on or a model used contains the text (case-sensitive) |
+| `uuid:1a2b` | the session uuid starts with it |
+| `content:"roll back"` | a message (tool input and output included) or a file in `working/` or `out/` contains it |
+| `msgs:>10`, `kb:<=100`, `tools:!=0`, `tokens:>=100000` | the number compares so: `>`, `>=`, `<`, `<=`, `=` (or nothing), `!=` |
+
+The numbers are `msgs` (messages you typed, not commands), `replies`, `tools` (tool calls), `kb` (transcript size), `tokens` and its parts
+`tokens_input`, `tokens_output`, `tokens_cache_creation` and `tokens_cache_read`. They come from the session's own transcript, so work
+done by its subagents is not included. A session whose transcript is not on this machine has no numbers and matches none of these terms.
+
+`--records` prints every field, one row per session; the parts of a forked session are counted together, and what they share once.
+`--group-by FIELD` prints totals per value, most sessions first. `counted` says how many of the sessions had a transcript to count.
+`--group-by models` puts a session that used two models in a row for that pair.
+
 `--order-by` is `start`, `update` (or `updated`), `opened` or `active`. `-n`/`--limit N` keeps
 the first N sessions in that order; in a search (a query given) it needs `--order-by opened` or
-`active`. `ccl` is `ccs` for quick listing: with no `--order-by`/`--sort` it uses `active`, with no `-n`
+`active`, with `--where` or `--records` it works with any order. `ccl` is `ccs` for quick listing: with no `--order-by`/`--sort` it uses `active`, with no `-n`
 it uses 10, and it says so on stderr each time it applies a default. A search (`ccl <query>`)
 gets no defaults, and `ccl-global`/`ccl-recent` are plain shortcuts that apply none.
 

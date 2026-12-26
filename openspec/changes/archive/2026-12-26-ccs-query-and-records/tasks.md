@@ -1,0 +1,4 @@
+- [x] 1.1 The expression parser, with tests for each term, each operator, precedence and each refusal
+- [x] 1.2 The session record, with tests for counting per reply, a missing transcript, a damaged line and forks
+- [x] 1.3 `ccs --where`, `--records`, `--group-by`, with tests for the other filters, the order and flags that do not go together
+- [x] 1.4 README, CHANGELOG, version 6.9.0, `uv lock`
