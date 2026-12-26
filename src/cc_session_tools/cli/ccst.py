@@ -902,7 +902,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     )
 
     from cc_session_tools.lib.pdata import verify as _pdata_verify
-    from cc_session_tools.lib.pdata.init_paths import default_projects_root
+    from cc_session_tools.lib.pdata.store import project_folders_roots
     from cc_session_tools.lib import install_sync
     from cc_session_tools.lib.self_improvement import state as self_improvement_state
 
@@ -916,7 +916,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         skip_pypi=args.no_pypi,
         store_paths=store_paths,
         legacy_migration_paths=legacy_migration_paths,
-        projects_root=default_projects_root(),
+        projects_roots=project_folders_roots(),
         pdata_verify_projects=_pdata_verify.discover_projects(),
         sessions_db_path=store_paths["sessions"],
         synced_version=install_sync.get_synced_version(),

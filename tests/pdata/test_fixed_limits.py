@@ -65,7 +65,7 @@ def _write(path: Path, text: str = f"{_LIST} --limit 1000\n") -> Path:
 def _check(tmp_path: Path) -> list[doctor.CheckResult]:
     return doctor.check_pdata_fixed_limits(
         claude_dir=tmp_path / "claude", skills_dir=tmp_path / "claude" / "skills",
-        projects_root=tmp_path / "cc",
+        projects_roots=[tmp_path / "work", tmp_path / "cc"],
     )
 
 

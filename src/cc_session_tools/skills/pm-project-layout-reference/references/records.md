@@ -101,7 +101,8 @@ Run this at close-out, at the end of a mirroring run and at the end of an orches
 1. **Which were touched.** Those whose files this session wrote (WORKLOG), whose records it added or
    changed, whose correspondence or recordings it archived, or that the user named. In a shared
    project, another session's file changes do not count. Unsure ones go in the table as questions.
-2. **Where status lives.** Outside `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, stop with "none applicable":
+2. **Where status lives.** Outside a project folder (one in `$CCST_PROJECTS_ROOT`, else in
+   `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` or `~/cc`), stop with "none applicable":
    run no pdata command there, because even a schema listing creates an empty store. Otherwise run
    `ccst pdata schema list --project <project> --format json`.
    - The command fails (for example a store awaiting migration): skip, and say why. Do not edit

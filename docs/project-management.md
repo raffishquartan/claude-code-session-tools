@@ -22,7 +22,7 @@ of fields and allowed values is in
 
 | Need | Check |
 |---|---|
-| `ccst` 5.17.1 or later | `ccst --version` |
+| `ccst` 6.6.0 or later | `ccst --version` |
 | Hooks installed | `ccst doctor --all` shows `hook:pm-due-digest` and `hook:pm-task-redirect` registered |
 | A projects folder | `echo $CLAUDE_SESSION_TOOLS_PROJ_ROOT` names it (set it in your shell profile: [Install](../README.md#2-tell-ccst-where-your-projects-live)) |
 | A folder for the project | `ls "$CLAUDE_SESSION_TOOLS_PROJ_ROOT"` lists it |
