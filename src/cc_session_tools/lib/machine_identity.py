@@ -1,4 +1,5 @@
-"""This laptop's identity for ccst pdata's cross-machine vector clock (spec: "Machine identity").
+"""This laptop's identity for ccst pdata's cross-machine vector clock (spec: "Machine identity")
+and for the machine recorded with each session in sessions.db.
 
 Confirmation is an explicit, separate CLI command (ccst machine-identity confirm) — never
 something a hook blocks on, since a SessionStart/SessionEnd/cron hook has no interactive tty.

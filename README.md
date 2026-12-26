@@ -265,8 +265,8 @@ Keep it out of `~/.claude` and your shell rc files. Start from the value-free te
 ### Session housekeeping
 
 - `ccst sessions list` shows what `sessions.db` knows, including the machine each session last ran on
-  (`unknown` until a session from an earlier release runs again). Run `ccst machine-identity confirm` to give
-  the machine a fixed name; until then its host name is used.
+  (`unknown` for sessions from an earlier release or added by `backfill`, until they run again). Run
+  `ccst machine-identity confirm --name <name>` to give the machine a fixed name; until then its host name is used.
 - `ccst sessions backfill` imports `cc-sessions/` folders that have no `sessions.db` row (older sessions, or ones synced from another machine) so `ccs`/`ccl --global` can find them. The transcript uuid comes from the transcript whose `custom-title` names the session; a folder with no transcript on this machine is listed, not guessed. Dry-run by default, `--execute` writes, `--since`/`--before YYYYMMDD` narrow it. Existing rows are never changed.
 - `ccst repair sessions` fixes rows that `ccl`/`ccs --global` cannot see.
 - `ccst gc report` finds orphaned data left behind by deleted sessions;
@@ -1103,7 +1103,7 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
-| `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
+| `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
 | `gate`               | `log` used approvals; `verify` that listed actions still need a code      |

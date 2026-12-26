@@ -80,7 +80,7 @@ Current subcommands:
   machine-identity show          Print this laptop's resolved machine id and whether it's
                                  confirmed.
   machine-identity confirm       Store this laptop's confirmed machine id (--name NAME), used
-                                 by pdata's cross-machine vector clock.
+                                 by pdata's cross-machine vector clock and `sessions list`.
   migrate ccsched                Migrate ccsched flat-file stores into ccsched.db
                                  (verify + tar-backup old files before removal).
   migrate ccmsg                  Migrate the flat-file message store into ccmsg.db
@@ -4571,7 +4571,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # ---- machine-identity ----
     machine_identity_parser = sub.add_parser(
-        "machine-identity", help="This laptop's identity for pdata's cross-machine vector clock"
+        "machine-identity", help="This laptop's name, for pdata's cross-machine vector clock and `sessions list`"
     )
     machine_identity_sub = machine_identity_parser.add_subparsers(dest="verb", metavar="<verb>")
     machine_identity_sub.required = True

@@ -829,7 +829,7 @@ def sync_sessions_table(
     old row is stale and no row exists for the destination, so ccr/ccs can no longer
     enumerate the moved session.
 
-    Copies the source row's last_opened/last_active onto a fresh destination
+    Copies the source row's last_opened/last_active and machine onto a fresh destination
     row, then deletes the source row. A pre-migration session (or a fork whose row
     was never written) may have no source row; in that case we still create the
     destination row (so it becomes discoverable going forward) and there is nothing
