@@ -23,7 +23,8 @@ Judge the task, not the project: a mechanical step in an important project is st
 job has a thinking part and a doing part, split it: `opus` decides and writes the decisions down,
 `sonnet` carries them out.
 
-The dispatching session's own model does not matter. Any session can dispatch any model.
+The table applies to every dispatch, including one that another skill's instructions tell you to make. The
+dispatching session's own model does not matter. Any session can dispatch any model.
 
 ## Haiku: pilot, then scale
 
@@ -56,7 +57,6 @@ Do not set `effort` unless the user or another instruction asks for it.
   `model` on the call overrides that. Pass it if the definition sets none.
 - `fork` always runs on the session's model.
 - An agent that will dispatch its own agents: put the choices for those in its prompt.
-- When another skill names a model for a dispatch, follow that skill.
 
 ## State the choice
 

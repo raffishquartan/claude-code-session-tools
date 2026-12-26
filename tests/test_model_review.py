@@ -142,11 +142,12 @@ def test_a_bad_status_is_an_error() -> None:
     "failure",
     [
         httpx.ConnectError("down"),
+        httpx.InvalidURL("Invalid port"),
         ImportError("socksio is not installed"),
         ValueError("unknown proxy scheme"),
         FileNotFoundError("certificate file"),
     ],
-    ids=["network", "socks-proxy", "proxy-scheme", "certificate-file"],
+    ids=["network", "proxy-address", "socks-proxy", "proxy-scheme", "certificate-file"],
 )
 def test_a_request_that_cannot_be_made_is_an_error(failure: Exception) -> None:
     with patch("httpx.get", side_effect=failure), pytest.raises(ModelListError, match=type(failure).__name__):
@@ -228,6 +229,11 @@ def test_skill_leaves_fable_to_the_user_and_names_the_check() -> None:
     text = " ".join(SKILL.read_text().split())
     assert "only when the user asked for it or agreed to it for this task" in text
     assert "ccst models check" in text
+
+
+def test_skill_applies_when_another_skill_asks_for_the_dispatch() -> None:
+    text = " ".join(SKILL.read_text().split())
+    assert "including one that another skill's instructions tell you to make" in text
 
 
 def test_skill_description_asks_for_one_load_not_one_per_call() -> None:

@@ -40,7 +40,7 @@ proposing it is reasonable.
 
 ### Requirement: The skill says when it applies
 The skill and its frontmatter description SHALL ask for it to be loaded before a session's first Agent call and reapplied, without reloading, when the
-kind of task changes. It SHALL say that built-in agents which choose their own model need no `model`,
+kind of task changes. The table SHALL apply to every dispatch, including one another skill asks for. It SHALL say that built-in agents which choose their own model need no `model`,
 that a fork uses the session's model, and that any other agent without `model` normally inherits the session's.
 
 #### Scenario: Batch of similar agents
