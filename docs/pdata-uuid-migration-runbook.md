@@ -10,8 +10,8 @@ unmigrated database (`migrate-uuid`, `migration-notice`, `sync-check`, `verify`)
 `ccst --version`, or a file move. `ccst pdata rehydrate` appears only in the recovery recipes,
 where the database it acts on is already format 4 or absent.
 
-Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_DB_DIR` or
-`CCST_PROJECTS_ROOT`):
+Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_DB_DIR`,
+`CCST_PROJECTS_ROOT` or, from 6.6.0, `CLAUDE_SESSION_TOOLS_PROJ_ROOT`):
 
 | What | Where |
 |---|---|

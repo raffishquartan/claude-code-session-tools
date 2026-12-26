@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-26
+
+### Added
+
+- `ccst doctor` check `pdata:projects-root`: a project whose `pdata` files are in both the projects folder and `~/cc`.
+
+### Fixed
+
+- `ccst pdata`, its sync hooks and jobs, and `ccst doctor` find projects under `CLAUDE_SESSION_TOOLS_PROJ_ROOT`, as `ccst pm` does.
+  They looked only in `~/cc` unless `CCST_PROJECTS_ROOT` was set, which still wins. A project that exists only in `~/cc` stays there.
+  Upgrade every machine that syncs a project.
+- The `pm` hooks honour `CCST_PROJECTS_ROOT`.
+
 ## [6.5.0] - 2026-12-25
 
 ### Added

@@ -9,7 +9,7 @@ an audit can start from exact facts instead of re-deriving them.
 
 ### Requirement: The scan does not touch the project or any pdata store
 `ccst pdata readiness-scan --project NAME` SHALL scan `*.csv` files under the project's directory
-(`CCST_PROJECTS_ROOT`, default `~/cc`, joined with `NAME`) and SHALL NOT create, modify or delete
+(found as `pdata/projects-root` says) and SHALL NOT create, modify or delete
 any file under that directory (including the directory itself) or any pdata database. It SHALL
 exit 0 whenever the scan ran, whether or not it found anything, and exit 2 with a message on
 stderr when `NAME` is invalid or its directory does not exist. (Like every `ccst` verb it may pass

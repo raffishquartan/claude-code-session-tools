@@ -39,12 +39,15 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
 from cc_session_tools.lib.db import connect as _db_connect
 from cc_session_tools.lib.db import migration_applied as _migration_applied
 from cc_session_tools.lib.pdata import fixed_limits
+from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
 from cc_session_tools.lib.roots import covering_entry
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
 from cc_session_tools.lib.pdata.init_paths import (
+    LEGACY_PROPOSAL_FILENAME,
     MIGRATED_ARCHIVE_DIRNAME,
     MIGRATED_MANIFEST_FILENAME,
+    PROPOSAL_FILENAME,
 )
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
@@ -96,18 +99,21 @@ def _markdown_under(directory: Path) -> list[Path]:
     return found
 
 
+def _project_folders(projects_roots: list[Path]) -> list[Path]:
+    return [p for root in projects_roots if root.is_dir() for p in sorted(root.iterdir()) if p.is_dir()]
+
+
 def check_pdata_fixed_limits(
-    *, claude_dir: Path, skills_dir: Path, projects_root: Path | None,
+    *, claude_dir: Path, skills_dir: Path, projects_roots: list[Path],
 ) -> list[CheckResult]:
     """WARN for each instruction file or skill that hard-codes a `ccst pdata` --limit which will
     drop the newest records once the group outgrows it (lib/pdata/fixed_limits.py)."""
     files = [claude_dir / "CLAUDE.md"]
     files += _markdown_under(claude_dir / "claude-md-specifics")
     files += _markdown_under(skills_dir)
-    if projects_root is not None and projects_root.is_dir():
-        for project in sorted(p for p in projects_root.iterdir() if p.is_dir()):
-            files += [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
-            files += _markdown_under(project / ".claude" / "skills")
+    for project in _project_folders(projects_roots):
+        files += [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
+        files += _markdown_under(project / ".claude" / "skills")
 
     results: list[CheckResult] = []
     for path in (f for f in files if f.is_file()):
@@ -1077,7 +1083,7 @@ def check_pending_data_store_migration(
     return results
 
 
-def check_pending_pdata_migration(projects_root: Path) -> list[CheckResult]:
+def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResult]:
     """Warn about ccst pdata init runs whose archived-but-undeleted migrated-source
     originals (spec §7.1 step 7) are still sitting under a project's
     .pdata-migrated/ directory. Mirrors check_pending_data_store_migration()'s
@@ -1088,14 +1094,8 @@ def check_pending_pdata_migration(projects_root: Path) -> list[CheckResult]:
     MIGRATED_ARCHIVE_DIRNAME/MIGRATED_MANIFEST_FILENAME constants (the same ones
     cutover.py writes to) rather than re-typing the literal strings, so the two
     can never drift apart."""
-    if not projects_root.is_dir():
-        return [CheckResult(
-            name="pdata-init:pending", status=Status.OK,
-            reason=f"{projects_root} does not exist — nothing to check",
-        )]
-
     pending: list[tuple[str, Path, int]] = []
-    for project_dir in sorted(p for p in projects_root.iterdir() if p.is_dir()):
+    for project_dir in _project_folders(projects_roots):
         archive_dir = project_dir / MIGRATED_ARCHIVE_DIRNAME
         if not archive_dir.is_dir():
             continue
@@ -1124,6 +1124,31 @@ def check_pending_pdata_migration(projects_root: Path) -> list[CheckResult]:
         )
         for project_name, archive_dir, count in pending
     ]
+
+
+def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
+    """A project's pdata files in two projects folders: only the first folder's are used. FAIL
+    while the used one has no published dump, since the data may then be only in the other."""
+    name = "pdata:projects-root"
+    markers = (DUMP_ROOT_DIR_NAME, MIGRATED_ARCHIVE_DIRNAME, PROPOSAL_FILENAME, LEGACY_PROPOSAL_FILENAME)
+    results = []
+    for ignored_root in roots[1:]:
+        for ignored in sorted(ignored_root.iterdir()) if ignored_root.is_dir() else []:
+            used = roots[0] / ignored.name
+            if not used.is_dir() or used.resolve() == ignored.resolve():
+                continue
+            if not any((ignored / marker).exists() for marker in markers):
+                continue
+            published = any((used / DUMP_ROOT_DIR_NAME).rglob("latest.sql"))
+            results.append(CheckResult(
+                name=f"{name}:{ignored.name}", status=Status.WARN if published else Status.FAIL,
+                reason=(
+                    f"{used} is this project's folder, but {ignored} also holds pdata files, which are not "
+                    "read or updated. Compare the two and merge anything missing into the first by hand; "
+                    f"to use {ignored_root} for every project, set CCST_PROJECTS_ROOT={ignored_root}"
+                ),
+            ))
+    return results or [CheckResult(name=name, status=Status.OK, reason=f"projects live in {roots[0]}")]
 
 
 def _fmt_epoch(epoch: int) -> str:
@@ -1469,7 +1494,7 @@ def run_all_checks(
     skip_pypi: bool = False,
     store_paths: dict[str, Path] | None = None,
     legacy_migration_paths: LegacyMigrationPaths | None = None,
-    projects_root: Path | None = None,
+    projects_roots: list[Path] | None = None,
     pdata_verify_projects: list[str] | None = None,
     sessions_db_path: Path | None = None,
     synced_version: str | None = None,
@@ -1503,9 +1528,10 @@ def run_all_checks(
     legacy_migration_paths:
         Old on-disk locations for the pre-1.0.0 flat-file stores; when None,
         the pending-migration check is skipped.
-    projects_root:
-        Root holding every ``~/cc/<project>`` directory; when None, the
-        pending ``ccst pdata init`` cutover check is skipped.
+    projects_roots:
+        Every folder that can hold project folders, the preferred one first
+        (``store.project_folders_roots()``); when None, the checks on project
+        folders are skipped.
     pdata_verify_projects:
         Project names whose last persisted ``ccst pdata verify`` result should
         be reported; when None, the pdata-verify checks are skipped. Never
@@ -1620,7 +1646,7 @@ def run_all_checks(
     if claude_md_path is not None:
         results.extend(check_pdata_fixed_limits(
             claude_dir=claude_md_path.parent, skills_dir=skills_target_dir,
-            projects_root=projects_root,
+            projects_roots=projects_roots or [],
         ))
 
     # Pending legacy-data migration
@@ -1629,8 +1655,9 @@ def run_all_checks(
             legacy_migration_paths, sessions_db_path=sessions_db_path))
 
     # Pending ccst pdata init cutover (spec §7.1 step 7)
-    if projects_root is not None:
-        results.extend(check_pending_pdata_migration(projects_root))
+    if projects_roots is not None:
+        results.extend(check_pending_pdata_migration(projects_roots))
+        results.extend(check_pdata_projects_root(projects_roots))
 
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
     # (spec §8.2) - the migration check first, since record verbs refuse until it is OK.

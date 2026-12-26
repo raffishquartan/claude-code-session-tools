@@ -29,6 +29,7 @@ from cc_session_tools.lib.doctor import (
     check_no_stale_hooks,
     check_no_stale_skill_symlinks,
     check_pending_data_store_migration,
+    check_pdata_projects_root,
     check_pending_pdata_migration,
     check_pypi_version,
     check_session_root_access,
@@ -1584,14 +1585,14 @@ def test_run_all_checks_includes_pending_migration_when_paths_given(tmp_path: Pa
 # ---------- check_pending_pdata_migration ----------
 
 def test_check_pending_pdata_migration_ok_when_projects_root_missing(tmp_path: Path) -> None:
-    results = check_pending_pdata_migration(tmp_path / "does-not-exist")
+    results = check_pending_pdata_migration([tmp_path / "does-not-exist"])
     assert len(results) == 1
     assert results[0].status == Status.OK
 
 
 def test_check_pending_pdata_migration_ok_when_no_projects_have_archive(tmp_path: Path) -> None:
     (tmp_path / "demo").mkdir()
-    results = check_pending_pdata_migration(tmp_path)
+    results = check_pending_pdata_migration([tmp_path])
     assert len(results) == 1
     assert results[0].status == Status.OK
 
@@ -1603,7 +1604,7 @@ def test_check_pending_pdata_migration_warns_for_undeleted_archive(tmp_path: Pat
     (archive_dir / "ideas.csv").write_text("idea\nfirst\n")
     (archive_dir / "MANIFEST.md").write_text("- migrated ideas.csv\n")
 
-    results = check_pending_pdata_migration(tmp_path)
+    results = check_pending_pdata_migration([tmp_path])
 
     assert len(results) == 1
     assert results[0].status == Status.WARN
@@ -1617,7 +1618,7 @@ def test_check_pending_pdata_migration_ignores_manifest_file_itself(tmp_path: Pa
     archive_dir.mkdir(parents=True)
     (archive_dir / "MANIFEST.md").write_text("nothing archived yet\n")
 
-    results = check_pending_pdata_migration(tmp_path)
+    results = check_pending_pdata_migration([tmp_path])
     assert results[0].status == Status.OK
 
 
@@ -1629,7 +1630,7 @@ def test_check_pending_pdata_migration_reports_one_result_per_pending_project(
         archive_dir.mkdir(parents=True)
         (archive_dir / "x.csv").write_text("x\n")
 
-    results = check_pending_pdata_migration(tmp_path)
+    results = check_pending_pdata_migration([tmp_path])
     assert {r.status for r in results} == {Status.WARN}
     assert {r.name for r in results} == {"pdata-init:pending:demo", "pdata-init:pending:other"}
 
@@ -1645,7 +1646,7 @@ def test_run_all_checks_includes_pdata_migration_check_when_projects_root_given(
         skills_target_dir=tmp_path / "skills",
         env={},
         skip_pypi=True,
-        projects_root=tmp_path / "cc",
+        projects_roots=[tmp_path / "cc"],
     )
     assert any(r.name.startswith("pdata-init:pending") for r in results)
 
@@ -2496,3 +2497,47 @@ def test_confirm_gate_exceptions_fails_on_a_non_string_gated_list() -> None:
     )
     assert result.status == Status.FAIL
     assert "CCST_CONFIRM_8DIGIT_GATED_TOOLS" in result.reason
+
+
+# ---------- check_pdata_projects_root ----------
+
+def _two_roots(tmp_path: Path) -> list[Path]:
+    (tmp_path / "cc" / "project-alpha" / ".pdata-db-dump").mkdir(parents=True)
+    (tmp_path / "work" / "project-alpha").mkdir(parents=True)
+    return [tmp_path / "work", tmp_path / "cc"]
+
+
+def test_a_project_with_pdata_files_in_two_folders_fails_until_the_used_one_is_published(tmp_path: Path) -> None:
+    roots = _two_roots(tmp_path)
+    (tmp_path / "cc" / "project-bravo" / ".pdata-db-dump").mkdir(parents=True)  # only there: used
+    (result,) = check_pdata_projects_root(roots)
+    assert (result.name, result.status) == ("pdata:projects-root:project-alpha", Status.FAIL)
+    dump = tmp_path / "work" / "project-alpha" / ".pdata-db-dump"
+    dump.mkdir()
+    assert check_pdata_projects_root(roots)[0].status is Status.FAIL  # nothing published in it yet
+    (dump / "latest.sql").touch()
+    (result,) = check_pdata_projects_root(roots)
+    assert result.status is Status.WARN
+
+
+def test_a_project_linked_into_the_other_folder_is_one_project(tmp_path: Path) -> None:
+    (tmp_path / "work" / "project-alpha" / ".pdata-db-dump").mkdir(parents=True)
+    (tmp_path / "cc").mkdir()
+    (tmp_path / "cc" / "project-alpha").symlink_to(tmp_path / "work" / "project-alpha")
+    (result,) = check_pdata_projects_root([tmp_path / "work", tmp_path / "cc"])
+    assert result.status is Status.OK
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_missing_folder_is_no_problem(tmp_path: Path, count: int) -> None:
+    (result,) = check_pdata_projects_root([tmp_path / "work", tmp_path / "cc"][:count])
+    assert result.status is Status.OK
+
+
+def test_doctor_checks_the_projects_in_every_folder(tmp_path: Path) -> None:
+    archived = tmp_path / "cc" / "project-alpha" / ".pdata-migrated" / "notes.md"
+    archived.parent.mkdir(parents=True)
+    archived.touch()
+    (tmp_path / "work").mkdir()
+    (result,) = check_pending_pdata_migration([tmp_path / "work", tmp_path / "cc"])
+    assert (result.name, result.status) == ("pdata-init:pending:project-alpha", Status.WARN)
