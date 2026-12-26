@@ -62,6 +62,16 @@ def _clean_session_root_env(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", raising=False)
     monkeypatch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", raising=False)
     monkeypatch.delenv("CCX_DEBUG", raising=False)
+    # Tests may run inside a ccd/ccr session; no hook test may write into that session's folder.
+    monkeypatch.delenv("CLD_SESSION_DIR", raising=False)
+    # The developer's own gate settings change what the gate tests see.
+    for name in (
+        "CCST_CONFIRM_8DIGIT_EXCEPTIONS",
+        "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS",
+        "CCST_GATE_BRANCH_PUSHES",
+        "CCST_GATE_PROTECTED_BRANCHES",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CCST_NO_AUTO_SYNC", "1")
     # The update notice spawns a lookup child when stderr is a terminal (e.g. `pytest -s`),
     # which would reach real PyPI and the real store. Off for the whole suite, in-process
