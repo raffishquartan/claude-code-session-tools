@@ -36,10 +36,10 @@ screenshots.
 - [Discussing `>lss` makes a copy] → accepted; identical copies are reused, so this adds at most one
   file per screenshot. Two prompts using the same screenshot at the same instant may add a second,
   suffixed copy; nothing is lost.
-- [The hook is killed at its timeout mid-copy] → that prompt gets no note and a partial file may
-  remain; the next use differs from it and gets a suffix. Screenshots are a few megabytes and the
-  timeout is 5 seconds, so a temporary file plus hard link (which some mounted folders do not support)
-  is not worth its extra path.
+- [Reading a cloud-backed screenshot blocks] → the copy is abandoned after 3 seconds with an interval
+  timer, as `bash_hard_deny.py` limits its analysis, so the note is emitted within the hook's 5 second
+  timeout and the partial file is removed. A read the system will not interrupt can still run into the
+  timeout; the next use then gets a suffix.
 - [A Windows-mounted folder under WSL ignores permissions] → the copy is as private as the folder.
 - [Tests run inside a real session would copy fixtures into it] → tests always set or clear
   `CLD_SESSION_DIR`.

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -429,3 +430,52 @@ def test_copy_survives_the_original_vanishing(
     copy = copy_to_session(shot, session_dir / "working")
     assert copy.read_bytes() == b"image bytes"
     assert copy.stat().st_mtime_ns == mtime
+
+
+def test_copy_is_kept_when_its_time_cannot_be_set(
+    monkeypatch: pytest.MonkeyPatch, session_dir: Path, shot: Path
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError("Operation not permitted")
+
+    monkeypatch.setattr(os, "utime", refuse)
+    copy = copy_to_session(shot, session_dir / "working")
+    assert copy.read_bytes() == b"image bytes"
+
+
+def test_blocked_copy_is_abandoned_and_the_path_still_given(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session_dir: Path,
+    shot: Path,
+) -> None:
+    def block(_src: io.BufferedReader, dst: io.BufferedWriter) -> None:
+        dst.write(b"ima")
+        signal.pause()
+
+    monkeypatch.setattr(last_screenshot, "_COPY_LIMIT_SECONDS", 0.05)
+    monkeypatch.setattr(shutil, "copyfileobj", block)
+    monkeypatch.setenv("CCST_SCREENSHOT_DIR", str(shot.parent))
+    monkeypatch.setenv("CLD_SESSION_DIR", str(session_dir))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"prompt": ">lss"})))
+
+    assert last_screenshot.main() == 0
+
+    out = capsys.readouterr()
+    ctx = json.loads(out.out)["hookSpecificOutput"]["additionalContext"]
+    assert str(shot) in ctx and "no copy was saved" in ctx
+    assert "took longer than" in out.err
+    assert list((session_dir / "working").iterdir()) == []
+    assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
+
+
+def test_copy_limit_is_below_the_hook_timeout() -> None:
+    bundle = json.loads(
+        (Path(__file__).parents[1] / "src/cc_session_tools/config/hooks-bundle.json").read_text()
+    )
+    timeouts = [
+        hook["timeout"]
+        for groups in bundle["hooks"].values() for group in groups for hook in group["hooks"]
+        if hook["command"] == "ccst hooks run last-screenshot"
+    ]
+    assert timeouts and last_screenshot._COPY_LIMIT_SECONDS <= min(timeouts) - 2

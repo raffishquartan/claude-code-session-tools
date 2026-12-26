@@ -18,18 +18,24 @@ printed to stderr (which CC surfaces to the user) so they can set it.
 """
 from __future__ import annotations
 
+import contextlib
 import filecmp
 import json
 import os
 import re
 import shutil
+import signal
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from types import FrameType
 
 _TOKEN = re.compile(r"(?<![A-Za-z0-9])>lss(?![A-Za-z0-9])")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 _STALE_SECONDS = 10 * 60
+# Well below the hook's 5 second timeout, so the note is still emitted when a copy blocks.
+_COPY_LIMIT_SECONDS = 3.0
 
 
 def find_token(text: str) -> bool:
@@ -126,11 +132,36 @@ def copy_to_session(shot: Path, working_dir: Path) -> Path:
         with dst, shot.open("rb") as src:
             shutil.copyfileobj(src, dst)
             shot_stat = os.fstat(src.fileno())
-        os.utime(target, ns=(shot_stat.st_atime_ns, shot_stat.st_mtime_ns))
     except OSError:
         target.unlink()
         raise
+    # Some mounted file systems refuse to set times; the copy itself is still good.
+    with contextlib.suppress(OSError):
+        os.utime(target, ns=(shot_stat.st_atime_ns, shot_stat.st_mtime_ns))
     return target
+
+
+@contextlib.contextmanager
+def _time_limit(seconds: float) -> Iterator[None]:
+    """Raise TimeoutError (an OSError) in the block once ``seconds`` have passed.
+
+    Reading a cloud-backed file that is not downloaded can block for a long time.
+    No limit applies where the platform has no interval timer.
+    """
+    if not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def out_of_time(_signum: int, _frame: FrameType | None) -> None:
+        raise TimeoutError(f"took longer than {seconds:g} seconds")
+
+    previous = signal.signal(signal.SIGALRM, out_of_time)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _format_age(age_seconds: float) -> str:
@@ -224,7 +255,8 @@ def main(argv: list[str] | None = None) -> int:
     working_dir = session_working_dir()
     if shot is not None and working_dir is not None:
         try:
-            copy = copy_to_session(shot, working_dir)
+            with _time_limit(_COPY_LIMIT_SECONDS):
+                copy = copy_to_session(shot, working_dir)
         except OSError as exc:
             copy_failed = True
             print(

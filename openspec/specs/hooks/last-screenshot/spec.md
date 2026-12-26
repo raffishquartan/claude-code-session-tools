@@ -35,8 +35,8 @@ context. The hook SHALL exit 0 in every case and SHALL NOT block the prompt.
 ### Requirement: Keep a copy with the session
 In a session whose `CLD_SESSION_DIR` is an absolute path of the form `<project>/cc-sessions/<name>`,
 the hook SHALL copy the resolved screenshot to `working/lss-<original file name>` in that folder,
-creating `working/` if needed, preserving the modification time, and making the copy readable only
-by its owner where the file system supports permissions. The context SHALL name the copy as well as the original.
+creating `working/` if needed. Where the file system allows it, the copy SHALL keep the modification
+time and be readable only by its owner. The context SHALL name the copy as well as the original.
 
 #### Scenario: Name with spaces
 - **WHEN** `>lss` resolves `Screenshot 2026-01-02 at 10.00.00.png`
@@ -79,6 +79,12 @@ SHALL still give the original path, and SHALL remove any partial file it created
 #### Scenario: Copy fails part way
 - **WHEN** an error occurs after the copy was started
 - **THEN** no partial file remains in `working/`
+
+#### Scenario: Copy blocks
+- **WHEN** the copy has not finished after 3 seconds, for example because the screenshot is in a cloud
+  folder and not downloaded
+- **THEN** it is abandoned as failed, and the context still gives the original path before the hook's
+  own timeout
 
 #### Scenario: Session folder is gone
 - **WHEN** `CLD_SESSION_DIR` names a session folder that no longer exists
