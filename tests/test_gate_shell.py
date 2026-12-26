@@ -27,6 +27,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
     monkeypatch.delenv("CCST_ENFORCE_8DIGIT", raising=False)
+    monkeypatch.delenv("CCST_GATE_BRANCH_PUSHES", raising=False)
     # The transcript is found by the project folder; the command may run elsewhere.
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     _write_transcript(tmp_path, str(tmp_path), "s1", [])

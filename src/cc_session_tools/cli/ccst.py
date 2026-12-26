@@ -77,6 +77,10 @@ Current subcommands:
   update-check status [--refresh] Show the up-to-date check's state (and look up now with
                                  --refresh). Ordinary commands print one stderr line when a
                                  newer release exists; CCST_NO_UPDATE_CHECK=1 turns it off.
+  models status                  Show the models the select-agent-model skill was reviewed for.
+  models check                   Compare them with the published model list. Exit 0 up to date,
+                                 3 the skill needs a review, 4 could not check. Run weekly by
+                                 a bundled job; CCST_NO_UPDATE_CHECK=1 turns it off.
   machine-identity show          Print this laptop's resolved machine id and whether it's
                                  confirmed.
   machine-identity confirm       Store this laptop's confirmed machine id (--name NAME), used
@@ -2563,7 +2567,7 @@ def _cmd_update_check_status(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.update_check_refresh import refresh
 
     if args.refresh:
-        if os.environ.get(update_check.OPT_OUT_ENV, "") not in ("", "0"):
+        if update_check.is_opted_out(os.environ):
             print(
                 f"{update_check.OPT_OUT_ENV} is set; --refresh looks it up once anyway.",
                 file=sys.stderr,
@@ -2579,6 +2583,47 @@ def _cmd_update_check_status(args: argparse.Namespace) -> int:
     for line in update_check.status_lines(__version__):
         print(line)
     return 0
+
+
+# ---------- models status / check ----------
+
+
+def _cmd_models_status() -> int:
+    from cc_session_tools.lib import model_review
+    from cc_session_tools.lib.update_check import OPT_OUT_ENV, is_opted_out
+
+    record = model_review.load_record()
+    print(f"{model_review.SKILL_NAME} reviewed: {record.reviewed_at}")
+    for family, model in record.families.items():
+        print(f"  {family}: {model}")
+    print(f"check: off ({OPT_OUT_ENV} is set)" if is_opted_out(os.environ) else "check: on")
+    return 0
+
+
+def _cmd_models_check() -> int:
+    """Everything goes to stdout: the job runner discards stderr of a run that did not crash."""
+    from cc_session_tools.lib import model_review
+    from cc_session_tools.lib.model_review import CheckExit
+    from cc_session_tools.lib.update_check import OPT_OUT_ENV, UPGRADE_COMMAND, is_opted_out
+
+    if is_opted_out(os.environ):
+        print(f"ccst models check: off ({OPT_OUT_ENV} is set)")
+        return CheckExit.UP_TO_DATE
+    record = model_review.load_record()
+    try:
+        published = model_review.fetch_model_list()
+    except model_review.ModelListError as exc:
+        print(f"ccst models check: could not check {model_review.MODELS_URL}: {exc}")
+        return CheckExit.COULD_NOT_CHECK
+    lines = model_review.differences(record, published)
+    if not lines:
+        print(f"ccst models check: {model_review.SKILL_NAME} is up to date (reviewed {record.reviewed_at})")
+        return CheckExit.UP_TO_DATE
+    print(f"ccst models check: the {model_review.SKILL_NAME} skill needs a review (last {record.reviewed_at})")
+    for line in lines:
+        print(f"  {line}")
+    print(f"  To fix: {UPGRADE_COMMAND}; if ccst is already the latest version, review the skill.")
+    return CheckExit.REVIEW_NEEDED
 
 
 # ---------- machine-identity show / confirm ----------
@@ -4568,6 +4613,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--refresh", action="store_true", help="Look up PyPI now and store the result"
     )
 
+    # ---- models ----
+    models_parser = sub.add_parser(
+        "models", help="Models the select-agent-model skill was reviewed for, and whether newer ones are out"
+    )
+    models_sub = models_parser.add_subparsers(dest="verb", metavar="<verb>")
+    models_sub.required = True
+    models_sub.add_parser("status", help="Show the reviewed models and date (no network)")
+    models_sub.add_parser(
+        "check",
+        help="Compare them with the published list: exit 0 up to date, 3 needs a review, 4 could not check",
+    )
+
     # ---- machine-identity ----
     machine_identity_parser = sub.add_parser(
         "machine-identity", help="This laptop's identity for pdata's cross-machine vector clock"
@@ -5091,6 +5148,9 @@ def main() -> None:
 
     if args.noun == "update-check":
         sys.exit(_cmd_update_check_status(args))
+
+    if args.noun == "models":
+        sys.exit(_cmd_models_status() if args.verb == "status" else _cmd_models_check())
 
     if args.noun == "hooks":
         if args.verb == "install":
