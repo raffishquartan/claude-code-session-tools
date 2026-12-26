@@ -1,0 +1,42 @@
+"""The git pre-commit hook that keeps Claude Code sessions off protected branches.
+
+Git runs this for every commit, however it was started. Commits from anywhere but a session are
+left alone. It prevents mistakes and is not a firm control: ``--no-verify`` skips it, and when git
+cannot answer a question the commit goes ahead.
+"""
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Mapping
+
+from cc_session_tools.lib.confirm_gate_exceptions import PROTECTED_BRANCHES_ENV_VAR, parse_protected_branches
+
+ALLOW_KEY = "ccst.allowProtectedCommits"
+
+
+def _git(folder: str, *args: str) -> str:
+    """The output of a git query; empty when git says no or does not answer."""
+    try:
+        return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def check_commit(env: Mapping[str, str], folder: str) -> str | None:
+    """Why the commit about to be made in *folder* must not happen, or None."""
+    if not env.get("CLAUDECODE"):
+        return None
+    # The full name: the short one changes when a tag has the same name.
+    branch = _git(folder, "symbolic-ref", "-q", "HEAD").removeprefix("refs/heads/")
+    if branch not in parse_protected_branches(env.get(PROTECTED_BRANCHES_ENV_VAR)):
+        return None
+    if not _git(folder, "rev-parse", "-q", "--verify", "HEAD") or not _git(folder, "remote"):
+        return None
+    if _git(folder, "config", "--type=bool", "--get", ALLOW_KEY) == "true":
+        return None
+    return (
+        f"[git-guard] a session must not commit on {branch}. Move to a branch first, which keeps the changes: "
+        f"`git switch -c <type>/<name>`. That is not possible during a merge or pull: `git merge --abort` first, which "
+        f"discards any conflict resolution, and merge again on the branch. "
+        f"If {branch} is the working branch of this repository, the user can run `git config {ALLOW_KEY} true` in it."
+    )
