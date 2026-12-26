@@ -464,17 +464,29 @@ _NON_USER_CONTENT_PREFIXES = (
 )
 
 
-def _is_user_typed_content(content_text: str) -> bool:
+def _is_user_typed_content(content_text: object, also_not: tuple[str, ...] = ()) -> bool:
     """True if a 'user' message's text looks like something the user actually
     typed (as opposed to a slash command, hook-injected reminder, or local
     command output)."""
-    stripped = content_text.lstrip()
-    if not stripped:
+    if not isinstance(content_text, str):
         return False
-    for prefix in _NON_USER_CONTENT_PREFIXES:
-        if stripped.startswith(prefix):
-            return False
-    return True
+    stripped = content_text.lstrip()
+    return bool(stripped) and not stripped.startswith(_NON_USER_CONTENT_PREFIXES + also_not)
+
+
+def is_user_typed_record(rec: object, also_not: tuple[str, ...] = ()) -> bool:
+    """True if a transcript record is a message the user typed (see is_empty_session for what is
+    not). Text that starts with one of *also_not* does not count either."""
+    if not isinstance(rec, dict) or rec.get("type") != "user" or rec.get("isMeta") or rec.get("isCompactSummary"):
+        return False
+    message = rec.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        return any(
+            isinstance(block, dict) and block.get("type") == "text" and _is_user_typed_content(block.get("text"), also_not)
+            for block in content
+        )
+    return _is_user_typed_content(content, also_not)
 
 
 def is_empty_session(basename: str, project_dir: Path) -> bool:
@@ -509,25 +521,8 @@ def is_empty_session(basename: str, project_dir: Path) -> bool:
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if rec.get("type") != "user":
-                    continue
-                if rec.get("isMeta"):
-                    continue
-                if rec.get("isCompactSummary"):
-                    continue
-                msg = rec.get("message") or {}
-                content = msg.get("content")
-                if isinstance(content, str):
-                    if _is_user_typed_content(content):
-                        return False
-                elif isinstance(content, list):
-                    for block in content:
-                        if not isinstance(block, dict):
-                            continue
-                        if block.get("type") != "text":
-                            continue
-                        if _is_user_typed_content(block.get("text", "")):
-                            return False
+                if is_user_typed_record(rec):
+                    return False
     except OSError:
         return True
 

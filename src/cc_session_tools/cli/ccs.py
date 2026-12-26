@@ -16,7 +16,9 @@ from typing import Literal
 
 from cc_session_tools import __version__
 from cc_session_tools.lib import sessions_db
+from cc_session_tools.lib import session_query
 from cc_session_tools.lib.roots import RootsConfigError, load_session_roots
+from cc_session_tools.lib.session_records import COUNT_FIELDS, FIELDS, SessionRecord, group, group_fields
 from cc_session_tools.lib.sessions import (
     enumerate_session_files,
     grep_files,
@@ -163,8 +165,10 @@ Examples:
   ccs flaky                        # name search in current project
   ccs "GraphQL retry" --contents --global   # full-text search everywhere
   ccs --emptiness only             # only sessions you never typed in
+  ccs --global --where '(name:api OR name:web) AND content:"roll back" AND msgs:>10'
+  ccs --global --days 30 --records csv --group-by path   # sessions and tokens per project
   ccs --global --order-by active --limit 5   # 5 most recently active, everywhere
-                                    # (in a search, -n/--limit requires --order-by opened
+                                    # (in a plain search, -n/--limit requires --order-by opened
                                     #  or active - see the -n/--limit help above)
 """
 
@@ -238,6 +242,18 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    mode_grp.add_argument(
+        "--where",
+        metavar="EXPR",
+        help=(
+            "Search with an expression: terms joined by AND, OR, NOT and ( ). "
+            "Text terms: name:, path:, machine:, model: (contain the text), uuid: (starts with it), "
+            "content: (a message, tool output, or a file in working/ or out/ contains it). Quote text with spaces. "
+            f"Number terms, such as msgs:>10 or kb:<=100: {', '.join(COUNT_FIELDS)}. "
+            "A word on its own searches names. Not with a query, --name, --contents or --messages."
+        ),
+    )
+
     # --- Filter group ---
     filter_grp = p.add_argument_group("Filter")
     filter_grp.add_argument(
@@ -278,6 +294,17 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="Output results as a JSON array.")
     fmt.add_argument("--null", action="store_true",
                      help="Output null-delimited basenames (for xargs -0).")
+    fmt.add_argument(
+        "--records",
+        choices=["json", "csv"],
+        help="Output one full record per session: names, times, message, tool and token counts, models.",
+    )
+    out_grp.add_argument(
+        "--group-by",
+        choices=FIELDS,
+        metavar="FIELD",
+        help=f"With --records: one row per value of FIELD with totals, most sessions first. Fields: {', '.join(FIELDS)}.",
+    )
     out_grp.add_argument(
         "--order-by",
         choices=["start", "update", "opened", "active"],
@@ -300,7 +327,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="show only the first N sessions in the chosen order. In list mode works with "
              "every --order-by (opened/active push it down as an indexed SQL LIMIT, applied "
              "before --emptiness/--since/--before/--days/--exclude-hooks filters); in a search it requires "
-             "--order-by opened or active",
+             "--order-by opened or active; with --where or --records it works with every order, after the filters",
     )
     out_grp.add_argument(
         "--sort",
@@ -1103,12 +1130,147 @@ def _print_session_count_footer(
         print(f"ccs: searching {n} {noun} in {scope_label}", file=sys.stderr)
 
 
+def _print_records(rows: list[dict[str, object]], fields: list[str], fmt: str) -> None:
+    if fmt == "json":
+        import json as _json
+
+        print(_json.dumps(rows, indent=2))
+        return
+    import csv
+
+    writer = csv.DictWriter(sys.stdout, fields, lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({k: " ".join(v) if isinstance(v, list) else v for k, v in row.items()})
+
+
+def _keep_by_emptiness(session: str, project_dir: Path, emptiness: str) -> bool:
+    if emptiness == "any":
+        return True
+    # None (no transcript found) counts as not empty.
+    return (session_is_empty_safe(session, project_dir) is True) is (emptiness == "only")
+
+
+def _print_no_sessions(is_global: bool) -> None:
+    if is_global:
+        print("ccs: no sessions found in any configured root", file=sys.stderr)
+    else:
+        print(
+            "ccs: no cc-sessions/ in current directory "
+            "(pass --global to search every configured root instead)",
+            file=sys.stderr,
+        )
+
+
+def _is_global(args: argparse.Namespace) -> bool:
+    return args.do_global or (
+        os.environ.get("CCS_DEFAULT_GLOBAL", "").strip() not in ("", "0")
+        and not args.local
+    )
+
+
+def _print_found(args: argparse.Namespace, found: list[SessionRecord], is_global: bool) -> int:
+    if args.order_by is None and args.sort == "alpha":
+        found.sort(key=lambda r: r.basename)
+    else:
+        newest = {
+            "update": lambda r: _get_session_update_mtime(r.project_dir / "cc-sessions" / r.basename),
+            "opened": lambda r: r.last_opened,
+            "active": lambda r: r.last_active,
+        }
+        found.sort(key=newest.get(args.order_by, lambda r: r.start_date), reverse=True)
+
+    if args.group_by:
+        _print_records(group(found, args.group_by)[: args.limit], group_fields(args.group_by), args.records)
+        return 0
+    shown = found[: args.limit]
+    if args.records:
+        _print_records([r.as_dict() for r in shown], list(FIELDS), args.records)
+        return 0
+
+    results = [
+        _Result(
+            r.start_date, r.basename, r.project_dir, [], scope="where",
+            opened_mtime=r.last_opened, active_mtime=r.last_active,
+        )
+        for r in shown
+    ]
+    if args.json or args.null:
+        _output_machine_readable(results, args.null)
+        return 0
+    if not results:
+        print("ccs: no sessions match", file=sys.stderr)
+        return 1
+    if args.order_by == "update":
+        for result in results:
+            result.update_mtime = _get_session_update_mtime(result.project_dir / "cc-sessions" / result.basename)
+    picked = _maybe_pick_and_resume(results, is_global)
+    if picked is not None:
+        return picked
+    _print_results(results, is_global, order_by=args.order_by)
+    return 0
+
+
+def _query_mode(args: argparse.Namespace) -> int:
+    """``--where`` and ``--records``."""
+    problem = None
+    if any(v is not None for v in (args.query, args.name, args.contents, args.messages)):
+        problem = "--where and --records do not take a query, --name, --contents or --messages; use --where terms"
+    elif args.group_by and not args.records:
+        problem = "--group-by needs --records json or --records csv"
+    elif args.group_by and (args.order_by or args.sort):
+        problem = "--group-by has its own order, most sessions first; drop --order-by and --sort"
+    elif args.limit is not None and args.limit < 1:
+        problem = f"--limit must be a positive integer, got {args.limit}"
+    if problem:
+        print(f"ccs: {problem}", file=sys.stderr)
+        return 2
+    try:
+        query = session_query.parse(args.where) if args.where is not None else None
+    except session_query.QueryError as exc:
+        print(f"ccs: --where: {exc}", file=sys.stderr)
+        return 2
+    dates = _parse_date_filter(args)
+    if dates is None:
+        return 1
+    since, before = dates
+
+    is_global = _is_global(args)
+    by_folder: dict[tuple[Path, str], list[sessions_db.SessionRow]] = defaultdict(list)
+    for row in _collect_session_rows(is_global):
+        by_folder[row.project_dir, row.basename].append(row)
+    if not by_folder:
+        _print_no_sessions(is_global)
+        return 1
+
+    progress = _Progress(sys.stderr.isatty())
+    found = []
+    for i, ((project_dir, name), rows) in enumerate(by_folder.items(), start=1):
+        progress.update(f"ccs: checking session {i} of {len(by_folder)}")
+        start = rows[0].start_date
+        if (since is not None and start < since) or (before is not None and start >= before):
+            continue
+        if args.exclude_hooks and _is_hook_session(name):
+            continue
+        record = SessionRecord(rows, max_file_bytes=int(args.max_file_size * 1024 * 1024))
+        if (query is None or query.matches(record)) and _keep_by_emptiness(name, project_dir, args.emptiness):
+            found.append(record)
+    progress.clear()
+
+    if not found and args.where and (words := session_query.lower_case_operators(args.where)):
+        print(f"ccs: {', '.join(words)} searched for as a name; operators are in capitals", file=sys.stderr)
+    return _print_found(args, found, is_global)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
 
     if args.debug:
         os.environ["CCX_DEBUG"] = "1"
     from cc_session_tools.lib.debug import debug
+
+    if args.where is not None or args.records or args.group_by:
+        return _query_mode(args)
 
     # Resolve scope flags and queries.
     scope_queries = _resolve_scope_queries(args)
@@ -1153,15 +1315,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate date filter args eagerly so bad values are caught before any I/O.
     date_filter: tuple[str | None, str | None] | None = None
-    if args.since or args.before or args.days:
+    if args.since or args.before or args.days is not None:
         date_filter = _parse_date_filter(args)
         if date_filter is None:
             return 1
 
-    effective_global = args.do_global or (
-        os.environ.get("CCS_DEFAULT_GLOBAL", "").strip() not in ("", "0")
-        and not args.local
-    )
+    effective_global = _is_global(args)
     scope_label = "global" if effective_global else "cwd"
 
     debug(f"scope: {'global' if effective_global else f'cwd={Path.cwd()}'}")
@@ -1171,14 +1330,7 @@ def main(argv: list[str] | None = None) -> int:
         limit=args.limit,
     )
     if not session_rows:
-        if effective_global:
-            print("ccs: no sessions found in any configured root", file=sys.stderr)
-        else:
-            print(
-                "ccs: no cc-sessions/ in current directory "
-                "(pass --global to search every configured root instead)",
-                file=sys.stderr,
-            )
+        _print_no_sessions(effective_global)
         return 1
     debug(f"sessions found: {len(session_rows)}")
 

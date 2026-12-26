@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.9.0] - 2026-12-26
+
+### Added
+
+- `ccs --where` searches with an expression: `name:`, `path:`, `uuid:`, `content:`, `machine:` and `model:` terms, numbers such as
+  `msgs:>10` or `tokens:>=100000`, `AND`, `OR`, `NOT` and parentheses.
+- `ccs --records json|csv` prints one record per session with message, tool and exact token counts and the models used, read from the
+  transcript. `--group-by FIELD` sums them.
+
+### Fixed
+
+- `ccs --days 0` lists today's sessions; it was ignored.
+- One damaged transcript line of an unexpected shape no longer stops `ccs --emptiness`.
+
 ## [6.8.0] - 2026-12-26
 
 ### Added
