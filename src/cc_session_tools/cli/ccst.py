@@ -80,7 +80,7 @@ Current subcommands:
   machine-identity show          Print this laptop's resolved machine id and whether it's
                                  confirmed.
   machine-identity confirm       Store this laptop's confirmed machine id (--name NAME), used
-                                 by pdata's cross-machine vector clock.
+                                 by pdata's cross-machine vector clock and `sessions list`.
   migrate ccsched                Migrate ccsched flat-file stores into ccsched.db
                                  (verify + tar-backup old files before removal).
   migrate ccmsg                  Migrate the flat-file message store into ccmsg.db
@@ -2788,6 +2788,7 @@ def _cmd_sessions_list(args: argparse.Namespace) -> int:
                 "start_date": r.start_date,
                 "last_opened": r.last_opened,
                 "last_active": r.last_active,
+                "machine": r.machine,
             }
             for r in rows
         ]))
@@ -2802,7 +2803,7 @@ def _cmd_sessions_list(args: argparse.Namespace) -> int:
         print(
             f"{r.basename:<{name_w}}  uuid={r.uuid}  "
             f"opened={_fmt_ts(r.last_opened)}  active={_fmt_ts(r.last_active)}  "
-            f"{r.project_dir}"
+            f"machine={r.machine or 'unknown'}  {r.project_dir}"
         )
     return 0
 
@@ -4570,7 +4571,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # ---- machine-identity ----
     machine_identity_parser = sub.add_parser(
-        "machine-identity", help="This laptop's identity for pdata's cross-machine vector clock"
+        "machine-identity", help="This laptop's name, for pdata's cross-machine vector clock and `sessions list`"
     )
     machine_identity_sub = machine_identity_parser.add_subparsers(dest="verb", metavar="<verb>")
     machine_identity_sub.required = True

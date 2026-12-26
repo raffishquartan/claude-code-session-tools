@@ -498,3 +498,53 @@ def test_delete_ambiguous_row_removes_it(db_path):
 
 def test_delete_ambiguous_row_returns_false_when_absent(db_path):
     assert sessions_db.delete_ambiguous_row(Path("/repos/p"), "20260713-none", path=db_path) is False
+
+
+# ---------- machine ----------
+
+@pytest.fixture
+def on_machine(monkeypatch):
+    return lambda name: monkeypatch.setenv("CCST_MACHINE_NAME", name)
+
+
+@pytest.mark.parametrize("touch", [sessions_db.touch_last_opened, sessions_db.touch_last_active])
+def test_the_machine_is_the_one_the_session_last_ran_on(db_path, on_machine, touch):
+    for name in ("laptop-a", "laptop-b"):
+        on_machine(name)
+        touch(Path("/p"), "20260713-tag", uuid="u1", path=db_path)
+        (row,) = sessions_db.list_sessions(path=db_path)
+        assert row.machine == name
+
+
+@pytest.mark.parametrize("touch", [sessions_db.touch_last_opened, sessions_db.touch_last_active])
+def test_a_write_for_a_past_time_keeps_the_machine(db_path, on_machine, touch):
+    on_machine("laptop-a")
+    sessions_db.touch_last_opened(Path("/p"), "20260713-tag", uuid="u1", path=db_path)
+    on_machine("laptop-b")
+    touch(Path("/p"), "20260713-tag", uuid="u1", path=db_path, when=1000.0)
+    touch(Path("/p"), "20260713-new", uuid="u2", path=db_path, when=1000.0)
+    machines = {r.uuid: r.machine for r in sessions_db.list_sessions(path=db_path)}
+    assert machines == {"u1": "laptop-a", "u2": None}
+
+
+def test_a_new_row_can_carry_a_machine(db_path):
+    sessions_db.ensure_session_row(Path("/p"), "20260713-tag", uuid="u1", path=db_path)
+    sessions_db.ensure_session_row(Path("/p"), "20260713-tag", uuid="u2", path=db_path, machine="laptop-a")
+    machines = {r.uuid: r.machine for r in sessions_db.list_sessions(path=db_path)}
+    assert machines == {"u1": None, "u2": "laptop-a"}
+
+
+def test_a_database_without_the_machine_column_is_read_then_upgraded(db_path, on_machine):
+    on_machine("laptop-a")
+    sessions_db.touch_last_opened(Path("/p"), "20260713-tag", uuid="u1", path=db_path)
+    old = sqlite3.connect(db_path)
+    old.execute("ALTER TABLE sessions DROP COLUMN machine")
+    old.commit()
+    old.close()
+    (row,) = sessions_db.list_sessions(path=db_path)
+    assert row.machine is None
+    assert sessions_db.find_exact("20260713-tag", path=db_path) == [row]
+    assert sessions_db.find_by_uuid_prefix("u1", path=db_path) == [row]
+    sessions_db.touch_last_active(Path("/p"), "20260713-tag", uuid="u1", path=db_path)
+    (after,) = sessions_db.list_sessions(path=db_path)
+    assert (after.machine, after.last_opened) == ("laptop-a", row.last_opened)

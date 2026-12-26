@@ -265,7 +265,7 @@ def migrate_uuid(*, db_path: Path, dry_run: bool, backup_dir: Path | None = None
                 "CREATE TABLE sessions_new ("
                 "project_dir TEXT NOT NULL, basename TEXT NOT NULL, uuid TEXT NOT NULL, "
                 "start_date TEXT NOT NULL, last_opened REAL, last_active REAL, "
-                "discovered_at TEXT NOT NULL, updated_at TEXT, "
+                "discovered_at TEXT NOT NULL, updated_at TEXT, machine TEXT, "
                 "PRIMARY KEY (project_dir, basename, uuid))"
             )
             for row, uuid in plan.resolved:
