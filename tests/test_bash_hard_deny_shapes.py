@@ -10,7 +10,7 @@ import pytest
 
 from hooks import bash_hard_deny
 from hooks.bash_hard_deny import HookContext, check_command_detailed
-from hooks.hard_deny_shapes import _ssh_remote_command, fixed_variable_rewrites, is_literal
+from hooks.hard_deny_shapes import _find_ok, _ssh_remote_command, fixed_variable_rewrites, is_literal
 from hooks.shell_parse import split_commands
 
 _CTX = HookContext(cwd="/home/alice/project-alpha")
@@ -168,7 +168,7 @@ def test_a_listing_piped_through_read_only_programs_is_allowed(command: str) -> 
     # a runner's own words may not mention xargs
     "ssh host-alpha 'find . | xargs wc -l'",
     # after a pipe from a command held in a variable
-    "CMD=ls; $CMD | find . -exec sh x.sh \\;; echo rm",
+    "CMD=ls; $CMD | find . -fprint s.txt",
     # the listing reaches code or a file
     "find . -name '*.sh' | xargs cat | sh",
     "find . | xargs cat > run.sh; awk '{print}' f; echo rm",
@@ -177,6 +177,16 @@ def test_a_listing_piped_through_read_only_programs_is_allowed(command: str) -> 
 ])
 def test_a_listing_that_can_delete_write_or_run_code_stays_blocked(command: str) -> None:
     assert not _allowed(command)
+
+
+@pytest.mark.parametrize("primary", [
+    "-exec sh x.sh {} \\;", "-exec sh x.sh {} +", "-execdir sh x.sh {} \\;", "-ok sh x.sh {} \\;", "-okdir sh x.sh {} \\;",
+    "-delete", "-fprint s.txt", "-fprint0 s.txt", "-fprintf s.txt x", "-fls s.txt", "-unknown",
+])
+def test_a_find_that_does_more_than_list_is_not_read_only(primary: str) -> None:
+    # Asked directly: in a whole line, another rule could refuse the command first and hide a gap here.
+    assert not _find_ok(split_commands(f"find . -name x {primary}")[0].words[1:])
+    assert _find_ok(split_commands("find . -name x -print")[0].words[1:])
 
 
 # ---- runner in a read-only line ----
