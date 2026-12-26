@@ -23,6 +23,11 @@ context. The hook SHALL exit 0 in every case and SHALL NOT block the prompt.
 - **WHEN** the screenshot folder is not configured, or holds no image
 - **THEN** the context says so and nothing is copied
 
+#### Scenario: Folder cannot be reached
+- **WHEN** a configured screenshot folder lies inside a folder the system refuses to search
+- **THEN** it is treated as missing: the next configured folder is used, or the context says none is
+  configured
+
 #### Scenario: Folder cannot be read
 - **WHEN** the screenshot folder exists but the system refuses to read it
 - **THEN** the hook exits 0, stderr carries a warning, and the context says the folder could not be read
@@ -59,8 +64,8 @@ file extension.
 - **WHEN** `working/lss-shot.png` exists with other content and `>lss` resolves `shot.png`
 - **THEN** the existing file is unchanged and the copy is `working/lss-shot-2.png`
 
-#### Scenario: Something other than a file has that name
-- **WHEN** `working/lss-shot.png` is a folder or a dangling symbolic link
+#### Scenario: The name is taken by something that cannot be compared
+- **WHEN** `working/lss-shot.png` is a folder, a dangling symbolic link or a file that cannot be read
 - **THEN** it is left alone and the copy is `working/lss-shot-2.png`
 
 ### Requirement: A failed copy does not lose the prompt

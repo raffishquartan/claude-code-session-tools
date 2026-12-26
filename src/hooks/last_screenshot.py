@@ -61,7 +61,9 @@ def resolve_screenshot_dir() -> Path | None:
         return None
 
     for candidate in candidates:
-        if candidate.is_dir():
+        # os.path.isdir, not Path.is_dir: the latter raises on some Python
+        # versions when a parent folder may not be searched.
+        if os.path.isdir(candidate):
             return candidate
 
     # None exist: fall back to the first, so the existing "configured but
@@ -92,6 +94,14 @@ def _open_owner_only(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def _same_content(shot: Path, existing: Path) -> bool:
+    """True if ``existing`` is a readable file with the same bytes as ``shot``."""
+    try:
+        return existing.is_file() and filecmp.cmp(shot, existing, shallow=False)
+    except PermissionError:
+        return False
+
+
 def copy_to_session(shot: Path, working_dir: Path) -> Path:
     """Copy ``shot`` to ``working_dir`` as ``lss-<name>`` and return the copy's path.
 
@@ -108,14 +118,14 @@ def copy_to_session(shot: Path, working_dir: Path) -> Path:
             dst = open(target, "xb", opener=_open_owner_only)
             break
         except FileExistsError:
-            if target.is_file() and filecmp.cmp(shot, target, shallow=False):
+            if _same_content(shot, target):
                 return target
             suffix += 1
             target = working_dir / f"lss-{shot.stem}-{suffix}{shot.suffix}"
     try:
         with dst, shot.open("rb") as src:
             shutil.copyfileobj(src, dst)
-        shot_stat = shot.stat()
+            shot_stat = os.fstat(src.fileno())
         os.utime(target, ns=(shot_stat.st_atime_ns, shot_stat.st_mtime_ns))
     except OSError:
         target.unlink()
@@ -189,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     directory = resolve_screenshot_dir()
-    if directory is None or not directory.is_dir():
+    if directory is None or not os.path.isdir(directory):
         print(
             "⚠ [last-screenshot] >lss used but CCST_SCREENSHOT_DIR is not set "
             "(or is not a directory). Set it to your screenshots folder.",

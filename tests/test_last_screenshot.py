@@ -360,3 +360,72 @@ def test_unreadable_screenshot_folder_is_reported(
     out = capsys.readouterr()
     assert "could not be read" in json.loads(out.out)["hookSpecificOutput"]["additionalContext"]
     assert "Operation not permitted" in out.err
+
+
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores permissions")
+
+
+@needs_permissions
+def test_cli_unsearchable_parent_falls_through_to_the_next_folder(
+    tmp_path: Path, shot: Path
+) -> None:
+    locked = tmp_path / "locked"
+    (locked / "shots").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        only_locked = _run(">lss", {"CCST_SCREENSHOT_DIR": str(locked / "shots")})
+        both = _run(">lss", {
+            "CCST_SCREENSHOT_DIR": os.pathsep.join([str(locked / "shots"), str(shot.parent)]),
+        })
+    finally:
+        locked.chmod(0o700)
+    assert "CCST_SCREENSHOT_DIR" in _context(only_locked)
+    assert "[last-screenshot]" in only_locked.stderr
+    assert str(shot) in _context(both)
+
+
+@needs_permissions
+def test_cli_unreadable_folder_is_reported(session_dir: Path, shot: Path) -> None:
+    shot.parent.chmod(0)
+    try:
+        r = _run(">lss", {
+            "CCST_SCREENSHOT_DIR": str(shot.parent), "CLD_SESSION_DIR": str(session_dir),
+        })
+    finally:
+        shot.parent.chmod(0o700)
+    assert "could not be read" in _context(r)
+    assert not (session_dir / "working").exists()
+
+
+def test_cli_no_screenshot_copies_nothing(tmp_path: Path, session_dir: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = _run(">lss", {"CCST_SCREENSHOT_DIR": str(empty), "CLD_SESSION_DIR": str(session_dir)})
+    assert "no screenshot was found" in _context(r)
+    assert not (session_dir / "working").exists()
+
+
+@needs_permissions
+def test_copy_skips_an_unreadable_existing_file(session_dir: Path, shot: Path) -> None:
+    working = session_dir / "working"
+    working.mkdir()
+    taken = working / f"lss-{shot.name}"
+    taken.write_bytes(b"other bytes")  # same size, so the comparison must open it
+    taken.chmod(0)
+    assert copy_to_session(shot, working) == working / f"lss-{shot.stem}-2.png"
+
+
+def test_copy_survives_the_original_vanishing(
+    monkeypatch: pytest.MonkeyPatch, session_dir: Path, shot: Path
+) -> None:
+    mtime = shot.stat().st_mtime_ns
+    real_copy = shutil.copyfileobj
+
+    def copy_then_vanish(src: io.BufferedReader, dst: io.BufferedWriter) -> None:
+        real_copy(src, dst)
+        shot.rename(shot.with_suffix(".gone"))
+
+    monkeypatch.setattr(shutil, "copyfileobj", copy_then_vanish)
+    copy = copy_to_session(shot, session_dir / "working")
+    assert copy.read_bytes() == b"image bytes"
+    assert copy.stat().st_mtime_ns == mtime
