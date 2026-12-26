@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-25
+
+### Added
+
+- `CCST_GATE_BRANCH_PUSHES=free`: pushes to protected branches and pull request merges need no code, while tags, releases,
+  publications, and force pushes or deletions of a protected branch still do.
+
+### Fixed
+
+- A GitHub GraphQL `deleteRef` now needs a code.
+- Shortened `git push` options (`--tag`, `--no-verif`) and every true spelling of `push.followTags` are recognised.
+
 ## [6.4.0] - 2026-12-25
 
 ### Added

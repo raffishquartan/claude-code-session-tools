@@ -704,13 +704,22 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 | `overwrite` | replacing or discarding content git cannot restore (see below) |
 | `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
 
-Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`. `Bash` and `Monitor` commands
+Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`.
+
+**Letting branches move without a code.** Set `CCST_GATE_BRANCH_PUSHES=free` to keep codes for tags, releases and
+publications but not for ordinary work on a branch: a push to a protected branch, `gh pr merge`, `gh repo sync` and GitHub API
+merges and file commits then run. A force push or deletion of a protected branch still needs a code, as do `gh pr merge
+--admin` and a push whose refs or folder cannot be known, and the push hook below follows the same setting. It covers shell
+commands only: an MCP merge or push tool named in `CCST_CONFIRM_8DIGIT_GATED_TOOLS` still needs its code. Any other value means `code`; `ccst doctor --all`
+shows which is in force.
+
+`Bash` and `Monitor` commands
 are read, including nested shells, wrappers, aliases, shell script files and `ccsched add --command`; `gate-config` also covers
 `Write`, `Edit` and `NotebookEdit`. The approval line shows what the command does, the command and its folder.
 
 **Check it**: `ccst doctor --all` shows `confirm-8digit:shell-actions` with the kinds that are on. Add a case such as
-`{"name": "push to main", "tool_name": "Bash", "tool_input": {"command": "git push origin main"}}` to the required list and run
-`ccst gate verify`. Name the branch in such cases: a bare `git push` is blocked there only because there is no repository.
+`{"name": "push a tag", "tool_name": "Bash", "tool_input": {"command": "git push origin v1.0.0"}}` to the required list and run
+`ccst gate verify`. Name what is pushed in such cases: a bare `git push` is blocked there only because there is no repository.
 
 **What it does not stop.** The gate reads command text, so it catches mistakes, not a determined program: a script in another
 language, or a tool not listed above, can still act. MCP tools that do the same things (pushing files, merging, sharing, deleting)
@@ -1119,6 +1128,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |
 | `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
+| `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |
