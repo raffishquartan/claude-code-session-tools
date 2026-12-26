@@ -92,6 +92,9 @@ Current subcommands:
                                  — the delete steps are blocked by bash-hard-deny.
   gate log                       List the 8-digit approvals that have been used.
   gate verify                    Check that every action on the required list still needs a code.
+  gate install-hooks             Add the git hooks that keep sessions off protected branches to
+                                 your repositories (dry run without --apply); uninstall-hooks
+                                 removes them.
   claude-md install [--section ID]  Add/update the managed section(s) in
                                  ~/.claude/CLAUDE.md (messaging, workflow, agents,
                                  confirm-gate, date-format). Omit --section for all five.
@@ -130,7 +133,9 @@ import math
 import os
 import subprocess
 import sys
+import textwrap
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -480,6 +485,74 @@ def _cmd_gate_pre_push(_args: argparse.Namespace) -> int:
         return 0
     print(refusal, file=sys.stderr)
     return 1
+
+
+def _cmd_gate_pre_commit(_args: argparse.Namespace) -> int:
+    from hooks.pre_commit import check_commit
+
+    refusal = check_commit(os.environ, os.getcwd())
+    if refusal is None:
+        return 0
+    print(refusal, file=sys.stderr)
+    return 1
+
+
+def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
+    """`ccst gate install-hooks` and `uninstall-hooks`. A file it cannot write is reported and the
+    others are still done; the exit code is then 1."""
+    from cc_session_tools.lib import git_hooks
+    from cc_session_tools.lib.git_hooks import State
+
+    configured = os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT")
+    root = Path(configured).expanduser() if configured else None
+    if root is None or not root.is_dir():
+        print("ccst gate: CLAUDE_SESSION_TOOLS_REPO_ROOT must name the folder your repositories are in", file=sys.stderr)
+        return 1
+
+    def change(path: Path, done: str, action: Callable[[Path], None]) -> bool:
+        try:
+            action(path)
+        except OSError as exc:
+            print(f"FAILED  {path}: {exc.strerror}")
+            return False
+        print(f"{done}  {path}")
+        return True
+
+    ok = True
+    pending = False
+    if args.verb == "uninstall-hooks":
+        for path in git_hooks.written(root):
+            if args.apply:
+                ok &= change(path, "removed", Path.unlink)
+            else:
+                pending = True
+                print(f"would remove  {path}")
+    else:
+        for hook in git_hooks.survey(root):
+            name = hook.path.name
+            if hook.state is State.MISSING and args.apply:
+                ok &= change(hook.path, "added", git_hooks.add)
+            elif hook.state is State.OTHER:
+                print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
+                print(textwrap.indent(git_hooks.lines_to_add(name), " " * 6), end="")
+            elif hook.state is State.NOT_OURS:
+                print(f"not added  {hook.path}\n    This folder is outside the repository's .git. To add the hook, create the file, executable, with:")
+                print(textwrap.indent(git_hooks.hook_text(name), " " * 6), end="")
+            elif hook.state is State.UNKNOWN:
+                print(f"skipped, git cannot read it  {hook.path}")
+            else:
+                pending |= hook.state is State.MISSING
+                print(f"{hook.state.value}  {hook.path}")
+    if pending:
+        print("Nothing was changed. Add --apply to do this.")
+    return 0 if ok else 1
+
+
+def _git_hooks_step(args: argparse.Namespace) -> int:
+    """The step of install-everything. It reports problems but does not fail the run: a repository
+    that cannot be written to must not leave the whole install marked as failed."""
+    _cmd_gate_git_hooks(args)
+    return 0
 
 
 def _cmd_tf_review(args: argparse.Namespace) -> int:
@@ -3230,6 +3303,8 @@ def run_install_everything(
             argparse.Namespace(apply=apply, reinstall=[]),
         ),
     ]
+    if os.environ.get("CCST_GIT_HOOKS") == "1":
+        steps.append(("Git hooks", "git-hooks", argparse.Namespace(verb="install-hooks", apply=apply)))
 
     dispatch: dict[str, object] = {
         "skills": _cmd_skills_install,
@@ -3237,6 +3312,7 @@ def run_install_everything(
         "shell": _cmd_shell_install,
         "claude-md": _cmd_claude_md_install,
         "ccsched-jobs": _cmd_ccsched_jobs_install,
+        "git-hooks": _git_hooks_step,
     }
 
     # +1 accounts for the trailing health check, which isn't itself a `steps` entry.
@@ -3876,6 +3952,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "pre-push", help="Run as a git pre-push hook: refuse an unapproved push by a session",
     )
     gate_push_parser.add_argument("remote", nargs="*", help="The remote name and address git passes")
+
+    gate_sub.add_parser(
+        "pre-commit", help="Run as a git pre-commit hook: refuse a session's commit on a protected branch",
+    )
+    for verb, text in (
+        ("install-hooks", "Add the pre-commit, pre-merge-commit and pre-push git hooks to each repository directly under "
+                          "CLAUDE_SESSION_TOOLS_REPO_ROOT; an existing hook is never changed"),
+        ("uninstall-hooks", "Remove the git hooks that install-hooks added"),
+    ):
+        git_hooks_parser = gate_sub.add_parser(verb, help=text)
+        git_hooks_parser.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")
 
     # ---- tf ----
     tf_parser = sub.add_parser("tf", help="Review and apply a saved Terraform plan")
@@ -5128,6 +5215,10 @@ def main() -> None:
             sys.exit(_cmd_gate_verify(args))
         if args.verb == "pre-push":
             sys.exit(_cmd_gate_pre_push(args))
+        if args.verb == "pre-commit":
+            sys.exit(_cmd_gate_pre_commit(args))
+        if args.verb in ("install-hooks", "uninstall-hooks"):
+            sys.exit(_cmd_gate_git_hooks(args))
 
     if args.noun == "telemetry":
         if args.verb == "trim":

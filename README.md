@@ -758,16 +758,29 @@ the session's `Write` or `Edit` last left; identical content; partial edits and 
 on the same line does not count: run them first, as their own command. It does not
 see what a program writes for itself, `tar`, `unzip`, `git stash drop`, or a path computed when the command runs.
 
-**Git push hook (optional backstop).** A `pre-push` git hook holding
+**Git hooks (optional backstop).** The gate reads the text of a command. Git hooks also catch what a script or another program
+does. They act only on work done by Claude Code sessions; your own commits and pushes are not affected.
 
-```sh
-#!/bin/sh
-exec ccst gate pre-push "$@"
-```
+- `pre-commit` and `pre-merge-commit` refuse a session's commit on a protected branch (`CCST_GATE_PROTECTED_BRANCHES`, by default
+  `main` and `master`). Not refused: a repository without a remote, its first commit, a detached `HEAD`.
+- `pre-push` refuses a push to a protected branch or tag unless a publish action was approved for that session and repository
+  in the last 30 minutes. It does nothing unless the gate covers `publish`.
 
-refuses a push by a Claude Code session to a protected branch or tag unless a publish action was approved for that session and
-repository in the last 30 minutes, which catches pushes made by scripts. Pushes from your own terminal are not affected. A
-repository that sets its own `core.hooksPath` needs the hook there too.
+| Step | Command | Check |
+|------|---------|-------|
+| See what would change | `ccst gate install-hooks` | it lists each hooks folder; nothing is written |
+| Add the missing hooks | `ccst gate install-hooks --apply` | the same command without `--apply` says `installed` |
+| Add the check to a hook of your own, or to a folder set by `core.hooksPath` | the output names the file and the lines | as above |
+| Also do this for new repositories on each upgrade | set `CCST_GIT_HOOKS=1` in your shell profile and in the `env` block of the settings | `ccst install-everything` shows a "Git hooks" step |
+| Let sessions commit on `main` in one repository | `git config ccst.allowProtectedCommits true` in it | `git config --get ccst.allowProtectedCommits` |
+| Remove them | unset `CCST_GIT_HOOKS`, then `ccst gate uninstall-hooks --apply` | hooks you wrote or edited are kept |
+
+It covers the repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT` and writes only to their own `.git/hooks`. A folder set by
+`core.hooksPath` replaces that one in git, so there you add the hooks yourself, once per folder; they then act in every repository that
+uses the folder. If a tool generates the hooks there (husky, lefthook), add the check through that tool.
+
+This prevents mistakes and is not a firm control: git runs no commit hook for a clean `cherry-pick` or `revert`, or for `rebase`, `am`,
+`reset` and a fast-forward, `--no-verify` skips it, and a session could set the opt-out. Branch protection on the server is the firm control.
 
 | Error | Fix |
 |-------|-----|
@@ -775,6 +788,8 @@ repository that sets its own `core.hooksPath` needs the hook there too.
 | `the plan removes protected resources` | run `terraform apply` yourself |
 | `no code has been used for this plan` | Claude runs the `ccst tf apply` line as a command of its own |
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
+| `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
+| `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits | reinstall or upgrade `ccst`, or remove the hook |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 
@@ -1125,6 +1140,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
 | `CLAUDE_SESSION_TOOLS_REPO_ROOT`         | loose session root (code repositories)                                       |
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live (default `~/cc`) |
+| `CCST_GIT_HOOKS`                         | `1` makes `ccst install-everything` add the [git hooks](#codes-for-shell-commands) that keep sessions off protected branches |
 | `CCST_PROJECTS_ROOT`                     | where `pdata` and `pm` projects live, when that is not the session root      |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |

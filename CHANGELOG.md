@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-12-26
+
+### Added
+
+- `ccst gate pre-commit`, a git hook that refuses a Claude Code session's commit on a protected branch, also when a script makes it.
+- `ccst gate install-hooks` adds it and the existing push hook to the repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`,
+  without changing hooks that exist or a folder set by `core.hooksPath`. `CCST_GIT_HOOKS=1` makes `ccst install-everything` do the same. Off by default.
+
 ## [6.7.1] - 2026-12-26
 
 ### Fixed
