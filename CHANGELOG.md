@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-26
+
+### Added
+
+- `ccst models status` and `ccst models check`: the models the `select-agent-model` skill was reviewed for, and whether
+  the published list has newer ones. The bundled job `agent-model-review-weekly` runs the check; it makes one request a
+  week to the public Claude documentation, and `CCST_NO_UPDATE_CHECK` turns it off.
+
+### Changed
+
+- `select-agent-model` gives a use for each of Haiku, Sonnet, Opus and Fable, leaves Fable to the user, and is loaded
+  once per session instead of before every call.
+
 ## [6.5.0] - 2026-12-25
 
 ### Added

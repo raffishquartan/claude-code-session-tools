@@ -323,3 +323,10 @@ def test_replaced_script_is_none_for_the_bundled_or_an_unrelated_command():
     other = _spec_for(job, command=["bash", "/example/run-headless-review.sh"])
     assert bundled_jobs.replaced_script(other, job) is None
     assert bundled_jobs.replaced_script(_spec_for(job, command=["echo", "collect-signals.shx"]), job) is None
+
+
+def test_agent_model_review_job_never_suspends_for_findings_or_an_offline_laptop():
+    job = _job("agent-model-review-weekly")
+    assert job.command == ("ccst", "models", "check")
+    assert job.cadence == "every:7d"
+    assert job.success_exit_codes == (0, 3, 4)

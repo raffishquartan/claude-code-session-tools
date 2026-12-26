@@ -162,6 +162,18 @@ BUNDLED_CCSCHED_JOBS: tuple[BundledJob, ...] = (
         ),
     ),
     BundledJob(
+        job_id="agent-model-review-weekly",
+        cadence="every:7d",
+        coalesce="one",
+        catchup_window="28d",
+        timeout="60s",
+        surface=True,
+        command=("ccst", "models", "check"),
+        # 3 = the skill needs a review, 4 = could not check (offline, or the page changed). Both print
+        # their reason on stdout. 1 and 2 stay failures: a Python error and a usage error give them.
+        success_exit_codes=(0, 3, 4),
+    ),
+    BundledJob(
         job_id="telemetry-trim-weekly",
         cadence="every:7d",
         coalesce="one",

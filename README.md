@@ -25,8 +25,10 @@ that appear once you use it all day, across many projects, for weeks:
 
 CCST fixes each of those with small, boring, local tools. Everything is a command line
 program plus a handful of Claude Code hooks and skills. There is no server, no account and
-no network service (the only optional outbound call is a Telegram notification you opt
-into). All state is SQLite under `~/.local/share/claude/`.
+no network service. The outbound calls it makes on its own are a daily
+[look at PyPI](#up-to-date-notice) for a newer release and a weekly
+[look at the published Claude model list](#model-advice-check-ccst-models), which one variable turns
+off, and Telegram notifications if you opt in. All state is SQLite under `~/.local/share/claude/`.
 
 If you run Claude Code only a few times a week for one-off questions or just 1 or 2 coding
 sessions on different code bases at the same time then you do not need this. If you run
@@ -360,7 +362,7 @@ ccsched sweep          # reconcile, run anything due, surface results (also auto
   `install-everything`): `pdata` verification and multi-machine sync, a weekly `doctor`
   drift check, a weekly orphan report, telemetry trimming, session-output reconciliation, a
   fortnightly reminder to curate the command-review cache, a weekly sweep of hook-review
-  sessions, and the two weekly self-improvement jobs (which do nothing until you run
+  sessions, a weekly [check that the model advice is current](#model-advice-check-ccst-models), and the two weekly self-improvement jobs (which do nothing until you run
   `ccst self-improvement init`; see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
 
@@ -1049,7 +1051,7 @@ Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
   (a periodic project orchestration session: catch-up since the previous one, decisions, actions, a
   handover note), `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
   `pm-pdata-do-manual-migration`
-- **Multi-agent patterns**: `select-agent-model` (which model tier for a subagent),
+- **Multi-agent patterns**: `select-agent-model` (Haiku, Sonnet, Opus or Fable for a subagent),
   `do-executor-critic-assessor-loop` (an iterate-and-critique quality loop)
 - **Document extraction**: `extract-to-text` (docx, doc, rtf, odt, pptx, eml, msg, pdf
   including scanned pages via OCR, xlsx, xls) and `extract-pptx`
@@ -1101,6 +1103,7 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
+| `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's identity for `pdata` sync                     |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
@@ -1135,7 +1138,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_MACHINE_NAME`                      | explicit machine identity for `pdata` multi-machine sync                     |
 | `CCS_DEFAULT_GLOBAL=1`                   | make `ccs`/`ccl` search globally by default                                  |
 | `CCST_NO_AUTO_SYNC=1`                    | disable the automatic post-upgrade install sync (CI, bisecting, development) |
-| `CCST_NO_UPDATE_CHECK=1`                 | turn off the up-to-date notice and its daily lookup (also off when `CI` is set) |
+| `CCST_NO_UPDATE_CHECK=1`                 | turn off the up-to-date notice and its daily lookup (also off when `CI` is set), and `ccst models check` |
 
 ### Up-to-date notice
 
@@ -1158,6 +1161,29 @@ prints one line on stderr (stdout is never touched) naming the two versions and
   setting; ccst has no user config file.
 - `ccst update-check status` shows whether it is on, the latest known version and the lookup
   timings; `--refresh` looks up now.
+
+### Model advice check: `ccst models`
+
+The `select-agent-model` skill says which Claude model suits which kind of subagent. That advice ages
+when a new model ships, so the skill records the models it was written for.
+
+- `ccst models status` shows those models, the review date and whether the check is on. No network.
+- `ccst models check` compares them with the published list and prints what changed: a newer model, a
+  new family, or a model no longer listed.
+- The bundled job `agent-model-review-weekly` runs the check every 7 days; the result is in the
+  session-start digest. To see it registered: `ccsched list`.
+- What is sent: one HTTPS request for `https://platform.claude.com/docs/en/models/overview.md` with the
+  same User-Agent as the up-to-date notice and httpx's standard headers. No user, path or session data.
+- Turn it off: `ccsched disable agent-model-review-weekly` stops only the weekly run.
+  `CCST_NO_UPDATE_CHECK=1` turns off the check and the up-to-date notice.
+
+| `ccst models check` says | Exit | Fix |
+| ------------------------ | ---- | --- |
+| `is up to date` | 0 | nothing to do |
+| `off (CCST_NO_UPDATE_CHECK is set)` | 0 | unset the variable to turn the check on |
+| `needs a review` | 3 | `uv tool upgrade claude-code-session-tools`; if that changes nothing, no release has the new advice yet |
+| `could not check ...: the request failed`, or `answered with status` | 4 | check the connection and run `ccst models check` again later |
+| `could not check ...`, naming the `Claude API ID` row | 4 | the page has changed; upgrade ccst, or report it if already on the latest version |
 
 ## Health checks, upgrades and uninstalling
 
