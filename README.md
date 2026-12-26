@@ -792,7 +792,14 @@ These keep the rest of CCST working without any action from you:
 - `self-improvement-nudge` - asks for a periodic configuration review when one is due (see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
 - `last-screenshot` - type `>lss` in a prompt and Claude gets the path of your newest
-  screenshot (set `CCST_SCREENSHOT_DIR`; several directories may be separated by `:`).
+  screenshot (set `CCST_SCREENSHOT_DIR`; several directories may be separated by `:`). In a
+  `ccd`/`ccr` session the screenshot is also copied to the session's `working/` folder as
+  `lss-<original name>`, so it is still there after you clear your screenshots. Nothing is
+  overwritten: a different file with that name is kept and the copy gets a suffix (`-2`, `-3`, ...).
+  Merely mentioning `>lss` makes a copy too. **Screenshots can hold private information, and CCST does
+  not make git ignore `cc-sessions/`:** in a repository that does not ignore it, `git add -A` stages
+  the copies. Check with `git check-ignore cc-sessions/`; if it prints nothing, add `cc-sessions/`
+  to the repository's `.gitignore`, or to your global one.
 - `marker-allow` - lets skills drop small marker files without a permission prompt.
 
 ## Per-project data store: `pdata`
@@ -1130,7 +1137,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
-| `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by the `>lss` token               |
+| `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by `>lss` ([`last-screenshot`](#other-hooks)) |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |
 | `CCST_MACHINE_NAME`                      | explicit machine identity for `pdata` multi-machine sync                     |
 | `CCS_DEFAULT_GLOBAL=1`                   | make `ccs`/`ccl` search globally by default                                  |

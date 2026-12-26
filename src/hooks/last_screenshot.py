@@ -4,6 +4,10 @@ When a submitted prompt contains the token ">lss", inject the absolute path of
 the newest screenshot plus a note telling Claude whether to read it. Text only;
 the image enters context only if Claude then calls Read. Always exits 0.
 
+In a ccd/ccr session (``CLD_SESSION_DIR``) the screenshot is also copied to the
+session's ``working/`` folder as ``lss-<original name>``, so that it outlives
+the screenshot folder. The copy never replaces an existing file.
+
 The screenshot directory comes from the ``CCST_SCREENSHOT_DIR`` environment
 variable, which may list several directories separated by ``os.pathsep`` - the
 first that exists wins. That allows one value to be shared across machines whose
@@ -14,9 +18,11 @@ printed to stderr (which CC surfaces to the user) so they can set it.
 """
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -74,6 +80,49 @@ def newest_screenshot(directory: Path) -> Path | None:
     return max(images, key=lambda p: p.stat().st_mtime)
 
 
+def session_working_dir() -> Path | None:
+    """The current ccd/ccr session's ``working/`` folder, or None outside one."""
+    session_dir = Path(os.environ.get("CLD_SESSION_DIR", ""))
+    if not session_dir.is_absolute() or session_dir.parent.name != "cc-sessions":
+        return None
+    return session_dir / "working"
+
+
+def _open_owner_only(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def copy_to_session(shot: Path, working_dir: Path) -> Path:
+    """Copy ``shot`` to ``working_dir`` as ``lss-<name>`` and return the copy's path.
+
+    An existing copy with identical content is returned as it is. A name taken
+    by anything else is left alone and the next numeric suffix is tried. Raises
+    OSError if the copy cannot be made, leaving no partial file.
+    """
+    working_dir.mkdir(exist_ok=True)
+    target = working_dir / f"lss-{shot.name}"
+    suffix = 1
+    while True:
+        try:
+            # Exclusive creation: cannot replace a file, even one created a moment ago.
+            dst = open(target, "xb", opener=_open_owner_only)
+            break
+        except FileExistsError:
+            if target.is_file() and filecmp.cmp(shot, target, shallow=False):
+                return target
+            suffix += 1
+            target = working_dir / f"lss-{shot.stem}-{suffix}{shot.suffix}"
+    try:
+        with dst, shot.open("rb") as src:
+            shutil.copyfileobj(src, dst)
+        shot_stat = shot.stat()
+        os.utime(target, ns=(shot_stat.st_atime_ns, shot_stat.st_mtime_ns))
+    except OSError:
+        target.unlink()
+        raise
+    return target
+
+
 def _format_age(age_seconds: float) -> str:
     minutes = int(age_seconds // 60)
     if minutes < 1:
@@ -82,7 +131,12 @@ def _format_age(age_seconds: float) -> str:
 
 
 def build_context(
-    *, path: Path | None, age_seconds: float | None, dir_configured: bool
+    *,
+    path: Path | None,
+    age_seconds: float | None,
+    dir_configured: bool,
+    copy: Path | None = None,
+    copy_failed: bool = False,
 ) -> str:
     """The additional-context note injected for a ">lss" prompt."""
     if not dir_configured:
@@ -107,6 +161,10 @@ def build_context(
             f" Note: this screenshot is older than {_STALE_SECONDS // 60} min - "
             "confirm it is the one they meant."
         )
+    if copy is not None:
+        note += f" A copy is kept with this session at {copy}."
+    elif copy_failed:
+        note += " It could not be copied to this session's working folder, so no copy was saved."
     return note
 
 
@@ -140,13 +198,33 @@ def main(argv: list[str] | None = None) -> int:
         _emit(build_context(path=None, age_seconds=None, dir_configured=False))
         return 0
 
-    shot = newest_screenshot(directory)
-    if shot is None:
-        _emit(build_context(path=None, age_seconds=None, dir_configured=True))
+    try:
+        shot = newest_screenshot(directory)
+        age = None if shot is None else time.time() - shot.stat().st_mtime
+    except OSError as exc:
+        print(f"⚠ [last-screenshot] Could not read {directory}: {exc}", file=sys.stderr)
+        _emit(
+            '[last-screenshot] The message contains ">lss" but the screenshot '
+            f"directory {directory} could not be read: {exc}"
+        )
         return 0
 
-    age = time.time() - shot.stat().st_mtime
-    _emit(build_context(path=shot, age_seconds=age, dir_configured=True))
+    copy: Path | None = None
+    copy_failed = False
+    working_dir = session_working_dir()
+    if shot is not None and working_dir is not None:
+        try:
+            copy = copy_to_session(shot, working_dir)
+        except OSError as exc:
+            copy_failed = True
+            print(
+                f"⚠ [last-screenshot] Could not copy {shot} to {working_dir}: {exc}",
+                file=sys.stderr,
+            )
+
+    _emit(build_context(
+        path=shot, age_seconds=age, dir_configured=True, copy=copy, copy_failed=copy_failed,
+    ))
     return 0
 
 
