@@ -1122,7 +1122,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | Setting                                  | Purpose                                                                      |
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
 | `CLAUDE_SESSION_TOOLS_REPO_ROOT`         | loose session root (code repositories)                                       |
-| `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live    |
+| `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live (default `~/cc`) |
+| `CCST_PROJECTS_ROOT`                     | where `pdata` and `pm` projects live, when that is not the session root      |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
 | `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |

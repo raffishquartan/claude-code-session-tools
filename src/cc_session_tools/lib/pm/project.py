@@ -7,9 +7,12 @@ from cc_session_tools.lib.pdata import store
 
 
 def project_of(cwd: str) -> str | None:
-    """The first folder under the projects folder that holds `cwd`, or None."""
-    root = store.projects_root().resolve()
+    """The project whose folder is or holds `cwd`, or None."""
     path = Path(cwd).resolve()
-    if root not in path.parents:
-        return None
-    return path.relative_to(root).parts[0]
+    for root in store.project_folders_roots():
+        base = root.resolve()
+        if base in path.parents:
+            name = path.relative_to(base).parts[0]
+            if store.project_root(name).resolve() == base / name:
+                return name
+    return None

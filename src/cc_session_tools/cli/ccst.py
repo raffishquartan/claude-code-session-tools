@@ -3409,12 +3409,12 @@ def _unknown_project_reason(project: str) -> str | None:
     """Adopting a mistyped name (or another letter case of a real one) would create a new,
     separate store, so the name must match an existing store or project folder exactly."""
     from cc_session_tools.lib.pdata import verify
-    from cc_session_tools.lib.pm.project import projects_root
+    from cc_session_tools.lib.pdata.store import project_folders_roots
 
-    root = projects_root()
     known = set(verify.discover_projects())
-    if root.is_dir():
-        known.update(p.name for p in root.iterdir() if p.is_dir())
+    for root in project_folders_roots():
+        if root.is_dir():
+            known.update(p.name for p in root.iterdir() if p.is_dir())
     return None if project in known else f"no project named {project!r}"
 
 

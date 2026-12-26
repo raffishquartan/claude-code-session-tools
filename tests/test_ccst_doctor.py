@@ -29,6 +29,7 @@ from cc_session_tools.lib.doctor import (
     check_no_stale_hooks,
     check_no_stale_skill_symlinks,
     check_pending_data_store_migration,
+    check_pdata_projects_root,
     check_pending_pdata_migration,
     check_pypi_version,
     check_session_root_access,
@@ -2496,3 +2497,35 @@ def test_confirm_gate_exceptions_fails_on_a_non_string_gated_list() -> None:
     )
     assert result.status == Status.FAIL
     assert "CCST_CONFIRM_8DIGIT_GATED_TOOLS" in result.reason
+
+
+# ---------- check_pdata_projects_root ----------
+
+def _two_roots(tmp_path: Path) -> list[Path]:
+    (tmp_path / "cc" / "project-alpha" / ".pdata-db-dump").mkdir(parents=True)
+    (tmp_path / "work" / "project-alpha").mkdir(parents=True)
+    return [tmp_path / "work", tmp_path / "cc"]
+
+
+def test_a_project_with_pdata_files_in_two_folders_fails_until_the_used_one_is_published(tmp_path: Path) -> None:
+    roots = _two_roots(tmp_path)
+    (tmp_path / "cc" / "project-bravo" / ".pdata-db-dump").mkdir(parents=True)  # only there: used
+    (result,) = check_pdata_projects_root(roots)
+    assert (result.name, result.status) == ("pdata:projects-root:project-alpha", Status.FAIL)
+    (tmp_path / "work" / "project-alpha" / ".pdata-db-dump").mkdir()
+    (result,) = check_pdata_projects_root(roots)
+    assert result.status is Status.WARN
+
+
+def test_a_project_linked_into_the_other_folder_is_one_project(tmp_path: Path) -> None:
+    (tmp_path / "work" / "project-alpha" / ".pdata-db-dump").mkdir(parents=True)
+    (tmp_path / "cc").mkdir()
+    (tmp_path / "cc" / "project-alpha").symlink_to(tmp_path / "work" / "project-alpha")
+    (result,) = check_pdata_projects_root([tmp_path / "work", tmp_path / "cc"])
+    assert result.status is Status.OK
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_a_missing_folder_is_no_problem(tmp_path: Path, count: int) -> None:
+    (result,) = check_pdata_projects_root([tmp_path / "work", tmp_path / "cc"][:count])
+    assert result.status is Status.OK
