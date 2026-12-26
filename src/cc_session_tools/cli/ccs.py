@@ -1130,6 +1130,23 @@ def _print_session_count_footer(
         print(f"ccs: searching {n} {noun} in {scope_label}", file=sys.stderr)
 
 
+def _apply_ccl_defaults(args: argparse.Namespace) -> None:
+    """The order and limit of ``ccl``, for a listing that gives none."""
+    # Set only by the ccl shell function. Applied here, not in the shell, so that
+    # argparse prefixes (--lim), --sort and search mode are all seen correctly.
+    if os.environ.get("CCS_CCL_DEFAULTS") != "1":
+        return
+    if args.order_by is None and args.sort is None:
+        args.order_by = "active"
+        print("ccl: --order-by not given, defaulting to --order-by active", file=sys.stderr)
+    if args.limit is None:
+        args.limit = 10
+        print(
+            "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)",
+            file=sys.stderr,
+        )
+
+
 def _print_records(rows: list[dict[str, object]], fields: list[str], fmt: str) -> None:
     if fmt == "json":
         import json as _json
@@ -1234,6 +1251,8 @@ def _query_mode(args: argparse.Namespace) -> int:
     if dates is None:
         return 1
     since, before = dates
+    if query is None and not args.group_by:
+        _apply_ccl_defaults(args)
 
     is_global = _is_global(args)
     by_folder: dict[tuple[Path, str], list[sessions_db.SessionRow]] = defaultdict(list)
@@ -1281,22 +1300,11 @@ def main(argv: list[str] | None = None) -> int:
     multi_scope = not is_list_mode and len(scope_queries) > 1
     machine_readable = args.json or args.null
 
-    sort_given = args.sort is not None
+    if is_list_mode:
+        _apply_ccl_defaults(args)
     args.sort = args.sort or "datetime"
 
     order_by: str | None = args.order_by
-    if is_list_mode and os.environ.get("CCS_CCL_DEFAULTS") == "1":
-        # Set only by the ccl shell function. Applied here, not in the shell, so that
-        # argparse prefixes (--lim), --sort and search mode are all seen correctly.
-        if order_by is None and not sort_given:
-            order_by = "active"
-            print("ccl: --order-by not given, defaulting to --order-by active", file=sys.stderr)
-        if args.limit is None:
-            args.limit = 10
-            print(
-                "ccl: --limit not given, defaulting to --limit 10 (use --limit N to change)",
-                file=sys.stderr,
-            )
     if args.limit is not None and not is_list_mode and order_by not in ("opened", "active"):
         print(
             "ccs: --limit in a search requires --order-by opened or --order-by active "

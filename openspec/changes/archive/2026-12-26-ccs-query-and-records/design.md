@@ -12,7 +12,9 @@
 - **What is counted is distinct ids.** Forks repeat the ids of the part they share, so messages, replies and tool calls count once, within a
   session and within a group.
 - **A message is text the user typed to Claude.** Commands with `/` or `!`, their output, task notifications and interruption marks are not
-  counted. `--emptiness` keeps its own, wider rule: sessions it calls empty may be deleted, so it must not call more of them empty.
+  counted. A message typed while Claude is working is stored as an attachment and is counted.
+- **`--emptiness` keeps its own, wider rule,** shared with `delete-sessions`. Sessions it calls empty may be deleted, so in doubt a session is
+  not empty: every transcript of a fork is read, and a user line that cannot be understood counts as a message.
 - **An unknown count matches no comparison,** `!=` included, since nothing is known about it. `NOT msgs:>0` does include such sessions.
 - **Only the session's own transcript is counted.** Subagent transcripts are separate files; adding them would mix two meanings of "messages".
   The README says so.

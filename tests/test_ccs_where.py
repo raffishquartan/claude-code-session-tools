@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import datetime
 import io
 import json
 from pathlib import Path
@@ -117,7 +118,8 @@ def test_expressions(three, capsys: pytest.CaptureFixture[str], expression: str,
     ("msgs:>", "needs a number"), ("(prod", "not closed"), ("prod)", "no matching ("), ("prod AND", "missing before the end"),
     ("OR prod", "missing before OR"), ("NOT", "missing before the end"), ("()", "missing before )"),
     ("(" * 500 + "prod" + ")" * 500, "levels"), ("NOT " * 500 + "prod", "levels"),
-    ("msgs>10", "msgs:>10"), ("tokens_input!=0", "tokens_input:!=0"), ('name:foo"bar"', "touches a word"), ('"a"b', "touches a word"),
+    ("msgs>10", "cannot read msgs>10"), ("tokens_input!=0", "cannot read"), ("msgs > 10", "cannot read >"),
+    ("msgs :>10", "cannot read :>10"), ("name=prod", "cannot read name=prod"), ("model!=x", "cannot read"), ('name:foo"bar"', "touches a word"), ('"a"b', "touches a word"),
 ])
 def test_an_expression_that_cannot_be_read_is_refused(
     session, capsys: pytest.CaptureFixture[str], expression: str, why: str,
@@ -197,6 +199,61 @@ def test_forks_and_rows_without_a_transcript_are_one_session(session, capsys: py
     assert record["uuid"] in ("u1", "u2")
     assert _names(capsys, "content:needle") == ["prod"] and _names(capsys, "NOT content:needle") == []
     assert _names(capsys, "NOT msgs:>0") == [] and _names(capsys, "uuid:u3") == ["prod"]
+
+
+def _queued(text: str, kind: str, source: str) -> dict:
+    return {"type": "attachment", "uuid": f"other-{source}", "attachment": {
+        "type": "queued_command", "commandMode": "prompt", "origin": {"kind": kind}, "prompt": text, "source_uuid": source,
+    }}
+
+
+def test_a_message_typed_while_claude_works_is_a_message(session, capsys: pytest.CaptureFixture[str]) -> None:
+    session("20261001-prod", [
+        _queued("wait, needle", "human", "m1"), _queued("also a record", "human", "m2"), _typed("also a record", "m2"),
+        _queued("from an agent", "peer", "m3"),
+    ])
+    assert _records(capsys)[0]["msgs"] == 2
+    assert _names(capsys, "content:needle") == ["prod"] and _names(capsys, 'content:"an agent"') == []
+
+
+def test_content_covers_tool_input_and_output_and_both_folders(
+    session, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    blocks = [
+        {"type": "tool_use", "id": "blockid", "input": {"id": "TICKET-42", "type": "bug", "data": {"data": "payload"}}},
+        {"type": "tool_result", "tool_use_id": "blockid", "content": [{"type": "text", "text": "output"}]},
+        {"type": "thinking", "thinking": "idea", "signature": "sealed"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "pixels"}},
+    ]
+    session("20261001-prod", [{"type": "assistant", "message": {"id": "r1", "content": blocks}}])
+    out = tmp_path / "repos" / "project-alpha" / "cc-sessions" / "20261001-prod" / "out"
+    out.mkdir()
+    (out / "report.md").write_text("finding")
+    for word in ("TICKET-42", "bug", "payload", "output", "idea", "finding"):
+        assert _names(capsys, f"content:{word}") == ["prod"], word
+    for word in ("blockid", "tool_result", "sealed", "image/png", "pixels"):
+        assert _names(capsys, f"content:{word}") == [], word
+
+
+def test_the_rows_of_a_fork_are_combined(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    row = sessions_db.SessionRow(
+        project_dir=tmp_path / "p", basename="20261001-prod", uuid="u1", start_date="20261001",
+        last_opened=30.0, last_active=1.0, machine=None,
+    )
+    transcripts = transcript_dir_for_project(tmp_path / "p")
+    transcripts.mkdir(parents=True)
+    for uuid in ("u1", "u2"):
+        (transcripts / f"{uuid}.jsonl").write_text("x" * 1024)
+    record = session_records.SessionRecord([
+        dataclasses.replace(row, uuid="u3", last_opened=10.0, last_active=20.0, machine="desktop-a"),
+        row,
+        dataclasses.replace(row, uuid="u2", last_opened=20.0, last_active=10.0, machine="laptop-a"),
+    ], max_file_bytes=1)
+    assert [record.get(f) for f in ("uuid", "machine", "opened", "active", "kb")] == [
+        "u1", "laptop-a", "1970-01-01T00:00:30Z", "1970-01-01T00:00:20Z", 2.0,
+    ]
+    assert parse("machine:desktop AND machine:laptop AND uuid:u3").matches(record)
 
 
 def test_csv(three, capsys: pytest.CaptureFixture[str]) -> None:
@@ -290,6 +347,52 @@ def test_empty_and_hook_sessions(session, monkeypatch: pytest.MonkeyPatch, capsy
     assert _names(capsys, "20261", "--emptiness", "only") == ["empty"]
     assert _names(capsys, "20261", "--emptiness", "exclude") == ["hook", "work"]
     assert _names(capsys, "20261", "--exclude-hooks") == ["empty", "work"]
+
+
+@pytest.mark.parametrize("line", [
+    _typed("work"), {"type": "user", "message": "work"}, {"type": "user"}, _typed(["work"]), _typed([{"type": "text", "text": 3}]),
+    _queued("work", "human", "m1"), "[" * 200_000,
+], ids=["typed", "text for a message", "no message", "text for a block", "number for a text", "queued", "too deep"])
+def test_a_session_with_a_message_or_a_line_not_understood_is_not_empty(
+    session, tmp_path: Path, capsys: pytest.CaptureFixture[str], line: dict | str,
+) -> None:
+    """What is called empty may be deleted. The fork is empty, whichever of the two is found first."""
+    raw = line if isinstance(line, str) else json.dumps(line)
+    for name, worked, empty in (("20261001-a", "1", "2"), ("20261002-b", "2", "1")):
+        for uuid in (worked, empty):
+            session(name, [_typed("<command-name>/clear")], uuid=f"{name}-{uuid}")
+            sessions_db.write_tag(f"{name}-{uuid}", name.split("-", 1)[1])
+        (transcript,) = (tmp_path / "home").rglob(f"{name}-{worked}.jsonl")
+        transcript.write_bytes(b"\xff\n" + raw.encode() + b"\n")
+    assert _records(capsys, "--emptiness", "only") == []
+    assert len(_records(capsys, "--emptiness", "exclude")) == 2
+
+
+def test_days(session, capsys: pytest.CaptureFixture[str]) -> None:
+    today = datetime.date.today()
+    for days, name in ((0, "new"), (10, "older"), (40, "old")):
+        session(f"{today - datetime.timedelta(days=days):%Y%m%d}-{name}")
+    assert [r["name"].split("-")[1] for r in _records(capsys, "--days", "30")] == ["new", "older"]
+    assert _names(capsys, "name:-", "--days", "5") == ["new"]
+
+
+def test_ccl_defaults_apply_to_a_listing_only(
+    session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    for i in range(12):
+        session(f"202610{i + 10}-s")
+    monkeypatch.setenv("CCS_CCL_DEFAULTS", "1")
+    assert len(_records(capsys)) == 10
+    assert len(_records(capsys, "--where", "name:-s")) == 12
+    assert _records(capsys, "--group-by", "path")[0]["sessions"] == 12
+
+
+def test_the_update_time_is_shown(three, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(ccs, "_get_session_update_mtime", lambda _folder: 86400.0 * 365)
+    monkeypatch.setattr(ccs, "_maybe_pick_and_resume", lambda _results, _global: None)
+    capsys.readouterr()
+    assert ccs.main(["--global", "--where", "prod", "--order-by", "update"]) == 0
+    assert "1971-01-01" in capsys.readouterr().out
 
 
 def test_days_zero_means_today(three, capsys: pytest.CaptureFixture[str]) -> None:

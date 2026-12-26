@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from cc_session_tools.lib.sessions import enumerate_session_files, is_user_typed_record, transcript_dir_for_project
+from cc_session_tools.lib.sessions import (
+    enumerate_session_files,
+    is_user_typed_record,
+    queued_message,
+    transcript_dir_for_project,
+)
 from cc_session_tools.lib.sessions_db import SessionRow
 
 # Record field -> the name Claude Code gives it in a transcript.
@@ -31,7 +36,7 @@ FIELDS = ("name", "path", "uuid", "machine", "start", "opened", "active", "trans
 # User records that are not messages, beyond what makes a session non-empty: a shell command run
 # with `!`, its output, a notice from a background task, and the mark an interruption leaves.
 _NOT_MESSAGES = ("<bash-input", "<bash-stdout", "<bash-stderr", "<task-notification", "[Request interrupted")
-# Parts of a message that are not its words.
+# Parts of a content block that are not its words.
 _NOT_WORDS = frozenset({"type", "id", "tool_use_id", "signature", "media_type", "data"})
 
 
@@ -69,12 +74,14 @@ def _read_counts(transcript: Path) -> _Counts:
     counts = _Counts()
     with transcript.open(errors="replace") as file:
         for number, line in enumerate(file):
-            if '"user"' not in line and '"assistant"' not in line:
+            if not any(kind in line for kind in ('"user"', '"assistant"', '"queued_command"')):
                 continue
             record = _parse(line)
             fallback_id = f"{transcript.stem}-{number}"
             if is_user_typed_record(record, _NOT_MESSAGES):
-                counts.msgs.add(str(record.get("uuid") or fallback_id))
+                queued = queued_message(record)
+                message_id = queued.get("source_uuid") if queued else record.get("uuid")
+                counts.msgs.add(str(message_id or fallback_id))
             message = record.get("message")
             if record.get("type") != "assistant" or not isinstance(message, dict):
                 continue
@@ -104,17 +111,30 @@ def _file_contains(path: Path, needles: Iterable[bytes]) -> bool:
         return False
 
 
-def _words(value: object) -> Iterator[str]:
+def _words(content: object) -> Iterator[str]:
     """Every text inside a message's content: what was said, tool input and tool output."""
-    pending = [value]
+    pending = [(content, False)]
     while pending:
-        item = pending.pop()
+        item, in_tool_input = pending.pop()
         if isinstance(item, str):
             yield item
         elif isinstance(item, list):
-            pending.extend(item)
+            pending.extend((part, in_tool_input) for part in item)
         elif isinstance(item, dict):
-            pending.extend(v for k, v in item.items() if k not in _NOT_WORDS)
+            # In a tool's input the keys are the tool's own, so none of them is left out.
+            pending.extend(
+                (value, in_tool_input or key == "input") for key, value in item.items()
+                if in_tool_input or key not in _NOT_WORDS
+            )
+
+
+def _content(record: dict[str, object]) -> object:
+    """What was said in a transcript record, by either side; None when it is not a message."""
+    queued = queued_message(record)
+    if queued is not None:
+        return queued.get("prompt")
+    message = record.get("message")
+    return message.get("content") if isinstance(message, dict) else None
 
 
 def _transcript_contains(transcript: Path, text: str) -> bool:
@@ -128,8 +148,7 @@ def _transcript_contains(transcript: Path, text: str) -> bool:
     with transcript.open("rb") as file:
         for line in file:
             if any(needle in line for needle in needles):
-                message = _parse(line.decode(errors="replace")).get("message")
-                if isinstance(message, dict) and any(text in words for words in _words(message.get("content"))):
+                if any(text in words for words in _words(_content(_parse(line.decode(errors="replace"))))):
                     return True
     return False
 
@@ -153,6 +172,7 @@ class SessionRecord:
         self.last_opened = self._rows[0].last_opened
         self.last_active = max(r.last_active for r in rows)
         self.uuids = [r.uuid for r in self._rows]
+        self.machines = [r.machine for r in self._rows if r.machine]
 
     @cached_property
     def _transcripts(self) -> list[Path]:
@@ -187,7 +207,7 @@ class SessionRecord:
             case "uuid":
                 return self._transcripts[0].stem if self._transcripts else self.uuids[0]
             case "machine":
-                return next((r.machine for r in self._rows if r.machine), None)
+                return self.machines[0] if self.machines else None
             case "start":
                 return f"{self.start_date[:4]}-{self.start_date[4:6]}-{self.start_date[6:]}"
             case "opened":

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 from cc_session_tools.lib import paths as _paths
 from cc_session_tools.lib.rules import encode_cwd
@@ -323,7 +323,7 @@ def transcript_dir_for_project(project_dir: Path) -> Path:
 def _jsonl_has_custom_title(jsonl: Path, basename: str, suffix: str) -> bool:
     """Return True if `jsonl` contains a custom-title record matching basename or suffix."""
     try:
-        with jsonl.open() as f:
+        with jsonl.open(errors="replace") as f:
             for line in f:
                 line = line.strip()
                 if not line or '"custom-title"' not in line:
@@ -389,7 +389,7 @@ def find_jsonl_for_session(basename: str, project_dir: Path) -> Path | None:
     # on a different JSONL overrides the unconfirmed tag-row match.
     for jsonl in jsonls:
         try:
-            with jsonl.open() as f:
+            with jsonl.open(errors="replace") as f:
                 for line in f:
                     line = line.strip()
                     if not line or '"custom-title"' not in line:
@@ -464,34 +464,54 @@ _NON_USER_CONTENT_PREFIXES = (
 )
 
 
-def _is_user_typed_content(content_text: object, also_not: tuple[str, ...] = ()) -> bool:
+def _is_user_typed_content(content_text: str, also_not: tuple[str, ...] = ()) -> bool:
     """True if a 'user' message's text looks like something the user actually
     typed (as opposed to a slash command, hook-injected reminder, or local
     command output)."""
-    if not isinstance(content_text, str):
-        return False
     stripped = content_text.lstrip()
     return bool(stripped) and not stripped.startswith(_NON_USER_CONTENT_PREFIXES + also_not)
 
 
-def is_user_typed_record(rec: object, also_not: tuple[str, ...] = ()) -> bool:
-    """True if a transcript record is a message the user typed (see is_empty_session for what is
-    not). Text that starts with one of *also_not* does not count either."""
-    if not isinstance(rec, dict) or rec.get("type") != "user" or rec.get("isMeta") or rec.get("isCompactSummary"):
+def queued_message(rec: dict[str, Any]) -> dict[str, Any] | None:
+    """The attachment that holds a message the user typed while Claude was working, if *rec* is one.
+    Its text is under ``prompt`` and its message id under ``source_uuid``."""
+    attachment = rec.get("attachment")
+    if rec.get("type") != "attachment" or not isinstance(attachment, dict):
+        return None
+    origin = attachment.get("origin")
+    typed = (
+        attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt"
+        and isinstance(origin, dict) and origin.get("kind") == "human"
+    )
+    return attachment if typed else None
+
+
+def is_user_typed_record(rec: dict[str, Any], also_not: tuple[str, ...] = ()) -> bool | None:
+    """Whether a transcript record is a message the user typed (see is_empty_session for what is
+    not); None for a user record of a shape that is not understood. Text that starts with one of
+    *also_not* does not count either."""
+    queued = queued_message(rec)
+    if queued is not None:
+        content = queued.get("prompt")
+    elif rec.get("type") != "user" or rec.get("isMeta") or rec.get("isCompactSummary"):
         return False
-    message = rec.get("message")
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, list):
-        return any(
-            isinstance(block, dict) and block.get("type") == "text" and _is_user_typed_content(block.get("text"), also_not)
-            for block in content
-        )
-    return _is_user_typed_content(content, also_not)
+    else:
+        message = rec.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return _is_user_typed_content(content, also_not)
+    if not isinstance(content, list) or not all(isinstance(block, dict) for block in content):
+        return None
+    texts = [block.get("text") for block in content if block.get("type") == "text"]
+    if any(isinstance(text, str) and _is_user_typed_content(text, also_not) for text in texts):
+        return True
+    return False if all(isinstance(text, str) for text in texts) else None
 
 
 def is_empty_session(basename: str, project_dir: Path) -> bool:
-    """Return True if the session's JSONL transcript contains no user-typed
-    messages.
+    """Return True if none of the session's JSONL transcripts contains a user-typed
+    message. A user record that cannot be understood counts as one: what is called
+    empty here may be deleted.
 
     "Empty" excludes:
       - SessionStart hook output (isMeta=True)
@@ -507,21 +527,29 @@ def is_empty_session(basename: str, project_dir: Path) -> bool:
 
     Used by `ccs --emptiness only` and the `delete-sessions` skill.
     """
-    jsonl = find_jsonl_for_session(basename, project_dir)
-    if jsonl is None:
+    first = find_jsonl_for_session(basename, project_dir)
+    if first is None:
         return True
+    # Looking for the other transcripts of a fork reads every transcript of the project, so it is
+    # done only for a session that would otherwise be called empty.
+    return _has_no_typed_message(first) and all(
+        _has_no_typed_message(other) for other in find_all_jsonls_for_session(basename, project_dir) if other != first
+    )
 
+
+def _has_no_typed_message(jsonl: Path) -> bool:
     try:
-        with jsonl.open() as f:
+        with jsonl.open(errors="replace") as f:
             for line in f:
-                line = line.strip()
-                if not line:
+                if not line.strip():
                     continue
                 try:
                     rec = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if is_user_typed_record(rec):
+                except RecursionError:
+                    return False
+                if isinstance(rec, dict) and is_user_typed_record(rec) is not False:
                     return False
     except OSError:
         return True

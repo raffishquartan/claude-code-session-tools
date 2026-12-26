@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `ccs --days 0` lists today's sessions; it was ignored.
-- One damaged transcript line of an unexpected shape no longer stops `ccs --emptiness`.
+- A session is called empty (`ccs --emptiness`, the `delete-sessions` skill) only when none of its transcripts has a message you typed. For
+  a forked session one transcript was read. Messages typed while Claude was working now count, and so does a line that cannot be understood.
+- A damaged transcript line no longer stops `ccs --emptiness`.
 
 ## [6.8.0] - 2026-12-26
 

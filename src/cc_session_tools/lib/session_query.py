@@ -21,7 +21,8 @@ _TOKEN_RE = re.compile(
     rf'\s*(?:(?P<paren>[()])|(?P<field>[A-Za-z_]+):(?P<value>{_QUOTED}|[^\s()"]+)|(?P<text>{_QUOTED})|(?P<word>[^\s()"]+))'
 )
 _NUMBER_RE = re.compile(r"(>=|<=|!=|>|<|=|)(\d+(?:\.\d+)?)")
-_MISSING_COLON_RE = re.compile(rf"({'|'.join(COUNT_FIELDS)})([<>=!].*)")
+# `msgs>10`, `name=prod`, and what is left of `msgs > 10` or `msgs :>10`.
+_SLIP_RE = re.compile(rf"(?:{'|'.join(SEARCH_FIELDS)})?(?:[<>=]|!=|:).*")
 _COMPARE: dict[str, Callable[[float, float], bool]] = {
     ">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le,
     "=": operator.eq, "": operator.eq, "!=": operator.ne,
@@ -71,8 +72,8 @@ def _tokens(expression: str) -> list[_Token]:
             found.append(_Token(word, word))
         elif re.fullmatch(r"[A-Za-z_]+:", word):
             raise QueryError(f"{word} needs a value")
-        elif missing := _MISSING_COLON_RE.fullmatch(word):
-            raise QueryError(f"{word} needs a colon: {missing[1]}:{missing[2]}")
+        elif _SLIP_RE.fullmatch(word):
+            raise QueryError(f"cannot read {word}: write a term without spaces, like msgs:>10 or name:prod")
         else:
             found.append(_Token("term", word, "name"))
         position = m.end()
@@ -105,6 +106,8 @@ def _term(field: str, value: str) -> Query:
         return Query(lambda record: record.contains(value), cost)
     if field == "uuid":
         return Query(lambda record: any(uuid.startswith(value) for uuid in record.uuids), cost)
+    if field == "machine":
+        return Query(lambda record: any(value in m for m in record.machines), cost)
     if field == "model":
         return Query(lambda record: any(value in m for m in _models(record)), cost)
     return Query(lambda record: value in str(record.get(field) or ""), cost)

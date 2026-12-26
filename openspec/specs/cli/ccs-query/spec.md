@@ -18,7 +18,7 @@ Find sessions with an expression over their names, contents and figures, and pri
 - **THEN** every session named prod is listed, whatever its number of messages
 
 ### Requirement: Text terms
-`name:`, `path:`, `machine:` and `model:` SHALL match when the field contains the text, `uuid:` when it starts with it, and `content:` when the
+`name:`, `path:`, `machine:` and `model:` SHALL match when the field contains the text, `uuid:` when it starts with it, and `content:` when
 a message in the session's transcripts, tool input and output included, or a file in its `working/` or `out/` contains it. A term without a
 field SHALL search the name.
 
@@ -62,6 +62,14 @@ JSON and empty in CSV.
 #### Scenario: A reply written over several lines
 - **WHEN** one reply is on three lines of the transcript, each with the same id and usage
 - **THEN** its tokens are counted once
+
+### Requirement: Only a session without typed messages is empty
+`--emptiness only` SHALL list a session only when none of its transcripts has a message the user typed, including one typed while Claude was
+working. A user line that cannot be understood SHALL count as a message.
+
+#### Scenario: A fork with work in it
+- **WHEN** a session has one empty transcript and one with a typed message
+- **THEN** `--emptiness only` does not list it
 
 ### Requirement: Records can be grouped
 With `--group-by FIELD`, `--records` SHALL print one row per value of the field, most sessions first: the number of sessions, how many of

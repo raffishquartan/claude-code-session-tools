@@ -212,7 +212,7 @@ null-delimited for `xargs -0`. Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the
 
 | Term | Matches when |
 |------|--------------|
-| `prod`, `name:prod`, `path:`, `machine:`, `model:` | the name, project folder, machine or a model used contains the text (case-sensitive) |
+| `prod`, `name:prod`, `path:`, `machine:`, `model:` | the name, project folder, a machine it ran on or a model used contains the text (case-sensitive) |
 | `uuid:1a2b` | the session uuid starts with it |
 | `content:"roll back"` | a message (tool input and output included) or a file in `working/` or `out/` contains it |
 | `msgs:>10`, `kb:<=100`, `tools:!=0`, `tokens:>=100000` | the number compares so: `>`, `>=`, `<`, `<=`, `=` (or nothing), `!=` |
