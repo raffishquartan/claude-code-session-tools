@@ -2788,6 +2788,7 @@ def _cmd_sessions_list(args: argparse.Namespace) -> int:
                 "start_date": r.start_date,
                 "last_opened": r.last_opened,
                 "last_active": r.last_active,
+                "machine": r.machine,
             }
             for r in rows
         ]))
@@ -2802,7 +2803,7 @@ def _cmd_sessions_list(args: argparse.Namespace) -> int:
         print(
             f"{r.basename:<{name_w}}  uuid={r.uuid}  "
             f"opened={_fmt_ts(r.last_opened)}  active={_fmt_ts(r.last_active)}  "
-            f"{r.project_dir}"
+            f"machine={r.machine or 'unknown'}  {r.project_dir}"
         )
     return 0
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.7.0] - 2026-12-26
+
+### Added
+
+- `sessions.db` records the machine each session last ran on, and `ccst sessions list` shows it. Sessions recorded before this
+  release show `unknown` until they run again.
+
 ## [6.6.0] - 2026-12-26
 
 ### Added
