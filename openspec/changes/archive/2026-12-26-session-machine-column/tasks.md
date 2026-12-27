@@ -9,4 +9,4 @@
 ## 2. Output, docs and release
 
 - [x] 2.1 `ccst sessions list` text and `--json` (tests)
-- [x] 2.2 README, CHANGELOG, version 6.8.0, `uv lock`
+- [x] 2.2 README, CHANGELOG, version 6.10.0, `uv lock`

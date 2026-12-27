@@ -10,7 +10,7 @@
   returns nothing for a missing folder, and falling back to `~/cc` then would make `pdata init` create projects in a folder the user
   did not name (for example while a synced drive is not mounted). `pm` changes to match in that one case.
 - **An empty variable counts as unset**, as `roots.py` treats it.
-- **A project found only under `~/cc` stays there.** Releases before 6.7.0 kept `pdata` files there whatever the session root said.
+- **A project found only under `~/cc` stays there.** Releases before 6.9.0 kept `pdata` files there whatever the session root said.
   Switching such a project to a new, empty folder would hide its published data and let a machine without a local database start an
   empty one, a breaking change needing a migration. Looking per project avoids both. Rejected: switching every project and failing
   `ccst doctor` until the user moves the files.

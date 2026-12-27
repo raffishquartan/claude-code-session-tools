@@ -7,14 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [6.8.0] - 2026-12-27
+## [6.10.0] - 2026-12-27
 
 ### Added
 
 - `sessions.db` records the machine each session last ran on, and `ccst sessions list` shows it. Sessions recorded before this
   release show `unknown` until they run again.
 
-## [6.7.0] - 2026-12-27
+## [6.9.0] - 2026-12-27
 
 ### Added
 
@@ -26,6 +26,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They looked only in `~/cc` unless `CCST_PROJECTS_ROOT` was set, which still wins. A project that exists only in `~/cc` stays there.
   Upgrade every machine that syncs a project.
 - The `pm` hooks honour `CCST_PROJECTS_ROOT`.
+
+## [6.8.0] - 2026-12-27
+
+### Added
+
+- `ccst doctor` check `confirm-8digit:gated-tools`: lists the tools that need an 8-digit code, and where the list was read
+  from. It FAILs when the value in `settings.json` is not a string.
+
+### Changed
+
+- The managed `confirm-gate` section of `CLAUDE.md` gives two ways to act on something that needs sign-off: an 8-digit
+  code, or a check that the action is safe and correct followed by doing it. It tells sessions not to stop and ask for a
+  go-ahead otherwise, what to do when no code unlocks a call (a direct `terraform apply`), and which `ccst doctor --all`
+  lines show what the hook blocks. What the hook blocks does not change.
+
+## [6.7.1] - 2026-12-27
+
+### Changed
+
+- The managed `agents` section of `CLAUDE.md` also says when to use a subagent, when to run it in the background, and to
+  keep at most 3 long-running agents in flight by default. The user or a project can set another number.
+
+## [6.7.0] - 2026-12-27
+
+### Added
+
+- `ccst models status` and `ccst models check`: the models the `select-agent-model` skill was reviewed for, and whether
+  the published list has newer ones. The bundled job `agent-model-review-weekly` runs the check; it makes one request a
+  week to the public Claude documentation, and `CCST_NO_UPDATE_CHECK` turns it off.
+
+### Changed
+
+- `select-agent-model` gives a use for each of Haiku, Sonnet, Opus and Fable, leaves Fable to the user, and is loaded
+  once per session instead of before every call. The managed `agents` section of `CLAUDE.md` says the same.
 
 ## [6.6.0] - 2026-12-26
 
