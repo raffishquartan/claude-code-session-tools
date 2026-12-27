@@ -21,4 +21,4 @@ started. `ccst gate pre-push` already does this for pushes, but each user has to
 
 ## Impact
 
-`src/hooks/pre_commit.py`, `lib/git_hooks.py`, `cli/ccst.py`, README. Off until installed. Minor release (6.8.0).
+`src/hooks/pre_commit.py`, `lib/git_hooks.py`, `cli/ccst.py`, README. Off until installed. Minor release (6.9.0).
