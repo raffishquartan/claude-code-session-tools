@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in one repository.
 - The push hook is added by default only where the gate covers `publish`. `ccst gate install-hooks --apply` still adds all three.
 - The commit hooks let a commit through when `ccst` is not installed. Every commit by a session was refused.
+  Hooks written by 6.11.0 to 6.12.1 are updated, unless you have edited them.
 - `ccst gate install-hooks` and `uninstall-hooks` handle your global hooks folder also when `CLAUDE_SESSION_TOOLS_REPO_ROOT` is not set.
 
 ## [6.12.1] - 2026-12-27

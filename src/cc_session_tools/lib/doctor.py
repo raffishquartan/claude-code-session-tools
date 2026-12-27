@@ -484,12 +484,12 @@ def check_hooks_path(directory: Path) -> CheckResult:
     return CheckResult(name=name, status=Status.WARN, reason=problem.message())
 
 
-def check_commit_hooks(repo_root: str | None, switch: str | None) -> CheckResult:
+def check_commit_hooks(repo_root: str | None) -> CheckResult:
     """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, which ccst never
-    adds to an existing file, or when the shared hooks folder has none. *switch* is ``CCST_GIT_HOOKS``."""
+    adds to an existing file, or when the shared hooks folder has none."""
     name = "git:commit-hooks"
     root = git_hooks.usable_root(repo_root)
-    if git_hooks.switched_off(switch):
+    if git_hooks.switched_off():
         left = len(git_hooks.written(root))
         reason = "off (CCST_GIT_HOOKS)"
         if left:
@@ -517,9 +517,12 @@ def check_commit_hooks(repo_root: str | None, switch: str | None) -> CheckResult
     if missing:
         return CheckResult(
             name=name, status=Status.WARN,
-            reason=f"missing: {', '.join(missing)}. Run `ccst gate install-hooks --apply`",
+            reason=f"missing: {', '.join(missing)}. Run `ccst install-everything --apply`",
         )
-    return CheckResult(name=name, status=Status.OK, reason="no commit hook lacks the check for protected branches")
+    return CheckResult(
+        name=name, status=Status.OK,
+        reason="no commit hook lacks the check (a folder that one repository chose is not looked at)",
+    )
 
 
 def check_no_stale_hooks(settings: dict[str, Any]) -> list[CheckResult]:
@@ -1662,7 +1665,7 @@ def run_all_checks(
 
     if git_directory is not None:
         results.append(check_hooks_path(git_directory))
-        results.append(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"), env.get("CCST_GIT_HOOKS")))
+        results.append(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT")))
 
     results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))

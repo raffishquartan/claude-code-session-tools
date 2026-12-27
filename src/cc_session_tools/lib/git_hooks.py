@@ -2,17 +2,20 @@
 
 That is the folder the user shares between repositories with a global ``core.hooksPath``, and the
 ``.git/hooks`` of the repositories directly under the repository root. It never changes a file that
-exists: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
+exists, unless it still holds exactly what an earlier release wrote: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
 chose it for one repository (a project's files, a tool that rewrites its hooks), so there it only reports.
 """
 from __future__ import annotations
 
 import enum
+import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from cc_session_tools.lib.paths import claude_settings_path
 
 # Starts the line an automatic install passes on; the rest of its output is not shown.
 NOTE = "git hooks:"
@@ -24,6 +27,7 @@ _LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "G
 class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
+    OUTDATED = "outdated"  # exactly what an earlier release wrote
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
     NOT_OURS = "not ours to add"  # missing, in a folder the installer does not write to
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
@@ -36,9 +40,21 @@ class HookFile:
 
 
 
-def switched_off(value: str | None) -> bool:
-    """Whether ``CCST_GIT_HOOKS`` says not to install the hooks."""
-    return (value or "").strip().lower() in ("0", "false", "no", "off")
+def switched_off() -> bool:
+    """Whether ``CCST_GIT_HOOKS`` says, in either place, not to install the hooks."""
+    return any(value.strip().lower() in ("0", "false", "no", "off") for value in configured("CCST_GIT_HOOKS"))
+
+
+def configured(name: str) -> list[str]:
+    """The values of a setting: this environment's, and the one in the `env` block of Claude Code's
+    settings, which a session sees and a terminal does not."""
+    try:
+        settings = json.loads(claude_settings_path().read_text())
+        block = settings.get("env") if isinstance(settings, dict) else None
+    except (OSError, ValueError):
+        block = None
+    values = [os.environ.get(name), block.get(name) if isinstance(block, dict) else None]
+    return [value for value in values if isinstance(value, str)]
 
 
 def usable_root(configured: str | None) -> Path | None:
@@ -135,6 +151,8 @@ def _state(path: Path, *, may_add: bool) -> State:
         text = path.read_text(errors="replace")
     except OSError:
         return State.OTHER
+    if may_add and _holds_our_text(path) and text != hook_text(path.name):
+        return State.OUTDATED
     called = re.search(rf"^[^#\n]*\bccst[\"']? gate {HOOKS[path.name]}\b", text, re.MULTILINE)
     return State.INSTALLED if called and os.access(path, os.X_OK) else State.OTHER
 
@@ -194,6 +212,11 @@ def written(repo_root: Path | None) -> list[Path]:
 
 
 def add(path: Path) -> None:
+    """Write the hook where it is missing or outdated."""
+    if _holds_our_text(path):
+        path.write_text(hook_text(path.name))
+        path.chmod(0o755)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x") as file:  # never replaces a file that appeared meanwhile
         file.write(hook_text(path.name))

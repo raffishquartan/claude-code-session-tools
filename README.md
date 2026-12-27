@@ -149,7 +149,7 @@ commits. Step 3 added them to the folder your global `core.hooksPath` names, if 
 
 ```sh
 ccst gate install-hooks            # changes nothing: lists each hook, and the lines an existing one needs
-ccst gate install-hooks --apply    # adds the missing hooks now; never changes a hook that exists
+ccst gate install-hooks --apply    # adds the missing hooks now; never changes a hook of yours
 ```
 
 **If you already have a `pre-commit` hook, you must add one line to it yourself, or commits are not checked there.** Git runs one file per
@@ -165,7 +165,9 @@ near the top of the hook, before anything that can end it:
 - Install `ccst` 6.11.0 or later first. An older one does not know the command, so every commit by a session would be refused. The line
   given in 6.11.0 to 6.12.1 still works; this one also lets commits through when `ccst` is not installed.
 - An existing `pre-merge-commit` hook needs the same line. An existing `pre-push` hook needs its own, which the first command prints.
-- `ccst doctor` WARNs (`git:commit-hooks`) while a commit hook of yours lacks the line, and an upgrade says so in one line.
+- `ccst doctor` WARNs (`git:commit-hooks`) while a commit hook of yours in your global folder or in a repository's `.git/hooks` lacks
+  the line, and an upgrade says so in one line. A folder that one repository chose (husky's, for example) is not looked at: `ccst gate
+  install-hooks` lists those.
 - If your global `core.hooksPath` names a folder that does not exist, step 3 does not create it. `ccst gate install-hooks --apply` does.
 
 **Check it**: `ccst gate install-hooks` says `installed` for `pre-commit` and `pre-merge-commit` in each folder you use. `pre-push` is added
@@ -833,7 +835,7 @@ does. They act only on work done by Claude Code sessions; your own commits and p
 | See what would change | `ccst gate install-hooks` | it lists each hooks folder; nothing is written |
 | Add the missing hooks | `ccst gate install-hooks --apply` | the same command without `--apply` says `installed` |
 | Add the check to a hook of your own, or to a folder one repository chose with `core.hooksPath` | the output names the file and the lines | as above |
-| Stop `ccst install-everything` and upgrades from adding them | set `CCST_GIT_HOOKS=0` in your shell profile and in the `env` block of the settings | `ccst install-everything` shows no "Git hooks" step |
+| Stop `ccst install-everything` and upgrades from adding them | set `CCST_GIT_HOOKS=0` in the `env` block of `~/.claude/settings.json`, or in your shell profile | `ccst install-everything` shows no "Git hooks" step |
 | Let sessions commit on `main` in one repository | `git config ccst.allowProtectedCommits true` in it | `git config --get ccst.allowProtectedCommits`; undo with `git config --unset ccst.allowProtectedCommits` |
 | Remove them | set `CCST_GIT_HOOKS=0` as above, then `ccst gate uninstall-hooks --apply` | hooks you wrote or edited are kept |
 

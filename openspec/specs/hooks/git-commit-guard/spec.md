@@ -34,7 +34,8 @@ The hook SHALL allow every commit in a repository whose git configuration has `c
 `ccst gate install-hooks` SHALL list the state of `pre-commit`, `pre-merge-commit` and `pre-push` in each hooks folder git uses for the
 repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`, and in the shared folder: the one an absolute `core.hooksPath` in the
 user's global git configuration names. With `--apply` it SHALL add each one that is missing from the shared folder or from a repository's
-own `.git/hooks`. It SHALL NOT change a file that exists or write to any other folder.
+own `.git/hooks`. It SHALL NOT write to any other folder, or change a file that exists,
+except one that holds exactly what an earlier release wrote, which it brings up to date.
 
 #### Scenario: The user shares one folder between repositories
 - **WHEN** `core.hooksPath` is set in the global git configuration and the installer runs with `--apply`
@@ -70,7 +71,8 @@ outside a session, also in a hook that uses `set -eu`.
 
 ### Requirement: Installing and upgrading add the hooks by default
 `ccst install-everything` SHALL add the missing `pre-commit` and `pre-merge-commit` hooks where `ccst gate install-hooks` would, unless
-`CCST_GIT_HOOKS` is `0`, `false`, `no` or `off` or the run was given a target of its own. It SHALL add `pre-push` only when the gate
+`CCST_GIT_HOOKS` is `0`, `false`, `no` or `off` or the run was given a target of its own, and SHALL update the hooks an earlier release
+wrote. Settings are read from the environment and from the `env` block of `~/.claude/settings.json`. It SHALL add `pre-push` only when the gate
 covers `publish` or `CCST_GIT_HOOKS` is `1`. It SHALL NOT create a shared folder that does not exist. A problem in this step SHALL be
 reported and SHALL NOT fail the run. The automatic install after an upgrade SHALL say on stderr, in one line, how many hooks it added
 and how to undo that, how many it could not write, and how many existing commit hooks lack the check, when any is not zero.
@@ -78,6 +80,14 @@ and how to undo that, how many it could not write, and how many existing commit 
 #### Scenario: Default
 - **WHEN** `CCST_GIT_HOOKS` is not set and `ccst install-everything --apply` runs
 - **THEN** the missing commit hooks are added, and `pre-push` is not unless the gate covers `publish`
+
+#### Scenario: A hook an earlier release wrote
+- **WHEN** a hook holds exactly the text of 6.11.0
+- **THEN** it is updated, and one the user has added a line to is not
+
+#### Scenario: The gate is set up in the settings file only
+- **WHEN** the step runs in a terminal and only the settings file has the gate cover `publish`
+- **THEN** `pre-push` is added
 
 #### Scenario: The shared folder does not exist
 - **WHEN** the global `core.hooksPath` names a folder that does not exist

@@ -536,15 +536,15 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
         places = [str(shared)] if shared else []
         places += [f"the repositories directly under {root}"] if root else []
         print(f"Looked in {' and '.join(places)}.")
-        if args.apply and not git_hooks.switched_off(os.environ.get("CCST_GIT_HOOKS")):
+        if args.apply and not git_hooks.switched_off():
             print("The next upgrade adds them again unless CCST_GIT_HOOKS=0 is set.")
     else:
         if shared:
             print(f"Your global core.hooksPath is {shared}. Hooks there act in every repository that does not set its own.")
         for hook in git_hooks.survey(root):
             name = hook.path.name
-            if hook.state is State.MISSING and args.apply:
-                ok &= change(hook.path, "added", git_hooks.add)
+            if hook.state in (State.MISSING, State.OUTDATED) and args.apply:
+                ok &= change(hook.path, "added" if hook.state is State.MISSING else "updated", git_hooks.add)
             elif hook.state is State.OTHER:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
@@ -554,7 +554,7 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
             elif hook.state is State.UNKNOWN:
                 print(f"skipped, git cannot read it  {hook.path}")
             else:
-                pending |= hook.state is State.MISSING
+                pending |= hook.state in (State.MISSING, State.OUTDATED)
                 print(f"{hook.state.value}  {hook.path}")
     if pending:
         print("Nothing was changed. Add --apply to do this.")
@@ -578,20 +578,22 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
         print("CLAUDE_SESSION_TOOLS_REPO_ROOT does not name a folder that can be read: no repositories were looked at")
     if shared and not shared.is_dir():
         print(f"{shared}, your global core.hooksPath, does not exist: not created")
-    push_too = os.environ.get("CCST_GIT_HOOKS") == "1" or (
-        "publish" in parse_shell_kinds(os.environ.get(SHELL_ACTIONS_ENV_VAR)).kinds
+    push_too = "1" in git_hooks.configured("CCST_GIT_HOOKS") or any(
+        "publish" in parse_shell_kinds(value).kinds for value in git_hooks.configured(SHELL_ACTIONS_ENV_VAR)
     )
     hooks = git_hooks.survey(root)
-    missing = [
-        hook.path for hook in hooks
-        if hook.state is git_hooks.State.MISSING
+    to_write = [
+        hook for hook in hooks
+        if hook.state is git_hooks.State.OUTDATED
+        or hook.state is git_hooks.State.MISSING
         and (push_too or hook.path.name != "pre-push")
         and (hook.path.parent != shared or shared.is_dir())
     ]
     added = failed = 0
-    for path in missing:
+    for hook in to_write:
+        path, new = hook.path, hook.state is git_hooks.State.MISSING
         if not args.apply:
-            print(f"  would add: {path}")
+            print(f"  would {'add' if new else 'update'}: {path}")
             continue
         try:
             git_hooks.add(path)
@@ -599,19 +601,19 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
             failed += 1
             print(f"  FAILED: {path}: {exc.strerror}")
         else:
-            added += 1
-            print(f"  added: {path}")
+            added += new
+            print(f"  {'added' if new else 'updated'}: {path}")
     notes = []
     if added:
         notes.append(
-            f"added {added}, so sessions can no longer commit on a protected branch there "
+            f"added {added} hook(s) that keep sessions from changing a protected branch "
             "(to undo: CCST_GIT_HOOKS=0, then `ccst gate uninstall-hooks --apply`)"
         )
     if failed:
         notes.append(f"{failed} could not be written, see `ccst gate install-hooks --apply`")
     if unguarded := git_hooks.unguarded(hooks):
         notes.append(f"{len(unguarded)} existing commit hook(s) of yours need a line, shown by `ccst gate install-hooks`")
-    print(f"{git_hooks.NOTE} {'; '.join(notes)}" if notes else "  nothing to add" if not missing else "")
+    print(f"{git_hooks.NOTE} {'; '.join(notes)}" if notes else "  nothing to add" if not to_write else "")
     return 0
 
 
@@ -996,7 +998,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "CLAUDE_SESSION_TOOLS_REPO_ROOT": os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"),
         "CLAUDE_SESSION_TOOLS_PROJ_ROOT": os.environ.get("CLAUDE_SESSION_TOOLS_PROJ_ROOT"),
         "CCST_CONFIRM_8DIGIT_EXCEPTIONS": os.environ.get("CCST_CONFIRM_8DIGIT_EXCEPTIONS"),
-        "CCST_GIT_HOOKS": os.environ.get("CCST_GIT_HOOKS"),
     }
 
     # The six migrated/new data stores (data-store SQLite uplift). Each accessor
@@ -3410,7 +3411,7 @@ def run_install_everything(
     ]
     # A run with a target of its own is a trial or a test: it must not reach the real hooks folders.
     own_targets = any((skills_target, given_hooks_target, fragments_dir, claude_md_target))
-    if not own_targets and not git_hooks.switched_off(os.environ.get("CCST_GIT_HOOKS")):
+    if not own_targets and not git_hooks.switched_off():
         steps.append(("Git hooks", "git-hooks", argparse.Namespace(verb="install-hooks", apply=apply)))
 
     dispatch: dict[str, object] = {
