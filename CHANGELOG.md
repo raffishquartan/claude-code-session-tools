@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [6.6.0] - 2026-12-26
+## [6.7.0] - 2026-12-27
 
 ### Added
 
@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They looked only in `~/cc` unless `CCST_PROJECTS_ROOT` was set, which still wins. A project that exists only in `~/cc` stays there.
   Upgrade every machine that syncs a project.
 - The `pm` hooks honour `CCST_PROJECTS_ROOT`.
+
+## [6.6.0] - 2026-12-26
+
+### Added
+
+- `>lss` in a `ccd`/`ccr` session also copies the screenshot to the session's `working/` folder as
+  `lss-<original name>`, never overwriting a file. In a repository that does not git-ignore
+  `cc-sessions/`, the copies are untracked files that `git add -A` stages: see the README.
+
+### Fixed
+
+- `>lss` reports a screenshot folder that cannot be read instead of failing.
 
 ## [6.5.0] - 2026-12-25
 
