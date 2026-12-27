@@ -790,14 +790,17 @@ does. They act only on work done by Claude Code sessions; your own commits and p
 |------|---------|-------|
 | See what would change | `ccst gate install-hooks` | it lists each hooks folder; nothing is written |
 | Add the missing hooks | `ccst gate install-hooks --apply` | the same command without `--apply` says `installed` |
-| Add the check to a hook of your own, or to a folder set by `core.hooksPath` | the output names the file and the lines | as above |
+| Add the check to a hook of your own, or to a folder one repository chose with `core.hooksPath` | the output names the file and the lines | as above |
 | Also do this for new repositories on each upgrade | set `CCST_GIT_HOOKS=1` in your shell profile and in the `env` block of the settings | `ccst install-everything` shows a "Git hooks" step |
-| Let sessions commit on `main` in one repository | `git config ccst.allowProtectedCommits true` in it | `git config --get ccst.allowProtectedCommits` |
+| Let sessions commit on `main` in one repository | `git config ccst.allowProtectedCommits true` in it | `git config --get ccst.allowProtectedCommits`; undo with `git config --unset ccst.allowProtectedCommits` |
 | Remove them | unset `CCST_GIT_HOOKS`, then `ccst gate uninstall-hooks --apply` | hooks you wrote or edited are kept |
 
-It covers the repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT` and writes only to their own `.git/hooks`. A folder set by
-`core.hooksPath` replaces that one in git, so there you add the hooks yourself, once per folder; they then act in every repository that
-uses the folder. If a tool generates the hooks there (husky, lefthook), add the check through that tool.
+It covers the repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`, in their own `.git/hooks`. If your global git configuration
+sets `core.hooksPath` to one folder, git uses that folder instead, so the hooks are added there: they act in every repository that does
+not set its own, new ones included. A folder that one repository chose is never written to; if a tool generates the hooks there (husky,
+lefthook), add the check through that tool. If a tool manages your shared folder (a dotfile manager), add the lines for an existing hook
+in that tool's copy. A tool that adds its own `pre-push` hook (Git LFS does) may refuse when one
+exists, so run its installer first. Run `uninstall-hooks` before you change the global `core.hooksPath`: it looks only in the current folder.
 
 This prevents mistakes and is not a firm control: git runs no commit hook for a clean `cherry-pick` or `revert`, or for `rebase`, `am`,
 `reset` and a fast-forward, `--no-verify` skips it, and a session could set the opt-out. Branch protection on the server is the firm control.
