@@ -113,9 +113,10 @@ depending on the folder layout to identify where it came from.
 If there's no active session tag or session directory (not a `ccd`/`ccr` session), skip
 the folder convention - there's nowhere to put it.
 
-Use the `select-agent-model` skill to choose which model tier to dispatch to. For
-iterative or quality-sensitive work, consider the `do-executor-critic-assessor-loop`
-skill.
+Load the `select-agent-model` skill before the first Agent call of a session that sets a
+model, then reuse its table to choose Haiku, Sonnet, Opus or Fable. Do not re-derive the
+rubric here - the skill is the source of truth. For iterative or quality-sensitive work,
+consider the `do-executor-critic-assessor-loop` skill.
 """,
     "confirm-gate": """\
 ## 8-digit confirmation gate
