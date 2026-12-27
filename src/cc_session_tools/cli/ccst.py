@@ -507,15 +507,13 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.git_hooks import State
 
     shared = git_hooks.shared_folder()
-    configured = os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT")
-    root = Path(configured).expanduser() if configured else None
-    if root is None or not os.path.isdir(root) or not os.access(root, os.R_OK | os.X_OK):
+    root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
+    if root is None:
         problem = "CLAUDE_SESSION_TOOLS_REPO_ROOT must name the folder your repositories are in"
         if shared is None:
             print(f"ccst gate: {problem}", file=sys.stderr)
             return 1
         print(f"{problem}, so no repositories were looked at.")
-        root = None
 
     def change(path: Path, done: str, action: Callable[[Path], None]) -> bool:
         try:
@@ -535,19 +533,18 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
             else:
                 pending = True
                 print(f"would remove  {path}")
-        if args.apply and os.environ.get("CCST_GIT_HOOKS") != "0":
+        places = [str(shared)] if shared else []
+        places += [f"the repositories directly under {root}"] if root else []
+        print(f"Looked in {' and '.join(places)}.")
+        if args.apply and not git_hooks.switched_off(os.environ.get("CCST_GIT_HOOKS")):
             print("The next upgrade adds them again unless CCST_GIT_HOOKS=0 is set.")
     else:
         if shared:
             print(f"Your global core.hooksPath is {shared}. Hooks there act in every repository that does not set its own.")
-        hooks = git_hooks.survey(root)
-        added = 0
-        for hook in hooks:
+        for hook in git_hooks.survey(root):
             name = hook.path.name
             if hook.state is State.MISSING and args.apply:
-                done = change(hook.path, "added", git_hooks.add)
-                ok &= done
-                added += done
+                ok &= change(hook.path, "added", git_hooks.add)
             elif hook.state is State.OTHER:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
@@ -559,22 +556,62 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
             else:
                 pending |= hook.state is State.MISSING
                 print(f"{hook.state.value}  {hook.path}")
-        lacking = sum(hook.lets_commits_through for hook in hooks)
-        notes = [f"added {added}"] if added else []
-        if lacking:
-            notes.append(f"{lacking} existing commit hook(s) of yours need a line, shown by `ccst gate install-hooks`")
-        if notes:
-            print(f"{git_hooks.NOTE} {'; '.join(notes)}")
     if pending:
         print("Nothing was changed. Add --apply to do this.")
     return 0 if ok else 1
 
 
 def _git_hooks_step(args: argparse.Namespace) -> int:
-    """The step of install-everything. It reports problems but does not fail the run: a repository
-    that cannot be written to must not leave the whole install marked as failed."""
-    with contextlib.redirect_stderr(sys.stdout):  # an automatic install shows only what it selects
-        _cmd_gate_git_hooks(args)
+    """The step of install-everything: adds the missing hooks and counts the rest. It reports problems but
+    does not fail the run: one repository that cannot be written to must not mark the whole install as failed.
+
+    Unlike `ccst gate install-hooks` it runs without being asked for, so it leaves two things to that command:
+    a shared folder that does not exist (creating it would hide that the user's own hooks are gone), and the
+    push hook where the push check does nothing (Git LFS refuses to add its own beside one).
+    """
+    from cc_session_tools.lib import git_hooks
+    from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR, parse_shell_kinds
+
+    shared = git_hooks.shared_folder()
+    root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
+    if root is None:
+        print("CLAUDE_SESSION_TOOLS_REPO_ROOT does not name a folder that can be read: no repositories were looked at")
+    if shared and not shared.is_dir():
+        print(f"{shared}, your global core.hooksPath, does not exist: not created")
+    push_too = os.environ.get("CCST_GIT_HOOKS") == "1" or (
+        "publish" in parse_shell_kinds(os.environ.get(SHELL_ACTIONS_ENV_VAR)).kinds
+    )
+    hooks = git_hooks.survey(root)
+    missing = [
+        hook.path for hook in hooks
+        if hook.state is git_hooks.State.MISSING
+        and (push_too or hook.path.name != "pre-push")
+        and (hook.path.parent != shared or shared.is_dir())
+    ]
+    added = failed = 0
+    for path in missing:
+        if not args.apply:
+            print(f"  would add: {path}")
+            continue
+        try:
+            git_hooks.add(path)
+        except OSError as exc:
+            failed += 1
+            print(f"  FAILED: {path}: {exc.strerror}")
+        else:
+            added += 1
+            print(f"  added: {path}")
+    notes = []
+    if added:
+        notes.append(
+            f"added {added}, so sessions can no longer commit on a protected branch there "
+            "(to undo: CCST_GIT_HOOKS=0, then `ccst gate uninstall-hooks --apply`)"
+        )
+    if failed:
+        notes.append(f"{failed} could not be written, see `ccst gate install-hooks --apply`")
+    if unguarded := git_hooks.unguarded(hooks):
+        notes.append(f"{len(unguarded)} existing commit hook(s) of yours need a line, shown by `ccst gate install-hooks`")
+    print(f"{git_hooks.NOTE} {'; '.join(notes)}" if notes else "  nothing to add" if not missing else "")
     return 0
 
 
@@ -3331,6 +3368,9 @@ def run_install_everything(
     An auto-apply is not a diagnostic run and must not take a network
     dependency on someone else's command.
     """
+    from cc_session_tools.lib import git_hooks
+
+    given_hooks_target = hooks_target
     hooks_target = hooks_target or str(Path.home() / ".claude" / "settings.json")
 
     steps: list[tuple[str, str, object]] = [
@@ -3368,7 +3408,9 @@ def run_install_everything(
             argparse.Namespace(apply=apply, reinstall=[]),
         ),
     ]
-    if os.environ.get("CCST_GIT_HOOKS") != "0":
+    # A run with a target of its own is a trial or a test: it must not reach the real hooks folders.
+    own_targets = any((skills_target, given_hooks_target, fragments_dir, claude_md_target))
+    if not own_targets and not git_hooks.switched_off(os.environ.get("CCST_GIT_HOOKS")):
         steps.append(("Git hooks", "git-hooks", argparse.Namespace(verb="install-hooks", apply=apply)))
 
     dispatch: dict[str, object] = {

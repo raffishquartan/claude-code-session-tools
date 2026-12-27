@@ -1,7 +1,7 @@
 # hooks/git-commit-guard Specification
 
 ## Purpose
-Keep Claude Code sessions from committing on a protected branch, however the commit is started, through git hooks the user can choose to install.
+Keep Claude Code sessions from committing on a protected branch, however the commit is started, through git hooks that are installed by default.
 
 ## Requirements
 

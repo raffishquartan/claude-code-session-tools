@@ -158,16 +158,18 @@ with a configuration repository, with a provisioning script or with anything els
 near the top of the hook, before anything that can end it:
 
 ```sh
-[ -z "${CLAUDECODE:-}" ] || ccst gate pre-commit || exit 1
+[ -z "${CLAUDECODE:-}" ] || ! command -v ccst >/dev/null || ccst gate pre-commit || exit 1
 ```
 
 - Put the line in the source your tool deploys from, not only in the deployed copy, or the next deployment removes it.
-- Install `ccst` 6.11.0 or later first. An older one does not know the command, so every commit by a session would be refused.
-- An existing `pre-push` or `pre-merge-commit` hook needs its own lines. The first command prints them.
+- Install `ccst` 6.11.0 or later first. An older one does not know the command, so every commit by a session would be refused. The line
+  given in 6.11.0 to 6.12.1 still works; this one also lets commits through when `ccst` is not installed.
+- An existing `pre-merge-commit` hook needs the same line. An existing `pre-push` hook needs its own, which the first command prints.
 - `ccst doctor` WARNs (`git:commit-hooks`) while a commit hook of yours lacks the line, and an upgrade says so in one line.
+- If your global `core.hooksPath` names a folder that does not exist, step 3 does not create it. `ccst gate install-hooks --apply` does.
 
-**Check it**: `ccst gate install-hooks` says `installed` for `pre-commit`, `pre-merge-commit` and `pre-push` in each folder you use. Details,
-the opt-out for one repository and the limits are under [Codes for shell commands](#codes-for-shell-commands).
+**Check it**: `ccst gate install-hooks` says `installed` for `pre-commit` and `pre-merge-commit` in each folder you use. `pre-push` is added
+by default only when the [gate covers `publish`](#codes-for-shell-commands), because it does nothing otherwise. Details, the opt-out for one repository and the limits are under [Codes for shell commands](#codes-for-shell-commands).
 
 ### Optional configuration
 
@@ -852,7 +854,7 @@ This prevents mistakes and is not a firm control: git runs no commit hook for a 
 | `no code has been used for this plan` | Claude runs the `ccst tf apply` line as a command of its own |
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
-| `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits | reinstall or upgrade `ccst`, or remove the hook |
+| `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits or pushes | reinstall or upgrade `ccst`, or remove the hook |
 | `ccst doctor` WARNs `git:commit-hooks` | `ccst gate install-hooks` prints what to add; `ccst doctor --mute git:commit-hooks` if the hook makes the check some other way |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
@@ -1217,7 +1219,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
 | `CLAUDE_SESSION_TOOLS_REPO_ROOT`         | loose session root (code repositories)                                       |
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live (default `~/cc`) |
-| `CCST_GIT_HOOKS`                         | `0` stops `ccst install-everything` and upgrades from adding the [git hooks](#codes-for-shell-commands) that keep sessions off protected branches (on by default) |
+| `CCST_GIT_HOOKS`                         | `0` stops `ccst install-everything` and upgrades from adding the [git hooks](#codes-for-shell-commands) that keep sessions off protected branches (on by default); `1` also adds the push hook where the gate does not cover `publish` |
 | `CCST_PROJECTS_ROOT`                     | where `pdata` and `pm` projects live, when that is not the session root      |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
@@ -1290,8 +1292,9 @@ when a new model ships, so the skill records the models it was written for.
 - **Data migrations**: a major version that changes on-disk data ships a `ccst doctor` FAIL
   and a one-shot `ccst migrate ...` command, and a SessionStart hook surfaces it. See
   [CHANGELOG.md](CHANGELOG.md) before a major upgrade.
-- **Uninstalling**: first `ccst gate uninstall-hooks --apply`, and take the line out of any hook you added it to; otherwise every commit
-  by a session is refused once `ccst` is gone. Then `ccst hooks uninstall --apply`, `ccst skills uninstall --apply`,
+- **Uninstalling**: first `ccst gate uninstall-hooks --apply`, and take the lines out of any hook you added them to. A repository that has
+  moved out of your repository folder keeps its hooks; delete the files in its `.git/hooks` that say "Written by `ccst gate
+  install-hooks`". Do the same before you go back to a version below 6.11.0, which would refuse every commit by a session. Then `ccst hooks uninstall --apply`, `ccst skills uninstall --apply`,
   `ccst claude-md uninstall --apply` and `ccst shell uninstall --apply` remove what CCST
   added (everything is dry run until you pass `--apply`), then
   `uv tool uninstall claude-code-session-tools`. Your session directories and data stores are left in

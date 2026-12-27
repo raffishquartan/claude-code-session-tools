@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says in one line how many it added. **If you already have a `pre-commit` hook, add the line `ccst gate install-hooks` prints**, in the
   place your hook is deployed from. `CCST_GIT_HOOKS=0` turns this off; `git config ccst.allowProtectedCommits true` allows such commits
   in one repository.
+- The push hook is added by default only where the gate covers `publish`. `ccst gate install-hooks --apply` still adds all three.
+- The commit hooks let a commit through when `ccst` is not installed. Every commit by a session was refused.
 - `ccst gate install-hooks` and `uninstall-hooks` handle your global hooks folder also when `CLAUDE_SESSION_TOOLS_REPO_ROOT` is not set.
 
 ## [6.12.1] - 2026-12-27

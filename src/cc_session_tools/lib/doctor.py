@@ -488,14 +488,15 @@ def check_commit_hooks(repo_root: str | None, switch: str | None) -> CheckResult
     """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, which ccst never
     adds to an existing file, or when the shared hooks folder has none. *switch* is ``CCST_GIT_HOOKS``."""
     name = "git:commit-hooks"
-    if switch == "0":
-        return CheckResult(name=name, status=Status.OK, reason="off (CCST_GIT_HOOKS=0)")
-    root = Path(repo_root).expanduser() if repo_root else None
-    try:
-        hooks = git_hooks.survey(root if root and os.path.isdir(root) else None)
-    except OSError as exc:
-        return CheckResult(name=name, status=Status.WARN, reason=f"could not list {root}: {exc.strerror}")
-    lacking = [str(hook.path) for hook in hooks if hook.lets_commits_through]
+    root = git_hooks.usable_root(repo_root)
+    if git_hooks.switched_off(switch):
+        left = len(git_hooks.written(root))
+        reason = "off (CCST_GIT_HOOKS)"
+        if left:
+            reason += f", but {left} installed hook(s) stay active until `ccst gate uninstall-hooks --apply`"
+        return CheckResult(name=name, status=Status.OK, reason=reason)
+    hooks = git_hooks.survey(root)
+    lacking = [str(path) for path in git_hooks.unguarded(hooks)]
     if lacking:
         return CheckResult(
             name=name,
@@ -509,7 +510,9 @@ def check_commit_hooks(repo_root: str | None, switch: str | None) -> CheckResult
     shared = git_hooks.shared_folder()
     missing = [
         str(hook.path) for hook in hooks
-        if hook.state is git_hooks.State.MISSING and hook.path.parent == shared and hook.path.name != "pre-push"
+        if hook.state is git_hooks.State.MISSING and hook.path.name != "pre-push"
+        # check_hooks_path reports a shared folder that does not exist; creating it would hide that.
+        and hook.path.parent == shared and shared.is_dir()
     ]
     if missing:
         return CheckResult(

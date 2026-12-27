@@ -34,20 +34,42 @@ class HookFile:
     path: Path
     state: State
 
-    @property
-    def lets_commits_through(self) -> bool:
-        """A commit hook of the user's that does not make the call. A push hook is not counted: the push
-        check acts only when the gate covers `publish`, and tools such as Git LFS write one everywhere."""
-        return self.state is State.OTHER and HOOKS[self.path.name] == "pre-commit"
+
+
+def switched_off(value: str | None) -> bool:
+    """Whether ``CCST_GIT_HOOKS`` says not to install the hooks."""
+    return (value or "").strip().lower() in ("0", "false", "no", "off")
+
+
+def usable_root(configured: str | None) -> Path | None:
+    """The folder the user's repositories are in, or None when it is not set or cannot be listed."""
+    if not configured:
+        return None
+    root = Path(configured).expanduser()
+    try:
+        os.scandir(root).close()
+    except OSError:
+        return None
+    return root
+
+
+_FIRST_LINES = (
+    "#!/bin/sh\n"
+    "# Written by `ccst gate install-hooks`. Acts only on work done by Claude Code sessions.\n"
+    '[ -n "$CLAUDECODE" ] || exit 0\n'
+)
 
 
 def hook_text(hook: str) -> str:
-    return (
-        "#!/bin/sh\n"
-        "# Written by `ccst gate install-hooks`. Acts only on work done by Claude Code sessions.\n"
-        '[ -n "$CLAUDECODE" ] || exit 0\n'
-        f'exec ccst gate {HOOKS[hook]} "$@"\n'
-    )
+    """The commit check lets commits through when ccst is gone, or every one would be refused on any
+    branch. The push check, which backs an approval the user asked for, does not."""
+    gone = "command -v ccst >/dev/null || exit 0\n" if HOOKS[hook] == "pre-commit" else ""
+    return f'{_FIRST_LINES}{gone}exec ccst gate {HOOKS[hook]} "$@"\n'
+
+
+def _known_texts(hook: str) -> set[str]:
+    """What this release and 6.11.0 to 6.12.1 write."""
+    return {hook_text(hook), f'{_FIRST_LINES}exec ccst gate {HOOKS[hook]} "$@"\n'}
 
 
 def lines_to_add(hook: str) -> str:
@@ -57,7 +79,7 @@ def lines_to_add(hook: str) -> str:
     the file, as nothing at all when it was empty. The hook may use `set -eu`.
     """
     if HOOKS[hook] == "pre-commit":
-        return '[ -z "${CLAUDECODE:-}" ] || ccst gate pre-commit || exit 1\n'
+        return '[ -z "${CLAUDECODE:-}" ] || ! command -v ccst >/dev/null || ccst gate pre-commit || exit 1\n'
     return (
         "refs=$(cat)\n"
         "[ -z \"${CLAUDECODE:-}\" ] || printf '%s\\n' \"$refs\" | ccst gate pre-push || exit 1\n"
@@ -113,7 +135,7 @@ def _state(path: Path, *, may_add: bool) -> State:
         text = path.read_text(errors="replace")
     except OSError:
         return State.OTHER
-    called = re.search(rf"^[^#\n]*\bccst gate {HOOKS[path.name]}\b", text, re.MULTILINE)
+    called = re.search(rf"^[^#\n]*\bccst[\"']? gate {HOOKS[path.name]}\b", text, re.MULTILINE)
     return State.INSTALLED if called and os.access(path, os.X_OK) else State.OTHER
 
 
@@ -134,15 +156,36 @@ def survey(repo_root: Path | None) -> list[HookFile]:
     return [HookFile(path, state) for path, state in found.items()]
 
 
+def unguarded(hooks: list[HookFile]) -> list[Path]:
+    """The user's own commit hooks that let a session commit where the check would refuse it.
+
+    Not a hook in a folder one repository chose, nor one in a repository the check allows commits in.
+    Push hooks are left out: that check acts only when the gate covers `publish`, and tools such as Git
+    LFS write one in each repository."""
+    shared = shared_folder()
+
+    def checked(folder: Path) -> bool:
+        git_dir = f"--git-dir={folder.parent}"
+        return folder == shared or (
+            bool(_git(git_dir, "remote"))
+            and _git(git_dir, "config", "--type=bool", "--get", "ccst.allowProtectedCommits") != "true"
+        )
+
+    return [
+        hook.path for hook in hooks
+        if hook.state is State.OTHER and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
+    ]
+
+
 def _holds_our_text(path: Path) -> bool:
     try:
-        return not path.is_symlink() and path.read_text(errors="replace") == hook_text(path.name)
+        return not path.is_symlink() and path.read_text(errors="replace") in _known_texts(path.name)
     except OSError:
         return False
 
 
 def written(repo_root: Path | None) -> list[Path]:
-    """The hook files that hold exactly what :func:`add` writes, also where git now uses another folder."""
+    """The hook files that hold exactly what :func:`add` writes or wrote, also where git now uses another folder."""
     shared = shared_folder()
     folders = [shared] if shared else []
     folders += [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
