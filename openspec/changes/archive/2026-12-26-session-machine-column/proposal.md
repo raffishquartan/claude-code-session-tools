@@ -20,4 +20,4 @@ one, cannot tell where a session's transcript is: transcripts hold only the work
 ## Impact
 
 `lib/sessions_db.py`, `ccst sessions list`, the `move-session` skill script, README. The column is added to an existing database on the
-next write. Minor release (6.8.0).
+next write. Minor release (6.10.0).
