@@ -27,4 +27,4 @@ None.
 ## Impact
 
 `lib/session_query.py` and `lib/session_records.py` (new), `cli/ccs.py`, `lib/sessions.py` (the rule for "a message the user typed" becomes a
-shared function), README, CHANGELOG 6.9.0.
+shared function), README, CHANGELOG 6.10.0.
