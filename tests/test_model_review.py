@@ -248,4 +248,5 @@ def test_skill_description_asks_for_one_load_not_one_per_call() -> None:
 def test_claude_md_section_asks_for_one_load_and_offers_every_family() -> None:
     text = " ".join(claude_md_install._block_text("agents").split())
     assert "before the first Agent call of a session that sets a model" in text
+    assert "Do not re-derive the rubric" in text
     assert all(family.capitalize() in text for family in model_review.load_record().families)

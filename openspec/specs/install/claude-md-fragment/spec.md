@@ -98,7 +98,7 @@ subagents (a `prompt.md` written before dispatch, an append-only `WORKLOG.md`, d
 written into the folder rather than returned inline), the `<session-tag>: ` prompt-prefix
 convention, and pointers to the `select-agent-model` and `do-executor-critic-assessor-loop`
 skills. It SHALL ask for `select-agent-model` to be loaded before a session's first Agent call that sets
-a model, not before every call. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
+a model, not before every call, and SHALL name the skill as the source of truth for the choice. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
 
 #### Scenario: `agents` section installed
 - **WHEN** the `agents` section is written or updated in `~/.claude/CLAUDE.md`
