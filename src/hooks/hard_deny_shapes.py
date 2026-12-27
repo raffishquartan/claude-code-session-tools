@@ -44,7 +44,8 @@ def is_literal(word: Word) -> bool:
     """True when the shell passes *word* on as exactly one word with exactly its parsed value: no
     expansion, no unquoted glob, no brace expansion, no leading tilde, and no bash ``$"..."``
     locale translation (which the parser reads as a plain double-quoted string)."""
-    return not (word.dynamic or word.has_glob or word.brace or word.tilde or '$"' in word.raw)
+    brace = word.brace and word.raw != "-I{}"  # empty braces never expand
+    return not (word.dynamic or word.has_glob or brace or word.tilde or '$"' in word.raw)
 
 
 def _after_keywords(words: tuple[Word, ...]) -> int:
@@ -179,10 +180,72 @@ _GIT_LOG = _Options(
 _GIT_STATUS = _Options(flags="sb", long=frozenset({"--short", "--branch", "--porcelain"}))
 
 
+_FIND_FLAGS = frozenset({
+    "-H", "-L", "-P", "-E", "-x", "-print", "-print0", "-ls", "-prune", "-depth", "-empty", "-xdev", "-mount",
+    "-true", "-false", "-not", "-a", "-and", "-o", "-or",
+})
+_FIND_VALUED = frozenset({
+    "-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-type", "-size", "-perm", "-user", "-group",
+    "-maxdepth", "-mindepth", "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-newer",
+})
+
+
+def _find_ok(args: tuple[Word, ...]) -> bool:
+    """True for a find that only lists: every primary is whitelisted, so none runs a program
+    (``-exec``, ``-ok``), deletes, or writes a file (``-fprint``)."""
+    i = 0
+    while i < len(args):
+        value = args[i].value
+        if value in _FIND_VALUED:
+            i += 1
+            if i >= len(args):
+                return False
+        elif value.startswith("-") and value not in _FIND_FLAGS:
+            return False
+        i += 1
+    return True
+
+
+# Programs whose stock macOS and GNU versions have no option that writes a file or runs a program,
+# so the file names xargs adds (one can look like an option) are harmless. `sort` (-o), `uniq` (output operand),
+# `tee`, `awk` and `git` are not among them.
+_READ_ONLY_WITH_ANY_ARGS = frozenset({
+    "stat", "du", "basename", "dirname", "wc", "ls", "cat", "head", "tail", "grep", "egrep", "fgrep", "echo",
+})
+
+
+def _xargs_ok(args: tuple[Word, ...]) -> bool:
+    """True for xargs with whitelisted options running a program from
+    ``_READ_ONLY_WITH_ANY_ARGS``. ``-I`` takes only ``{}``: GNU xargs replaces it in the program
+    name too, which a whitelisted name cannot contain."""
+    i = 0
+    while i < len(args) and args[i].value.startswith("-"):
+        value = args[i].value
+        if value[:2] in ("-n", "-L", "-P", "-I"):
+            operand = value[2:]
+            if not operand:
+                i += 1
+                if i >= len(args):
+                    return False
+                operand = args[i].value
+            if not (operand == "{}" if value[1] == "I" else re.fullmatch(r"[0-9]+", operand)):
+                return False
+        elif value not in ("-0", "-r", "-t"):
+            return False
+        i += 1
+    return i < len(args) and args[i].value in _READ_ONLY_WITH_ANY_ARGS
+
+
 def _companion_ok(name: str, args: tuple[Word, ...]) -> bool:
     """True for a read-only companion: it cannot write a file or run a program."""
-    if name in ("echo", "true", "false", "pwd"):
+    if name in ("echo", "true", "false", "pwd", "du", "basename", "dirname"):
         return True
+    if name == "stat":  # zsh's optional builtin of this name can set a variable (-A, -H)
+        return not any(re.match(r"-[^-]*[AH]", w.value) for w in args)
+    if name == "find":
+        return _find_ok(args)
+    if name == "xargs":
+        return _xargs_ok(args)
     if name == "cd":
         return len(args) == 1 and not args[0].value.startswith("-")
     if name in AWK_NAMES:

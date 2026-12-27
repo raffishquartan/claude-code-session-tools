@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.10.1] - 2026-12-27
+
+### Fixed
+
+- The delete check no longer refuses a line that only lists and counts files with `find`, `stat` and `awk`.
+
 ## [6.10.0] - 2026-12-27
 
 ### Added
