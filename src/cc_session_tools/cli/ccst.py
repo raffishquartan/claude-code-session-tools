@@ -527,6 +527,9 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
                 pending = True
                 print(f"would remove  {path}")
     else:
+        shared = git_hooks.shared_folder()
+        if shared:
+            print(f"Your global core.hooksPath is {shared}. Hooks there act in every repository that does not set its own.")
         for hook in git_hooks.survey(root):
             name = hook.path.name
             if hook.state is State.MISSING and args.apply:
@@ -535,7 +538,7 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
             elif hook.state is State.NOT_OURS:
-                print(f"not added  {hook.path}\n    This is not the repository's own .git/hooks. To add the hook, create the file, executable, with:")
+                print(f"not added  {hook.path}\n    This folder was chosen for one repository, by its settings or a link. To add the hook, create the file, executable, with:")
                 print(f"\n{git_hooks.hook_text(name)}")
             elif hook.state is State.UNKNOWN:
                 print(f"skipped, git cannot read it  {hook.path}")

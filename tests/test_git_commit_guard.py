@@ -72,6 +72,16 @@ def test_a_session_cannot_commit_on_main(env: dict[str, str], repo: Path) -> Non
     assert "must not commit on main" in result.stderr and "git switch -c" in result.stderr
 
 
+def test_the_commands_in_the_message_allow_commits_and_undo_that(env: dict[str, str]) -> None:
+    repo = _repo(env, "project alpha")
+    _install(env, "--apply")
+    message = _commit(env, repo).stderr
+    allow, undo = [c for c in message.split("`") if c.startswith("git -C ")]
+    for command, commits in [(allow, True), (undo, False)]:
+        assert _run(env, Path(env["HOME"]), "sh", "-c", command).returncode == 0
+        assert (_commit(env, repo).returncode == 0) is commits
+
+
 def test_a_script_cannot_either(env: dict[str, str], repo: Path) -> None:
     code = "import subprocess, sys; sys.exit(subprocess.call(['git', 'commit', '--allow-empty', '-m', 'x']))"
     assert _run(env, repo, sys.executable, "-c", code).returncode != 0
@@ -177,15 +187,53 @@ def test_a_push_to_main_is_refused_in_a_session_only(env: dict[str, str], pasted
     assert codes == [1, 0]
 
 
-@pytest.mark.parametrize("scope", ["--global", "--local"])
-def test_a_folder_set_by_core_hooks_path_is_listed_once_and_not_written_to(env: dict[str, str], scope: str) -> None:
+def _share(env: dict[str, str], value: str) -> None:
+    _run(env, Path(env["HOME"]), "git", "config", "--global", "core.hooksPath", value)
+
+
+def test_missing_hooks_are_added_to_the_users_shared_folder(env: dict[str, str]) -> None:
     shared = Path(env["HOME"]) / "shared-hooks"
     shared.mkdir()
-    for repo in [_repo(env, "project-alpha"), _repo(env, "project-bravo")]:
-        _run(env, repo, "git", "config", scope, "core.hooksPath", str(shared))
+    mine = shared / "pre-push"
+    mine.write_text("#!/bin/sh\nexit 0\n")
+    _repo(env, "project-alpha")
+    _repo(env, "project-bravo")
+    _share(env, "~/shared-hooks")
+    dry = _install(env)
+    assert dry.count(f"missing  {shared / 'pre-commit'}\n") == 1 and "every repository" in dry
+    assert list(shared.iterdir()) == [mine]
     out = _install(env, "--apply")
-    assert out.count(f"not added  {shared / 'pre-commit'}\n") == 1 and "exec ccst gate pre-commit" in out
-    assert list(shared.iterdir()) == []
+    assert f"yours, not changed  {mine}" in out and mine.read_text() == "#!/bin/sh\nexit 0\n"
+    result = _commit(env, _repo(env, "created-later"))
+    assert result.returncode != 0 and "must not commit on main" in result.stderr
+    _install(env, "--apply", verb="uninstall-hooks")
+    assert list(shared.iterdir()) == [mine]
+
+
+def test_the_shared_folder_is_covered_when_no_repository_uses_it_yet(env: dict[str, str]) -> None:
+    shared = Path(env["HOME"]) / "config" / "hooks"  # neither folder exists
+    _run(env, _repo(env), "git", "config", "core.hooksPath", ".husky")
+    _share(env, str(shared))
+    _install(env, "--apply")
+    assert _commit(env, _repo(env, "created-later")).returncode != 0
+
+
+@pytest.mark.parametrize("value", [".githooks", "/dev/null"])
+def test_a_global_setting_that_names_no_shared_folder_is_not_written_to(env: dict[str, str], value: str) -> None:
+    repo = _repo(env)
+    _share(env, value)
+    assert "not added" in _install(env, "--apply")
+    assert not (repo / ".githooks").exists()
+
+
+def test_a_folder_one_repository_chose_is_listed_once_and_not_written_to(env: dict[str, str]) -> None:
+    folder = Path(env["HOME"]) / "tool-hooks"
+    folder.mkdir()
+    for repo in [_repo(env, "project-alpha"), _repo(env, "project-bravo")]:
+        _run(env, repo, "git", "config", "core.hooksPath", str(folder))
+    out = _install(env, "--apply")
+    assert out.count(f"not added  {folder / 'pre-commit'}\n") == 1 and "exec ccst gate pre-commit" in out
+    assert list(folder.iterdir()) == []
 
 
 def test_a_hooks_folder_linked_to_project_files_is_not_written_to(env: dict[str, str]) -> None:

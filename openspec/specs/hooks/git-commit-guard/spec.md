@@ -8,7 +8,7 @@ Keep Claude Code sessions from committing on a protected branch, however the com
 ### Requirement: A session's commit on a protected branch is refused
 `ccst gate pre-commit` SHALL refuse a commit when `CLAUDECODE` is set, the current branch is one of `CCST_GATE_PROTECTED_BRANCHES`
 (`main` and `master` by default), the branch already has a commit and the repository has a remote. The message SHALL say how to move the
-work to a new branch.
+work to a new branch, and give the user the commands that allow such commits in this repository and that undo it, usable from any folder.
 
 #### Scenario: A script commits on main
 - **WHEN** a session runs a script that commits on `main` in a repository with a remote
@@ -32,12 +32,17 @@ The hook SHALL allow every commit in a repository whose git configuration has `c
 
 ### Requirement: The installer adds missing hooks and changes no existing one
 `ccst gate install-hooks` SHALL list the state of `pre-commit`, `pre-merge-commit` and `pre-push` in each hooks folder git uses for the
-repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`. With `--apply` it SHALL add each one that is missing from a repository's own
-`.git/hooks`. It SHALL NOT change a file that exists or write to any other folder.
+repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`, and in the shared folder: the one an absolute `core.hooksPath` in the
+user's global git configuration names. With `--apply` it SHALL add each one that is missing from the shared folder or from a repository's
+own `.git/hooks`. It SHALL NOT change a file that exists or write to any other folder.
 
-#### Scenario: Several repositories share one folder
-- **WHEN** `core.hooksPath` is set for all repositories
-- **THEN** the shared folder is listed once and nothing is written to it
+#### Scenario: The user shares one folder between repositories
+- **WHEN** `core.hooksPath` is set in the global git configuration and the installer runs with `--apply`
+- **THEN** the folder is listed once, the missing hooks are added to it, and a repository created later is covered
+
+#### Scenario: One repository chose its own folder
+- **WHEN** a repository's own configuration sets `core.hooksPath`
+- **THEN** nothing is written to that folder
 
 #### Scenario: One repository cannot be read or written
 - **WHEN** git cannot read one repository, or its hooks folder is not writable
@@ -45,7 +50,7 @@ repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`. With `--apply` it 
 
 ### Requirement: The installer shows how to add what it does not write
 For a hook that exists without the call, or that git cannot run, the installer SHALL print the lines to add. For a hook missing from a
-folder other than the repository's own `.git/hooks` it SHALL print the file to create. Pasted as printed, the lines SHALL change nothing
+folder it does not write to it SHALL print the file to create. Pasted as printed, the lines SHALL change nothing
 outside a session, also in a hook that uses `set -eu`.
 
 #### Scenario: Another hook is there

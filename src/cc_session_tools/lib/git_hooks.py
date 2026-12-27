@@ -1,8 +1,9 @@
-"""Adds the git hooks that call ``ccst gate`` to the repositories directly under the repository root.
+"""Adds the git hooks that call ``ccst gate`` where git looks for them.
 
-It writes only inside a repository's own ``.git/hooks``, and never changes a file that exists: git
-runs one file per event, and it may be the user's own. A folder set by ``core.hooksPath`` belongs to
-whoever set it (a shared folder, a tool that rewrites its hooks), so for that one it only reports.
+That is the folder the user shares between repositories with a global ``core.hooksPath``, and the
+``.git/hooks`` of the repositories directly under the repository root. It never changes a file that
+exists: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
+chose it for one repository (a project's files, a tool that rewrites its hooks), so there it only reports.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
-    NOT_OURS = "not ours to add"  # missing, in a folder other than the repository's own .git/hooks
+    NOT_OURS = "not ours to add"  # missing, in a folder chosen for one repository
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
 
 
@@ -57,17 +58,29 @@ def lines_to_add(hook: str) -> str:
     )
 
 
-def _hooks_folder(repo: Path) -> Path | None:
-    """The absolute path of the folder git takes *repo*'s hooks from, or None when git cannot say."""
+def _git(*args: str) -> str | None:
     env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
     try:
-        result = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks"],
-            capture_output=True, text=True, timeout=10, env=env,
-        )
+        result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=10, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return Path(os.path.abspath(repo / result.stdout.strip())) if result.returncode == 0 else None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _hooks_folder(repo: Path) -> Path | None:
+    """The absolute path of the folder git takes *repo*'s hooks from, or None when git cannot say."""
+    answer = _git("-C", str(repo), "rev-parse", "--git-path", "hooks")
+    return None if answer is None else Path(os.path.abspath(repo / answer))
+
+
+def shared_folder() -> Path | None:
+    """The folder the user's global ``core.hooksPath`` names, or None. A relative one is a different
+    folder in each repository, and something like ``/dev/null`` turns hooks off."""
+    answer = _git("config", "--global", "--includes", "--type=path", "--get", "core.hooksPath")
+    if not answer or not os.path.isabs(answer):
+        return None
+    folder = Path(os.path.abspath(answer))
+    return folder if folder.is_dir() or not os.path.lexists(folder) else None
 
 
 def _repositories(repo_root: Path) -> list[Path]:
@@ -82,9 +95,9 @@ def _own_folder(repo: Path) -> Path | None:
     return folder if folder.is_relative_to((repo / ".git").resolve()) else None
 
 
-def _state(path: Path, *, own_folder: bool) -> State:
+def _state(path: Path, *, may_add: bool) -> State:
     if not os.path.lexists(path):
-        return State.MISSING if own_folder else State.NOT_OURS
+        return State.MISSING if may_add else State.NOT_OURS
     try:
         text = path.read_text(errors="replace")
     except OSError:
@@ -94,15 +107,19 @@ def _state(path: Path, *, own_folder: bool) -> State:
 
 
 def survey(repo_root: Path) -> list[HookFile]:
-    """The state of each hook in every hooks folder git uses for the repositories directly under *repo_root*."""
-    found: dict[Path, State] = {}
+    """The state of each hook in the shared folder, which new repositories use, and in every hooks
+    folder git uses for the repositories directly under *repo_root*."""
+    shared = shared_folder()
+    found = {shared / hook: _state(shared / hook, may_add=True) for hook in HOOKS} if shared else {}
     for repo in _repositories(repo_root):
         folder = _hooks_folder(repo)
         if folder is None:
             found[repo] = State.UNKNOWN
             continue
+        if folder == shared:
+            continue
         for hook in HOOKS:
-            found[folder / hook] = _state(folder / hook, own_folder=folder.resolve() == _own_folder(repo))
+            found[folder / hook] = _state(folder / hook, may_add=folder.resolve() == _own_folder(repo))
     return [HookFile(path, state) for path, state in found.items()]
 
 
@@ -115,12 +132,14 @@ def _holds_our_text(path: Path) -> bool:
 
 def written(repo_root: Path) -> list[Path]:
     """The hook files that hold exactly what :func:`add` writes, also where git now uses another folder."""
-    folders = [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
+    shared = shared_folder()
+    folders = [shared] if shared else []
+    folders += [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
     return [folder / hook for folder in folders for hook in HOOKS if _holds_our_text(folder / hook)]
 
 
 def add(path: Path) -> None:
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x") as file:  # never replaces a file that appeared meanwhile
         file.write(hook_text(path.name))
     path.chmod(0o755)
