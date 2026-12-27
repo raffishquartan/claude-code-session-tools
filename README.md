@@ -1087,7 +1087,7 @@ ccst claude-md backups list                         # saved copies of hand-edite
 | `messaging`    | to use `ccmsg` proactively to leave notes for other sessions     |
 | `workflow`     | the `working/` to `out/` convention and a mandatory `WORKLOG.md` |
 | `agents`       | the per-subagent `agents/<tag>--<slug>/` folder convention       |
-| `confirm-gate` | how the 8-digit confirmation gate works                          |
+| `confirm-gate` | when to use an 8-digit code, and when to check and then act      |
 | `date-format`  | `yyyy.MM.dd` in filenames, `yyyy-MM-dd` everywhere else          |
 
 Each is a plain block you can read, edit or override. If you hand-edit a managed block, the

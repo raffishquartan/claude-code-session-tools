@@ -272,6 +272,30 @@ def test_date_format_section_reinstall_is_idempotent_and_uninstalls_alone(tmp_pa
     assert "<!-- CCST:confirm-gate START -->" in text
 
 
+def _installed_confirm_gate(tmp_path: Path) -> str:
+    """The installed section with its line breaks collapsed, so wrapping does not matter."""
+    md = tmp_path / "CLAUDE.md"
+    install_claude_md(md, apply=True, sections=["confirm-gate"])
+    return " ".join(md.read_text().split())
+
+
+def test_confirm_gate_section_states_both_ways_to_sign_off(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "**An 8-digit code.**" in text
+    assert "**Check, then do it.**" in text
+    assert "If a check fails or cannot be done, use a code." in text
+    assert "stays reserved" in text
+
+
+def test_confirm_gate_section_keeps_the_code_rules(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "`generate-8digit-code` skill, never invent one" in text
+    assert "`APPROVE` line, unchanged" in text
+    assert "types the code back verbatim in their own message" in text
+    assert "is never confirmation" in text
+    assert "Never get a blocked call done another way" in text
+
+
 # ---------- CLI integration ----------
 
 def test_cli_install_dry_run_reports_all_sections(tmp_path: Path) -> None:
