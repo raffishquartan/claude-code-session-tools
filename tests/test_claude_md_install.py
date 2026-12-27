@@ -1,6 +1,7 @@
 # tests/test_claude_md_install.py
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -270,6 +271,86 @@ def test_date_format_section_reinstall_is_idempotent_and_uninstalls_alone(tmp_pa
     text = md.read_text()
     assert "CCST:date-format" not in text
     assert "<!-- CCST:confirm-gate START -->" in text
+
+
+def _installed_confirm_gate(tmp_path: Path) -> str:
+    """The installed section with its line breaks collapsed, so wrapping does not matter."""
+    md = tmp_path / "CLAUDE.md"
+    install_claude_md(md, apply=True, sections=["confirm-gate"])
+    return " ".join(md.read_text().split())
+
+
+def test_confirm_gate_section_states_both_ways_to_sign_off(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "**An 8-digit code.**" in text
+    assert "**Check, then do it.**" in text
+    assert "If a check fails or cannot be done, use a code." in text
+    assert "stays reserved" in text
+
+
+def test_confirm_gate_section_keeps_the_code_rules(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "`generate-8digit-code` skill, never invent one" in text
+    assert "`APPROVE` line, unchanged" in text
+    assert "types the code back verbatim in their own message" in text
+    assert "is never confirmation" in text
+    assert "Never get a blocked call done any other way" in text
+
+
+def test_confirm_gate_section_covers_calls_that_no_code_unlocks(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "blocks the call and asks for one" in text
+    assert "If the hook says that no code unlocks the call" in text
+    assert "do not generate one" in text
+    assert "`ccst tf review`" in text
+    assert "`ccst tf apply` line it prints, as a command of its own" in text
+
+
+def test_confirm_gate_section_names_the_doctor_lines(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    for line in ("confirm-8digit:gated-tools", "confirm-8digit:shell-actions", "confirm-8digit:exceptions"):
+        assert f"`{line}`" in text, line
+
+
+def _agents_body(tmp_path: Path) -> str:
+    md = tmp_path / "CLAUDE.md"
+    install_claude_md(md, apply=True, sections=["agents"])
+    return " ".join(md.read_text().split())
+
+
+def test_agents_section_says_when_and_how_to_dispatch(tmp_path: Path) -> None:
+    body = _agents_body(tmp_path)
+    for required in (
+        "### When to use agents", "### Foreground and background", "### Running agents in parallel",
+        "Work inline instead", "Never poll a background agent", "in a single message",
+        "By default, keep at most **3 long-running agents**", "Short lookups and one-shot reviews do not count",
+        "start that many in the background and dispatch the next as each finishes",
+        "within the limit below", "a limit the project states, can set another number",
+        "requires a subagent still applies", "with or without a session directory",
+        '"Run all at once" or "no throttle" applies to that request',
+        '"no throttle for this session" until the session ends',
+    ):
+        assert required in body, required
+
+
+def test_agents_section_keeps_the_working_folder_rules(tmp_path: Path) -> None:
+    body = _agents_body(tmp_path)
+    assert body.startswith("<!-- CCST:agents START --> ## Agent working folders ")
+    assert "there's nowhere to put it" in body
+
+
+def test_agents_section_does_not_claim_a_hook_enforces_it(tmp_path: Path) -> None:
+    assert "hook" not in _agents_body(tmp_path)
+
+
+def test_agents_section_names_only_shipped_skills_and_nobody(tmp_path: Path) -> None:
+    body = _agents_body(tmp_path)
+    for pattern in ("/Users/", "/home/", "@", "C:\\"):
+        assert pattern not in body, pattern
+    skills = Path(__file__).parent.parent / "src" / "cc_session_tools" / "skills"
+    named = re.findall(r"`([a-z0-9]+(?:-[a-z0-9]+)+)`", body)
+    assert named
+    assert [name for name in named if not (skills / name).is_dir()] == []
 
 
 # ---------- CLI integration ----------

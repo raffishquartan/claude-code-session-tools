@@ -29,4 +29,4 @@ Evidence: `store.project_root` and `init_paths.default_projects_root` hold two c
 
 `lib/pdata/store.py`, `lib/pdata/init_paths.py`, `lib/pm/project.py`, `lib/doctor.py`, `cli/ccst.py`, `docs/project-management.md`,
 README, the `pdata-sync` hook. Nothing changes for an installation whose projects folder is `~/cc`, or that sets
-`CCST_PROJECTS_ROOT`. Minor release (6.7.0). The session-output index keeps its own rule (the session root only).
+`CCST_PROJECTS_ROOT`. Minor release (6.9.0). The session-output index keeps its own rule (the session root only).
