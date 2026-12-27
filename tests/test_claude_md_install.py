@@ -273,6 +273,45 @@ def test_date_format_section_reinstall_is_idempotent_and_uninstalls_alone(tmp_pa
     assert "<!-- CCST:confirm-gate START -->" in text
 
 
+def _installed_confirm_gate(tmp_path: Path) -> str:
+    """The installed section with its line breaks collapsed, so wrapping does not matter."""
+    md = tmp_path / "CLAUDE.md"
+    install_claude_md(md, apply=True, sections=["confirm-gate"])
+    return " ".join(md.read_text().split())
+
+
+def test_confirm_gate_section_states_both_ways_to_sign_off(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "**An 8-digit code.**" in text
+    assert "**Check, then do it.**" in text
+    assert "If a check fails or cannot be done, use a code." in text
+    assert "stays reserved" in text
+
+
+def test_confirm_gate_section_keeps_the_code_rules(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "`generate-8digit-code` skill, never invent one" in text
+    assert "`APPROVE` line, unchanged" in text
+    assert "types the code back verbatim in their own message" in text
+    assert "is never confirmation" in text
+    assert "Never get a blocked call done any other way" in text
+
+
+def test_confirm_gate_section_covers_calls_that_no_code_unlocks(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "blocks the call and asks for one" in text
+    assert "If the hook says that no code unlocks the call" in text
+    assert "do not generate one" in text
+    assert "`ccst tf review`" in text
+    assert "`ccst tf apply` line it prints, as a command of its own" in text
+
+
+def test_confirm_gate_section_names_the_doctor_lines(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    for line in ("confirm-8digit:gated-tools", "confirm-8digit:shell-actions", "confirm-8digit:exceptions"):
+        assert f"`{line}`" in text, line
+
+
 def _agents_body(tmp_path: Path) -> str:
     md = tmp_path / "CLAUDE.md"
     install_claude_md(md, apply=True, sections=["agents"])

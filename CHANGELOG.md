@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.8.0] - 2026-12-27
+
+### Added
+
+- `ccst doctor` check `confirm-8digit:gated-tools`: lists the tools that need an 8-digit code, and where the list was read
+  from. It FAILs when the value in `settings.json` is not a string.
+
+### Changed
+
+- The managed `confirm-gate` section of `CLAUDE.md` gives two ways to act on something that needs sign-off: an 8-digit
+  code, or a check that the action is safe and correct followed by doing it. It tells sessions not to stop and ask for a
+  go-ahead otherwise, what to do when no code unlocks a call (a direct `terraform apply`), and which `ccst doctor --all`
+  lines show what the hook blocks. What the hook blocks does not change.
+
 ## [6.7.1] - 2026-12-27
 
 ### Changed
