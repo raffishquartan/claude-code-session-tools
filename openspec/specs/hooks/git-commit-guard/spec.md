@@ -41,8 +41,8 @@ own `.git/hooks`. It SHALL NOT change a file that exists or write to any other f
 - **THEN** the folder is listed once, the missing hooks are added to it, and a repository created later is covered
 
 #### Scenario: One repository chose its own folder
-- **WHEN** a repository's own configuration sets `core.hooksPath`
-- **THEN** nothing is written to that folder
+- **WHEN** a repository's own configuration, or a file the global one includes for that repository only, sets `core.hooksPath`
+- **THEN** nothing is written to that folder, from wherever the installer runs
 
 #### Scenario: One repository cannot be read or written
 - **WHEN** git cannot read one repository, or its hooks folder is not writable

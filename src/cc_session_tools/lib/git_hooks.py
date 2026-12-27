@@ -23,7 +23,7 @@ class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
-    NOT_OURS = "not ours to add"  # missing, in a folder chosen for one repository
+    NOT_OURS = "not ours to add"  # missing, in a folder the installer does not write to
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
 
 
@@ -76,11 +76,12 @@ def _hooks_folder(repo: Path) -> Path | None:
 def shared_folder() -> Path | None:
     """The folder the user's global ``core.hooksPath`` names, or None. A relative one is a different
     folder in each repository, and something like ``/dev/null`` turns hooks off."""
-    answer = _git("config", "--global", "--includes", "--type=path", "--get", "core.hooksPath")
-    if not answer or not os.path.isabs(answer):
+    # Asked from "/", where a setting that is included for one repository only does not count.
+    scope, _, answer = (_git("-C", "/", "config", "--show-scope", "--type=path", "--get", "core.hooksPath") or "").partition("\t")
+    folder = Path(answer)
+    if scope != "global" or not folder.is_absolute() or ".." in folder.parts:
         return None
-    folder = Path(os.path.abspath(answer))
-    return folder if folder.is_dir() or not os.path.lexists(folder) else None
+    return folder if os.path.isdir(folder) or not os.path.lexists(folder) else None
 
 
 def _repositories(repo_root: Path) -> list[Path]:
@@ -116,7 +117,7 @@ def survey(repo_root: Path) -> list[HookFile]:
         if folder is None:
             found[repo] = State.UNKNOWN
             continue
-        if folder == shared:
+        if shared and folder.resolve() == shared.resolve():
             continue
         for hook in HOOKS:
             found[folder / hook] = _state(folder / hook, may_add=folder.resolve() == _own_folder(repo))
@@ -135,7 +136,8 @@ def written(repo_root: Path) -> list[Path]:
     shared = shared_folder()
     folders = [shared] if shared else []
     folders += [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
-    return [folder / hook for folder in folders for hook in HOOKS if _holds_our_text(folder / hook)]
+    unique = {folder.resolve(): folder for folder in reversed(folders)}.values()
+    return [folder / hook for folder in unique for hook in HOOKS if _holds_our_text(folder / hook)]
 
 
 def add(path: Path) -> None:

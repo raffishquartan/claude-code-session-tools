@@ -6,6 +6,7 @@ cannot answer a question the commit goes ahead.
 """
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 from collections.abc import Mapping
@@ -35,7 +36,9 @@ def check_commit(env: Mapping[str, str], folder: str) -> str | None:
         return None
     if _git(folder, "config", "--type=bool", "--get", ALLOW_KEY) == "true":
         return None
-    config = f"git -C {shlex.quote(folder)} config"
+    # Names the shared git folder: it outlives a linked worktree, and also works where the files are kept apart from it.
+    git_folder = os.path.abspath(os.path.join(folder, _git(folder, "rev-parse", "--git-common-dir")))
+    config = f"git --git-dir={shlex.quote(git_folder)} config"
     return (
         f"[git-guard] a session must not commit on {branch}. Nothing was committed.\n"
         f"- Move to a branch first, which keeps the changes: `git switch -c <type>/<name>`. That is not possible during a "

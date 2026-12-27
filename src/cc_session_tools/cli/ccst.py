@@ -538,7 +538,7 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
             elif hook.state is State.NOT_OURS:
-                print(f"not added  {hook.path}\n    This folder was chosen for one repository, by its settings or a link. To add the hook, create the file, executable, with:")
+                print(f"not added  {hook.path}\n    The installer does not write to this folder. To add the hook, create the file, executable, with:")
                 print(f"\n{git_hooks.hook_text(name)}")
             elif hook.state is State.UNKNOWN:
                 print(f"skipped, git cannot read it  {hook.path}")

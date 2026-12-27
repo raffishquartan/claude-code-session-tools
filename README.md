@@ -779,7 +779,8 @@ It covers the repositories directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`, in t
 sets `core.hooksPath` to one folder, git uses that folder instead, so the hooks are added there: they act in every repository that does
 not set its own, new ones included. A folder that one repository chose is never written to; if a tool generates the hooks there (husky,
 lefthook), add the check through that tool. If a tool manages your shared folder (a dotfile manager), add the lines for an existing hook
-in that tool's copy. Run `uninstall-hooks` before you change the global `core.hooksPath`: it looks only in the current folder.
+in that tool's copy. A tool that adds its own `pre-push` hook (Git LFS does) may refuse when one
+exists, so run its installer first. Run `uninstall-hooks` before you change the global `core.hooksPath`: it looks only in the current folder.
 
 This prevents mistakes and is not a firm control: git runs no commit hook for a clean `cherry-pick` or `revert`, or for `rebase`, `am`,
 `reset` and a fast-forward, `--no-verify` skips it, and a session could set the opt-out. Branch protection on the server is the firm control.
