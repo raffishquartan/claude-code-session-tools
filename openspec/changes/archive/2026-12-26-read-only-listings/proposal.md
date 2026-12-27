@@ -20,4 +20,4 @@ total them with `awk`. `awk` is readable only in a line of read-only commands, `
 
 ## Impact
 
-`src/hooks/hard_deny_shapes.py` and its tests. Patch release (6.8.1).
+`src/hooks/hard_deny_shapes.py` and its tests. Patch release (6.10.1).

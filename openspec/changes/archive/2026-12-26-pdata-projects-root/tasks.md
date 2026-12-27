@@ -12,4 +12,4 @@
 ## 3. Docs and release
 
 - [x] 3.1 Guide, README configuration table
-- [x] 3.2 CHANGELOG, version 6.7.0, `uv lock`
+- [x] 3.2 CHANGELOG, version 6.9.0, `uv lock`
