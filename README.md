@@ -141,7 +141,8 @@ Open a new terminal, `cd` into a project under one of your roots, and you are re
 
 ### 5. Set up the git hooks
 
-These keep Claude Code sessions from committing on `main`, also when a script makes the commit. They do not affect your own commits.
+These keep Claude Code sessions from committing on `main` or `master`, also when a script makes the commit. They do not affect your own
+commits. `CLAUDE_SESSION_TOOLS_REPO_ROOT` (step 2) must be set.
 
 ```sh
 ccst gate install-hooks            # dry run: lists every hooks folder and what is missing
