@@ -1086,7 +1086,7 @@ ccst claude-md backups list                         # saved copies of hand-edite
 | -------------- | ---------------------------------------------------------------- |
 | `messaging`    | to use `ccmsg` proactively to leave notes for other sessions     |
 | `workflow`     | the `working/` to `out/` convention and a mandatory `WORKLOG.md` |
-| `agents`       | the per-subagent `agents/<tag>--<slug>/` folder convention       |
+| `agents`       | when to use subagents, their folders, and at most 3 long ones    |
 | `confirm-gate` | how the 8-digit confirmation gate works                          |
 | `date-format`  | `yyyy.MM.dd` in filenames, `yyyy-MM-dd` everywhere else          |
 

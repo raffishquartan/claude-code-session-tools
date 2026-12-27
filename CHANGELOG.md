@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.7.1] - 2026-12-27
+
+### Changed
+
+- The managed `agents` section of `CLAUDE.md` also says when to use a subagent, when to run it in the background, and to
+  keep at most 3 long-running agents in flight by default. The user or a project can set another number.
+
 ## [6.7.0] - 2026-12-27
 
 ### Added
