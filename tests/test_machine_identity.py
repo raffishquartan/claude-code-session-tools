@@ -95,3 +95,11 @@ def test_confirm_strips_surrounding_whitespace(tmp_path, monkeypatch):
     monkeypatch.delenv("CCST_MACHINE_NAME", raising=False)
     machine_identity.confirm("  laptop-a  ")
     assert machine_identity.resolve().machine_id == "laptop-a"
+
+
+@pytest.mark.parametrize("damage", [lambda p: p.write_bytes(b"\xff\xfe\x00"), lambda p: p.mkdir()])
+def test_resolve_falls_back_to_hostname_on_an_unreadable_store(tmp_path, monkeypatch, damage):
+    monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("CCST_MACHINE_NAME", raising=False)
+    damage(tmp_path / "machine-identity.json")
+    assert machine_identity.resolve() == machine_identity.MachineIdentity(socket.gethostname(), confirmed=False)

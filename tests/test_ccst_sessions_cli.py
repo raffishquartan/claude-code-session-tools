@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cc_session_tools.lib import rules
+from cc_session_tools.lib import rules, sessions_db
 
 
 def _run(env: dict, *args: str) -> subprocess.CompletedProcess[str]:
@@ -149,3 +149,13 @@ def test_sessions_migrate_uuid_write_migrates_and_list_shows_uuid(base_env, tmp_
     r_list = _run(base_env, "sessions", "list", "--json")
     data = json.loads(r_list.stdout)
     assert any(row["basename"] == "20260101-old" and row["uuid"] == "uuid-old" for row in data)
+
+
+def test_sessions_list_shows_the_machine(base_env, tmp_path):
+    db = tmp_path / "db" / "sessions.db"
+    for uuid, machine in (("u1", "laptop-a"), ("u2", None)):
+        sessions_db.ensure_session_row(tmp_path, "20260713-tag", uuid=uuid, path=db, machine=machine)
+    text = _run(base_env, "sessions", "list").stdout
+    assert "machine=laptop-a" in text and "machine=unknown" in text
+    rows = json.loads(_run(base_env, "sessions", "list", "--json").stdout)
+    assert {r["uuid"]: r["machine"] for r in rows} == {"u1": "laptop-a", "u2": None}

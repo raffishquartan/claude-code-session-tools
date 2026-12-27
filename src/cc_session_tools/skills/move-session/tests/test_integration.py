@@ -1015,6 +1015,8 @@ class TestSessionsDbSync:
         dst_cwd = projects_root / "dst-proj"
         dst_cwd.mkdir()
         db_path = self._db_path()
+        sessions_db.ensure_session_row(
+            src_cwd, "20260503-source", uuid=uuid, path=db_path, machine="laptop-a")
         sessions_db.touch_last_opened(
             src_cwd, "20260503-source", uuid=uuid, path=db_path, when=1000.0)
         sessions_db.touch_last_active(
@@ -1037,6 +1039,7 @@ class TestSessionsDbSync:
             "destination row must exist so ccr/ccs can enumerate the session")
         assert dst_row.last_opened == 1000.0
         assert dst_row.last_active == 2000.0
+        assert dst_row.machine == "laptop-a"
 
     def test_rename_only_rekeys_sessions_row(
             self, tmp_home, projects_root, roots_file, make_session):

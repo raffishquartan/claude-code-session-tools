@@ -172,6 +172,7 @@ def test_baseline_contract_shipped_schema_upgrades_via_rebuild_then_import(
     conn = db_lib.connect(env["db_path"], readonly=True)
     try:
         assert sessions_db.sessions_schema_is_uuid_keyed(conn)
+        assert "machine" in sessions_db.sessions_column_names(conn)
         assert db_lib.migration_applied(conn, sessions_db.SESSIONS_UUID_MIGRATION)
         assert db_lib.migration_applied(conn, sessions_db.LEGACY_FLAT_FILE_MIGRATION)
     finally:
@@ -348,6 +349,7 @@ def test_migrate_all_rebuilds_then_imports_pre_uuid_db(migrate_all_env, shape, m
     conn = db_lib.connect(env["db_path"], readonly=True)
     try:
         assert sessions_db.sessions_schema_is_uuid_keyed(conn)
+        assert "machine" in sessions_db.sessions_column_names(conn)
         assert db_lib.migration_applied(conn, sessions_db.SESSIONS_UUID_MIGRATION)
         assert db_lib.migration_applied(conn, sessions_db.LEGACY_FLAT_FILE_MIGRATION)
     finally:

@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_active   REAL,
     discovered_at TEXT NOT NULL,
     updated_at    TEXT,
+    machine       TEXT,
     PRIMARY KEY (project_dir, basename, uuid)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_basename    ON sessions(basename);
@@ -139,7 +140,7 @@ SESSIONS_UUID_MIGRATION = "sessions-uuid-pk"
 # no-op against an existing table, so an already-initialised sessions.db needs these backfilled.
 _BACKFILL_COLUMNS: dict[str, dict[str, str]] = {
     "session_tags": {"created_at": "TEXT"},
-    "sessions": {"updated_at": "TEXT"},
+    "sessions": {"updated_at": "TEXT", "machine": "TEXT"},
     "doctor_mutes": {"created_at": "TEXT"},
     "install_sync": {"created_at": "TEXT"},
     "context_overrides": {"created_at": "TEXT"},
@@ -322,6 +323,7 @@ class SessionRow:
     start_date: str
     last_opened: float
     last_active: float
+    machine: str | None  # where the session last ran; None when not recorded
 
 
 def _row_to_session(row: sqlite3.Row) -> SessionRow:
@@ -332,7 +334,24 @@ def _row_to_session(row: sqlite3.Row) -> SessionRow:
         start_date=row["start_date"],
         last_opened=row["last_opened"] or 0.0,
         last_active=row["last_active"] or 0.0,
+        machine=row["machine"],
     )
+
+
+def _select_sessions(conn: sqlite3.Connection) -> str:
+    """The SELECT every session reader starts from. A read-only connection adds no columns, so a
+    database nothing has written to since the upgrade may lack `machine`."""
+    machine = "machine" if "machine" in sessions_column_names(conn) else "NULL AS machine"
+    return (
+        "SELECT project_dir, basename, uuid, start_date, last_opened, last_active, "
+        f"{machine} FROM sessions"
+    )
+
+
+def _current_machine() -> str:
+    from cc_session_tools.lib import machine_identity
+
+    return machine_identity.resolve().machine_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,12 +419,14 @@ def ensure_session_row(
     uuid: str,
     path: Path | None = None,
     conn: sqlite3.Connection | None = None,
+    machine: str | None = None,
 ) -> None:
     """Insert a row for (project_dir, basename, uuid) if absent. Never overwrites an
     existing row's timestamps — this is the safety-net call ccd.py makes right
     after creating a session directory, in case the SessionStart hook never
     fires (hooks disabled/broken); the hook's own touch_last_opened() upsert
     is the normal path and would create the same row moments later regardless.
+    `machine` is where the session last ran, when the caller knows it.
 
     Also a no-op — with a loud stderr diagnostic — when `project_dir` is not
     absolute; see `_is_valid_project_dir`.
@@ -423,10 +444,10 @@ def ensure_session_row(
     try:
         _reconcile_ambiguous_row(c, project_dir, basename)
         c.execute(
-            "INSERT INTO sessions (project_dir, basename, uuid, start_date, discovered_at) "
-            "VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO sessions (project_dir, basename, uuid, start_date, discovered_at, machine) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(project_dir, basename, uuid) DO NOTHING",
-            (str(project_dir), basename, uuid, start_date, _now_iso()),
+            (str(project_dir), basename, uuid, start_date, _now_iso(), machine),
         )
         if owns_conn:
             c.commit()
@@ -447,7 +468,7 @@ def touch_last_opened(
     """Upsert the last_opened timestamp (epoch seconds) for (project_dir, basename, uuid).
     Two forks of the same (project_dir, basename) sharing different uuids land in two
     distinct rows instead of clobbering each other's timestamps - the fix this schema
-    change exists for.
+    change exists for. Records this machine too, unless `when` gives a past time.
 
     Also a no-op — with a loud stderr diagnostic — when `project_dir` is not
     absolute; see `_is_valid_project_dir`.
@@ -461,17 +482,19 @@ def touch_last_opened(
     if not _is_valid_project_dir(project_dir, basename, source="touch_last_opened"):
         return
     ts = when if when is not None else time.time()
+    machine = _current_machine() if when is None else None
     owns_conn = conn is None
     c = conn if conn is not None else connect(path=path)
     try:
         _reconcile_ambiguous_row(c, project_dir, basename)
         c.execute(
             "INSERT INTO sessions "
-            "(project_dir, basename, uuid, start_date, discovered_at, last_opened, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "(project_dir, basename, uuid, start_date, discovered_at, last_opened, updated_at, machine) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(project_dir, basename, uuid) DO UPDATE SET "
-            "last_opened=excluded.last_opened, updated_at=excluded.updated_at",
-            (str(project_dir), basename, uuid, start_date, _now_iso(), ts, _now_iso()),
+            "last_opened=excluded.last_opened, updated_at=excluded.updated_at, "
+            "machine=COALESCE(excluded.machine, machine)",
+            (str(project_dir), basename, uuid, start_date, _now_iso(), ts, _now_iso(), machine),
         )
         if owns_conn:
             c.commit()
@@ -492,7 +515,7 @@ def touch_last_active(
     """Upsert the last_active timestamp (epoch seconds) for (project_dir, basename, uuid).
     Two forks of the same (project_dir, basename) sharing different uuids land in two
     distinct rows instead of clobbering each other's timestamps - the fix this schema
-    change exists for.
+    change exists for. Records this machine too, unless `when` gives a past time.
 
     Also a no-op — with a loud stderr diagnostic — when `project_dir` is not
     absolute; see `_is_valid_project_dir`.
@@ -506,17 +529,19 @@ def touch_last_active(
     if not _is_valid_project_dir(project_dir, basename, source="touch_last_active"):
         return
     ts = when if when is not None else time.time()
+    machine = _current_machine() if when is None else None
     owns_conn = conn is None
     c = conn if conn is not None else connect(path=path)
     try:
         _reconcile_ambiguous_row(c, project_dir, basename)
         c.execute(
             "INSERT INTO sessions "
-            "(project_dir, basename, uuid, start_date, discovered_at, last_active, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "(project_dir, basename, uuid, start_date, discovered_at, last_active, updated_at, machine) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(project_dir, basename, uuid) DO UPDATE SET "
-            "last_active=excluded.last_active, updated_at=excluded.updated_at",
-            (str(project_dir), basename, uuid, start_date, _now_iso(), ts, _now_iso()),
+            "last_active=excluded.last_active, updated_at=excluded.updated_at, "
+            "machine=COALESCE(excluded.machine, machine)",
+            (str(project_dir), basename, uuid, start_date, _now_iso(), ts, _now_iso(), machine),
         )
         if owns_conn:
             c.commit()
@@ -563,10 +588,7 @@ def list_sessions(
     except sqlite3.OperationalError:
         return []
     try:
-        query = (
-            "SELECT project_dir, basename, uuid, start_date, last_opened, last_active "
-            "FROM sessions"
-        )
+        query = _select_sessions(conn)
         params: list[object] = []
         if project_dir is not None:
             query += " WHERE project_dir = ?"
@@ -647,8 +669,7 @@ def find_exact(basename: str, *, path: Path | None = None) -> list[SessionRow]:
         return []
     try:
         rows = conn.execute(
-            "SELECT project_dir, basename, uuid, start_date, last_opened, last_active "
-            "FROM sessions WHERE basename = ?",
+            _select_sessions(conn) + " WHERE basename = ?",
             (basename,),
         ).fetchall()
         return [_row_to_session(r) for r in rows]
@@ -665,8 +686,7 @@ def find_by_uuid_prefix(prefix: str, *, path: Path | None = None) -> list[Sessio
         return []
     try:
         rows = conn.execute(
-            "SELECT project_dir, basename, uuid, start_date, last_opened, last_active "
-            "FROM sessions WHERE uuid LIKE ?",
+            _select_sessions(conn) + " WHERE uuid LIKE ?",
             (prefix + "%",),
         ).fetchall()
         return [_row_to_session(r) for r in rows]
