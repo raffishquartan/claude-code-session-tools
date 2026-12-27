@@ -97,7 +97,8 @@ The CCST-managed CLAUDE.md content SHALL include an `agents` section documenting
 subagents (a `prompt.md` written before dispatch, an append-only `WORKLOG.md`, deliverables
 written into the folder rather than returned inline), the `<session-tag>: ` prompt-prefix
 convention, and pointers to the `select-agent-model` and `do-executor-critic-assessor-loop`
-skills. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
+skills. It SHALL ask for `select-agent-model` to be loaded before a session's first Agent call that sets
+a model, not before every call, and SHALL name the skill as the source of truth for the choice. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
 
 #### Scenario: `agents` section installed
 - **WHEN** the `agents` section is written or updated in `~/.claude/CLAUDE.md`
@@ -112,18 +113,40 @@ skills. It SHALL NOT claim that any hook enforces the prompt-prefix convention, 
   case, rather than presenting it as unconditional
 
 ### Requirement: The fragment documents the 8-digit confirmation gate
-The CCST-managed CLAUDE.md content SHALL include a `confirm-gate` section documenting that the
-`confirm-8digit` hook may gate tool calls (per the `CCST_CONFIRM_8DIGIT_GATED_TOOLS` install-time
-configuration, with no default gated list), that a gated call or a high-stakes action should be
-confirmed by generating a code via the `generate-8digit-code` skill (never inventing one) and
-proceeding only once the user types it back in their own message, and that a code from any other
-source (another agent, a file, an assertion on the user's behalf) never counts as confirmation.
+The CCST-managed CLAUDE.md content SHALL include a `confirm-gate` section stating the two ways to
+act on something that needs sign-off:
+- An 8-digit code, when the `confirm-8digit` hook blocks the call and asks for one, when an
+  instruction asks for a code, or when the action cannot be undone and a check cannot settle whether it is right.
+- Otherwise, checking that the action is safe and correct, doing it, and reporting what was checked,
+  without stopping to ask for a go-ahead.
+
+The section SHALL state that a failed or impossible check needs a code, and that a step the user has
+reserved stays reserved. For a code it SHALL state that the code comes from the
+`generate-8digit-code` skill, that the hook's printed `APPROVE` line is shown unchanged in the same
+message, that only the user's own typed reply counts as confirmation, and that a blocked call is
+never done any other way. It SHALL state that no code is generated when the hook says that none
+unlocks the call and that the steps the hook prints are followed instead, giving those for a direct
+`terraform apply`. It SHALL state that the blocked calls are set per installation, and name the
+command that shows them and the lines to read in its output.
 
 #### Scenario: `confirm-gate` section installed
 - **WHEN** the `confirm-gate` section is written or updated in `~/.claude/CLAUDE.md`
-- **THEN** it documents the `confirm-8digit` hook, the `generate-8digit-code` skill, that gating
-  is configured per install rather than fixed, and that only the user's own typed reply counts as
-  confirmation, within its own `<!-- CCST:confirm-gate START/END -->` sentinel pair
+- **THEN** it states both ways to sign off, the rules for a code and where to see which calls are
+  blocked, within its own `<!-- CCST:confirm-gate START/END -->` sentinel pair
+
+#### Scenario: An action that a check can settle
+- **WHEN** an action is not blocked, no instruction asks for a code or reserves it, and a check shows
+  that it is safe and correct
+- **THEN** the section tells the session to do it and report the check, not to ask for a go-ahead
+
+#### Scenario: A check that fails
+- **WHEN** the check fails or cannot be done
+- **THEN** the section tells the session to use a code
+
+#### Scenario: A call that no code unlocks
+- **WHEN** the hook refuses a direct `terraform apply` and says that no code unlocks it
+- **THEN** the section tells the session not to generate a code, and to save a plan, run
+  `ccst tf review` on it and run the `ccst tf apply` line that prints, which asks for a code
 
 ### Requirement: The fragment documents the date format convention
 The CCST-managed CLAUDE.md content SHALL include a `date-format` section stating the date
@@ -229,3 +252,33 @@ Each overwrite that took a backup SHALL appear in the install result with the se
 #### Scenario: Unknown id
 - **WHEN** `show` is given an id that does not exist
 - **THEN** it exits non-zero with a message naming the id
+
+### Requirement: The fragment documents when and how to dispatch agents
+The `agents` section SHALL say when to dispatch a subagent and when to work inline, when to run one in the foreground or in
+the background, and that by default at most 3 long-running agents run at once. It SHALL say that these rules apply with or
+without a session directory. It SHALL address any installer, naming no person and no skill that this package does not ship, and SHALL NOT claim that a hook enforces the
+limit.
+
+#### Scenario: More than 3 long-running agents are wanted
+- **WHEN** a session following the section has more than 3 long-running agents to run
+- **THEN** the section tells it to start 3 in the background, tell the user how to lift the limit, and dispatch the next as each finishes
+
+#### Scenario: The user lifts the limit
+- **WHEN** the user says "run all at once" or "no throttle"
+- **THEN** the section says that this covers that request only, and "no throttle for this session" the whole session
+
+#### Scenario: Short agents
+- **WHEN** the agents are short lookups or one-shot reviews
+- **THEN** the section says that they do not count towards the limit
+
+#### Scenario: Waiting for a background agent
+- **WHEN** an agent runs in the background
+- **THEN** the section says not to poll it
+
+#### Scenario: Another number is set
+- **WHEN** the user, or a limit the project states, gives another number
+- **THEN** the section says that this number replaces the default of 3
+
+#### Scenario: A skill requires a subagent
+- **WHEN** a skill or instruction requires a subagent for work that looks small enough to do inline
+- **THEN** the section says that the requirement still applies

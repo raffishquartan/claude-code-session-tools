@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from cc_session_tools.lib.model_review import CheckExit
 from cc_session_tools.lib.scheduler import bundled_jobs
 from cc_session_tools.lib.scheduler.bundled_jobs import (
     diff_from_bundled, diff_from_bundled_detail, render_field_diffs,
 )
 from cc_session_tools.lib.scheduler.jobspec import validate_job_fields
+from cc_session_tools.lib.scheduler.runner import RunOutcome
+from cc_session_tools.lib.scheduler.worker import classify_outcome
 
 
 def test_bundled_jobs_contains_session_output_reconcile_job():
@@ -323,3 +328,24 @@ def test_replaced_script_is_none_for_the_bundled_or_an_unrelated_command():
     other = _spec_for(job, command=["bash", "/example/run-headless-review.sh"])
     assert bundled_jobs.replaced_script(other, job) is None
     assert bundled_jobs.replaced_script(_spec_for(job, command=["echo", "collect-signals.shx"]), job) is None
+
+
+def test_agent_model_review_job_never_suspends_for_findings_or_an_offline_laptop():
+    job = _job("agent-model-review-weekly")
+    assert job.command == ("ccst", "models", "check")
+    assert job.cadence == "every:7d"
+    assert job.success_exit_codes == tuple(CheckExit)
+
+
+@pytest.mark.parametrize("code", [CheckExit.REVIEW_NEEDED, CheckExit.COULD_NOT_CHECK])
+def test_agent_model_review_job_keeps_what_the_check_printed(code: CheckExit) -> None:
+    outcome = RunOutcome(exit_code=code, stdout="the reason", stderr="", duration_ms=1, timed_out=False)
+    capture = classify_outcome(_spec_for(_job("agent-model-review-weekly")), outcome, push=False)
+    assert not capture.crashed
+    assert capture.detail == "the reason"
+
+
+@pytest.mark.parametrize("code", [1, 2])
+def test_agent_model_review_job_fails_when_the_command_breaks(code: int) -> None:
+    outcome = RunOutcome(exit_code=code, stdout="", stderr="Traceback", duration_ms=1, timed_out=False)
+    assert classify_outcome(_spec_for(_job("agent-model-review-weekly")), outcome, push=False).crashed
