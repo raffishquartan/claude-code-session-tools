@@ -31,4 +31,4 @@ covers tool names only and not the shell action kinds the hook can block.
 - `src/cc_session_tools/lib/claude_md_install.py`, `tests/test_claude_md_install.py`, README.
 - `src/cc_session_tools/lib/doctor.py`, `tests/test_ccst_doctor.py`: the new line.
 - What the hook blocks does not change: this is guidance text and a read-only check.
-- Minor version bump to 6.11.0. Versions 6.8.0 to 6.10.0 are used by open pull requests.
+- Minor version bump to 6.8.0.
