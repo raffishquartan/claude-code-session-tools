@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from cc_session_tools.cli import ccst
-from cc_session_tools.lib import model_review, update_check
+from cc_session_tools.lib import claude_md_install, model_review, update_check
 from cc_session_tools.lib.model_review import ModelListError, Record
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -240,3 +240,12 @@ def test_skill_description_asks_for_one_load_not_one_per_call() -> None:
     description = SKILL.read_text().split("---")[1]
     assert "before the first" in description
     assert "before every call" not in description
+
+
+# ---------- the managed CLAUDE.md section that points at the skill ----------
+
+
+def test_claude_md_section_asks_for_one_load_and_offers_every_family() -> None:
+    text = " ".join(claude_md_install._block_text("agents").split())
+    assert "before the first Agent call of a session that sets a model" in text
+    assert all(family.capitalize() in text for family in model_review.load_record().families)

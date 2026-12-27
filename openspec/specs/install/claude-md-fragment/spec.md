@@ -97,7 +97,8 @@ The CCST-managed CLAUDE.md content SHALL include an `agents` section documenting
 subagents (a `prompt.md` written before dispatch, an append-only `WORKLOG.md`, deliverables
 written into the folder rather than returned inline), the `<session-tag>: ` prompt-prefix
 convention, and pointers to the `select-agent-model` and `do-executor-critic-assessor-loop`
-skills. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
+skills. It SHALL ask for `select-agent-model` to be loaded before a session's first Agent call that sets
+a model, not before every call. It SHALL NOT claim that any hook enforces the prompt-prefix convention, since none does.
 
 #### Scenario: `agents` section installed
 - **WHEN** the `agents` section is written or updated in `~/.claude/CLAUDE.md`

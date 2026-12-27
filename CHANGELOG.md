@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `select-agent-model` gives a use for each of Haiku, Sonnet, Opus and Fable, leaves Fable to the user, and is loaded
-  once per session instead of before every call.
+  once per session instead of before every call. The managed `agents` section of `CLAUDE.md` says the same.
 
 ## [6.5.0] - 2026-12-25
 
