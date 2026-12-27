@@ -33,6 +33,7 @@ from cc_session_tools.lib.doctor import (
     check_pypi_version,
     check_session_root_access,
     check_confirm_gate_exceptions,
+    check_confirm_gate_tools,
     check_settings_json,
     check_skill_symlink,
     format_drift_report,
@@ -362,6 +363,68 @@ def test_run_all_checks_includes_gate_exceptions(tmp_path: Path) -> None:
     )
     gate = [r for r in results if r.name == "confirm-8digit:exceptions"]
     assert [r.status for r in gate] == [Status.FAIL]
+
+
+# ---------- confirm-8digit gated tools ----------
+
+
+def test_gated_tools_unset_says_none() -> None:
+    result = check_confirm_gate_tools({}, None)
+    assert result.name == "confirm-8digit:gated-tools"
+    assert result.status == Status.OK
+    assert "none configured" in result.reason
+    assert "settings.local.json" in result.reason
+
+
+def test_gated_tools_from_settings_are_listed_and_win_over_process_env() -> None:
+    result = check_confirm_gate_tools(
+        {"env": {"CCST_CONFIRM_8DIGIT_GATED_TOOLS": "mcp__example__send_mail, mcp__example__place_order"}},
+        "mcp__example__other",
+    )
+    assert result.status == Status.OK
+    assert "2 from settings.json env: mcp__example__place_order, mcp__example__send_mail" in result.reason
+    assert "mcp__example__other" not in result.reason
+
+
+def test_gated_tools_empty_settings_value_wins_over_process_env() -> None:
+    result = check_confirm_gate_tools(
+        {"env": {"CCST_CONFIRM_8DIGIT_GATED_TOOLS": ""}}, "mcp__example__other"
+    )
+    assert "none configured" in result.reason
+
+
+def test_gated_tools_fall_back_to_process_env() -> None:
+    result = check_confirm_gate_tools({"env": {}}, "mcp__example__other")
+    assert result.status == Status.OK
+    assert "1 from environment: mcp__example__other" in result.reason
+
+
+def test_gated_tools_non_string_settings_value_fails() -> None:
+    result = check_confirm_gate_tools(
+        {"env": {"CCST_CONFIRM_8DIGIT_GATED_TOOLS": ["mcp__example__send_mail"]}}, None
+    )
+    assert result.status == Status.FAIL
+    assert "must be a comma-separated string" in result.reason
+
+
+def test_run_all_checks_lists_the_gated_tools(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(
+        {"hooks": {}, "env": {"CCST_CONFIRM_8DIGIT_GATED_TOOLS": "mcp__example__send_mail"}}
+    ))
+    bundle = Path(__file__).parent.parent / "src" / "cc_session_tools" / "config" / "hooks-bundle.json"
+    results = run_all_checks(
+        installed_version="1.4.1",
+        settings_path=settings,
+        bundle_path=bundle,
+        skills_source_dir=None,
+        skills_target_dir=tmp_path / "skills",
+        env={"CLAUDE_SESSION_TOOLS_REPO_ROOT": None, "CLAUDE_SESSION_TOOLS_PROJ_ROOT": None},
+        skip_pypi=True,
+    )
+    gate = [r for r in results if r.name == "confirm-8digit:gated-tools"]
+    assert len(gate) == 1
+    assert "mcp__example__send_mail" in gate[0].reason
 
 
 def test_run_all_checks_fails_on_a_stale_hook_entry(tmp_path: Path) -> None:

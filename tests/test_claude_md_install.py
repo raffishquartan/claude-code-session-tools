@@ -294,7 +294,22 @@ def test_confirm_gate_section_keeps_the_code_rules(tmp_path: Path) -> None:
     assert "`APPROVE` line, unchanged" in text
     assert "types the code back verbatim in their own message" in text
     assert "is never confirmation" in text
-    assert "Never get a blocked call done another way" in text
+    assert "Never get a blocked call done any other way" in text
+
+
+def test_confirm_gate_section_covers_calls_that_no_code_unlocks(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    assert "blocks the call and asks for one" in text
+    assert "If the hook says that no code unlocks the call" in text
+    assert "do not generate one" in text
+    assert "`ccst tf review`" in text
+    assert "`ccst tf apply` line it prints, as a command of its own" in text
+
+
+def test_confirm_gate_section_names_the_doctor_lines(tmp_path: Path) -> None:
+    text = _installed_confirm_gate(tmp_path)
+    for line in ("confirm-8digit:gated-tools", "confirm-8digit:shell-actions", "confirm-8digit:exceptions"):
+        assert f"`{line}`" in text, line
 
 
 def _agents_body(tmp_path: Path) -> str:

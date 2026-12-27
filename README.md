@@ -632,7 +632,8 @@ whenever any skill, or Claude on its own, decides to touch the file. Narrow ever
 with `field_prefix` or `field_equals_env` wherever the tool's input allows it, and do not use a
 marker rule for a tool whose every call you want to approve yourself.
 
-**Check it**: `ccst doctor --all` shows a `confirm-8digit:exceptions` line listing every rule,
+**Check it**: `ccst doctor --all` shows a `confirm-8digit:gated-tools` line listing every tool that needs a code
+(FAIL when the value in `settings.json` is not a string), and a `confirm-8digit:exceptions` line listing every rule,
 FAILs with the reason when the value is invalid, and WARNs when a rule names a tool that is not
 in `CCST_CONFIRM_8DIGIT_GATED_TOOLS` (such a rule never applies). An invalid value applies no
 exceptions at all (fail closed), and each gated call prints the reason. In block mode

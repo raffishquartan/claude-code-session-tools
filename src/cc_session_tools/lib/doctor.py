@@ -350,6 +350,28 @@ def check_confirm_gate_shell_actions(settings: dict[str, Any]) -> CheckResult:
     return CheckResult(name=name, status=Status.OK, reason=reason)
 
 
+def check_confirm_gate_tools(settings: dict[str, Any], process_value: str | None) -> CheckResult:
+    """List the tools that need a code; FAIL when the ``settings.json`` value is not a string.
+
+    The value there wins over the process environment, as in ``check_confirm_gate_exceptions``.
+    """
+    name = "confirm-8digit:gated-tools"
+    value = _settings_env_string(settings, GATED_TOOLS_ENV_VAR)
+    if value is not None and not isinstance(value, str):
+        return CheckResult(
+            name=name,
+            status=Status.FAIL,
+            reason=f"settings.json env {GATED_TOOLS_ENV_VAR} must be a comma-separated string",
+        )
+    source = "environment" if value is None else "settings.json env"
+    tools = sorted(set(parse_gated_tools(process_value if value is None else value)))
+    if not tools:
+        reason = f"none configured (no tool needs a code by name; {_GATE_SOURCES_NOTE})"
+    else:
+        reason = f"{len(tools)} from {source}: {', '.join(tools)} ({_GATE_SOURCES_NOTE})"
+    return CheckResult(name=name, status=Status.OK, reason=reason)
+
+
 def check_confirm_gate_exceptions(
     settings: dict[str, Any],
     process_value: str | None,
@@ -1577,6 +1599,7 @@ def run_all_checks(
         results.append(check_hooks_path(git_directory))
 
     results.append(check_confirm_gate_failure_mode(settings_data))
+    results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))
     results.append(check_confirm_gate_shell_actions(settings_data))
     results.append(
         check_confirm_gate_exceptions(

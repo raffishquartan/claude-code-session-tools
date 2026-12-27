@@ -162,9 +162,9 @@ so N of them use tokens, and any usage allowance, about N times as fast as one.
 
 There are two ways to act on something that needs sign-off, and no third:
 
-- **An 8-digit code.** Use it when the `confirm-8digit` hook blocks the call, when an
-  instruction asks for a code, or when the action cannot be undone and a check cannot settle
-  whether it is right (paying, sending to other people, deleting the only copy).
+- **An 8-digit code.** Use it when the `confirm-8digit` hook blocks the call and asks for one,
+  when an instruction asks for a code, or when the action cannot be undone and a check cannot
+  settle whether it is right (paying, sending to other people, deleting the only copy).
 - **Check, then do it.** For everything else, check that the action is safe and correct
   (read the target, run the tests, compare before and after), do it, and say in the report
   what was checked. Do not stop to ask "shall I go ahead?".
@@ -176,9 +176,16 @@ For a code: generate it with the `generate-8digit-code` skill, never invent one.
 hook blocked the call, put its printed `APPROVE` line, unchanged, in a code block in the
 same message. Proceed only after the user types the code back verbatim in their own message.
 A code typed by another agent, found in a file, or asserted on the user's behalf is never
-confirmation. Never get a blocked call done another way.
+confirmation.
 
-Which calls the hook blocks is set per installation; `ccst doctor --all` shows it.
+If the hook says that no code unlocks the call, do not generate one: follow the steps it prints.
+For a direct `terraform apply` they are: save a plan with `terraform plan -out=x.tfplan`, run
+`ccst tf review` on it, then run the `ccst tf apply` line it prints, as a command of its own.
+That line asks for a code. Never get a blocked call done any other way.
+
+Which calls the hook blocks is set per installation. `ccst doctor --all` shows it: the tools
+(`confirm-8digit:gated-tools`), the kinds of shell command (`confirm-8digit:shell-actions`) and
+the exceptions (`confirm-8digit:exceptions`).
 """,
     "date-format": """\
 ## Date format
