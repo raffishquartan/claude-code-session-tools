@@ -12,7 +12,7 @@ from pathlib import Path
 
 from cc_session_tools.lib.pdata import backup, project_claude_md, store
 
-PROJECTS_ROOT_ENV = "CCST_PROJECTS_ROOT"
+PROJECTS_ROOT_ENV = store.PROJECTS_ROOT_ENV
 # Permanent tool state, not a draft - a project's pdata classification/migration record. Named
 # with a .pdata- prefix so it reads that way; LEGACY_PROPOSAL_FILENAME is the pre-rename name,
 # still resolved via resolve_proposal_path() so an already-migrated project needs no manual
@@ -43,8 +43,7 @@ EXCLUDED_DIR_NAMES = frozenset({
 
 
 def default_projects_root() -> Path:
-    override = os.environ.get(PROJECTS_ROOT_ENV)
-    return Path(override).expanduser() if override else Path.home() / "cc"
+    return store.projects_root()
 
 
 def resolve_proposal_path(project_root: Path) -> Path:
@@ -74,7 +73,7 @@ def project_root_exists_already(project: str, *, rehearse: Path | None) -> bool:
     if rehearse is not None:
         return True
     store.validate_project_name(project)
-    return (default_projects_root() / project).exists()
+    return store.project_root(project).exists()
 
 
 def scaffold_new_project(project_root: Path, project: str) -> None:
@@ -99,7 +98,7 @@ def resolve_project_root(project: str, *, rehearse: Path | None) -> Path:
     store.validate_project_name(project)
     if rehearse is not None:
         return rehearse
-    root = default_projects_root() / project
+    root = store.project_root(project)
     root.mkdir(parents=True, exist_ok=True)
     return root
 

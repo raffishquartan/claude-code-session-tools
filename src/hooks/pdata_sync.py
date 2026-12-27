@@ -37,13 +37,13 @@ from pathlib import Path
 from cc_session_tools.lib import machine_identity, occupancy
 from cc_session_tools.lib.pdata import (
     dump,
-    init_paths,
     rehydrate,
     repository,
     store,
     sync_notify,
     vector_clock_store,
 )
+from cc_session_tools.lib.pm.project import project_of
 from cc_session_tools.lib.scheduler import ledger
 from hooks.telemetry import TelemetryEntry, log_event
 
@@ -96,13 +96,12 @@ def _resolve_project(cwd: str) -> tuple[str, Path] | None:
     if not cwd:
         return None
     cwd_path = Path(cwd).resolve()
-    if cwd_path.parent != init_paths.default_projects_root().resolve():
-        # Not even ~/cc/<project>-shaped. A session in a git repo, /tmp, or a cc-sessions/<tag>/
-        # subdirectory lands here.
+    project = project_of(cwd)
+    if project is None or store.project_root(project).resolve() != cwd_path:
+        # A session in a git repo, /tmp, or a cc-sessions/<tag>/ subdirectory lands here.
         return None
-    project = cwd_path.name
     if not store.db_path(project).exists():
-        # Under ~/cc but never `ccst pdata init`'d - the established "is this project
+        # A project folder but never `ccst pdata init`'d - the established "is this project
         # pdata-migrated at all" test used throughout service.py/session_output.py.
         return None
     return project, store.project_root(project)

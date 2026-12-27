@@ -684,3 +684,16 @@ def test_session_end_never_publishes_over_a_format_mismatched_dump(
 
     assert (v4 / "latest.sql").read_bytes() == before
     assert notified == []
+
+
+def test_a_project_under_the_session_root_is_synced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unoccupied: None,
+) -> None:
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV)
+    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(tmp_path / "work"))
+    project = "project-alpha"
+    _build_local(project, content="row", vector={MACHINE: 1})
+    root = tmp_path / "work" / project
+    root.mkdir(parents=True, exist_ok=True)
+    pdata_sync.on_session_end(str(root))
+    assert dump.read_latest(root).present

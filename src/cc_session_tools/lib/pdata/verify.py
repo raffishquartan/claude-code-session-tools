@@ -162,7 +162,7 @@ def check_row_count_parity(conn: sqlite3.Connection, project: str) -> list[Verif
     groups prove a migration did happen — is a distinct problem this function now raises as its
     own issue (see `_check_manifest_missing_with_evidence`), rather than being silently
     indistinguishable from the legitimate never-migrated case."""
-    project_root = init_paths.default_projects_root() / project
+    project_root = store.project_root(project)
     proposal_path = init_paths.resolve_proposal_path(project_root)
     if not proposal_path.exists():
         return _check_manifest_missing_with_evidence(conn, project_root)
@@ -202,7 +202,7 @@ def check_file_path_resolution(
     conn: sqlite3.Connection, project: str, *, since: int | None,
 ) -> list[VerifyIssue]:
     """Every active record with a non-null file_path must resolve under the project root (spec
-    §4.2's own resolution rule). Read-only: uses init_paths.default_projects_root() directly
+    §4.2's own resolution rule). Read-only: uses store.project_root()
     rather than init_paths.resolve_project_root(), which would mkdir a missing project directory
     as a side effect — inappropriate for a check that must never write. since=None (--full) checks
     every active row; otherwise only rows updated after since. Lists record groups via
@@ -212,7 +212,7 @@ def check_file_path_resolution(
     purely to read the one list this function's own `conn` argument can already answer, an
     avoidable extra connection-open per run per project (spec G5: cost must never scale with
     unnecessary work)."""
-    project_root = init_paths.default_projects_root() / project
+    project_root = store.project_root(project)
     issues: list[VerifyIssue] = []
     for group in repository.list_record_groups(conn):
         record_group = str(group["record_group"])

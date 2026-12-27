@@ -1,6 +1,6 @@
 """SessionStart hook: show what is overdue or due soon in the project the session is in.
 
-Silent outside $CLAUDE_SESSION_TOOLS_PROJ_ROOT and when there is nothing to report. Never blocks
+Silent outside a project folder and when there is nothing to report. Never blocks
 a session: a store that cannot be read gives empty context and a telemetry entry.
 """
 from __future__ import annotations

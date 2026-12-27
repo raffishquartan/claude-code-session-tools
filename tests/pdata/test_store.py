@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from cc_session_tools.lib.pdata import store
+from cc_session_tools.lib import roots
+from cc_session_tools.lib.pdata import init_paths, store
 
 
 def test_db_path_default_location(monkeypatch, tmp_path):
@@ -49,3 +50,54 @@ def test_project_root_never_creates_the_directory(monkeypatch, tmp_path):
     root = store.project_root("gcd")
     assert root == tmp_path / "gcd"
     assert not root.exists()
+
+
+def test_projects_root_order(monkeypatch, tmp_path, mocker):
+    mocker.patch("pathlib.Path.home", return_value=tmp_path)
+    monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "override"))
+    monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "sessions"))
+    assert store.projects_root() == tmp_path / "override"
+    monkeypatch.setenv(store.PROJECTS_ROOT_ENV, "")
+    assert store.projects_root() == tmp_path / "sessions"
+    monkeypatch.setenv(roots.PROJ_ROOT_ENV, "")
+    assert store.projects_root() == tmp_path / "cc"
+
+
+def test_a_missing_session_root_is_kept_not_replaced_by_the_default(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
+    monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "not-mounted"))
+    assert store.project_root("project-alpha") == tmp_path / "not-mounted" / "project-alpha"
+
+
+@pytest.mark.parametrize("name", [store.PROJECTS_ROOT_ENV, roots.PROJ_ROOT_ENV])
+def test_projects_root_expands_the_home_folder(monkeypatch, tmp_path, name):
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(name, "~/work")
+    assert store.projects_root() == tmp_path / "work"
+
+
+def test_pdata_init_uses_the_same_folder(monkeypatch, tmp_path):
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
+    monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "missing"))
+    assert init_paths.default_projects_root() == store.projects_root()
+
+
+def test_a_project_only_in_the_default_folder_stays_there(monkeypatch, tmp_path, mocker):
+    mocker.patch("pathlib.Path.home", return_value=tmp_path)
+    monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
+    monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "work"))
+    old = tmp_path / "cc" / "project-alpha"
+    old.mkdir(parents=True)
+    assert store.project_root("project-alpha") == old
+    new = tmp_path / "work" / "project-alpha"
+    new.mkdir(parents=True)
+    assert store.project_root("project-alpha") == new
+
+
+def test_the_override_never_looks_in_the_default_folder(monkeypatch, tmp_path, mocker):
+    mocker.patch("pathlib.Path.home", return_value=tmp_path)
+    (tmp_path / "cc" / "project-alpha").mkdir(parents=True)
+    monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "work"))
+    assert store.project_root("project-alpha") == tmp_path / "work" / "project-alpha"

@@ -8,15 +8,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from cc_session_tools.lib import paths
+from cc_session_tools.lib import paths, roots
 
 PROJECT_DB_DIR_ENV = "CCST_PROJECT_DB_DIR"
 
-# Same literal as init_paths.PROJECTS_ROOT_ENV, duplicated rather than imported — init_paths.py
-# already imports store.py (for PROJECT_DB_DIR_ENV/validate_project_name), so store.py importing
-# init_paths.py back would invert this package's layering (store.py is the leaf module every
-# other pdata module, including init_paths.py, is built on). A single short string literal is
-# cheaper to keep in sync by hand than to justify a third shared module for.
 PROJECTS_ROOT_ENV = "CCST_PROJECTS_ROOT"
 
 
@@ -44,14 +39,29 @@ def db_path(project: str) -> Path:
     return project_db_dir() / f"{project}.db"
 
 
+def projects_root() -> Path:
+    """The folder project folders belong in: CCST_PROJECTS_ROOT, else
+    CLAUDE_SESSION_TOOLS_PROJ_ROOT, else ~/cc. A configured path is kept even when it does not
+    exist (a synced drive that is not mounted)."""
+    configured = os.environ.get(PROJECTS_ROOT_ENV) or os.environ.get(roots.PROJ_ROOT_ENV)
+    return Path(configured).expanduser() if configured else Path.home() / "cc"
+
+
+def project_folders_roots() -> list[Path]:
+    """Every folder that can hold a project, the preferred one first. ~/cc is included when only
+    CLAUDE_SESSION_TOOLS_PROJ_ROOT names another folder: releases before 6.6.0 ignored that
+    variable and kept such an installation's project files in ~/cc."""
+    root = projects_root()
+    default = Path.home() / "cc"
+    if os.environ.get(PROJECTS_ROOT_ENV) or root.resolve() == default.resolve():
+        return [root]
+    return [root, default]
+
+
 def project_root(project: str) -> Path:
-    """The project's source-tree root: <projects_root>/<project>, where projects_root is
-    CCST_PROJECTS_ROOT if set, else Path.home() / "cc" — the same resolution
-    init_paths.default_projects_root() applies, duplicated here (see PROJECTS_ROOT_ENV above)
-    so rehydrate.py can resolve a project root without importing init_paths.py's whole surface
-    for one path. Unlike init_paths.resolve_project_root(), this never creates the directory —
-    callers here (dump/rehydrate) only ever read from it."""
+    """The project's source-tree root: the first of project_folders_roots() that holds the
+    project, else its place in the preferred one. Never creates the directory, unlike
+    init_paths.resolve_project_root()."""
     validate_project_name(project)
-    override = os.environ.get(PROJECTS_ROOT_ENV)
-    root = Path(override).expanduser() if override else Path.home() / "cc"
-    return root / project
+    candidates = [root / project for root in project_folders_roots()]
+    return next((c for c in candidates if c.is_dir()), candidates[0])
