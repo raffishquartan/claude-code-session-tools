@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib import git_hooks
+from cc_session_tools.lib.doctor import Status, check_commit_hooks
 from cc_session_tools.lib.git_hooks import State
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
@@ -399,26 +400,142 @@ def test_without_a_repository_root_it_says_so(env: dict[str, str]) -> None:
     assert result.returncode == 1 and "CLAUDE_SESSION_TOOLS_REPO_ROOT" in result.stderr
 
 
-@pytest.mark.parametrize(("value", "installed"), [(None, False), ("0", False), ("1", True)])
-def test_install_everything_adds_them_only_when_asked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], value: str | None, installed: bool,
-) -> None:
-    import io
-
+@pytest.fixture
+def sync_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> dict[str, str]:
+    """This process set up like *env*, with the other install steps replaced by nothing."""
     from cc_session_tools.cli import ccst
 
-    _repo(env)
     for name in ("_cmd_skills_install", "_cmd_hooks_install", "_cmd_shell_install", "_cmd_claude_md_install",
                  "_cmd_ccsched_jobs_install"):
         monkeypatch.setattr(ccst, name, lambda _args: 0)
     monkeypatch.setenv("CCST_SESSIONS_DIR", str(tmp_path / "db"))
-    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", env["GIT_CONFIG_GLOBAL"])
-    monkeypatch.delenv("CCST_GIT_HOOKS", raising=False)
+    for name in ("HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "CLAUDE_SESSION_TOOLS_REPO_ROOT", "CCST_DATA_HOME"):
+        monkeypatch.setenv(name, env[name])
+    monkeypatch.delenv("CCST_GIT_HOOKS")
+    return env
+
+
+def _install_everything() -> str:
+    import io
+
+    from cc_session_tools.cli import ccst
+
+    stream = io.StringIO()
+    assert ccst.run_install_everything(apply=True, stream=stream, health_check=False) == 0
+    return stream.getvalue()
+
+
+def _shared(env: dict[str, str]) -> Path:
+    folder = Path(env["HOME"]) / "shared"
+    folder.mkdir()
+    _run(env, Path(env["HOME"]), "git", "config", "--global", "core.hooksPath", str(folder))
+    return folder
+
+
+def _own_hook(folder: Path, name: str = "pre-commit") -> Path:
+    path = folder / name
+    path.write_text("#!/bin/sh\nset -eu\n")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize(("value", "installed"), [(None, True), ("1", True), ("0", False)])
+def test_install_everything_adds_them_unless_told_not_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_env: dict[str, str], value: str | None, installed: bool,
+) -> None:
+    _repo(sync_env)
     if value is not None:
         monkeypatch.setenv("CCST_GIT_HOOKS", value)
-    assert ccst.run_install_everything(apply=True, stream=io.StringIO(), health_check=False) == 0
-    states = {h.state for h in git_hooks.survey(tmp_path / "repos")}
+    _install_everything()
+    assert {h.state for h in git_hooks.survey(tmp_path / "repos")} == {State.INSTALLED if installed else State.MISSING}
+
+
+@pytest.mark.parametrize("root", [None, "gone", "closed"])
+def test_a_repository_root_that_cannot_be_used_does_not_fail_the_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_env: dict[str, str], capsys: pytest.CaptureFixture[str],
+    root: str | None,
+) -> None:
+    folder = _shared(sync_env)
     monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT")
-    assert ccst.run_install_everything(apply=True, stream=io.StringIO(), health_check=False) == 0
-    assert states == {State.INSTALLED if installed else State.MISSING}
+    if root:
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", str(tmp_path / root))
+    (tmp_path / "closed").mkdir(mode=0)
+    out = _install_everything()
+    (tmp_path / "closed").chmod(0o755)
+    assert "CLAUDE_SESSION_TOOLS_REPO_ROOT" in out and capsys.readouterr().err == ""
+    assert (folder / "pre-commit").read_text() == git_hooks.hook_text("pre-commit")
+
+
+def test_the_shared_folder_needs_no_repository_root(env: dict[str, str]) -> None:
+    folder = _shared(env)
+    del env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    assert "no repositories were looked at" in _install(env, "--apply")
+    assert (folder / "pre-commit").exists()
+    _install(env, "--apply", verb="uninstall-hooks")
+    assert not (folder / "pre-commit").exists()
+
+
+def test_an_upgrade_says_what_it_added_and_what_is_left_to_do(
+    monkeypatch: pytest.MonkeyPatch, sync_env: dict[str, str], capsys: pytest.CaptureFixture[str],
+) -> None:
+    from cc_session_tools.lib import install_sync
+
+    mine = _own_hook(_shared(sync_env))
+    before = mine.read_text()
+    monkeypatch.delenv("CCST_NO_AUTO_SYNC")
+    monkeypatch.setattr(install_sync, "_auto_sync_attempted", False)
+    install_sync.ensure_synced(noun="pdata", verb="list", installed_version="99.0.0")
+    captured = capsys.readouterr()
+    assert captured.out == "" and mine.read_text() == before
+    line = next(x for x in captured.err.splitlines() if "git hooks:" in x)
+    assert "added 2" in line and "1 existing commit hook" in line and "`ccst gate install-hooks`" in line
+
+
+def test_nothing_to_say_about_hooks_says_nothing(sync_env: dict[str, str]) -> None:
+    _repo(sync_env)
+    assert git_hooks.NOTE in _install_everything()
+    assert git_hooks.NOTE not in _install_everything()
+
+
+def test_doctor_reports_an_existing_hook_until_it_has_the_line(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    folder = _shared(env)
+    mine = _own_hook(folder)
+    _install(env, "--apply")
+    result = check_commit_hooks(None, None)
+    assert result.status is Status.WARN
+    assert str(mine) in result.reason and "`ccst gate install-hooks` prints the line" in result.reason
+    mine.write_text("#!/bin/sh\n" + git_hooks.lines_to_add("pre-commit"))
+    assert check_commit_hooks(None, None).status is Status.OK
+
+
+def test_doctor_reports_a_repositorys_own_hook_and_a_missing_shared_one(
+    env: dict[str, str], sync_env: dict[str, str],
+) -> None:
+    repo, root = _repo(env), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    assert check_commit_hooks(root, None).status is Status.OK  # a new repository has none until the next upgrade
+    mine = _own_hook(repo / ".git" / "hooks")
+    assert str(mine) in check_commit_hooks(root, None).reason
+    folder = _shared(env)
+    result = check_commit_hooks(root, None)
+    assert result.status is Status.WARN and str(folder / "pre-commit") in result.reason
+
+
+def test_doctor_leaves_push_hooks_and_a_user_who_said_no_alone(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    folder = _shared(env)
+    _own_hook(folder, "pre-push")
+    _install(env, "--apply")
+    assert check_commit_hooks(None, None).status is Status.OK
+    _own_hook(folder)
+    assert check_commit_hooks(None, "0").status is Status.OK
+
+
+def test_doctor_runs_the_check(env: dict[str, str]) -> None:
+    _own_hook(_shared(env))
+    result = _run(env, Path(env["HOME"]), "ccst", "doctor", "--no-pypi", "--all")
+    assert "[WARN] git:commit-hooks" in result.stdout
+
+
+@pytest.mark.parametrize(("value", "noted"), [(None, True), ("0", False)])
+def test_uninstall_says_how_to_keep_them_off(env: dict[str, str], repo: Path, value: str | None, noted: bool) -> None:
+    out = _install(env | ({"CCST_GIT_HOOKS": value} if value else {}), "--apply", verb="uninstall-hooks")
+    assert ("CCST_GIT_HOOKS=0" in out) is noted

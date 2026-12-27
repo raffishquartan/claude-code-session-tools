@@ -25,6 +25,7 @@ from pathlib import Path
 
 from cc_session_tools.lib import sessions_db
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER
+from cc_session_tools.lib.git_hooks import NOTE as GIT_HOOKS_NOTE
 from cc_session_tools.lib.timefmt import format_utc
 
 _SYNCED_VERSION_KEY = "synced_version"
@@ -40,7 +41,7 @@ _TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"  # matches sessions_db._now_iso()
 @dataclass(frozen=True, slots=True)
 class FailedAttempt:
     """A recorded auto-apply failure: which version was attempted, when, and
-    the non-zero rc the five install steps produced."""
+    the non-zero rc the install steps produced."""
 
     version: str
     at: datetime
@@ -205,7 +206,7 @@ def decide_auto_sync(
     without --force, _cmd_claude_md_install raising MalformedBlockError on
     unbalanced sentinels) are persistent: they fail identically on every retry
     until a human intervenes. Without the window, an unasked-for side effect
-    would reprint a failing five-step install on every ccst invocation. The
+    would reprint a failing install on every ccst invocation. The
     failure record is version-scoped, so installing a different version resets
     it - a new release may well fix the failing step.
     """
@@ -336,9 +337,9 @@ def ensure_synced(*, noun: str | None, verb: str | None, installed_version: str)
         if rc == 0:
             print(f"ccst: install config synced to {installed_version}.", file=sys.stderr)
             # The step output is otherwise discarded; a hand-edited CLAUDE.md block that was
-            # just overwritten must still be visible.
+            # just overwritten, and git hooks that were added or need a line, must still be visible.
             for line in buffer.getvalue().splitlines():
-                if DRIFT_WARNING_MARKER in line:
+                if DRIFT_WARNING_MARKER in line or line.startswith(GIT_HOOKS_NOTE):
                     print(f"ccst: {line.strip()}", file=sys.stderr)
             return
 
@@ -367,7 +368,7 @@ def ensure_synced(*, noun: str | None, verb: str | None, installed_version: str)
     except Exception:
         # Section 1's invariant, belt-and-braces: exclusive_lock can raise
         # plain OSError (permission denied, read-only filesystem, disk full)
-        # from mkdir/os.open, not just LockHeld; the five install steps
+        # from mkdir/os.open, not just LockHeld; the install steps
         # themselves are not exception-safe (e.g. a hand-edited
         # ~/.claude/settings.json makes _cmd_hooks_install's json.load raise
         # json.JSONDecodeError; skills install can raise OSError from

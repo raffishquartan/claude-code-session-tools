@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cc_session_tools import DISTRIBUTION_NAME
-from cc_session_tools.lib import bun_tools, hooks_path, update_check
+from cc_session_tools.lib import bun_tools, git_hooks, hooks_path, update_check
 from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
 from cc_session_tools.hooks_install import set_gate_failure_mode
 from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR as GATE_SHELL_ACTIONS_ENV_VAR
@@ -482,6 +482,41 @@ def check_hooks_path(directory: Path) -> CheckResult:
     if problem is None:
         return CheckResult(name=name, status=Status.OK, reason="core.hooksPath is unset or names a folder")
     return CheckResult(name=name, status=Status.WARN, reason=problem.message())
+
+
+def check_commit_hooks(repo_root: str | None, switch: str | None) -> CheckResult:
+    """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, which ccst never
+    adds to an existing file, or when the shared hooks folder has none. *switch* is ``CCST_GIT_HOOKS``."""
+    name = "git:commit-hooks"
+    if switch == "0":
+        return CheckResult(name=name, status=Status.OK, reason="off (CCST_GIT_HOOKS=0)")
+    root = Path(repo_root).expanduser() if repo_root else None
+    try:
+        hooks = git_hooks.survey(root if root and os.path.isdir(root) else None)
+    except OSError as exc:
+        return CheckResult(name=name, status=Status.WARN, reason=f"could not list {root}: {exc.strerror}")
+    lacking = [str(hook.path) for hook in hooks if hook.lets_commits_through]
+    if lacking:
+        return CheckResult(
+            name=name,
+            status=Status.WARN,
+            reason=(
+                f"sessions can commit on a protected branch, because {len(lacking)} hook(s) do not check: "
+                f"{', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}. ccst does not edit your hooks: "
+                "`ccst gate install-hooks` prints the line to add. Add it where they are deployed from"
+            ),
+        )
+    shared = git_hooks.shared_folder()
+    missing = [
+        str(hook.path) for hook in hooks
+        if hook.state is git_hooks.State.MISSING and hook.path.parent == shared and hook.path.name != "pre-push"
+    ]
+    if missing:
+        return CheckResult(
+            name=name, status=Status.WARN,
+            reason=f"missing: {', '.join(missing)}. Run `ccst gate install-hooks --apply`",
+        )
+    return CheckResult(name=name, status=Status.OK, reason="no commit hook lacks the check for protected branches")
 
 
 def check_no_stale_hooks(settings: dict[str, Any]) -> list[CheckResult]:
@@ -1573,7 +1608,8 @@ def run_all_checks(
     self_improvement_backlog:
         The self-improvement backlog; when None, the loop set-up check is skipped.
     git_directory:
-        Where to check git's core.hooksPath; when None, that check is skipped.
+        Where to check git's core.hooksPath; when None, that check and the one on commit hooks
+        are skipped.
     """
     results: list[CheckResult] = []
 
@@ -1623,6 +1659,7 @@ def run_all_checks(
 
     if git_directory is not None:
         results.append(check_hooks_path(git_directory))
+        results.append(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"), env.get("CCST_GIT_HOOKS")))
 
     results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))

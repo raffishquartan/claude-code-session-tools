@@ -73,6 +73,9 @@ def _clean_session_root_env(monkeypatch, tmp_path_factory):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CCST_NO_AUTO_SYNC", "1")
+    # install-everything adds git hooks by default, and the developer's global git configuration
+    # names their real hooks folder. Tests of that step turn it on with a configuration of their own.
+    monkeypatch.setenv("CCST_GIT_HOOKS", "0")
     # The update notice spawns a lookup child when stderr is a terminal (e.g. `pytest -s`),
     # which would reach real PyPI and the real store. Off for the whole suite, in-process
     # and in subprocesses alike; tests of the notice pass env= explicitly.

@@ -14,6 +14,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+# Starts the line an automatic install passes on; the rest of its output is not shown.
+NOTE = "git hooks:"
 HOOKS = {"pre-commit": "pre-commit", "pre-merge-commit": "pre-commit", "pre-push": "pre-push"}
 # Set while git runs a hook or an alias; they would point every query at that one repository.
 _LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
@@ -31,6 +33,12 @@ class State(enum.Enum):
 class HookFile:
     path: Path
     state: State
+
+    @property
+    def lets_commits_through(self) -> bool:
+        """A commit hook of the user's that does not make the call. A push hook is not counted: the push
+        check acts only when the gate covers `publish`, and tools such as Git LFS write one everywhere."""
+        return self.state is State.OTHER and HOOKS[self.path.name] == "pre-commit"
 
 
 def hook_text(hook: str) -> str:
@@ -84,7 +92,9 @@ def shared_folder() -> Path | None:
     return folder if os.path.isdir(folder) or not os.path.lexists(folder) else None
 
 
-def _repositories(repo_root: Path) -> list[Path]:
+def _repositories(repo_root: Path | None) -> list[Path]:
+    if repo_root is None:
+        return []
     # A linked worktree or submodule has a .git file: its hooks belong to another repository.
     # os.path.isdir, unlike Path.is_dir, says no for a folder it may not look into.
     return sorted(p for p in repo_root.iterdir() if os.path.isdir(p / ".git"))
@@ -107,9 +117,9 @@ def _state(path: Path, *, may_add: bool) -> State:
     return State.INSTALLED if called and os.access(path, os.X_OK) else State.OTHER
 
 
-def survey(repo_root: Path) -> list[HookFile]:
+def survey(repo_root: Path | None) -> list[HookFile]:
     """The state of each hook in the shared folder, which new repositories use, and in every hooks
-    folder git uses for the repositories directly under *repo_root*."""
+    folder git uses for the repositories directly under *repo_root*, if there is one."""
     shared = shared_folder()
     found = {shared / hook: _state(shared / hook, may_add=True) for hook in HOOKS} if shared else {}
     for repo in _repositories(repo_root):
@@ -131,7 +141,7 @@ def _holds_our_text(path: Path) -> bool:
         return False
 
 
-def written(repo_root: Path) -> list[Path]:
+def written(repo_root: Path | None) -> list[Path]:
     """The hook files that hold exactly what :func:`add` writes, also where git now uses another folder."""
     shared = shared_folder()
     folders = [shared] if shared else []
