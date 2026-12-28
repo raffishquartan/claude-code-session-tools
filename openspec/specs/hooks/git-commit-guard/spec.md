@@ -132,10 +132,11 @@ folder and say that no repositories were looked at. Without a shared folder eith
 
 ### Requirement: Doctor reports commit hooks without the check
 `ccst doctor` SHALL have a check `git:commit-hooks`. It SHALL WARN when a `pre-commit` or `pre-merge-commit` hook exists without the call, or
-cannot be run, or is missing, in the shared folder or in the `.git/hooks` that a repository uses and where the check would refuse a commit. One
+cannot be run, or is missing, in the shared folder or in the `.git/hooks` that a repository uses and where the check would refuse a commit. A hook missing from a folder
+the installer does not write to is not a WARN. One
 result SHALL cover both kinds: for each it SHALL name files, say how many there are, and name the command that adds the check or the
 hook or prints the line to add. When `CCST_GIT_HOOKS` turns the hooks off it SHALL be OK and say how many installed hooks are still active.
-When it is OK and git could not read some repositories, it SHALL say how many.
+When it is OK it SHALL say how many repositories git could not read and how many folders the installer does not write to have no commit hook, when any.
 
 #### Scenario: Another tool deploys the hook
 - **WHEN** the shared folder has a `pre-commit` hook without the call

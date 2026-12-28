@@ -11,10 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `ccst doctor` WARNs (`git:commit-hooks`) when a repository of yours with a remote has no commit hook and you have no global hooks folder.
+- `ccst doctor` WARNs (`git:commit-hooks`) when a repository of yours with a remote has no commit hook and you set no global `core.hooksPath`.
   It said OK although sessions could commit on `main` there. A repository you create WARNs until `ccst install-everything --apply` or the
   next upgrade.
-- The same check lists missing hooks also when another hook lacks the check, and says how many repositories git could not read.
+- The same check lists missing hooks also when another hook lacks the check, and says how many repositories git could not read
+  and how many folders without a commit hook `ccst` does not write to.
 
 ## [6.14.0] - 2026-12-28
 

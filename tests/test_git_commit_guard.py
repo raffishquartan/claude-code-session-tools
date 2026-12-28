@@ -553,6 +553,14 @@ def test_doctor_reports_a_repository_without_commit_hooks_where_the_check_would_
     assert check_commit_hooks(root).status is Status.OK
 
 
+@pytest.mark.parametrize("value", ["hooks", "/dev/null"])
+def test_doctor_names_folders_it_adds_nothing_to(env: dict[str, str], sync_env: dict[str, str], value: str) -> None:
+    _repo(env)
+    _share(env, value)
+    result = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
+    assert result.status is Status.OK and "1 folder(s) that ccst does not write to have none" in result.reason
+
+
 def test_doctor_says_how_many_repositories_it_could_not_read(env: dict[str, str], sync_env: dict[str, str]) -> None:
     root = Path(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
     (root / "project-alpha" / ".git").mkdir(parents=True)

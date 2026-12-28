@@ -514,11 +514,15 @@ def check_commit_hooks(repo_root: str | None) -> CheckResult:
             reason=f"sessions can commit on a protected branch, because {'. Also, '.join(problems)}",
         )
     unread = sum(hook.state is git_hooks.State.UNKNOWN for hook in hooks)
-    return CheckResult(
-        name=name, status=Status.OK,
-        reason="no commit hook is missing or lacks the check (a folder that one repository chose is not looked at"
-        + (f", and git could not read {unread} repositories)" if unread else ")"),
-    )
+    not_ours = {
+        hook.path.parent for hook in hooks if hook.state is git_hooks.State.NOT_OURS and hook.path.name != "pre-push"
+    }
+    reason = "no commit hook is missing or lacks the check in the folders ccst writes to"
+    if not_ours:
+        reason += f"; {len(not_ours)} folder(s) that ccst does not write to have none, listed by `ccst gate install-hooks`"
+    if unread:
+        reason += f"; git could not read {unread} repositories"
+    return CheckResult(name=name, status=Status.OK, reason=reason)
 
 
 def _first_three(paths: list[Path]) -> str:
