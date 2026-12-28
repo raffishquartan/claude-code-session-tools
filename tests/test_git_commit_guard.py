@@ -519,7 +519,6 @@ def test_doctor_reports_a_repositorys_own_hook_and_a_missing_shared_one(
     env: dict[str, str], sync_env: dict[str, str],
 ) -> None:
     repo, root = _repo(env), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
-    assert check_commit_hooks(root).status is Status.OK  # a new repository has none until the next upgrade
     mine = _own_hook(repo / ".git" / "hooks")
     assert str(mine) in check_commit_hooks(root).reason
     _run(env, repo, "git", "config", "ccst.allowProtectedCommits", "true")
@@ -527,6 +526,53 @@ def test_doctor_reports_a_repositorys_own_hook_and_a_missing_shared_one(
     folder = _shared(env)
     result = check_commit_hooks(root)
     assert result.status is Status.WARN and str(folder / "pre-commit") in result.reason
+
+
+def test_doctor_reports_a_repository_without_commit_hooks_where_the_check_would_act(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], sync_env: dict[str, str],
+) -> None:
+    repo, root = _repo(env), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    result = check_commit_hooks(root)
+    assert result.status is Status.WARN and "2 commit hook(s) are missing" in result.reason
+    assert str(repo / ".git" / "hooks" / "pre-commit") in result.reason
+    assert "`ccst install-everything --apply`" in result.reason
+    _install_everything()
+    assert check_commit_hooks(root).status is Status.OK
+    other = _repo(env, "project-bravo")
+    _run(env, other, "git", "config", "core.hooksPath", ".husky")  # its own choice: not looked at
+    assert check_commit_hooks(root).status is Status.OK
+    _run(env, other, "git", "config", "--unset", "core.hooksPath")
+    assert check_commit_hooks(root).status is Status.WARN
+    with monkeypatch.context() as off:
+        off.setenv("CCST_GIT_HOOKS", "0")
+        assert check_commit_hooks(root).status is Status.OK
+    _run(env, other, "git", "config", "ccst.allowProtectedCommits", "true")
+    assert check_commit_hooks(root).status is Status.OK
+    _run(env, other, "git", "config", "--unset", "ccst.allowProtectedCommits")
+    _run(env, other, "git", "remote", "remove", "origin")
+    assert check_commit_hooks(root).status is Status.OK
+
+
+@pytest.mark.parametrize("value", ["hooks", "/dev/null"])
+def test_doctor_names_folders_it_adds_nothing_to(env: dict[str, str], sync_env: dict[str, str], value: str) -> None:
+    _repo(env)
+    _share(env, value)
+    result = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
+    assert result.status is Status.OK and "1 folder(s) that ccst does not write to have none" in result.reason
+
+
+def test_doctor_says_how_many_repositories_it_could_not_read(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    root = Path(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
+    (root / "project-alpha" / ".git").mkdir(parents=True)
+    result = check_commit_hooks(str(root))
+    assert result.status is Status.OK and "could not read 1 repositories" in result.reason
+
+
+def test_doctor_reports_missing_hooks_beside_one_without_the_check(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    mine = _own_hook(_repo(env) / ".git" / "hooks")
+    reason = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]).reason
+    assert "1 hook(s) do not check" in reason and str(mine) in reason
+    assert "1 commit hook(s) are missing" in reason and str(mine.with_name("pre-merge-commit")) in reason
 
 
 def test_doctor_leaves_push_hooks_and_a_user_who_said_no_alone(

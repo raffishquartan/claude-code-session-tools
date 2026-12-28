@@ -485,8 +485,7 @@ def check_hooks_path(directory: Path) -> CheckResult:
 
 
 def check_commit_hooks(repo_root: str | None) -> CheckResult:
-    """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, or when the shared
-    hooks folder has none."""
+    """WARN when a commit hook does not call ``ccst gate pre-commit``, or is missing, where that check would act."""
     name = "git:commit-hooks"
     root = git_hooks.usable_root(repo_root)
     if git_hooks.switched_off():
@@ -496,34 +495,38 @@ def check_commit_hooks(repo_root: str | None) -> CheckResult:
             reason += f", but {left} installed hook(s) stay active until `ccst gate uninstall-hooks --apply`"
         return CheckResult(name=name, status=Status.OK, reason=reason)
     hooks = git_hooks.survey(root)
-    lacking = [str(path) for path in git_hooks.unguarded(hooks)]
+    lacking, missing = git_hooks.unguarded(hooks), git_hooks.missing(hooks)
+    problems = []
     if lacking:
         editable = any(hook.state is git_hooks.State.EDITABLE for hook in hooks)
         fix = "`ccst install-everything --apply` adds the check to those in your global hooks folder. " if editable else ""
-        return CheckResult(
-            name=name,
-            status=Status.WARN,
-            reason=(
-                f"sessions can commit on a protected branch, because {len(lacking)} hook(s) do not check: "
-                f"{', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}. {fix}"
-                "`ccst gate install-hooks` prints the line for any other. If a tool deploys the hook, add the line to its source"
-            ),
+        problems.append(
+            f"{len(lacking)} hook(s) do not check: {_first_three(lacking)}. {fix}"
+            "`ccst gate install-hooks` prints the line for any other. If a tool deploys the hook, add the line to its source"
         )
-    shared = git_hooks.shared_folder()
-    missing = [
-        str(hook.path) for hook in hooks
-        if hook.state is git_hooks.State.MISSING and hook.path.name != "pre-push"
-        and hook.path.parent == shared
-    ]
     if missing:
+        problems.append(
+            f"{len(missing)} commit hook(s) are missing: {_first_three(missing)}. `ccst install-everything --apply` adds them"
+        )
+    if problems:
         return CheckResult(
             name=name, status=Status.WARN,
-            reason=f"missing: {', '.join(missing)}. Run `ccst install-everything --apply`",
+            reason=f"sessions can commit on a protected branch, because {'. Also, '.join(problems)}",
         )
-    return CheckResult(
-        name=name, status=Status.OK,
-        reason="no commit hook lacks the check (a folder that one repository chose is not looked at)",
-    )
+    unread = sum(hook.state is git_hooks.State.UNKNOWN for hook in hooks)
+    not_ours = {
+        hook.path.parent for hook in hooks if hook.state is git_hooks.State.NOT_OURS and hook.path.name != "pre-push"
+    }
+    reason = "no commit hook is missing or lacks the check in the folders ccst writes to"
+    if not_ours:
+        reason += f"; {len(not_ours)} folder(s) that ccst does not write to have none, listed by `ccst gate install-hooks`"
+    if unread:
+        reason += f"; git could not read {unread} repositories"
+    return CheckResult(name=name, status=Status.OK, reason=reason)
+
+
+def _first_three(paths: list[Path]) -> str:
+    return ", ".join(map(str, paths[:3])) + (", ..." if len(paths) > 3 else "")
 
 
 def check_no_stale_hooks(settings: dict[str, Any]) -> list[CheckResult]:

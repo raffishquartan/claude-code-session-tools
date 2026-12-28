@@ -264,7 +264,17 @@ def survey(repo_root: Path | None) -> list[HookFile]:
 
 
 def unguarded(hooks: list[HookFile]) -> list[Path]:
-    """The user's own commit hooks that let a session commit where the check would refuse it.
+    """The user's own commit hooks that let a session commit where the check would refuse it."""
+    return _commit_hooks(hooks, State.EDITABLE, State.OTHER)
+
+
+def missing(hooks: list[HookFile]) -> list[Path]:
+    """The commit hooks to add where the check would refuse a commit."""
+    return _commit_hooks(hooks, State.MISSING)
+
+
+def _commit_hooks(hooks: list[HookFile], *states: State) -> list[Path]:
+    """The commit hooks in one of *states* where the check would act.
 
     Not a hook in a folder one repository chose, nor one in a repository the check allows commits in.
     Push hooks are left out: that check acts only when the gate covers `publish`, and tools such as Git
@@ -280,7 +290,7 @@ def unguarded(hooks: list[HookFile]) -> list[Path]:
 
     return [
         hook.path for hook in hooks
-        if hook.state in (State.EDITABLE, State.OTHER) and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
+        if hook.state in states and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
     ]
 
 
