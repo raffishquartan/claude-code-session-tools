@@ -45,5 +45,7 @@ def check_commit(env: Mapping[str, str], folder: str) -> str | None:
         f"merge or pull: `git merge --abort` first, which discards any conflict resolution, and merge again on the branch.\n"
         f"- If sessions should commit on {branch} in this repository, that is the user's decision. The user can run "
         f"`{config} {ALLOW_KEY} true`. It then holds for every session, until `{config} --unset {ALLOW_KEY}`.\n"
-        f"- That setting covers this check only: pushes, and any other hook that refuses commits, have their own rules."
+        f"- The user can turn this check off everywhere with `CCST_GIT_HOOKS=0` in the environment and "
+        f"`ccst gate uninstall-hooks --apply`.\n"
+        f"- The setting for one repository covers this check only: pushes, and any other hook that refuses commits, have their own rules."
     )

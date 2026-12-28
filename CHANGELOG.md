@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.13.0] - 2026-12-27
+
+### Added
+
+- `ccst doctor` check `git:commit-hooks`: WARNs when a commit hook of yours, which `ccst` never edits, does not keep sessions off
+  protected branches.
+
+### Changed
+
+- `ccst install-everything`, and so every upgrade, adds the git hooks that refuse a session's commit on `main` or `master`. An upgrade
+  says in one line how many it added. **If you already have a `pre-commit` hook, add the line `ccst gate install-hooks` prints**, in the
+  place your hook is deployed from. `CCST_GIT_HOOKS=0` turns this off; `git config ccst.allowProtectedCommits true` allows such commits
+  in one repository.
+- The push hook is added by default only where the gate covers `publish`. `ccst gate install-hooks --apply` still adds all three.
+- The commit hooks let a commit through when `ccst` is not installed. Every commit by a session was refused.
+  Hooks written by 6.11.0 to 6.12.1 are updated, unless you have edited them.
+- `ccst gate install-hooks` and `uninstall-hooks` handle your global hooks folder also when `CLAUDE_SESSION_TOOLS_REPO_ROOT` is not set.
+
 ## [6.12.1] - 2026-12-27
 
 ### Fixed
@@ -3632,7 +3650,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.1...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.13.0...HEAD
+[6.13.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.1...v6.13.0
 [6.12.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.0...v6.12.1
 [6.12.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.11.0...v6.12.0
 [6.11.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.10.1...v6.11.0

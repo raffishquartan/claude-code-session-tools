@@ -168,7 +168,7 @@ claude-code-usage, ccst, ccmsg, ccsched); a new shim such as `ccp` appears only 
 
 No follow-up `ccst install-everything --apply` is needed: the reinstall changes the installed
 version, and the next `ccst` command notices the mismatch and syncs skills, hooks, shell
-functions, `CLAUDE.md` and scheduled jobs itself. Run it by hand only to see the full five-step
+functions, `CLAUDE.md`, scheduled jobs and git hooks itself. Run it by hand only to see the full
 output, or when `ccst doctor` FAILs `install:synced` (which means an automatic sync already tried
 and failed).
 

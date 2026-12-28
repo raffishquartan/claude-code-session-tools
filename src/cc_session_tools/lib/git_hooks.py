@@ -2,18 +2,23 @@
 
 That is the folder the user shares between repositories with a global ``core.hooksPath``, and the
 ``.git/hooks`` of the repositories directly under the repository root. It never changes a file that
-exists: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
+exists, unless it still holds exactly what an earlier release wrote: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
 chose it for one repository (a project's files, a tool that rewrites its hooks), so there it only reports.
 """
 from __future__ import annotations
 
 import enum
+import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from cc_session_tools.lib.paths import claude_settings_path
+
+# Starts the line an automatic install passes on; the rest of its output is not shown.
+NOTE = "git hooks:"
 HOOKS = {"pre-commit": "pre-commit", "pre-merge-commit": "pre-commit", "pre-push": "pre-push"}
 # Set while git runs a hook or an alias; they would point every query at that one repository.
 _LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
@@ -22,6 +27,7 @@ _LOCAL_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "G
 class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
+    OUTDATED = "outdated"  # exactly what an earlier release wrote
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
     NOT_OURS = "not ours to add"  # missing, in a folder the installer does not write to
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
@@ -33,13 +39,53 @@ class HookFile:
     state: State
 
 
+
+def switched_off() -> bool:
+    """Whether ``CCST_GIT_HOOKS`` says, in either place, not to install the hooks."""
+    return any(value.strip().lower() in ("0", "false", "no", "off") for value in configured("CCST_GIT_HOOKS"))
+
+
+def configured(name: str) -> list[str]:
+    """The values of a setting: this environment's, and the one in the `env` block of Claude Code's
+    settings, which a session sees and a terminal does not."""
+    try:
+        settings = json.loads(claude_settings_path().read_text())
+        block = settings.get("env") if isinstance(settings, dict) else None
+    except (OSError, ValueError):
+        block = None
+    values = [os.environ.get(name), block.get(name) if isinstance(block, dict) else None]
+    return [value for value in values if isinstance(value, str)]
+
+
+def usable_root(configured: str | None) -> Path | None:
+    """The folder the user's repositories are in, or None when it is not set or cannot be listed."""
+    if not configured:
+        return None
+    root = Path(configured).expanduser()
+    try:
+        os.scandir(root).close()
+    except OSError:
+        return None
+    return root
+
+
+_FIRST_LINES = (
+    "#!/bin/sh\n"
+    "# Written by `ccst gate install-hooks`. Acts only on work done by Claude Code sessions.\n"
+    '[ -n "$CLAUDECODE" ] || exit 0\n'
+)
+
+
 def hook_text(hook: str) -> str:
-    return (
-        "#!/bin/sh\n"
-        "# Written by `ccst gate install-hooks`. Acts only on work done by Claude Code sessions.\n"
-        '[ -n "$CLAUDECODE" ] || exit 0\n'
-        f'exec ccst gate {HOOKS[hook]} "$@"\n'
-    )
+    """The commit check lets commits through when ccst is gone, or every one would be refused on any
+    branch. The push check, which backs an approval the user asked for, does not."""
+    gone = "command -v ccst >/dev/null || exit 0\n" if HOOKS[hook] == "pre-commit" else ""
+    return f'{_FIRST_LINES}{gone}exec ccst gate {HOOKS[hook]} "$@"\n'
+
+
+def _known_texts(hook: str) -> set[str]:
+    """What this release and 6.11.0 to 6.12.1 write."""
+    return {hook_text(hook), f'{_FIRST_LINES}exec ccst gate {HOOKS[hook]} "$@"\n'}
 
 
 def lines_to_add(hook: str) -> str:
@@ -49,7 +95,7 @@ def lines_to_add(hook: str) -> str:
     the file, as nothing at all when it was empty. The hook may use `set -eu`.
     """
     if HOOKS[hook] == "pre-commit":
-        return '[ -z "${CLAUDECODE:-}" ] || ccst gate pre-commit || exit 1\n'
+        return '[ -z "${CLAUDECODE:-}" ] || ! command -v ccst >/dev/null || ccst gate pre-commit || exit 1\n'
     return (
         "refs=$(cat)\n"
         "[ -z \"${CLAUDECODE:-}\" ] || printf '%s\\n' \"$refs\" | ccst gate pre-push || exit 1\n"
@@ -84,7 +130,9 @@ def shared_folder() -> Path | None:
     return folder if os.path.isdir(folder) or not os.path.lexists(folder) else None
 
 
-def _repositories(repo_root: Path) -> list[Path]:
+def _repositories(repo_root: Path | None) -> list[Path]:
+    if repo_root is None:
+        return []
     # A linked worktree or submodule has a .git file: its hooks belong to another repository.
     # os.path.isdir, unlike Path.is_dir, says no for a folder it may not look into.
     return sorted(p for p in repo_root.iterdir() if os.path.isdir(p / ".git"))
@@ -103,13 +151,15 @@ def _state(path: Path, *, may_add: bool) -> State:
         text = path.read_text(errors="replace")
     except OSError:
         return State.OTHER
-    called = re.search(rf"^[^#\n]*\bccst gate {HOOKS[path.name]}\b", text, re.MULTILINE)
+    if may_add and _holds_our_text(path) and text != hook_text(path.name):
+        return State.OUTDATED
+    called = re.search(rf"^[^#\n]*\bccst[\"']? gate {HOOKS[path.name]}\b", text, re.MULTILINE)
     return State.INSTALLED if called and os.access(path, os.X_OK) else State.OTHER
 
 
-def survey(repo_root: Path) -> list[HookFile]:
+def survey(repo_root: Path | None) -> list[HookFile]:
     """The state of each hook in the shared folder, which new repositories use, and in every hooks
-    folder git uses for the repositories directly under *repo_root*."""
+    folder git uses for the repositories directly under *repo_root*, if there is one."""
     shared = shared_folder()
     found = {shared / hook: _state(shared / hook, may_add=True) for hook in HOOKS} if shared else {}
     for repo in _repositories(repo_root):
@@ -124,15 +174,36 @@ def survey(repo_root: Path) -> list[HookFile]:
     return [HookFile(path, state) for path, state in found.items()]
 
 
+def unguarded(hooks: list[HookFile]) -> list[Path]:
+    """The user's own commit hooks that let a session commit where the check would refuse it.
+
+    Not a hook in a folder one repository chose, nor one in a repository the check allows commits in.
+    Push hooks are left out: that check acts only when the gate covers `publish`, and tools such as Git
+    LFS write one in each repository."""
+    shared = shared_folder()
+
+    def checked(folder: Path) -> bool:
+        git_dir = f"--git-dir={folder.parent}"
+        return folder == shared or (
+            bool(_git(git_dir, "remote"))
+            and _git(git_dir, "config", "--type=bool", "--get", "ccst.allowProtectedCommits") != "true"
+        )
+
+    return [
+        hook.path for hook in hooks
+        if hook.state is State.OTHER and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
+    ]
+
+
 def _holds_our_text(path: Path) -> bool:
     try:
-        return not path.is_symlink() and path.read_text(errors="replace") == hook_text(path.name)
+        return not path.is_symlink() and path.read_text(errors="replace") in _known_texts(path.name)
     except OSError:
         return False
 
 
-def written(repo_root: Path) -> list[Path]:
-    """The hook files that hold exactly what :func:`add` writes, also where git now uses another folder."""
+def written(repo_root: Path | None) -> list[Path]:
+    """The hook files that hold exactly what :func:`add` writes or wrote, also where git now uses another folder."""
     shared = shared_folder()
     folders = [shared] if shared else []
     folders += [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
@@ -141,6 +212,11 @@ def written(repo_root: Path) -> list[Path]:
 
 
 def add(path: Path) -> None:
+    """Write the hook where it is missing or outdated."""
+    if _holds_our_text(path):
+        path.write_text(hook_text(path.name))
+        path.chmod(0o755)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x") as file:  # never replaces a file that appeared meanwhile
         file.write(hook_text(path.name))
