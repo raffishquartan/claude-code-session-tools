@@ -524,6 +524,9 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
         print(f"{done}  {path}")
         return True
 
+    def add_check(path: Path) -> None:
+        print(f"copy of your hook: {git_hooks.add_check(path)}")
+
     ok = True
     pending = False
     if args.verb == "uninstall-hooks":
@@ -533,6 +536,12 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
             else:
                 pending = True
                 print(f"would remove  {path}")
+        for path in git_hooks.edited():
+            if args.apply:
+                ok &= change(path, "removed the check from", git_hooks.remove_check)
+            else:
+                pending = True
+                print(f"would remove the check from  {path}")
         places = [str(shared)] if shared else []
         places += [f"the repositories directly under {root}"] if root else []
         print(f"Looked in {' and '.join(places)}.")
@@ -541,11 +550,23 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
     else:
         if shared:
             print(f"Your global core.hooksPath is {shared}. Hooks there act in every repository that does not set its own.")
-        for hook in git_hooks.survey(root):
+        hooks = git_hooks.survey(root)
+        written = set()
+        if args.apply:
+            for hook in hooks:
+                if hook.state in (State.MISSING, State.OUTDATED):
+                    ok &= change(hook.path, "added" if hook.state is State.MISSING else "updated", git_hooks.add)
+                elif hook.state is State.EDITABLE:
+                    ok &= change(hook.path, "added the check to", add_check)
+                else:
+                    continue
+                written.add(hook.path)
+            hooks = git_hooks.survey(root)  # one hook can be a link to another
+        for hook in hooks:
             name = hook.path.name
-            if hook.state in (State.MISSING, State.OUTDATED) and args.apply:
-                ok &= change(hook.path, "added" if hook.state is State.MISSING else "updated", git_hooks.add)
-            elif hook.state is State.OTHER:
+            if hook.path in written:
+                continue
+            if hook.state is State.OTHER:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
             elif hook.state is State.NOT_OURS:
@@ -554,7 +575,7 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
             elif hook.state is State.UNKNOWN:
                 print(f"skipped, git cannot read it  {hook.path}")
             else:
-                pending |= hook.state in (State.MISSING, State.OUTDATED)
+                pending |= hook.state in (State.MISSING, State.OUTDATED, State.EDITABLE)
                 print(f"{hook.state.value}  {hook.path}")
     if pending:
         print("Nothing was changed. Add --apply to do this.")
@@ -562,12 +583,12 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
 
 
 def _git_hooks_step(args: argparse.Namespace) -> int:
-    """The step of install-everything: adds the missing hooks and counts the rest. It reports problems but
-    does not fail the run: one repository that cannot be written to must not mark the whole install as failed.
+    """The step of install-everything: adds the missing hooks, and the check to the user's shared ones, and counts
+    the rest. It reports problems but does not fail the run: one repository that cannot be written to must not
+    mark the whole install as failed.
 
-    Unlike `ccst gate install-hooks` it runs without being asked for, so it leaves two things to that command:
-    a shared folder that does not exist (creating it would hide that the user's own hooks are gone), and the
-    push hook where the push check does nothing (Git LFS refuses to add its own beside one).
+    Unlike `ccst gate install-hooks` it runs without being asked for, so it leaves to that command the push hook
+    where the push check does nothing (Git LFS refuses to add its own beside one).
     """
     from cc_session_tools.lib import git_hooks
     from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR, parse_shell_kinds
@@ -576,8 +597,7 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
     root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
     if root is None:
         print("CLAUDE_SESSION_TOOLS_REPO_ROOT does not name a folder that can be read: no repositories were looked at")
-    if shared and not shared.is_dir():
-        print(f"{shared}, your global core.hooksPath, does not exist: not created")
+    no_folder = shared is not None and not shared.is_dir()
     push_too = "1" in git_hooks.configured("CCST_GIT_HOOKS") or any(
         "publish" in parse_shell_kinds(value).kinds for value in git_hooks.configured(SHELL_ACTIONS_ENV_VAR)
     )
@@ -587,31 +607,45 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
         if hook.state is git_hooks.State.OUTDATED
         or hook.state is git_hooks.State.MISSING
         and (push_too or hook.path.name != "pre-push")
-        and (hook.path.parent != shared or shared.is_dir())
+        or hook.state is git_hooks.State.EDITABLE
     ]
-    added = failed = 0
+    added = checked = failed = 0
     for hook in to_write:
-        path, new = hook.path, hook.state is git_hooks.State.MISSING
+        path, new, theirs = hook.path, hook.state is git_hooks.State.MISSING, hook.state is git_hooks.State.EDITABLE
         if not args.apply:
-            print(f"  would {'add' if new else 'update'}: {path}")
+            print(f"  would {'add the check to' if theirs else 'add' if new else 'update'}: {path}")
             continue
         try:
-            git_hooks.add(path)
+            if theirs:
+                print(f"  copy of your hook: {git_hooks.add_check(path)}")
+            else:
+                git_hooks.add(path)
         except OSError as exc:
             failed += 1
             print(f"  FAILED: {path}: {exc.strerror}")
         else:
             added += new
-            print(f"  {'added' if new else 'updated'}: {path}")
+            checked += theirs
+            print(f"  {'added the check to' if theirs else 'added' if new else 'updated'}: {path}")
     notes = []
-    if added:
+    if done := [f"{added} hook(s)"] * bool(added) + [
+        f"the check to {checked} existing hook(s) of yours in {shared} (copies in {git_hooks.backup_folder()})"
+    ] * bool(checked):
         notes.append(
-            f"added {added} hook(s) that keep sessions from changing a protected branch "
+            f"added {' and '.join(done)}, to keep sessions from changing a protected branch "
             "(to undo: CCST_GIT_HOOKS=0, then `ccst gate uninstall-hooks --apply`)"
+        )
+    if no_folder and shared and shared.is_dir():
+        notes.append(
+            f"created {shared}, which your global core.hooksPath names and which did not exist; "
+            "if you had hooks of your own there, restore them"
         )
     if failed:
         notes.append(f"{failed} could not be written, see `ccst gate install-hooks --apply`")
-    if unguarded := git_hooks.unguarded(hooks):
+    if args.apply:
+        hooks = git_hooks.survey(root)  # one hook can be a link to another
+    # An editable one was reported above, as failed or as what an install would do.
+    if unguarded := git_hooks.unguarded([hook for hook in hooks if hook.state is not git_hooks.State.EDITABLE]):
         notes.append(f"{len(unguarded)} existing commit hook(s) of yours need a line, shown by `ccst gate install-hooks`")
     print(f"{git_hooks.NOTE} {'; '.join(notes)}" if notes else "  nothing to add" if not to_write else "")
     return 0
@@ -4067,8 +4101,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     for verb, text in (
         ("install-hooks", "Add the pre-commit, pre-merge-commit and pre-push git hooks to each repository directly under "
-                          "CLAUDE_SESSION_TOOLS_REPO_ROOT; an existing hook is never changed"),
-        ("uninstall-hooks", "Remove the git hooks that install-hooks added"),
+                          "CLAUDE_SESSION_TOOLS_REPO_ROOT and to your global hooks folder, where an existing commit hook gets the check"),
+        ("uninstall-hooks", "Remove the git hooks, and the lines in existing ones, that install-hooks added"),
     ):
         git_hooks_parser = gate_sub.add_parser(verb, help=text)
         git_hooks_parser.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")

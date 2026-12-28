@@ -1,21 +1,25 @@
 """Adds the git hooks that call ``ccst gate`` where git looks for them.
 
 That is the folder the user shares between repositories with a global ``core.hooksPath``, and the
-``.git/hooks`` of the repositories directly under the repository root. It never changes a file that
-exists, unless it still holds exactly what an earlier release wrote: git runs one file per event, and it may be the user's own. Any other folder belongs to whoever
-chose it for one repository (a project's files, a tool that rewrites its hooks), so there it only reports.
+``.git/hooks`` of the repositories directly under the repository root. git runs one file per event, so
+a commit hook that is already in the shared folder gets the check as a line of its own, where that is safe.
+No other file that exists is changed, unless it still holds exactly what an earlier release wrote. Any other
+folder belongs to whoever chose it for one repository (a project's files, a tool that rewrites its hooks), so
+there it only reports.
 """
 from __future__ import annotations
 
 import enum
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from cc_session_tools.lib.paths import claude_settings_path
+from cc_session_tools.lib.paths import claude_settings_path, data_home
 
 # Starts the line an automatic install passes on; the rest of its output is not shown.
 NOTE = "git hooks:"
@@ -28,6 +32,7 @@ class State(enum.Enum):
     INSTALLED = "installed"
     MISSING = "missing"
     OUTDATED = "outdated"  # exactly what an earlier release wrote
+    EDITABLE = "lacks the check"  # the user's own, in the shared folder; the installer can add the line
     OTHER = "other"  # a hook that does not make the call, or that git cannot run
     NOT_OURS = "not ours to add"  # missing, in a folder the installer does not write to
     UNKNOWN = "unknown"  # git could not say which folder this repository uses
@@ -104,6 +109,86 @@ def lines_to_add(hook: str) -> str:
     )
 
 
+_SHELL_RE = re.compile(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(?:ba|da|k|z)?sh(?:\s+-\S+)*\s*")
+_MARKER = "# Added by `ccst gate install-hooks`; `ccst gate uninstall-hooks` removes it with the next line.\n"
+
+
+def _calls_gate(text: str, hook: str) -> bool:
+    return re.search(rf"^[^#\n]*\bccst[\"']? gate {HOOKS[hook]}\b", text, re.MULTILINE) is not None
+
+
+def with_check(text: str, hook: str) -> str | None:
+    """*text*, a commit hook, with the check before its first command, or None when it has the call or
+    adding it could break the hook."""
+    lines = re.findall(r"[^\n]*\n|[^\n]+", text)  # splitlines would also split inside a comment
+    if not lines or not _SHELL_RE.fullmatch(lines[0].rstrip("\n")) or "\r" in text or _calls_gate(text, hook):
+        return None
+    at = next((i for i, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), len(lines))
+    # Scripts that another language reads too start with a quoted word or `//`, or a comment that ends in a backslash.
+    if any(line.endswith("\\\n") for line in lines[:at]) or at < len(lines) and lines[at].lstrip().startswith(("'", '"', "//")):
+        return None
+    block = _MARKER + lines_to_add(hook)
+    before = "".join(lines[:at])
+    if not before.endswith("\n"):  # comments only, without a last newline: keep it that way
+        return f"{before}\n{block[:-1]}"
+    return before + block + "".join(lines[at:])
+
+
+def without_check(text: str, hook: str) -> str:
+    """Undo :func:`with_check`. A line the user pasted has no marker and stays."""
+    block = _MARKER + lines_to_add(hook)
+    return text.replace(block, "", 1) if block in text else text.removesuffix(f"\n{block[:-1]}")
+
+
+def _read(path: Path) -> str | None:
+    """The exact text of a regular file, or None."""
+    try:
+        return None if path.is_symlink() or not path.is_file() else path.read_bytes().decode()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _replace(path: Path, text: str) -> None:
+    """Put a new file in place at once: a shell reads a hook while it runs."""
+    new = path.with_name(f".{path.name}.ccst-new")
+    new.write_bytes(text.encode())
+    shutil.copymode(path, new)
+    new.replace(path)
+
+
+def backup_folder() -> Path:
+    return data_home() / "git-hook-backups"
+
+
+def add_check(path: Path) -> Path:
+    """Add the check to a hook that :func:`survey` calls editable. Returns the copy kept of the old hook."""
+    old = _read(path)
+    text = None if old is None else with_check(old, path.name)
+    if old is None or text is None:
+        raise OSError(None, "the hook has changed, run this again")
+    copy = backup_folder() / f"{path.name}-{hashlib.sha256(old.encode()).hexdigest()[:12]}"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    if not copy.exists() or copy.read_bytes() != old.encode():  # a kept copy may be read-only, as the hook was
+        shutil.copy2(path, copy)
+    _replace(path, text)
+    return copy
+
+
+def edited() -> list[Path]:
+    """The hooks in the shared folder that hold what :func:`add_check` added."""
+    shared = shared_folder()
+    if shared is None:
+        return []
+    texts = {shared / hook: _read(shared / hook) for hook in HOOKS if HOOKS[hook] == "pre-commit"}
+    return [path for path, text in texts.items() if text is not None and without_check(text, path.name) != text]
+
+
+def remove_check(path: Path) -> None:
+    text = _read(path)
+    if text is not None:
+        _replace(path, without_check(text, path.name))
+
+
 def _git(*args: str) -> str | None:
     env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
     try:
@@ -144,7 +229,7 @@ def _own_folder(repo: Path) -> Path | None:
     return folder if folder.is_relative_to((repo / ".git").resolve()) else None
 
 
-def _state(path: Path, *, may_add: bool) -> State:
+def _state(path: Path, *, may_add: bool, may_edit: bool = False) -> State:
     if not os.path.lexists(path):
         return State.MISSING if may_add else State.NOT_OURS
     try:
@@ -153,15 +238,19 @@ def _state(path: Path, *, may_add: bool) -> State:
         return State.OTHER
     if may_add and _holds_our_text(path) and text != hook_text(path.name):
         return State.OUTDATED
-    called = re.search(rf"^[^#\n]*\bccst[\"']? gate {HOOKS[path.name]}\b", text, re.MULTILINE)
-    return State.INSTALLED if called and os.access(path, os.X_OK) else State.OTHER
+    if not os.access(path, os.X_OK):
+        return State.OTHER
+    if _calls_gate(text, path.name):
+        return State.INSTALLED
+    exact = _read(path) if may_edit and HOOKS[path.name] == "pre-commit" else None
+    return State.EDITABLE if exact is not None and with_check(exact, path.name) else State.OTHER
 
 
 def survey(repo_root: Path | None) -> list[HookFile]:
     """The state of each hook in the shared folder, which new repositories use, and in every hooks
     folder git uses for the repositories directly under *repo_root*, if there is one."""
     shared = shared_folder()
-    found = {shared / hook: _state(shared / hook, may_add=True) for hook in HOOKS} if shared else {}
+    found = {shared / hook: _state(shared / hook, may_add=True, may_edit=True) for hook in HOOKS} if shared else {}
     for repo in _repositories(repo_root):
         folder = _hooks_folder(repo)
         if folder is None:
@@ -191,7 +280,7 @@ def unguarded(hooks: list[HookFile]) -> list[Path]:
 
     return [
         hook.path for hook in hooks
-        if hook.state is State.OTHER and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
+        if hook.state in (State.EDITABLE, State.OTHER) and HOOKS[hook.path.name] == "pre-commit" and checked(hook.path.parent)
     ]
 
 

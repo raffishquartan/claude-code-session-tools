@@ -482,15 +482,18 @@ def test_an_upgrade_says_what_it_added_and_what_is_left_to_do(
 ) -> None:
     from cc_session_tools.lib import install_sync
 
-    mine = _own_hook(_shared(sync_env))
-    before = mine.read_text()
+    repo = _repo(sync_env)
+    _run(sync_env, repo, "git", "config", "core.hooksPath", str(repo / ".git" / "hooks"))
+    _own_hook(repo / ".git" / "hooks")
+    _own_hook(_shared(sync_env))
     monkeypatch.delenv("CCST_NO_AUTO_SYNC")
     monkeypatch.setattr(install_sync, "_auto_sync_attempted", False)
     install_sync.ensure_synced(noun="pdata", verb="list", installed_version="99.0.0")
     captured = capsys.readouterr()
-    assert captured.out == "" and mine.read_text() == before
+    assert captured.out == ""
     line = next(x for x in captured.err.splitlines() if "git hooks:" in x)
-    assert "added 1 hook(s)" in line and "CCST_GIT_HOOKS=0" in line and "1 existing commit hook" in line and "`ccst gate install-hooks`" in line
+    assert "added 2 hook(s)" in line and "the check to 1 existing hook" in line
+    assert "CCST_GIT_HOOKS=0" in line and "1 existing commit hook" in line and "`ccst gate install-hooks`" in line
 
 
 def test_nothing_to_say_about_hooks_says_nothing(sync_env: dict[str, str]) -> None:
@@ -503,9 +506,11 @@ def test_doctor_reports_an_existing_hook_until_it_has_the_line(env: dict[str, st
     folder = _shared(env)
     mine = _own_hook(folder)
     _install(env, "--apply")
+    assert check_commit_hooks(None).status is Status.OK
+    _own_hook(folder)  # something else deployed it again
     result = check_commit_hooks(None)
     assert result.status is Status.WARN
-    assert str(mine) in result.reason and "`ccst gate install-hooks` prints the line" in result.reason
+    assert str(mine) in result.reason and "`ccst install-everything --apply` adds" in result.reason
     mine.write_text("#!/bin/sh\n" + git_hooks.lines_to_add("pre-commit"))
     assert check_commit_hooks(None).status is Status.OK
 
@@ -570,11 +575,14 @@ def test_the_push_hook_is_added_where_the_gate_covers_publish(
     assert (repo / ".git" / "hooks" / "pre-push").exists()
 
 
-def test_the_step_does_not_create_a_missing_shared_folder(env: dict[str, str], sync_env: dict[str, str]) -> None:
+def test_the_step_creates_a_missing_shared_folder_and_says_so(env: dict[str, str], sync_env: dict[str, str]) -> None:
     folder = _shared(env)
     folder.rmdir()
-    assert "does not exist: not created" in _install_everything()
-    assert not folder.exists() and check_commit_hooks(None).status is Status.OK
+    assert str(folder / "pre-commit") in check_commit_hooks(None).reason
+    note = next(x for x in _install_everything().splitlines() if x.startswith(git_hooks.NOTE))
+    assert f"created {folder}" in note and "restore" in note
+    assert _commit(env, _repo_with_history(env)).returncode != 0
+    assert check_commit_hooks(None).status is Status.OK
 
 
 def test_the_step_says_what_it_could_not_write(env: dict[str, str], sync_env: dict[str, str]) -> None:
@@ -649,6 +657,158 @@ def test_a_quoted_path_to_ccst_counts_as_the_call(env: dict[str, str], sync_env:
     mine.write_text('#!/bin/sh\n[ -z "$CLAUDECODE" ] || "$HOME/.local/bin/ccst" gate pre-commit || exit 1\n')
     _install(env, "--apply")
     assert check_commit_hooks(None).status is Status.OK
+
+
+def _repo_with_history(env: dict[str, str]) -> Path:
+    """A repository with a commit and a remote, made without ccst, so that a check does not stop it."""
+    return _repo(env | {"PATH": "/usr/bin:/bin"})
+
+
+_MINE = "#!/usr/bin/env bash\n# my scanner\n\nset -euo pipefail\necho mine >&2\n"
+
+
+def _copies(env: dict[str, str]) -> list[Path]:
+    return sorted((Path(env["CCST_DATA_HOME"]) / "git-hook-backups").glob("*"))
+
+
+@pytest.mark.parametrize("name", ["pre-commit", "pre-merge-commit"])
+def test_the_check_is_added_to_a_global_hook_once(env: dict[str, str], name: str) -> None:
+    hook = _shared(env) / name
+    hook.write_text(_MINE)
+    hook.chmod(0o700)
+    assert f"lacks the check  {hook}" in _install(env) and hook.read_text() == _MINE
+    out = _install(env, "--apply")
+    text = hook.read_text()
+    assert text.index("# my scanner") < text.index(git_hooks.lines_to_add(name)) < text.index("set -euo")
+    assert hook.stat().st_mode & 0o777 == 0o700
+    [copy] = _copies(env)
+    assert copy.read_text() == _MINE and str(copy) in out
+    assert f"installed  {hook}" in _install(env, "--apply") and hook.read_text() == text
+    hook.write_text(_MINE)  # a deployment tool overwrote it
+    _install(env, "--apply")
+    assert hook.read_text() == text and _copies(env) == [copy]
+
+
+def test_a_global_hook_with_the_check_still_does_its_own_work(env: dict[str, str]) -> None:
+    repo, hook = _repo_with_history(env), _shared(env) / "pre-commit"
+    hook.write_text(_MINE)
+    hook.chmod(0o755)
+    _install(env, "--apply")
+    refused, made = _commit(env, repo), _commit(_outside_a_session(env), repo)
+    assert refused.returncode != 0 and "must not commit on main" in refused.stderr and "mine" not in refused.stderr
+    assert made.returncode == 0 and "mine" in made.stderr
+
+
+@pytest.mark.parametrize("text", [_MINE, "#!/bin/sh -e\necho mine", "#!/bin/sh\n# nothing yet", "#!/bin/sh\n# one\u2028comment\nexit 0\n", "#!/bin/zsh\nexit 0\n"])
+def test_uninstall_restores_an_edited_hook(env: dict[str, str], text: str) -> None:
+    hook = _shared(env) / "pre-commit"
+    hook.write_text(text)
+    hook.chmod(0o755)
+    _install(env, "--apply")
+    assert all(line in hook.read_text().split("\n") for line in text.split("\n"))
+    assert f"would remove the check from  {hook}" in _install(env, verb="uninstall-hooks")
+    _install(env, "--apply", verb="uninstall-hooks")
+    assert hook.read_text() == text and hook.stat().st_mode & 0o777 == 0o755
+
+
+def test_uninstall_keeps_a_line_the_user_pasted(env: dict[str, str]) -> None:
+    hook = _own_hook(_shared(env))
+    hook.write_text(hook.read_text() + git_hooks.lines_to_add("pre-commit"))
+    before = hook.read_text()
+    _install(env, "--apply")
+    _install(env, "--apply", verb="uninstall-hooks")
+    assert hook.read_text() == before
+
+
+@pytest.mark.parametrize(("content", "mode"), [
+    (b"#!/usr/bin/env python3\nprint(1)\n", 0o755),
+    (b"#!/usr/bin/env fish\nexit 0\n", 0o755),
+    (b"echo no first line\n", 0o755),
+    (b"#!/bin/sh\nexit 0\n", 0o644),
+    (b"#!/bin/sh\r\nexit 0\r\n", 0o755),
+    (b"#!/bin/sh\necho \xff\n", 0o755),
+    (b"#!/bin/sh\n//bin/true; exec node \"$0\"\n", 0o755),
+    (b"#!/bin/sh\n# the next line is a comment in Tcl \\\nexec tclsh \"$0\"\n", 0o755),
+    (b"#!/bin/sh\n'''exec' python3 \"$0\"\n'''\n", 0o755),
+])
+def test_a_global_hook_that_cannot_be_edited_safely_is_reported(env: dict[str, str], content: bytes, mode: int) -> None:
+    hook = _shared(env) / "pre-commit"
+    hook.write_bytes(content)
+    hook.chmod(mode)
+    out = _install(env, "--apply")
+    assert f"yours, not changed  {hook}" in out and git_hooks.lines_to_add("pre-commit") in out
+    assert hook.read_bytes() == content and _copies(env) == []
+
+
+def test_a_linked_global_hook_is_reported(env: dict[str, str]) -> None:
+    target = _own_hook(Path(env["HOME"]), "scanner")
+    hook = _shared(env) / "pre-commit"
+    hook.symlink_to(target)
+    before = target.read_text()
+    assert f"yours, not changed  {hook}" in _install(env, "--apply")
+    assert hook.is_symlink() and target.read_text() == before
+
+
+def test_install_everything_adds_the_check_unless_told_not_to(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], sync_env: dict[str, str],
+) -> None:
+    hook = _own_hook(_shared(env))
+    before = hook.read_text()
+    monkeypatch.setenv("CCST_GIT_HOOKS", "0")
+    _install_everything()
+    assert hook.read_text() == before
+    monkeypatch.delenv("CCST_GIT_HOOKS")
+    assert f"added the check to: {hook}" in _install_everything()
+    assert git_hooks.lines_to_add("pre-commit") in hook.read_text()
+
+
+def test_a_hook_is_not_edited_when_no_copy_can_be_kept(env: dict[str, str]) -> None:
+    hook = _own_hook(_shared(env))
+    before = hook.read_text()
+    Path(env["CCST_DATA_HOME"]).write_text("not a folder")
+    result = _run(env, Path(env["HOME"]), "ccst", "gate", "install-hooks", "--apply")
+    assert result.returncode == 1 and f"FAILED  {hook}" in result.stdout and hook.read_text() == before
+
+
+def test_a_read_only_hook_can_be_edited_again(env: dict[str, str]) -> None:
+    hook = _shared(env) / "pre-commit"
+    for _ in range(2):  # the second time after a deployment tool overwrote it
+        hook.unlink(missing_ok=True)
+        hook.write_text(_MINE)
+        hook.chmod(0o555)
+        assert f"added the check to  {hook}" in _install(env, "--apply")
+    assert len(_copies(env)) == 1
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_a_link_to_an_edited_hook_is_not_reported(
+    env: dict[str, str], sync_env: dict[str, str], everything: bool,
+) -> None:
+    hook = _own_hook(_shared(env))
+    link = hook.with_name("pre-merge-commit")
+    link.symlink_to(hook.name)
+    if everything:
+        assert "need a line" not in _install_everything()
+    else:
+        out = _install(env, "--apply")
+        assert f"installed  {link}" in out and "not changed" not in out
+
+
+def test_a_hook_in_a_folder_that_cannot_be_written_is_reported(env: dict[str, str]) -> None:
+    hook = _own_hook(_shared(env))
+    before = hook.read_text()
+    hook.parent.chmod(0o555)
+    result = _run(env, Path(env["HOME"]), "ccst", "gate", "install-hooks", "--apply")
+    hook.parent.chmod(0o755)
+    assert result.returncode == 1 and f"FAILED  {hook}" in result.stdout and hook.read_text() == before
+
+
+def test_a_hook_that_changed_since_the_survey_is_not_edited(tmp_path: Path) -> None:
+    hook = tmp_path / "pre-commit"
+    hook.write_text("#!/usr/bin/env python3\n")
+    with pytest.raises(OSError) as error:
+        git_hooks.add_check(hook)
+    assert error.value.strerror == "the hook has changed, run this again"
 
 
 def test_the_readme_gives_the_line_the_installer_prints() -> None:

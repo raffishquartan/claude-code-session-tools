@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.14.0] - 2026-12-28
+
+### Changed
+
+- **`ccst install-everything`, and so every upgrade, edits an existing `pre-commit` or `pre-merge-commit` hook in your global hooks folder**
+  (the one your global `core.hooksPath` names): it adds the line that refuses a session's commit on `main` or `master`. Until now you had to
+  add it. A copy of the hook is kept, and the upgrade says so in one line. `ccst gate uninstall-hooks --apply` takes the line out,
+  `CCST_GIT_HOOKS=0` stops it. Hooks in repositories, push hooks, links and scripts in other languages are still only reported.
+- If a dotfile manager deploys that hook, add the line to its source too, or it may remove the line or stop at the changed file.
+- `ccst install-everything` creates the global hooks folder, with the commit hooks, when `core.hooksPath` names one that does not exist.
+
 ## [6.13.1] - 2026-12-28
 
 ### Fixed
