@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.13.1] - 2026-12-28
+
+### Fixed
+
+- `ccst doctor` sees `CCST_CONFIRM_8DIGIT_GATED_TOOLS` when it is set only in the shell. It said that no tool needs a code, and that
+  exceptions for those tools have no effect. What the gate blocks does not change.
+
 ## [6.13.0] - 2026-12-27
 
 ### Added
@@ -3650,7 +3657,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.13.0...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.13.1...HEAD
+[6.13.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.13.0...v6.13.1
 [6.13.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.1...v6.13.0
 [6.12.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.0...v6.12.1
 [6.12.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.11.0...v6.12.0
