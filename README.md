@@ -139,6 +139,32 @@ for f in ~/.shellrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 
 Open a new terminal, `cd` into a project under one of your roots, and you are ready.
 
+### 5. Set up the git hooks
+
+These keep Claude Code sessions from committing on `main` or `master`, also when a script makes the commit. They do not affect your own
+commits. `CLAUDE_SESSION_TOOLS_REPO_ROOT` (step 2) must be set.
+
+```sh
+ccst gate install-hooks            # dry run: lists every hooks folder and what is missing
+ccst gate install-hooks --apply    # adds the missing hooks; never changes a hook that exists
+```
+
+**If you already have a `pre-commit` hook, you must add one line to it yourself, or commits are not checked there.** Git runs one file per
+event, and `ccst` never edits yours. This applies however you deploy `ccst` and your configuration: by hand, with a dotfile manager,
+with a configuration repository, with a provisioning script or with anything else. Whatever writes that file must write this line too,
+near the top of the hook, before anything that can end it:
+
+```sh
+[ -z "${CLAUDECODE:-}" ] || ccst gate pre-commit || exit 1
+```
+
+- Put the line in the source your tool deploys from, not only in the deployed copy, or the next deployment removes it.
+- Install `ccst` 6.11.0 or later first. An older one does not know the command, so every commit by a session would be refused.
+- An existing `pre-push` or `pre-merge-commit` hook needs its own lines. The dry run prints them.
+
+**Check it**: `ccst gate install-hooks` says `installed` for `pre-commit`, `pre-merge-commit` and `pre-push` in each folder you use. Details,
+the opt-out for one repository and the limits are under [Codes for shell commands](#codes-for-shell-commands).
+
 ### Optional configuration
 
 These are not needed to get started; see [Configuration](#configuration) for details.
@@ -207,8 +233,12 @@ ccs --since 2026-10-01 --emptiness exclude --json --global
 ```
 
 Filters cover date ranges (`--since`, `--before`, `--days`), sessions you never typed in
-(`--emptiness`), and hook-spawned review sessions (`--exclude-hooks`). Output can be JSON or
-null-delimited for `xargs -0`. Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the default.
+(`--emptiness`), and hook-spawned review sessions (`--exclude-hooks`). `--days 0` is today. A session is empty when none of
+its transcripts has a message you typed; a line that cannot be understood counts as one. Output can be JSON (`--json`) or
+null-delimited for `xargs -0` (`--null`). Set `CCS_DEFAULT_GLOBAL=1` to make `--global` the default.
+
+A text search skips files over 10 MB; `--max-file-size MB` changes that. `--workers N` sets how many searches run at once when `rg`
+(ripgrep) is not installed. `--debug`, or `CCX_DEBUG=1`, prints what `ccs`, `ccd` or `ccr` is doing.
 
 `--where` takes terms joined by `AND`, `OR`, `NOT` (in capitals) and parentheses; two terms side by side mean `AND`.
 
@@ -370,6 +400,8 @@ ccsched list           # jobs and when each is next due
 ccsched status         # recent run history
 ccsched show nightly-lint
 ccsched run nightly-lint     # run one now
+ccsched edit nightly-lint --cadence 'daily@23:00'   # change only what you name
+ccsched rename nightly-lint lint                    # keeps its state and run history
 ccsched sweep          # reconcile, run anything due, surface results (also automatic at session start)
 ```
 
@@ -418,7 +450,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   cannot read (`ssh`, `make`, `awk`, a variable as the command, ...) is blocked when the line
   mentions a delete anywhere, with three exact exceptions read in full: a read-only `awk`
   program (`-F`/`-v` options only, no `system`, `getline`, pipes or redirects) in a line of
-  read-only commands; `ssh` or `make`
+  read-only commands, which include `find` that only lists and `xargs` running `stat`, `wc` or `du`; `ssh` or `make`
   in a whitelisted form whose other commands are read-only (`grep`, `git log`, `echo`, ...),
   where only the runner's own words are searched; and `CMD="..."; ... $CMD` with a literal value
   that nothing else in the line can change, checked as if written out (only in a line that names
@@ -471,8 +503,9 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   allowlist and command cache, read-only pre-filters and heuristics, and a model call only for
   anything unusual. A model that is missing or times out allows the command. To let a `dangerous`
   verdict (or an unreadable one, or a broken review) block, set `CCST_REVIEW_BLOCK=1` in the `env` section of `~/.claude/settings.json`; the refusal
-  prints the line an 8-digit code approves. Use `ccst hooks allowlist list` to see what is
-  pre-approved and the `update-command-cache` skill to curate the cache. Run
+  prints the line an 8-digit code approves. Use `ccst hooks allowlist list` to see which
+  scripts are pre-approved, `ccst hooks allowlist add <script>` and `remove <script>` to change that, and
+  `ccst hooks allowlist verify` to find approved scripts that have changed or are gone (it then exits 1). Use the `update-command-cache` skill to curate the cache. Run
   `ccst hooks install --apply` after setting it, so a hook that times out blocks too. Commands
   starting with `python3`, `npm`, `node` and similar are not sent to the model. With
   `CCST_ENFORCE_8DIGIT=warn` nothing blocks.
@@ -781,7 +814,7 @@ the session's `Write` or `Edit` last left; identical content; partial edits and 
 on the same line does not count: run them first, as their own command. It does not
 see what a program writes for itself, `tar`, `unzip`, `git stash drop`, or a path computed when the command runs.
 
-**Git hooks (optional backstop).** The gate reads the text of a command. Git hooks also catch what a script or another program
+**Git hooks (a backstop you set up once).** Setup is in [Install](#5-set-up-the-git-hooks). The gate reads the text of a command. Git hooks also catch what a script or another program
 does. They act only on work done by Claude Code sessions; your own commits and pushes are not affected.
 
 - `pre-commit` and `pre-merge-commit` refuse a session's commit on a protected branch (`CCST_GATE_PROTECTED_BRANCHES`, by default
@@ -850,7 +883,9 @@ These keep the rest of CCST working without any action from you:
 Projects accumulate CSVs, JSON files and markdown logs that drift out of sync and cannot be
 queried. `pdata` gives each project one SQLite database instead, while deliberately leaving
 prose and free-form notes as ordinary files. It lives under your
-`CLAUDE_SESSION_TOOLS_PROJ_ROOT`.
+`CLAUDE_SESSION_TOOLS_PROJ_ROOT` (`CCST_PROJECTS_ROOT` wins when it is set, and `~/cc` is used when neither is).
+A project found only in `~/cc` is used there. If `ccst doctor` reports `pdata:projects-root:<project>`, that project has
+`pdata` files in `~/cc` as well, which are not used: compare the two folders and merge what is missing by hand.
 
 ```sh
 ccst pdata readiness-scan --project myproject   # read-only: what would block a migration?
@@ -894,9 +929,11 @@ ccst pdata schema list --project myproject
   An `add` or `update` naming a `--field` that is not registered fails and lists the ones that are.
 - **Typed fields on demand** - records carry a flexible content field, and
   `ccst pdata schema add-field` adds typed columns when a record shape settles.
-- **Safe edits** - soft deletes, optimistic-concurrency versioning (a stale `update` or
+- **Safe edits** - soft deletes (`ccst pdata delete`), optimistic-concurrency versioning (a stale `update` or
   `delete` exits non-zero rather than clobbering), and `ccst pdata verify` as an integrity
-  backstop (also run daily by a bundled job).
+  backstop (also run daily by a bundled job). `ccst pdata restore --project NAME --id UUID` brings a deleted record back.
+- **Large folders** - `ccst pdata reorganize --project NAME --folder PATH --strategy by-year` (or `by-year-month`) sorts a
+  folder's files into dated subfolders and updates the records that point at them. Dry run unless `--write`.
 - **Multi-machine sync** - each project's database is published as a deterministic SQL dump
   inside the project folder, so any folder-sync service carries it between your machines. A
   vector clock per project means a genuine fork (two machines both edited) is flagged for
@@ -905,7 +942,8 @@ ccst pdata schema list --project myproject
 - **UUID record ids** - record ids are UUIDs, so two machines can never hand out the same id
   for different records. Upgrading from 3.x needs a one-time `ccst pdata migrate-uuid` on every
   machine, from a plain terminal: follow
-  [docs/pdata-uuid-migration-runbook.md](docs/pdata-uuid-migration-runbook.md).
+  [docs/pdata-uuid-migration-runbook.md](docs/pdata-uuid-migration-runbook.md). `ccst pdata migration-notice` prints a banner while a
+  project still needs it, and nothing otherwise, for use in an install script.
 - **New projects start well** - the first `pdata init` for a new project seeds starter
   folders and a `CLAUDE.md` with date-format and line-ending conventions. An existing
   `CLAUDE.md` is never touched.
@@ -1155,7 +1193,7 @@ flag.
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
-| `gate`               | `log` used approvals; `verify` that listed actions still need a code      |
+| `gate`               | `log` used approvals; `verify` that listed actions still need a code; `install-hooks`, `uninstall-hooks` for the git hooks, which run `pre-commit` and `pre-push` |
 | `gc`                 | `report` and `prune` orphaned per-session data                            |
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |

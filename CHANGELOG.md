@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.12.1] - 2026-12-27
+
+### Fixed
+
+- The README covers what was added from 6.6.0 to 6.12.0 and several older commands and options it did not name. Setting up the git
+  hooks is now an install step, which says that an existing `pre-commit` hook needs a line added, whatever tool deploys it.
+- The changelog's comparison links cover every release.
+
 ## [6.12.0] - 2026-12-27
 
 ### Added
@@ -3624,7 +3632,45 @@ integration (push notifications when 8-digit confirmation gates fire).
 - `--version` flag on all three CLIs.
 - `.gitignore` entry for `.worktrees/`.
 
-[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.1...HEAD
+[Unreleased]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.1...HEAD
+[6.12.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.12.0...v6.12.1
+[6.12.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.11.0...v6.12.0
+[6.11.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.10.1...v6.11.0
+[6.10.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.10.0...v6.10.1
+[6.10.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.9.0...v6.10.0
+[6.9.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.8.0...v6.9.0
+[6.8.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.7.1...v6.8.0
+[6.7.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.7.0...v6.7.1
+[6.7.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.6.0...v6.7.0
+[6.6.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.5.0...v6.6.0
+[6.5.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.4.0...v6.5.0
+[6.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.3.0...v6.4.0
+[6.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.2.0...v6.3.0
+[6.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.1.0...v6.2.0
+[6.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v6.0.0...v6.1.0
+[6.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.17.2...v6.0.0
+[5.17.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.17.1...v5.17.2
+[5.17.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.17.0...v5.17.1
+[5.17.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.16.0...v5.17.0
+[5.16.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.15.0...v5.16.0
+[5.15.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.14.0...v5.15.0
+[5.14.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.13.0...v5.14.0
+[5.13.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.12.0...v5.13.0
+[5.12.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.11.0...v5.12.0
+[5.11.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.10.0...v5.11.0
+[5.10.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.9.1...v5.10.0
+[5.9.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.9.0...v5.9.1
+[5.9.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.8.2...v5.9.0
+[5.8.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.8.1...v5.8.2
+[5.8.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.8.0...v5.8.1
+[5.8.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.7.0...v5.8.0
+[5.7.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.6.0...v5.7.0
+[5.6.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.5.0...v5.6.0
+[5.5.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.5...v5.5.0
+[5.4.5]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.4...v5.4.5
+[5.4.4]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.3...v5.4.4
+[5.4.3]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.2...v5.4.3
+[5.4.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.1...v5.4.2
 [5.4.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.4.0...v5.4.1
 [5.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.3.0...v5.4.0
 [5.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.2.0...v5.3.0
@@ -3632,6 +3678,39 @@ integration (push notifications when 8-digit confirmation gates fire).
 [5.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.1.0...v5.1.1
 [5.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.6...v5.0.0
+[4.18.6]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.5...v4.18.6
+[4.18.5]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.4...v4.18.5
+[4.18.4]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.3...v4.18.4
+[4.18.3]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.2...v4.18.3
+[4.18.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.1...v4.18.2
+[4.18.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.18.0...v4.18.1
+[4.18.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.17.2...v4.18.0
+[4.17.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.17.1...v4.17.2
+[4.17.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.17.0...v4.17.1
+[4.17.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.16.0...v4.17.0
+[4.16.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.15.0...v4.16.0
+[4.15.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.14.0...v4.15.0
+[4.14.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.13.0...v4.14.0
+[4.13.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.12.1...v4.13.0
+[4.12.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.12.0...v4.12.1
+[4.12.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.11.0...v4.12.0
+[4.11.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.10.0...v4.11.0
+[4.10.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.9.0...v4.10.0
+[4.9.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.8.0...v4.9.0
+[4.8.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.7.0...v4.8.0
+[4.7.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.6.0...v4.7.0
+[4.6.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.5.0...v4.6.0
+[4.5.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.4.0...v4.5.0
+[4.4.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.3.0...v4.4.0
+[4.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.2.1...v4.3.0
+[4.2.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.2.0...v4.2.1
+[4.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.1.3...v4.2.0
+[4.1.3]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.1.2...v4.1.3
+[4.1.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.1.1...v4.1.2
+[4.1.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.1.0...v4.1.1
+[4.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.0.2...v4.1.0
+[4.0.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.0.1...v4.0.2
+[4.0.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v4.0.0...v4.0.1
 [4.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.2...v4.0.0
 [3.16.2]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.1...v3.16.2
 [3.16.1]: https://github.com/raffishquartan/claude-code-session-tools/compare/v3.16.0...v3.16.1
@@ -3705,8 +3784,8 @@ integration (push notifications when 8-digit confirmation gates fire).
 [1.3.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.19.0...v1.0.0
-[0.19.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.18.0...v0.19.0
+[1.0.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/2b7f734f...v1.0.0
+[0.19.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.18.0...2b7f734f
 [0.18.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/raffishquartan/claude-code-session-tools/compare/v0.15.1...v0.16.0
