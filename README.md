@@ -170,7 +170,8 @@ repository, a symbolic link, one that is not a plain `sh`, `bash`, `dash`, `ksh`
   given in 6.11.0 to 6.12.1 still works; this one also lets commits through when `ccst` is not installed.
 - An existing `pre-merge-commit` hook is handled the same way, with the same line. An existing `pre-push` hook needs its own, which the first command prints.
 - `ccst doctor` WARNs (`git:commit-hooks`) while a commit hook of yours in your global folder or in a repository's `.git/hooks` lacks
-  the line, and an upgrade says so in one line. A folder that one repository chose (husky's, for example) is not looked at: `ccst gate
+  the line, and an upgrade says so in one line. It also WARNs while one of those folders has no commit hook, for example in a repository
+  you have just created: `ccst install-everything --apply` adds it. A repository without a remote does not count. A folder that one repository chose (husky's, for example) is not looked at: `ccst gate
   install-hooks` lists those.
 - If you set no global `core.hooksPath`, the hooks are added to each repository instead. `ccst` does not set it, because git would then
   ignore every repository's own hooks.
@@ -862,7 +863,7 @@ This prevents mistakes and is not a firm control: git runs no commit hook for a 
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
 | `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits or pushes | reinstall or upgrade `ccst`, or remove the hook |
-| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds the check to hooks in your global folder, `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks` if the hook makes the check some other way |
+| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks` if the hook makes the check some other way |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 
