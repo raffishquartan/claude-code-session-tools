@@ -19,7 +19,7 @@ finding or changing the source a dotfile manager deploys from.
 - **A marker comment above the line** identifies what `ccst` wrote, so removing it restores the exact bytes. A line pasted by hand has no
   marker and is left alone, and so is one whose marker was edited. A file of comments without a last newline gets none.
 - **What is edited:** a regular, executable, UTF-8 file with LF line ends whose first line names `sh`, `bash`, `dash`, `ksh` or `zsh`, and
-  whose first command does not start with a quote and has no comment ending in a backslash above it (scripts in two languages do). Anything
+  whose first command does not start with a quote or `//` and has no comment ending in a backslash above it (scripts in two languages do). Anything
   else is reported.
 - **Replace, do not write in place.** A shell reads a script while it runs, so a new file with the same mode is renamed over the old one.
 - **The copy** goes to `git-hook-backups/` in the data folder, named after the hook and a hash of its content. Repeated edits of the same

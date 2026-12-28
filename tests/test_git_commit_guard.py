@@ -727,6 +727,7 @@ def test_uninstall_keeps_a_line_the_user_pasted(env: dict[str, str]) -> None:
     (b"#!/bin/sh\nexit 0\n", 0o644),
     (b"#!/bin/sh\r\nexit 0\r\n", 0o755),
     (b"#!/bin/sh\necho \xff\n", 0o755),
+    (b"#!/bin/sh\n//bin/true; exec node \"$0\"\n", 0o755),
     (b"#!/bin/sh\n# the next line is a comment in Tcl \\\nexec tclsh \"$0\"\n", 0o755),
     (b"#!/bin/sh\n'''exec' python3 \"$0\"\n'''\n", 0o755),
 ])
@@ -767,6 +768,47 @@ def test_a_hook_is_not_edited_when_no_copy_can_be_kept(env: dict[str, str]) -> N
     Path(env["CCST_DATA_HOME"]).write_text("not a folder")
     result = _run(env, Path(env["HOME"]), "ccst", "gate", "install-hooks", "--apply")
     assert result.returncode == 1 and f"FAILED  {hook}" in result.stdout and hook.read_text() == before
+
+
+def test_a_read_only_hook_can_be_edited_again(env: dict[str, str]) -> None:
+    hook = _shared(env) / "pre-commit"
+    for _ in range(2):  # the second time after a deployment tool overwrote it
+        hook.unlink(missing_ok=True)
+        hook.write_text(_MINE)
+        hook.chmod(0o555)
+        assert f"added the check to  {hook}" in _install(env, "--apply")
+    assert len(_copies(env)) == 1
+
+
+@pytest.mark.parametrize("everything", [False, True])
+def test_a_link_to_an_edited_hook_is_not_reported(
+    env: dict[str, str], sync_env: dict[str, str], everything: bool,
+) -> None:
+    hook = _own_hook(_shared(env))
+    link = hook.with_name("pre-merge-commit")
+    link.symlink_to(hook.name)
+    if everything:
+        assert "need a line" not in _install_everything()
+    else:
+        out = _install(env, "--apply")
+        assert f"installed  {link}" in out and "not changed" not in out
+
+
+def test_a_hook_in_a_folder_that_cannot_be_written_is_reported(env: dict[str, str]) -> None:
+    hook = _own_hook(_shared(env))
+    before = hook.read_text()
+    hook.parent.chmod(0o555)
+    result = _run(env, Path(env["HOME"]), "ccst", "gate", "install-hooks", "--apply")
+    hook.parent.chmod(0o755)
+    assert result.returncode == 1 and f"FAILED  {hook}" in result.stdout and hook.read_text() == before
+
+
+def test_a_hook_that_changed_since_the_survey_is_not_edited(tmp_path: Path) -> None:
+    hook = tmp_path / "pre-commit"
+    hook.write_text("#!/usr/bin/env python3\n")
+    with pytest.raises(OSError) as error:
+        git_hooks.add_check(hook)
+    assert error.value.strerror == "the hook has changed, run this again"
 
 
 def test_the_readme_gives_the_line_the_installer_prints() -> None:

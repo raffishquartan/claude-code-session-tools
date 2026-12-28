@@ -124,8 +124,8 @@ def with_check(text: str, hook: str) -> str | None:
     if not lines or not _SHELL_RE.fullmatch(lines[0].rstrip("\n")) or "\r" in text or _calls_gate(text, hook):
         return None
     at = next((i for i, line in enumerate(lines) if line.strip() and not line.lstrip().startswith("#")), len(lines))
-    # Scripts that another language reads too start with a quoted word, or a comment that ends in a backslash.
-    if any(line.endswith("\\\n") for line in lines[:at]) or at < len(lines) and lines[at].lstrip()[0] in "'\"":
+    # Scripts that another language reads too start with a quoted word or `//`, or a comment that ends in a backslash.
+    if any(line.endswith("\\\n") for line in lines[:at]) or at < len(lines) and lines[at].lstrip().startswith(("'", '"', "//")):
         return None
     block = _MARKER + lines_to_add(hook)
     before = "".join(lines[:at])
@@ -168,7 +168,8 @@ def add_check(path: Path) -> Path:
         raise OSError(None, "the hook has changed, run this again")
     copy = backup_folder() / f"{path.name}-{hashlib.sha256(old.encode()).hexdigest()[:12]}"
     copy.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, copy)
+    if not copy.exists() or copy.read_bytes() != old.encode():  # a kept copy may be read-only, as the hook was
+        shutil.copy2(path, copy)
     _replace(path, text)
     return copy
 

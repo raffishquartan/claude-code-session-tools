@@ -550,13 +550,23 @@ def _cmd_gate_git_hooks(args: argparse.Namespace) -> int:
     else:
         if shared:
             print(f"Your global core.hooksPath is {shared}. Hooks there act in every repository that does not set its own.")
-        for hook in git_hooks.survey(root):
+        hooks = git_hooks.survey(root)
+        written = set()
+        if args.apply:
+            for hook in hooks:
+                if hook.state in (State.MISSING, State.OUTDATED):
+                    ok &= change(hook.path, "added" if hook.state is State.MISSING else "updated", git_hooks.add)
+                elif hook.state is State.EDITABLE:
+                    ok &= change(hook.path, "added the check to", add_check)
+                else:
+                    continue
+                written.add(hook.path)
+            hooks = git_hooks.survey(root)  # one hook can be a link to another
+        for hook in hooks:
             name = hook.path.name
-            if hook.state in (State.MISSING, State.OUTDATED) and args.apply:
-                ok &= change(hook.path, "added" if hook.state is State.MISSING else "updated", git_hooks.add)
-            elif hook.state is State.EDITABLE and args.apply:
-                ok &= change(hook.path, "added the check to", add_check)
-            elif hook.state is State.OTHER:
+            if hook.path in written:
+                continue
+            if hook.state is State.OTHER:
                 print(f"yours, not changed  {hook.path}\n    If it is a shell script, make it executable and put near its top:")
                 print(f"\n{git_hooks.lines_to_add(name)}")  # not indented: a here-document ends only at a line start
             elif hook.state is State.NOT_OURS:
@@ -632,6 +642,9 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
         )
     if failed:
         notes.append(f"{failed} could not be written, see `ccst gate install-hooks --apply`")
+    if args.apply:
+        hooks = git_hooks.survey(root)  # one hook can be a link to another
+    # An editable one was reported above, as failed or as what an install would do.
     if unguarded := git_hooks.unguarded([hook for hook in hooks if hook.state is not git_hooks.State.EDITABLE]):
         notes.append(f"{len(unguarded)} existing commit hook(s) of yours need a line, shown by `ccst gate install-hooks`")
     print(f"{git_hooks.NOTE} {'; '.join(notes)}" if notes else "  nothing to add" if not to_write else "")
