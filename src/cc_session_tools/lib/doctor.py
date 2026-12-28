@@ -485,12 +485,12 @@ def check_hooks_path(directory: Path) -> CheckResult:
 
 
 def check_commit_hooks(repo_root: str | None) -> CheckResult:
-    """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, which ccst never
-    adds to an existing file, or when the shared hooks folder has none."""
+    """WARN when a commit hook of the user's does not call ``ccst gate pre-commit``, or when the shared
+    hooks folder has none."""
     name = "git:commit-hooks"
     root = git_hooks.usable_root(repo_root)
     if git_hooks.switched_off():
-        left = len(git_hooks.written(root))
+        left = len(git_hooks.written(root)) + len(git_hooks.edited())
         reason = "off (CCST_GIT_HOOKS)"
         if left:
             reason += f", but {left} installed hook(s) stay active until `ccst gate uninstall-hooks --apply`"
@@ -498,21 +498,22 @@ def check_commit_hooks(repo_root: str | None) -> CheckResult:
     hooks = git_hooks.survey(root)
     lacking = [str(path) for path in git_hooks.unguarded(hooks)]
     if lacking:
+        editable = any(hook.state is git_hooks.State.EDITABLE for hook in hooks)
+        fix = "`ccst install-everything --apply` adds the check to those in your global hooks folder. " if editable else ""
         return CheckResult(
             name=name,
             status=Status.WARN,
             reason=(
                 f"sessions can commit on a protected branch, because {len(lacking)} hook(s) do not check: "
-                f"{', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}. ccst does not edit your hooks: "
-                "`ccst gate install-hooks` prints the line to add. Add it where they are deployed from"
+                f"{', '.join(lacking[:3])}{', ...' if len(lacking) > 3 else ''}. {fix}"
+                "`ccst gate install-hooks` prints the line for any other. If a tool deploys the hook, add the line to its source"
             ),
         )
     shared = git_hooks.shared_folder()
     missing = [
         str(hook.path) for hook in hooks
         if hook.state is git_hooks.State.MISSING and hook.path.name != "pre-push"
-        # check_hooks_path reports a shared folder that does not exist; creating it would hide that.
-        and hook.path.parent == shared and shared.is_dir()
+        and hook.path.parent == shared
     ]
     if missing:
         return CheckResult(
