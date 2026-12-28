@@ -1170,6 +1170,17 @@ def test_doctor_exits_1_when_issues_found(tmp_path: Path) -> None:
     assert result.returncode in (0, 1)
 
 
+def test_doctor_sees_gate_settings_made_only_in_the_shell(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", "mcp__example__place_order")
+    monkeypatch.setenv("CCST_CONFIRM_8DIGIT_EXCEPTIONS", _VALID_EXCEPTIONS)
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}")
+    out = _run("doctor", "--no-pypi", "--all", "--settings", str(settings)).stdout
+    lines = {name: next(x for x in out.splitlines() if f"confirm-8digit:{name}" in x) for name in ("gated-tools", "exceptions")}
+    assert "1 from environment: mcp__example__place_order" in lines["gated-tools"]
+    assert lines["exceptions"].startswith("[OK") and "from environment" in lines["exceptions"]
+
+
 def test_doctor_drift_positional_accepted() -> None:
     """ccst doctor drift (positional) is accepted and behaves like --drift."""
     result_flag = _run("doctor", "--drift", "--no-pypi")
