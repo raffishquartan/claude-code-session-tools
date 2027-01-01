@@ -1126,7 +1126,7 @@ backup afterwards.
 
 `ccst doctor` WARNs (`self-improvement:loop`) while either job is enabled and the loop is not
 set up. If you do not want the loop, `ccst doctor --mute self-improvement:loop` keeps that
-WARN out of the weekly drift report.
+WARN out of `ccst doctor` and the weekly drift report.
 
 ## Bundled skills
 

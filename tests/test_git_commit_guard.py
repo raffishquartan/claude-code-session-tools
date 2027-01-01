@@ -615,6 +615,17 @@ def test_muting_a_repository_does_not_hide_the_shared_folder(env: dict[str, str]
     assert result.status is Status.WARN and str(mine) in result.reason
 
 
+@pytest.mark.parametrize(("owner", "user"), [("project-alpha", "project-bravo"), ("project-bravo", "project-alpha")])
+def test_a_hooks_folder_two_repositories_use_counts_for_the_one_it_is_in(
+    env: dict[str, str], sync_env: dict[str, str], owner: str, user: str,
+) -> None:
+    root = env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    owning, using = _repo(env, owner).resolve(), _repo(env, user).resolve()
+    _run(env, using, "git", "config", "core.hooksPath", str(owning / ".git" / "hooks"))
+    assert [r.status for r in check_commit_hooks(root, muted_repos=frozenset({using}))] == [Status.WARN]
+    assert [r.status for r in check_commit_hooks(root, muted_repos=frozenset({owning}))] == [Status.OK, Status.WARN]
+
+
 def test_a_repository_that_is_a_link_is_muted_by_where_it_leads(env: dict[str, str], sync_env: dict[str, str]) -> None:
     root = Path(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
     elsewhere = Path(env["HOME"]) / "elsewhere"

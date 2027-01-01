@@ -1013,7 +1013,10 @@ def _repo_path(text: str) -> Path | None:
     from cc_session_tools.lib import git_hooks
 
     if "/" in text or text in (".", "..", "~"):
-        return Path(text).expanduser().resolve()
+        try:
+            return Path(text).expanduser().resolve()
+        except RuntimeError:
+            _doctor_usage_error(f"{text!r}: there is no such user")
     root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
     return (root / text).resolve() if root else None
 
@@ -4097,13 +4100,14 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Drift-monitor mode: print only un-muted WARN/FAIL, exit 1 if any",
     )
-    doctor_parser.add_argument(
+    doctor_mute = doctor_parser.add_mutually_exclusive_group()
+    doctor_mute.add_argument(
         "--mute",
         metavar="NAME",
         default=None,
         help="Leave a check's problems out, everywhere or with --repo or --project for one only",
     )
-    doctor_parser.add_argument(
+    doctor_mute.add_argument(
         "--unmute",
         metavar="NAME",
         default=None,

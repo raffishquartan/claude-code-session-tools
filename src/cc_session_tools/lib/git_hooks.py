@@ -263,9 +263,11 @@ def survey(repo_root: Path | None) -> list[HookFile]:
             continue
         if shared and folder.resolve() == shared.resolve():
             continue
+        own = folder.resolve() == _own_folder(repo)
         for hook in HOOKS:
             path = folder / hook
-            found[path] = HookFile(path, _state(path, may_add=folder.resolve() == _own_folder(repo)), repo.resolve())
+            if own or path not in found:  # a folder that several repositories use counts for the one it is in
+                found[path] = HookFile(path, _state(path, may_add=own), repo.resolve())
     return list(found.values())
 
 

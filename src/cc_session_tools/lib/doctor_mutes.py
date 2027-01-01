@@ -1,8 +1,8 @@
-"""Persistent mute store for ``ccst doctor --drift``.
+"""Persistent mute store for ``ccst doctor``, with and without ``--drift``.
 
 A *mute* records that the user has acknowledged a specific doctor check (by its
-stable ``name``, e.g. ``version:pypi`` or ``skill:foo``) and does not want the
-drift monitor to flag it again until it is un-muted.
+stable ``name``, e.g. ``version:pypi`` or ``skill:foo``) and does not want
+it reported again until it is un-muted.
 
 Backed by the doctor_mutes table in sessions.db (consolidated per the
 data-store-uplift migration — see docs/superpowers/plans/2026-07-13-data-store-uplift-04-sessions-db.md

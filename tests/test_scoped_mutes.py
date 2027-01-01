@@ -123,6 +123,8 @@ def test_a_project_is_muted_by_name(home: Path, capsys: pytest.CaptureFixture[st
     (("--mute", HOOKS, "--repo", "/tmp"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", ""), "not a repository directly under"),
     (("--mute", "pm:records", "--project", "no-such"), "there is no project 'no-such'"),
+    (("--mute", HOOKS, "--repo", "~no-such-user/x"), "there is no such user"),
+    (("--mute", HOOKS, "--unmute", "x", "--repo", "no-such"), "not allowed with"),
     (("--repo", "project-alpha"), "go with --mute or --unmute"),
     (("--mute", HOOKS, "--repo", "project-alpha", "--project", "project-alpha"), "not allowed with"),
 ])
@@ -132,6 +134,16 @@ def test_a_scope_that_would_do_nothing_is_refused(
     code, out = _doctor(capsys, *args)
     assert code == 2 and says in out
     assert _stored() == set()
+
+
+@pytest.mark.parametrize("args", [(), ("--drift",), ("--all",)])
+def test_doctor_fails_only_for_a_problem_that_is_not_muted(
+    home: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...],
+) -> None:
+    with patch.object(doctor, "run_all_checks", return_value=[_broken("project-alpha")]):
+        assert _doctor(capsys, *args)[0] == 1
+        _doctor(capsys, "--mute", "pm:records", "--project", "project-alpha")
+        assert _doctor(capsys, *args)[0] == 0
 
 
 def test_a_name_needs_the_repository_root(
