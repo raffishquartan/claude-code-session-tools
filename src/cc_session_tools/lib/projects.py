@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 import shlex
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, get_args
@@ -94,17 +96,28 @@ def _repos_root() -> list[Path]:
     return [] if root is None or root == roots.proj_root() else [root]
 
 
-def _record_roots(kind: Kind) -> list[Path]:
-    return store.project_folders_roots() if kind == "project" else _repos_root()
+def _bases(kind: Kind) -> list[Path]:
+    """Every root with folders of *kind*. The projects folder of the records can be another one than the session root."""
+    if kind == "repo":
+        return _repos_root()
+    session_root = roots.proj_root()
+    return [*store.project_folders_roots(), *([session_root] if session_root else [])]
+
+
+def _message_bases(kind: Kind) -> list[Path]:
+    """The session root of *kind*: only a session below one gets messages."""
+    if kind == "repo":
+        return _repos_root()
+    return [root] if (root := roots.proj_root()) else []
 
 
 def _exact(kind: Kind, name: str) -> Path | None:
-    found = (roots.exact_child(root, name) for root in _record_roots(kind))
-    return next((folder.resolve() for folder in found if folder is not None), None)
+    """The folder of that very name, which may be a link."""
+    return next((folder for root in _bases(kind) if (folder := roots.exact_child(root, name))), None)
 
 
-def _has_store(name: str) -> bool:
-    return any(roots.same_name(path.stem, name) for path in store.project_db_dir().glob("*.db"))
+def _stores() -> list[str]:
+    return sorted(path.stem for path in store.project_db_dir().glob("*.db") if store.is_project_name(path.stem))
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,17 +129,33 @@ class Place:
 
 def resolve(ref: Ref) -> Place:
     """Where *ref* is, by its exact spelling. Nothing of it may exist: no folder and no record store."""
-    return Place(ref, _exact(ref.kind, ref.name), ref.kind == "project" and _has_store(ref.name))
+    folder = _exact(ref.kind, ref.name)
+    has_store = ref.kind == "project" and any(roots.same_name(name, ref.name) for name in _stores())
+    return Place(ref, folder.resolve() if folder else None, has_store)
 
 
-def all_refs() -> dict[Ref, Path]:
+def places() -> list[Place]:
+    """Every project and repo, sorted: those of :func:`all_refs`, and projects that have only a store or whose folder is a link."""
+    stores = {unicodedata.normalize("NFC", name): name for name in _stores()}
+    found = []
+    for ref, folder in all_refs().items():
+        found.append(Place(ref, folder, ref.kind == "project" and stores.pop(unicodedata.normalize("NFC", ref.name), None) is not None))
+    for name in stores.values():
+        folder = store.project_root(name)
+        found.append(Place(Ref("project", name), folder if folder.is_dir() else None, True))
+    return sorted(found, key=lambda place: str(place.ref))
+
+
+def unreadable_roots() -> list[Path]:
+    """The roots whose folders are missing from every list because they cannot be read."""
+    return [root for kind in KINDS for root in _bases(kind) if root.is_dir() and not roots.can_list(root)]
+
+
+def all_refs(bases_of: Callable[[Kind], list[Path]] = _bases) -> dict[Ref, Path]:
     """Every project and repo with its folder: the immediate subfolders that are not hidden and are no links."""
-    session_root = roots.proj_root()
-    project_roots = [*store.project_folders_roots(), *([session_root] if session_root else [])]
     found: dict[Ref, Path] = {}
-    bases: dict[Kind, list[Path]] = {"project": project_roots, "repo": _repos_root()}
     for kind in KINDS:
-        for base in bases[kind]:
+        for base in bases_of(kind):
             for name in sorted(roots.child_folders(base)):
                 folder = base.resolve() / name
                 if _name_problem(name) is None and folder.resolve() == folder:
@@ -134,12 +163,27 @@ def all_refs() -> dict[Ref, Path]:
     return found
 
 
-def _suggestions(name: str, listed: list[Ref]) -> str:
+def _suggestions(name: str, listed: Iterable[Ref]) -> str:
     """The refs that *name* may have meant, as the end of a sentence."""
     wanted = name.casefold()
-    near = sorted((distance(wanted, ref.name.casefold()), str(ref)) for ref in listed)
+    near = sorted({(distance(wanted, ref.name.casefold()), str(ref)) for ref in listed})
     found = [text for steps, text in near if steps <= _NEAR]
     return f". Did you mean {' or '.join(found[:3])}?" if found else ""
+
+
+def not_found(ref: Ref, bases_of: Callable[[Kind], list[Path]] = _bases) -> str:
+    """Why *ref* cannot be used, with the refs that may have been meant."""
+    closed = [str(root) for root in bases_of(ref.kind) if not roots.can_list(root)]
+    also = f" that can be seen: {' and '.join(closed)} cannot be read" if closed else ""
+    return f"there is no {ref}{also}" + _suggestions(ref.name, (other for other in all_refs(bases_of) if other != ref))
+
+
+def existing(text: str) -> Ref:
+    """The ref that the qualified *text* writes. Raises BadName unless a folder has the name."""
+    ref = parse(text)
+    if _exact(ref.kind, ref.name) is None:
+        raise BadName(not_found(ref))
+    return ref
 
 
 # ---------- reading an argument ----------
@@ -154,32 +198,44 @@ class Named:
     other: Ref | None = None  # the folder of the same name in the other root
 
 
-def record_name(text: str, *, starts_project: bool = False, makes_folder: bool = False) -> Named:
+def record_name(text: str, *, starts_project: bool = False, makes_folder: bool = False, may_be_new: bool = True) -> Named:
     """The project whose records *text* names. Raises BadName when there is none to use, or it would be made for a repo.
 
     An invalid bare name comes back as it is: the command refuses it in its own words. *starts_project* is for the command that
-    starts a new project, *makes_folder* for every one that makes the project's folder when it is missing."""
+    starts a new project, *makes_folder* for every one that makes the project's folder when it is missing. Without *may_be_new* a
+    bare name that nothing has comes back without a ref."""
     if is_qualified(text):
-        return Named(_qualified_record_name(parse(text), starts_project=starts_project))
+        return Named(_qualified_record_name(parse(text), starts_project=starts_project, makes_folder=makes_folder))
     if _name_problem(text):
         return Named(text)
-    folder = next((f for root in _record_roots("project") if (f := roots.spelled_child(root, text))), None)
+    folder = next((f for root in _bases("project") if (f := roots.spelled_child(root, text))), None)
     repo = repo_named(text)
     if repo is not None and folder is None and (makes_folder or not store.db_path(text).exists()):
         raise RepoHasNoRecords(repo)
+    if folder is None and not store.db_path(text).exists() and not may_be_new:
+        return Named(text)  # the command will say that there is no such project: nothing to recommend
     return Named(text, Ref("project", folder.name if folder else text), repo)
 
 
-def _qualified_record_name(ref: Ref, *, starts_project: bool) -> str:
-    place = resolve(ref)
+def _opens(name: str) -> bool:
+    """Whether the file system finds a folder or store of a project for *name* as it is typed."""
+    return any(os.path.isdir(root / name) for root in _bases("project")) or store.db_path(name).exists()
+
+
+def _qualified_record_name(ref: Ref, *, starts_project: bool, makes_folder: bool) -> str:
     if ref.kind == "repo":
-        if place.folder is None:
-            raise BadName(f"there is no {ref}" + _suggestions(ref.name, list(all_refs())))
-        raise RepoHasNoRecords(ref)
-    if place.folder is not None or place.has_store:
-        return ref.name
-    other_case = [r for r in all_refs() if r.kind == "project" and r.name.casefold() == ref.name.casefold()]
-    if other_case and (not starts_project or store.project_root(ref.name).is_dir()):
+        raise RepoHasNoRecords(existing(str(ref)))
+    folder = _exact("project", ref.name)
+    stores = _stores()
+    spelled = folder.name if folder else next((name for name in stores if roots.same_name(name, ref.name)), None)
+    if spelled is not None:
+        if folder is None and makes_folder and not starts_project and _exact("repo", ref.name) is not None:
+            raise BadName(_no_folder(ref.name))
+        # As typed where that opens it, like the bare name; else as it is spelled, so that no second one is made.
+        return ref.name if _opens(ref.name) else spelled
+    names = [*(r.name for r in all_refs() if r.kind == "project"), *stores]
+    other_case = [Ref("project", name) for name in names if _name_problem(name) is None and name.casefold() == ref.name.casefold()]
+    if other_case and (not starts_project or _opens(ref.name)):
         raise BadName(f"there is no {ref}" + _suggestions(ref.name, other_case))
     if not starts_project and _exact("repo", ref.name) is not None:
         raise BadName(
@@ -197,8 +253,8 @@ def repo_named(name: str) -> Ref | None:
 
 
 def is_only_a_repo(name: str) -> bool:
-    """Whether a folder for the project *name* would be new and a repo has the name already."""
-    return not store.project_root(name).is_dir() and repo_named(name) is not None
+    """Whether no project has a folder *name* and a repo does."""
+    return not any(os.path.isdir(root / name) for root in _bases("project")) and repo_named(name) is not None
 
 
 def known_name(text: str) -> Named:
@@ -208,27 +264,33 @@ def known_name(text: str) -> Named:
 
 
 def working_folders(ref: Ref) -> frozenset[str]:
-    """The folder of *ref* as a session can have recorded it: below its root as it is set, and below the real one. The folder
-    itself may be gone."""
+    """The folder of *ref* as a session can have recorded it: below its root as it is set, and below the real one, and where it
+    leads to when it is a link. The folder itself may be gone."""
     if ref.kind == "project":
         set_roots = [*store.project_folders_roots(), Path(os.environ.get(roots.PROJ_ROOT_ENV) or store.projects_root())]
     else:
         set_roots = [Path(value)] if (value := os.environ.get(roots.REPO_ROOT_ENV)) else []
     bases = [root.expanduser() for root in set_roots]
-    return frozenset(str(base / ref.name) for root in bases for base in (root, root.resolve()))
+    found = [base / ref.name for root in bases for base in (root, root.resolve())]
+    return frozenset(str(path) for path in (*found, *(path.resolve() for path in found)))
+
+
+def _no_folder(name: str) -> str:
+    return (
+        f"project:{name} has records but no folder, and repo:{name} has the name. If it is a project, make its "
+        f"folder with: ccst pdata init --project project:{name}"
+    )
 
 
 def no_folder_reason(name: str) -> str:
-    return (
-        f"not published: project:{name} has records but no folder, and repo:{name} has the name. If it is a project, make its "
-        f"folder with: ccst pdata init --project project:{name}"
-    )
+    return f"not published: {_no_folder(name)}"
 
 
 @dataclass(frozen=True, slots=True)
 class Recipient:
     named: Named
     partition: str
+    link_to: Ref | None = None  # what a qualified name leads to when its folder is a link
 
 
 def partition(kind: Kind, name: str) -> str:
@@ -240,38 +302,48 @@ def recipient(text: str) -> Recipient:
     """The project or repo that a message to the name *text* is for. Raises BadName when no session root has it, and
     RootsConfigError when the roots are unset or misconfigured."""
     roots.load_session_roots()
-    bases: dict[Kind, list[Path]] = {"project": [root] if (root := roots.proj_root()) else [], "repo": _repos_root()}
-    kinds, name, find, what = KINDS, text, roots.spelled_child, f"no project and no repo is called {text!r}"
-    if is_qualified(text):
-        ref = parse(text)
-        kinds, name, find, what = (ref.kind,), ref.name, roots.exact_child, f"there is no {ref}"
-    elif not text or ":" in text:
-        raise BadName(f"{text!r} is not a name: write project:<name> or repo:<name>")
-    found = {kind: folder for kind in kinds for base in bases[kind] if (folder := find(base, name))}
+    ref = parse(text) if is_qualified(text) else None
+    kinds, name, find = ((ref.kind,), ref.name, roots.exact_child) if ref else (KINDS, text, roots.spelled_child)
+    if not name:
+        raise BadName("the name is empty: write project:<name> or repo:<name>")
+    found = {kind: folder for kind in kinds for base in _message_bases(kind) if (folder := find(base, name))}
     if not found:
-        raise BadName(what + _suggestions(name, list(all_refs())))
+        if ref:
+            raise BadName(not_found(ref, _message_bases))
+        raise BadName(
+            f"no project and no repo is called {text!r}" + _suggestions(name, all_refs(_message_bases))
+            + ("" if ":" not in text else ". A name is written project:<name> or repo:<name>")
+        )
     kind, folder = next(iter(found.items()))
-    if folder.resolve() != folder:
-        real = of(folder)
-        raise BadName(f"{folder} is a link to {real or folder.resolve()}, so no session gets messages for it")
-    bare = None if is_qualified(text) or _name_problem(folder.name) else Ref(kind, folder.name)
-    other = Ref("repo", found["repo"].name) if bare and len(found) > 1 else None
-    return Recipient(Named(folder.name, bare, other), partition(kind, folder.name))
+    linked = folder.resolve() != folder
+    if linked:
+        # A session started through the link belongs to the folder it leads to, and gets what is sent to that folder's name.
+        real = project_dir_for_path(folder)
+        if real is None or not real.samefile(folder) or not roots.same_name(real.name, folder.name):
+            leads_to = folder.resolve() if real is None or _name_problem(real.name) else of(real)
+            raise BadName(f"{folder} is a link to {leads_to}, so no session gets messages for it")
+        kind, folder = "project" if roots.is_strict_root(real.parent) else "repo", real
+    read_as = None if _name_problem(folder.name) else Ref(kind, folder.name)
+    if ref:
+        return Recipient(Named(folder.name), partition(kind, folder.name), read_as if linked else None)
+    other = Ref("repo", found["repo"].name) if read_as and "repo" in found and kind != "repo" else None
+    return Recipient(Named(folder.name, read_as, other), partition(kind, folder.name))
 
 
 # ---------- printing ----------
 
 
-def bare_note(program: str, argv: list[str], option: str | None, text: str, named: Named) -> str:
-    """One line that says how to write the command *program* *argv* with its bare name *text* qualified.
+def _qualified_command(program: str, argv: list[str], option: str | None, text: str, named: Named) -> str:
+    """The command *program* *argv* with its bare name *text* qualified.
 
-    *option* is the option that took the name, or None when it is an argument of its own. A command that is long or has a
-    line break is not repeated in full."""
+    *option* is the option that took the name, or None when it is an argument of its own, which comes after any verb. A command
+    that is long or has a line break is not repeated in full."""
     shown, changed = list(argv), str(named.ref)
+    argument = max((at for at, word in enumerate(argv) if word == text), default=None) if option is None else None
     for at, word in enumerate(argv):
         written, equals, value = word.partition("=")
         if option is None:
-            if word == text:
+            if at == argument:
                 shown[at] = str(named.ref)
         elif len(written) > 2 and option.startswith(written):
             if equals and value == text:
@@ -281,13 +353,30 @@ def bare_note(program: str, argv: list[str], option: str | None, text: str, name
     command = f"{program} {shlex.join(shown)}"
     if shown == argv or len(command) > _MAX_NOTE or not command.isprintable():
         verbs: list[str] = []
-        for word in argv:
-            if word.startswith("-") or word == text or len(verbs) == 2:
+        for at, word in enumerate(argv):
+            if word.startswith("-") or at == argument or len(verbs) == 2:
                 break
             verbs.append(word)
         command = " ".join([program, *verbs, "...", changed])
+    return command
+
+
+_NO_KIND = "does not say whether it is a project or a repo"
+
+
+def bare_note(program: str, argv: list[str], option: str | None, text: str, named: Named) -> str:
+    """One line that says what the bare name *text* was read as, and the command to write instead."""
     also = f" ({named.other} exists too)" if named.other else ""
-    return f"{text!r} does not say whether it is a project or a repo and was read as {named.ref}{also}. Write: {command}"
+    return f"{text!r} {_NO_KIND} and was read as {named.ref}{also}. Write: {_qualified_command(program, argv, option, text, named)}"
+
+
+def count_note(program: str, argv: list[str], option: str, text: str, named: Named) -> str:
+    """The line of a command that compares the last part of a path, so that a bare name means every folder of that name."""
+    one = f"{named.ref} and {named.other} each count only one" if named.other else f"{named.ref} counts only that one"
+    return (
+        f"{text!r} {_NO_KIND} and counts every folder of that name, wherever it is; {one}. "
+        f"Write: {_qualified_command(program, argv, option, text, named)}"
+    )
 
 
 def fields(kind: Kind, name: str) -> dict[str, str]:

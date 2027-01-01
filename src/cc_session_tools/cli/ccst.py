@@ -1063,22 +1063,22 @@ def _doctor_usage_error(message: str) -> NoReturn:
     raise SystemExit(2)
 
 
-def _read_scope_names(args: argparse.Namespace) -> None:
-    """Replace a qualified --repo or --project by what the option took before. --project repo:<name> is the same as --repo."""
+def _read_scope_names(args: argparse.Namespace) -> str | None:
+    """Replace a qualified --repo or --project by what the option took before. --project repo:<name> is the same as --repo.
+    Returns the line to print for a bare name, once it turns out to name something."""
     from cc_session_tools.lib import projects
 
     option, text = ("--repo", args.repo) if args.repo is not None else ("--project", args.project)
     if text is None or (option == "--repo" and ("/" in text or text in (".", "..", "~"))):
-        return
+        return None
     if not projects.is_qualified(text):
         try:
             ref = projects.Ref("repo" if option == "--repo" else "project", text)
         except projects.BadName:
-            return  # the option refuses it in its own words
+            return None  # the option refuses it in its own words
         twin = projects.Ref("project" if ref.kind == "repo" else "repo", text)
         named = projects.Named(text, ref, twin if twin in projects.all_refs() else None)
-        print(f"ccst doctor: {projects.bare_note('ccst', sys.argv[1:], option, text, named)}", file=sys.stderr)
-        return
+        return f"ccst doctor: {projects.bare_note('ccst', sys.argv[1:], option, text, named)}"
     try:
         ref = projects.parse(text)
     except projects.BadName as exc:
@@ -1086,18 +1086,26 @@ def _read_scope_names(args: argparse.Namespace) -> None:
     if option == "--repo" and ref.kind == "project":
         _doctor_usage_error(f"--repo takes a repo, not {ref}")
     args.repo, args.project = (ref.name, None) if ref.kind == "repo" else (None, ref.name)
+    return None
 
 
 def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
     """The repository or project that --repo or --project names, or None without either.
 
     *stored* holds the mutes there are, so that one for a repository that is gone can be un-muted."""
+    note = _read_scope_names(args)
+    scope = _named_scope(args, check, stored)
+    if note:
+        print(note, file=sys.stderr)
+    return scope
+
+
+def _named_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
     from cc_session_tools.lib.doctor import SCOPED_CHECKS
     from cc_session_tools.lib.doctor_mutes import Scope
     from cc_session_tools.lib.pdata import verify
     from cc_session_tools.lib.pdata.store import project_folders_roots
 
-    _read_scope_names(args)
     kind: ScopeKind
     if args.repo is not None:
         kind = "repo"
@@ -1602,29 +1610,26 @@ def _cmd_gc_sweep_session_env(args: argparse.Namespace) -> int:
 
 def _cmd_projects_list(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import projects
-    from cc_session_tools.lib.pdata import store, verify
 
-    places = [projects.Place(ref, folder, projects.resolve(ref).has_store) for ref, folder in projects.all_refs().items()]
-    listed = {place.ref.name for place in places if place.ref.kind == "project"}
     rows = [
-        {**projects.fields(place.ref.kind, place.ref.name), "folder": str(place.folder), "has_store": place.has_store} for place in places
+        {**projects.fields(place.ref.kind, place.ref.name), "folder": str(place.folder) if place.folder else None, "has_store": place.has_store}
+        for place in projects.places()
     ]
-    for name in verify.discover_projects():
-        if name not in listed:  # also one whose folder is a link
-            folder = store.project_root(name)
-            rows.append({**projects.fields("project", name), "folder": str(folder) if folder.is_dir() else None, "has_store": True})
-    rows.sort(key=lambda row: str(row["ref"]))
+    unreadable = projects.unreadable_roots()
+    for root in unreadable:
+        print(f"ccst projects list: cannot read {root.resolve()}, so its folders are missing here", file=sys.stderr)
+    status = 1 if unreadable else 0
     if args.json:
         print(json.dumps(rows, indent=2))
-        return 0
+        return status
     if not rows:
         print("no projects and no repos found")
-        return 0
+        return status
     width = max(len(str(row["ref"])) for row in rows)
     for row in rows:
         records = "records" if row["has_store"] else "-"
         print(f"{row['ref']:<{width}}  {records:<7}  {row['folder'] or '(no folder)'}")
-    return 0
+    return status
 
 
 def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
@@ -1638,6 +1643,7 @@ def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
     try:
         named = projects.record_name(
             text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
+            may_be_new=args.verb in ("add", "init"),
         )
     except (projects.BadName, OSError) as exc:
         print(f"{program}: {exc}", file=sys.stderr)
@@ -2904,6 +2910,7 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
             print(f"ccst pdata sync-check: {project}: {_sync_check_line(result)}")
 
     if compact:
+        left_out = counts[sync_check.SyncOutcome.NAME_OF_A_REPO.value]
         print(
             "ccst pdata sync-check --all-projects: "
             f"fast-forwarded {counts[sync_check.SyncOutcome.FAST_FORWARDED.value]}, "
@@ -2913,7 +2920,8 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
             f"deferred {counts[sync_check.SyncOutcome.DEFERRED.value]}, "
             f"occupied {counts[sync_check.SyncOutcome.OCCUPIED.value]}, "
             f"migration-pending {counts[sync_check.SyncOutcome.MIGRATION_PENDING.value]}, "
-            f"errors {errors} of {len(projects)} project(s)"
+            + (f"name-of-a-repo {left_out}, " if left_out else "")
+            + f"errors {errors} of {len(projects)} project(s)"
         )
 
     # Same convention as _cmd_pdata_rehydrate's `worst`: 2 for a hard error, 1 for an unresolved

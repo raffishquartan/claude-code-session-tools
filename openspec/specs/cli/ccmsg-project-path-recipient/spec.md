@@ -48,7 +48,8 @@ session root has SHALL be refused.
 - **THEN** the message waits for sessions in the repo only
 
 ### Requirement: An unknown recipient name is refused
-`ccmsg send` SHALL exit 2, name the closest names and store nothing for a name that no configured session root has or that is a link. With unset or
+`ccmsg send` SHALL exit 2, name the closest names and store nothing for a name that no configured session root has, or that is a link unless it leads to
+a folder of the same name directly in a session root. With unset or
 misconfigured session roots the error SHALL be the `[CST-ROOTS-CONFIG-ERROR]` message. `--to-partition` SHALL override the partition and skip the check.
 
 #### Scenario: Mistyped name
@@ -58,6 +59,10 @@ misconfigured session roots the error SHALL be the `[CST-ROOTS-CONFIG-ERROR]` me
 #### Scenario: Link to another project
 - **WHEN** `project-bravo` is a link to `project-alpha` and is named as the recipient
 - **THEN** the exit code is 2 and the message names `project:project-alpha`
+
+#### Scenario: Link to the repo of the same name
+- **WHEN** `site` in the projects root is a link to `site` in the repos root and `--to-project site` or `--to-project project:site` is sent
+- **THEN** sessions in the repo get the message, and stderr says that it was read as `repo:site`
 
 #### Scenario: Partition given
 - **WHEN** `--to-project elsewhere --to-partition projects/elsewhere` is sent and there is no such folder

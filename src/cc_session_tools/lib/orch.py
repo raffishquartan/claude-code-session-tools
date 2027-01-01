@@ -224,7 +224,12 @@ def _complaint(arg: str, names: list[str], root: Path, prog: str) -> str:
     why = explain_unlisted(root, plain) if _ARG_RE.fullmatch(plain) else None
     if why:
         lines.append(f"{prog}: {why}")
-    repo = arg if arg.startswith("repo:") else projects.repo_named(plain)
+    repo = projects.repo_named(plain)
+    if arg.startswith("repo:"):
+        try:
+            repo = projects.existing(arg)
+        except projects.BadName:
+            lines.append(f"{prog}: there is no {arg}, and {prog} takes repos in a later release")
     if repo:
         lines.append(f"{prog}: {repo} names a repo, and {prog} takes repos in a later release")
     close = suggest(plain, names)
@@ -823,7 +828,10 @@ def _print_bare_note(arg: str | None, verb: str, argv: list[str], *, prog: str, 
     root = proj_root()
     if arg is None or root is None or projects.is_qualified(arg):
         return
-    names = list_projects(root)
+    try:
+        names = list_projects(root)
+    except OSError:
+        return  # the command itself reports it, for programs as JSON
     name = match_project(arg, names).name
     if name is None or (verb == "init" and arg not in names):
         return

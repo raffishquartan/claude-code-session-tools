@@ -173,6 +173,25 @@ def test_the_wrong_case_is_refused_with_the_right_one(both: tuple[Path, Path]) -
             projects.record_name("project:Alpha", starts_project=True)
 
 
+def test_the_wrong_case_of_a_store_without_a_folder_is_refused(both: tuple[Path, Path]) -> None:
+    repository.connect("charlie").close()
+    with pytest.raises(BadName, match="project:charlie"):
+        projects.record_name("project:Charlie")
+
+
+@pytest.mark.parametrize("has_folder", [True, False])
+def test_the_form_of_an_accent_makes_no_second_project(both: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, has_folder: bool) -> None:
+    typed, spelled = (unicodedata.normalize(form, "caf\u00e9") for form in ("NFC", "NFD"))
+    if has_folder:
+        (both[0] / spelled).mkdir()
+    else:
+        repository.connect(spelled).close()
+    found = projects.record_name(f"project:{typed}").name
+    assert found == (typed if (both[0] / typed).is_dir() or store.db_path(typed).exists() else spelled)
+    monkeypatch.setattr(projects, "_opens", lambda _name: False)  # a file system that tells the two forms apart
+    assert projects.record_name(f"project:{typed}").name == spelled
+
+
 def test_a_colon_is_refused_below_the_command_line(both: tuple[Path, Path]) -> None:
     for name in ("project:alpha", "repo:alpha", "a:b"):
         for touch in (store.db_path, store.project_root, repository.connect):
@@ -212,7 +231,7 @@ def test_an_unknown_recipient_is_refused_with_close_names(both: tuple[Path, Path
     for text in ("alhpa", "project:alpha", "repo:alpah"):
         with pytest.raises(BadName, match="repo:alpha"):
             projects.recipient(text)
-    for text in ("", "a:b"):
+    for text in ("", "a:b", "projects:alpha"):
         with pytest.raises(BadName):
             projects.recipient(text)
 

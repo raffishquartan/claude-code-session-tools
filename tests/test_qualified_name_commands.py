@@ -106,6 +106,22 @@ def test_the_list_of_commands_is_not_empty() -> None:
             "ccmsg deliver --project", "ccp run", "ccp start", "claude-code-usage query --project"} <= found
 
 
+def _transcript(home: Path, number: int, cwd: Path) -> None:
+    """A session in *cwd* that used ten to the power of *number* + 1 tokens."""
+    folder = home / "transcripts" / str(number)
+    folder.mkdir(parents=True)
+    row = {
+        "type": "assistant", "uuid": f"u{number}", "sessionId": f"s{number}", "timestamp": "2026-04-15T10:00:00Z", "cwd": str(cwd),
+        "message": {"id": f"m{number}", "type": "message", "role": "assistant", "content": [], "model": "claude-opus-4-7",
+                    "usage": {"input_tokens": 10 ** (number + 1), "output_tokens": 0}},
+    }
+    (folder / f"s{number}.jsonl").write_text(json.dumps(row) + "\n")
+
+
+def _tokens(out: str) -> int:
+    return sum(row["total_tokens"] for row in json.loads(out))
+
+
 @dataclass
 class World:
     """Both roots and every store, in a folder of its own."""
@@ -140,6 +156,11 @@ def make_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         for name in ("CCST_PROJECTS_ROOT", "CCST_RUN_ID", "CLAUDE_CODE_SESSION_ID", "CLD_SESSION_TAG"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.chdir(home)
+        _transcript(home, 0, home / "cc" / "project-alpha")
+        service.send(service.SendRequest(
+            from_project="x", from_session="x", from_uuid="sender", to_kind="project", to_value="project-alpha",
+            to_partition="projects/project-alpha", subject="waiting", body="b",
+        ))
         records.add_record(project="project-alpha", record_group="notes", content="first", file_path=None, fields={}, created_at=1)
 
         def run(command: Command | list[str], name: str = "") -> tuple[int, str, str]:
@@ -177,7 +198,7 @@ def test_a_projects_bare_and_qualified_name_do_the_same(make_world: Callable[[st
     assert other.tree() == worlds[0].tree()
     notes = [line for line in bare[2].splitlines() if NOTE in line]
     assert len(notes) == 1 and "project:project-alpha" in notes[0].split("Write: ")[1]
-    assert "repo:project-alpha exists too" in notes[0]
+    assert "repo:project-alpha" in notes[0]
     assert NOTE not in qualified[2]
     rest = [line for line in bare[2].splitlines() if NOTE not in line]
     assert _plain("\n".join(rest), worlds[0]) == _plain("\n".join(qualified[2].splitlines()), other)
@@ -237,10 +258,14 @@ def test_sync_makes_no_folder_for_a_repos_name(make_world: Callable[[str], World
         code, out, err = world.run(["ccst", "pdata", "sync-check", *argv], "")
         assert code == 0, err
         assert "project-bravo: not published" in out
+        assert argv[0] != "--all-projects" or "name-of-a-repo 1, errors 0 of 2" in out
         code, out, err = world.run(["ccst", "pdata", "dump", *argv], "")
         assert code == 2 and "project-bravo: not published" in err
     for verb in (["rename-group", "--from", "a", "--to", "b"], ["init"], ["reorganize", "--folder", "x", "--strategy", "by-year"]):
         assert world.run(["ccst", "pdata", *verb, "--project", "project-bravo"], "")[0] == 2
+        if verb != ["init"]:
+            code, _out, err = world.run(["ccst", "pdata", *verb, "--project", "project:project-bravo"], "")
+            assert code == 2 and "ccst pdata init --project project:project-bravo" in err
     assert not (world.home / "cc" / "project-bravo").exists()
     assert (world.home / "cc" / "project-alpha" / ".pdata-db-dump").is_dir()
     assert world.run(["ccst", "pdata", "list", "--project", "project-bravo", "--group", "notes"], "")[0] == 0
@@ -305,22 +330,42 @@ def test_doctor_mutes_a_repo_given_as_a_project(make_world: Callable[[str], Worl
     assert world.run(["ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project:project-alpha"], "")[0] == 2
 
 
-def test_usage_counts_only_the_kind_that_is_named(make_world: Callable[[str], World]) -> None:
+def test_usage_says_that_a_bare_name_counts_every_folder(make_world: Callable[[str], World]) -> None:
     world = make_world("world")
-    for number, root in enumerate(("cc", "repos")):
-        folder = world.home / "transcripts" / root
-        folder.mkdir(parents=True)
-        row = {
-            "type": "assistant", "uuid": f"u{number}", "sessionId": f"s{number}", "timestamp": "2026-04-15T10:00:00Z", "cwd": str(world.home / root / "project-alpha"),
-            "message": {"id": f"m{number}", "type": "message", "role": "assistant", "content": [], "model": "claude-opus-4-7", "usage": {"input_tokens": 10 ** (number + 1), "output_tokens": 0}},
-        }
-        (folder / f"s{number}.jsonl").write_text(json.dumps(row) + "\n")
-    totals = {}
-    for name in ("project-alpha", "project:project-alpha", "repo:project-alpha", "project:project-bravo"):
+    _transcript(world.home, 1, world.home / "repos" / "project-alpha")
+    _transcript(world.home, 2, Path("/old/place/project-alpha"))
+    code, out, err = world.run(["claude-code-usage", "query", "--project", "project-alpha", "--format", "json"], "")
+    assert (code, _tokens(out)) == (0, 1110)
+    assert "counts every folder of that name" in err and "was read as" not in err
+    assert "project:project-alpha and repo:project-alpha each count only one" in err
+    for name, wanted in (("project:project-alpha", 10), ("repo:project-alpha", 100)):
         code, out, err = world.run(["claude-code-usage", "query", "--project", name, "--format", "json"], "")
-        assert code == 0, err
-        totals[name] = sum(row["total_tokens"] for row in json.loads(out))
-    assert totals == {"project-alpha": 110, "project:project-alpha": 10, "repo:project-alpha": 100, "project:project-bravo": 0}
+        assert (code, _tokens(out), err) == (0, wanted, "")
+
+
+@pytest.mark.parametrize("name", ["project:Project-Alpha", "repo:project-brvo", "project:nothing-like-it"])
+def test_usage_refuses_a_qualified_name_that_nothing_has(make_world: Callable[[str], World], name: str) -> None:
+    code, out, err = make_world("world").run(["claude-code-usage", "query", "--project", name], "")
+    assert (code, out) == (2, "") and f"there is no {name}" in err
+    assert name == "project:nothing-like-it" or "Did you mean" in err
+
+
+def test_usage_without_any_session(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    (world.home / "transcripts").rename(world.home / "elsewhere")
+    for name, wanted in (("project-alpha", 0), ("project:project-alpha", 0), ("project:nosuch", 2)):
+        assert world.run(["claude-code-usage", "query", "--project", name], "")[0] == wanted
+
+
+def test_usage_counts_a_folder_that_is_gone_or_a_link(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    _transcript(world.home, 1, world.home / "cc" / "gone")
+    (world.home / "drive" / "linked").mkdir(parents=True)
+    (world.home / "cc" / "linked").symlink_to(world.home / "drive" / "linked")
+    _transcript(world.home, 2, (world.home / "drive" / "linked").resolve())
+    for name, wanted in (("project:gone", 100), ("project:linked", 1000)):
+        code, out, _err = world.run(["claude-code-usage", "query", "--project", name, "--format", "json"], "")
+        assert (code, _tokens(out)) == (0, wanted)
 
 
 # ---------- messages ----------
@@ -332,7 +377,7 @@ def _send(world: World, name: str, *more: str) -> tuple[int, str, str]:
 
 def _stored() -> list[Message]:
     found = (messages.get_by_id(row.id) for row in service.list_messages())
-    return [message for message in found if message]
+    return [message for message in found if message and message.subject != "waiting"]
 
 
 def _context(partition: str, uuid: str = "reader") -> SessionContext:
@@ -391,11 +436,54 @@ def test_a_message_that_an_older_version_stored_with_its_kind_is_delivered(make_
     assert message_id in service.deliver(_context("projects/project-alpha", "later"), mode="full")  # read, not handled
 
 
-def test_deliver_takes_the_partition_from_a_qualified_name(make_world: Callable[[str], World]) -> None:
+def test_deliver_reads_the_same_messages_for_both_forms(make_world: Callable[[str], World]) -> None:
     world = make_world("world")
-    message_id = _send(world, "repo:project-alpha")[1].strip()
-    assert message_id not in world.run(["ccmsg", "deliver", "--uuid", "u1", "--project", "project:project-alpha"], "")[1]
-    assert message_id in world.run(["ccmsg", "deliver", "--uuid", "u2", "--project", "repo:project-alpha"], "")[1]
+    own = _send(world, "project:project-alpha")[1].strip()
+    everywhere = _send(world, "project:project-alpha", "--to-partition", "_global")[1].strip()
+    bare, qualified = (
+        world.run(["ccmsg", "deliver", "--uuid", "u1", "--project", name], "") for name in ("project-alpha", "project:project-alpha"))
+    assert everywhere in bare[1] and everywhere in qualified[1]
+    assert own not in bare[1] + qualified[1]  # --partition says where else to look
+    for name in ("project-alpha", "project:project-alpha"):
+        assert own in world.run(["ccmsg", "deliver", "--uuid", name, "--project", name, "--partition", "projects/project-alpha"], "")[1]
+
+
+def test_deliver_refuses_a_qualified_name_that_no_folder_has(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    for name in ("project:Project-Alpha", "project:project-alhpa"):
+        code, out, err = world.run(["ccmsg", "deliver", "--uuid", "u", "--project", name], "")
+        assert (code, out) == (2, "") and "Did you mean project:project-alpha" in err
+    assert world.run(["ccmsg", "deliver", "--uuid", "u", "--project", "project:x", "--partition", "projects/x"], "")[0] == 0
+
+
+@pytest.mark.parametrize("name", ["site", "project:site"])
+def test_a_link_to_the_repo_of_its_name_reaches_the_repo(make_world: Callable[[str], World], name: str) -> None:
+    world = make_world("world")
+    (world.home / "repos" / "site").mkdir()
+    (world.home / "cc" / "site").symlink_to(world.home / "repos" / "site")
+    code, out, err = _send(world, name)
+    assert code == 0 and "was read as repo:site" in err
+    assert out.strip() in service.deliver(_context("repos/site"), mode="full")
+    assert _send(world, "repo:site")[2] == ""
+
+
+def test_a_link_to_a_repo_of_another_name_or_below_one_is_refused(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    (world.home / "repos" / "project-bravo" / "site").mkdir()
+    (world.home / "cc" / "site").symlink_to(world.home / "repos" / "project-bravo" / "site")
+    (world.home / "cc" / "other").symlink_to(world.home / "repos" / "project-bravo")
+    for name in ("site", "other"):
+        code, _out, err = _send(world, name)
+        assert code == 2 and "is a link to repo:project-bravo" in err
+    assert _stored() == []
+
+
+def test_a_folder_with_a_colon_still_gets_messages(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    (world.home / "repos" / "a:b").mkdir()
+    code, out, err = _send(world, "a:b")
+    assert (code, err) == (0, "")
+    assert out.strip() in service.deliver(_context("repos/a:b"), mode="full")
 
 
 def test_the_sender_is_stored_by_its_plain_name(make_world: Callable[[str], World]) -> None:
@@ -413,3 +501,112 @@ def test_ccp_takes_a_qualified_name_only_whole(make_world: Callable[[str], World
     assert code == 2 and "is not a project" in err
     code, _out, err = world.run(["ccst", "orch", "status", "project-a"], "")
     assert code == 0 and "Write: ccst orch status project:project-alpha" in err
+
+
+def test_the_line_for_a_project_named_like_a_command(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    (world.home / "cc" / "status").mkdir()
+    err = world.run(["ccp", "status", "status"], "")[2]
+    assert err.splitlines()[0].endswith("Write: ccp status project:status")
+
+
+def test_ccp_says_when_a_repo_is_not_there(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    for name in ("repo:nosuch", "repo:.git"):
+        code, _out, err = world.run(["ccp", "status", name], "")
+        assert code == 2 and f"there is no {name}" in err and "names a repo" not in err
+    assert "repo:project-bravo names a repo" in world.run(["ccp", "status", "repo:project-bravo"], "")[2]
+
+
+# ---------- another projects folder than the session root ----------
+
+
+@pytest.mark.parametrize("with_repo", [False, True])
+def test_a_project_that_is_only_in_the_session_root_is_found(
+    make_world: Callable[[str], World], monkeypatch: pytest.MonkeyPatch, with_repo: bool,
+) -> None:
+    stores = []
+    for label, name in (("bare", "only-here"), ("qualified", "project:only-here")):
+        world = make_world(label)
+        (world.home / "other").mkdir()
+        (world.home / "cc" / "only-here").mkdir()
+        if with_repo:
+            (world.home / "repos" / "only-here").mkdir()
+        monkeypatch.setenv("CCST_PROJECTS_ROOT", str(world.home / "other"))
+        code, _out, err = world.run(["ccst", "pdata", "add", "--project", name, "--group", "n", "--content", "x"], "")
+        assert code == 0, err
+        assert world.run(["ccst", "pdata", "sync-check", "--project", name], "")[0] == 0
+        stores.append((sorted(p.name for p in (world.home / "db").glob("*.db")), sorted(p.name for p in (world.home / "other").iterdir())))
+    assert stores[0] == stores[1] and "only-here.db" in stores[0][0] and "only-here" in stores[0][1]
+
+
+def test_no_message_recommends_what_just_failed(make_world: Callable[[str], World], monkeypatch: pytest.MonkeyPatch) -> None:
+    world = make_world("world")
+    (world.home / "other" / "elsewhere").mkdir(parents=True)
+    monkeypatch.setenv("CCST_PROJECTS_ROOT", str(world.home / "other"))
+    code, _out, err = _send(world, "project:elsewhere")  # no session root has it
+    assert code == 2 and "Did you mean" not in err
+    code, _out, err = world.run(["ccst", "doctor", "--mute", doctor.PM_RECORDS_CHECK, "--project", "nosuch"], "")
+    assert code == 2 and "project:nosuch" not in err
+    for argv in (["pm", "due"], ["pm", "adopt"], ["pdata", "get", "--id", UUID]):
+        code, _out, err = world.run(["ccst", *argv, "--project", "nosuch"], "")
+        assert code != 0 and "project:nosuch" not in err
+    assert "--project project:nosuch" in world.run(["ccst", "pdata", "add", "--project", "nosuch", "--group", "n", "--content", "x"], "")[2]
+
+
+# ---------- a root that cannot be read ----------
+
+
+@pytest.fixture
+def closed(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], None]:
+    """Makes the listing of a folder fail, also for a user who may read everything."""
+    def close(folder: Path) -> None:
+        real = os.scandir, os.listdir
+
+        def check(path: object) -> None:
+            if Path(str(path)).resolve() == folder.resolve():
+                raise PermissionError(13, "Permission denied", str(path))
+
+        def scandir(path: str = ".") -> object:
+            check(path)
+            return real[0](path)
+
+        def listdir(path: str = ".") -> list[str]:
+            check(path)
+            return real[1](path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+        monkeypatch.setattr(os, "listdir", listdir)
+    return close
+
+
+@pytest.mark.parametrize("name", ["project-alpha", "project:project-alpha"])
+@pytest.mark.parametrize("command", COMMANDS, ids=str)
+def test_an_unreadable_repos_root_stops_no_command_on_a_project(
+    make_world: Callable[[str], World], closed: Callable[[Path], None], command: Command, name: str,
+) -> None:
+    open_world, world = make_world("open"), None
+    wanted = open_world.run(command, name)
+    world = make_world("closed")
+    closed(world.home / "repos")
+    found = world.run(command, name)
+    assert found[0] == wanted[0], found[2]
+    assert _plain(found[1], world) == _plain(wanted[1], open_world)
+
+
+def test_projects_list_says_which_root_it_could_not_read(make_world: Callable[[str], World], closed: Callable[[Path], None]) -> None:
+    world = make_world("world")
+    closed(world.home / "repos")
+    code, out, err = world.run(["ccst", "projects", "list", "--json"], "")
+    assert [row["ref"] for row in json.loads(out)] == ["project:project-alpha"]
+    assert code == 1 and f"cannot read {(world.home / 'repos').resolve()}" in err
+
+
+@pytest.mark.parametrize("name", ["project-alpha", "project:project-alpha"])
+def test_a_projects_root_that_opens_but_cannot_be_listed_is_used(
+    make_world: Callable[[str], World], closed: Callable[[Path], None], name: str,
+) -> None:
+    world = make_world("world")
+    closed(world.home / "cc")
+    assert world.run(["ccst", "pdata", "list", "--project", name, "--group", "notes"], "")[0] == 0
+    assert _send(world, name)[0] == 0

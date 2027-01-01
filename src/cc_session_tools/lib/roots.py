@@ -137,20 +137,37 @@ def same_name(one: str, other: str) -> bool:
     return unicodedata.normalize("NFC", one) == unicodedata.normalize("NFC", other)
 
 
+def _entries(root: Path) -> list[str] | None:
+    """What *root* holds, or None when it is missing or cannot be read."""
+    try:
+        return os.listdir(root)
+    except OSError:
+        return None
+
+
+def can_list(root: Path) -> bool:
+    """Whether *root* is a folder whose entries can be read."""
+    return _entries(root) is not None
+
+
 def child_folders(root: Path) -> list[str]:
-    """The names of the folders directly under *root*, as they are spelled. None when there is no such root."""
-    return [entry.name for entry in root.iterdir() if entry.is_dir()] if root.is_dir() else []
+    """The names of the folders directly under *root*, as they are spelled. Empty when *root* is missing or cannot be read: a
+    command that works on a folder of the other root must not stop for it. ``can_list`` tells."""
+    return [name for name in _entries(root) or [] if os.path.isdir(root / name)]
 
 
 def exact_child(root: Path, name: str) -> Path | None:
-    """The folder directly under *root* that is spelled *name*. ``is_dir()`` alone ignores case on some file systems."""
-    return next((root / found for found in child_folders(root) if same_name(found, name)), None)
+    """The folder directly under *root* that is spelled *name*. ``is_dir()`` alone ignores case on some file systems. In a root
+    that opens its folders but cannot be listed, the spelling is taken as given."""
+    entries = _entries(root)
+    found = [name] if entries is None else [entry for entry in entries if same_name(entry, name)]
+    return next((root / entry for entry in found if os.path.isdir(root / entry)), None)
 
 
 def spelled_child(root: Path, name: str) -> Path | None:
     """The folder that the file system finds under *root* for *name*, in its real spelling."""
     exact = exact_child(root, name)
-    if exact is not None or not (root / name).is_dir():
+    if exact is not None or not os.path.isdir(root / name):
         return exact
     return next((root / found for found in child_folders(root) if (root / found).samefile(root / name)), None)
 

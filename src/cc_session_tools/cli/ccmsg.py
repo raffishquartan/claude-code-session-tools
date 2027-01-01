@@ -170,6 +170,8 @@ def _project_from_name(text: str, *, override: str | None) -> _Recipient:
             found = projects.recipient(text)
         except (OSError, RootsConfigError) as exc:
             raise ValueError(f"cannot resolve --to-project {text}: {exc}") from exc
+        if found.link_to:
+            print(f"ccmsg: {text} is a link and was read as {found.link_to}", file=sys.stderr)
         return _Recipient("project", found.named.name, found.partition, found.named)
     # The sender says where the message goes, so this machine need not have the folder.
     name = projects.parse(text).name if projects.is_qualified(text) else text
@@ -335,12 +337,12 @@ def _cmd_deliver(args: argparse.Namespace, argv: list[str]) -> int:
         project = args.project or ""
         if projects.is_qualified(project):
             try:
-                ref = projects.parse(project)
+                # With --partition the caller says where to look, so this machine need not have the folder.
+                ref = projects.parse(project) if partition else projects.existing(project)
             except projects.BadName as exc:
                 print(f"ccmsg: {exc}", file=sys.stderr)
                 return 2
             project = ref.name
-            partition = partition or projects.partition(ref.kind, ref.name)
         elif project:
             _print_bare_note(argv, "--project", project, projects.known_name(project))
     ctx = SessionContext(uuid=uuid, project=project, partition=partition)
