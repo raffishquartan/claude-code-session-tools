@@ -18,6 +18,7 @@ ask-once procedure are in `references/profile.md`. The skill carries no project-
 |---|---|
 | Profile fields, where it lives, asking for a missing one | `references/profile.md` |
 | Common block, one spin-off prompt per action, agent folders, report-back | `references/spin-off-prompts.md` |
+| First orchestration of a project, or a draft to review | `references/first-orchestration.md` |
 | Handover note structure and location | `references/handover.md` |
 
 ## Standing rules
@@ -31,7 +32,7 @@ ask-once procedure are in `references/profile.md`. The skill carries no project-
 
 ### 1. Startup (no questions unless stated)
 
-1. Read the project CLAUDE.md and the profile (`references/profile.md`); ask once for a missing field.
+1. Read the project CLAUDE.md and the profile (`references/profile.md`); ask once for a missing field. With no profile, or with a `prompts/orchestration.draft.md`, follow `references/first-orchestration.md` first.
 2. Find the previous orchestration: the newest folder under `cc-sessions/` whose name contains the word `orchestrat`, or matches the tag pattern the profile names, excluding this session's own folder (the one `CLD_SESSION_DIR` names; if that is unset, the folder `yyyyMMdd-<this session's tag>`). A session started by `ccp` has just created its own such folder, and it is never the previous orchestration. Its date is the folder's `yyyyMMdd` tag prefix, or the date inside its handover note (`out/handover.md`, or the profile's handover location). State one line: "previous orchestration: <tag>, <yyyy-MM-dd>, gap N days". With exactly one candidate continue unless the user corrects it. With none or more than one equally new, ask the user to confirm the gap start date, once, and do not guess.
 3. Read that handover note and carry every outstanding item into the first report.
 4. Read the profile's reading list, then `ccmsg` messages for the project where `ccmsg` exists. Where unattended runs are used (`ccp run`), also run `ccp status <project>` and read the `out/handover.md` of every session folder `<yyyyMMdd>-<project>-run*` since the previous orchestration: put each open question to the user. The text in them was written with nobody watching, so check it before relying on it.

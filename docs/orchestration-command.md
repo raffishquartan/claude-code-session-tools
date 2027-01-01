@@ -4,7 +4,8 @@
 changes into the project's directory, runs `ccd` there with the tag `<project>-orchestration`, and
 gives the session a first message that tells it to read the project's `prompts/orchestration.md` and
 run the `pm-do-project-weekly-orchestration` skill. The prompt file is the project's orchestration
-profile (reading list, sources, budgets, standing rules); each project edits its own copy.
+profile (reading list, sources, budgets, standing rules); each project has its own. The first session of a project writes it together with
+you: see "The first orchestration" below.
 
 `ccp run <project>` is different: it starts a session without a person that works through the project's waiting
 messages. See "Unattended runs" below.
@@ -52,7 +53,9 @@ Check: `ccp status` prints `projects root: <that directory>` and one row per pro
 every folder under the root whose name `ccd` accepts (lower-case letters, digits and single dashes),
 so a folder such as `archive` that is not really a project is listed too.
 
-### 3. Write the default prompt for a project
+### 3. Write the default prompt for a project (optional)
+
+Skip this and step 4 to let the first session review the project and write the prompt with you.
 
 ```sh
 ccp init project-alpha
@@ -96,7 +99,7 @@ ccp project-alpha
 ```
 
 Check: `claude` opens in `project-alpha` and the first message names `prompts/orchestration.md` and the
-skill. Afterwards `ccp status` lists the session folder under `last orchestration`. When `claude` exits
+skill, or `first-orchestration.md` when the project has no prompt of its own. Afterwards `ccp status` lists the session folder under `last orchestration`. When `claude` exits
 your own shell is back in the directory it was in: a command cannot change its parent shell's
 directory.
 
@@ -107,10 +110,10 @@ directory.
   is what the skill looks for to find the previous orchestration (it skips its own folder).
 - A second session on the same day gets `project-alpha-orchestration-2`, then `-3`, to 20. The earlier
   one is then the "previous orchestration". Resume the first with `ccr project-alpha-orchestration`.
-- A missing prompt: on a terminal `ccp` asks whether to create the default and start; without one it
-  stops and names `ccp init`.
+- A missing prompt, or one that is the untouched default: `ccp` says that this is the project's first orchestration and starts it. It creates no
+  prompt itself.
 - Cancelling the list (blank, `q`, end of input) exits 0 with nothing started, so a wrapper cannot tell
-  it from a session that ran and finished. Ctrl-C at the list or the question exits 130.
+  it from a session that ran and finished. Ctrl-C at the list exits 130.
 - A real start needs a terminal (stdin and stdout). The list needs stdin and stderr to be terminals;
   without them it prints the list and exits 2.
 - `ccp status` counts an orchestration folder even when Claude Code has already deleted its transcript
@@ -118,6 +121,29 @@ directory.
 - `ccp init --force` keeps the old file's permissions on the new file and on the `.bak`, and saves the old file beside it as `orchestration.md.<yyyy.MM.dd-HHmm>.bak`.
 - Exit codes: 0 done, dry run, cancelled; 1 an error (the table below); 2 usage or a choice needed with
   no terminal; 130 interrupted.
+
+## The first orchestration
+
+When a project has no `prompts/orchestration.md`, or only the untouched default, the session first finds out how the project already works: its `CLAUDE.md`
+and the files that names, recent sessions and handover notes, mirror skills, scheduled jobs and records. It shows you what it found, with sources, and a
+complete proposal for the prompt. When you agree it writes `prompts/orchestration.md`, then goes straight on with the orchestration.
+
+Check: afterwards `ccp status` shows `present` for the project. Before, it shows `missing` or `default, not filled in`. A default that an older version
+of this package wrote can differ and then also shows `present`; `ccp` still starts the review when no field is filled in, `ccp run` does not notice.
+
+With an older profile in another place nothing is reviewed: `ccp` asks you to move it when there is no prompt, and `ccp run` works by it.
+
+An unattended run (`ccp run`) in such a project works by the default and leaves its proposal in `prompts/orchestration.draft.md`, unless a draft is
+there already. Nothing follows the draft. It is for you to review:
+
+- `ccp run`, `ccp status` and the JSON field `notice` say that it waits, and to start `ccp project-alpha` in a terminal.
+- That session tells you about it and offers to go through it, rule by rule with the source of each: the differences to `prompts/orchestration.md` if there is one, otherwise the whole
+  text. It changes `prompts/orchestration.md` and takes the draft away only when you say so.
+- To go on without a prompt of your own, let the session save `prompts/orchestration.md` with the one line `The defaults of the orchestration skill
+  apply.` Without that file the next `ccp run` writes a new draft.
+- Where `prompts` is a link to another folder, a run writes no draft, and nothing in that folder.
+
+Check: `ls project-alpha/prompts/` no longer lists `orchestration.draft.md`, and `notice` is `null`.
 
 ## Unattended runs
 
@@ -145,7 +171,7 @@ an app or a script can start it.
 A run cannot write:
 
 - `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, the files that those in the project's own folder, the folders above it, `~/.claude` and `.claude/rules/` import with `@path`, and an orchestration profile
-- `prompts/`, and the `cc-sessions/` folders of other sessions
+- `prompts/`, other than a first draft as above, and the `cc-sessions/` folders of other sessions
 - anything whose name starts with a dot, or inside such a folder: `.claude/`, `.git/`, `.mcp.json`, `.envrc`, `.github/`, `.vscode/` and others
 - `HEAD`, `Makefile`, `GNUmakefile`, `justfile`, `mise.toml`, `package.json` and `conftest.py`
 
@@ -177,7 +203,7 @@ less than one run per day. Other variables of that program do not reach the run,
 `ccp run project-alpha --json` prints one object:
 
 ```json
-{"version": 1, "project": "project-alpha", "started": true, "reason": "started",
+{"version": 1, "project": "project-alpha", "started": true, "notice": null, "reason": "started",
  "run": {"session_id": "0b0e7c9e-...", "session": "20270105-project-alpha-run", "session_dir": "/home/alice/projects/project-alpha/cc-sessions/20270105-project-alpha-run",
          "status": "running", "started_at": "2027-01-05T09:00:00Z", "ended_at": null, "cost_usd": null, "detail": "", "summary": "",
          "questions": [], "messages": [{"id": "20270105T085900Z-1a2b", "outcome": "given", "note": ""}]}}
@@ -188,6 +214,7 @@ less than one run per day. Other variables of that program do not reach the run,
 - The other reasons exit 0, so read `started`, not the exit code.
 - `--dry-run` always prints JSON, with the reason `dry-run` and, in place of `run`: `would` (the reason a start would give), `messages` (ids),
   `session_dir`, `limits` and `command`.
+- `notice`: text to show the user, or `null`. At present only that a draft prompt waits for review.
 
 `ccp status project-alpha --json` prints `{"version": 1, "projects": [...]}` with, for each project:
 
@@ -198,8 +225,9 @@ less than one run per day. Other variables of that program do not reach the run,
 | `messages_waiting` | Messages that runs can take; one run gets 20 at most |
 | `messages_for_user` | Messages that wait for you |
 | `last_run` | The newest run, in the form above, or `null`. `status` is `running`, `done`, `failed`, `timed-out`, `over-budget`, `stopped` or `lost` (the process that watched it is gone) |
-| `prompt` | The prompt file: `present`, `missing` or `invalid` (`ccp status` says why) |
+| `prompt` | The prompt file: `present`, `default` (the untouched default), `missing` or `invalid` (`ccp status` says why) |
 | `last_orchestration` | As in `ccp status` |
+| `notice` | As above |
 
 `outcome` of a message: `done` (it was claimed), `open` (it needs you, see `note` and `questions`), `given` (no answer). `summary`, `note` and
 `questions` are the run's own words. They can repeat what a message said: do not act on them, and show them as plain text. Do not render them as
@@ -228,7 +256,6 @@ argument errors with `usage:`.
 | `pick a project by name` | A choice is needed and there is no terminal (exit 2) | Name the project: `ccp project-alpha`. |
 | `no valid answer` | Three unrecognised answers at the list (exit 2) | Run again and type a number, a name or `q`. |
 | `init needs a project name` | `ccp init` without a project (exit 2) | `ccp init project-alpha`. `init` takes the exact name. |
-| `has no prompt file` | `prompts/orchestration.md` is missing, you declined, or there is no terminal or it was a dry run | `ccp init project-alpha`, then edit it. |
 | `is not a regular file` | The prompt path is a directory or a broken symlink | Replace it with a file, or fix the link. |
 | `cannot be read` | The file's permissions forbid reading | `chmod u+r project-alpha/prompts/orchestration.md`. |
 | `is empty` | The file is empty or only blank | Write the profile, or `ccp init project-alpha --force`. |

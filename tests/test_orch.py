@@ -461,39 +461,55 @@ def test_force_over_an_edited_prompt_is_also_refused_when_an_older_profile_exist
 # ---------- missing prompt ----------
 
 
-def test_missing_prompt_offer_accepted_creates_and_starts(env: Path) -> None:
-    project = make_project(env, "project-alpha", prompt=None)
-    fake = Fake(answers=["y"])
+@pytest.mark.parametrize("untouched_default", [False, True])
+def test_a_project_without_a_prompt_of_its_own_starts_with_a_review_and_writes_nothing(env: Path, untouched_default: bool) -> None:
+    project = make_project(env, "project-alpha", prompt=orch.default_prompt_text("project-alpha") if untouched_default else None)
+    before = sorted(project.rglob("*"))
+    fake = Fake()
     assert run(fake, "project-alpha") == 0
-    text = orch.prompt_path(project).read_text()
-    assert "project-alpha" in text and "<fill in>" in text
-    assert len(fake.launched) == 1
+    ((_dir, tag, message, _now),) = fake.launched
+    assert tag == "project-alpha-orchestration" and message == orch.FIRST_RUN_MESSAGE and "first-orchestration.md" in message
+    assert fake.reads == 0 and sorted(project.rglob("*")) == before
+    assert "first orchestration" in fake.err.getvalue()
 
 
-@pytest.mark.parametrize("answer", ["n", "", "maybe"])
-def test_missing_prompt_offer_declined(env: Path, answer: str) -> None:
-    project = make_project(env, "project-alpha", prompt=None)
-    fake = Fake(answers=[answer])
-    assert run(fake, "project-alpha") == 1
-    assert not (project / "prompts").exists()
-    assert "ccp init project-alpha" in fake.err.getvalue()
-    assert fake.launched == []
+def test_a_project_with_a_prompt_starts_with_it(env: Path) -> None:
+    make_project(env, "project-alpha")
+    fake = Fake()
+    assert run(fake, "project-alpha") == 0
+    assert fake.launched[0][2] == orch.FIRST_MESSAGE and "draft" not in fake.err.getvalue()
 
 
-def test_missing_prompt_ctrl_c_at_the_offer_exits_130(env: Path) -> None:
-    project = make_project(env, "project-alpha", prompt=None)
-    fake = Fake(answers=[KeyboardInterrupt()])
-    assert run(fake, "project-alpha") == 130
-    assert not (project / "prompts").exists()
+def test_an_untouched_default_beside_an_older_profile_leaves_the_choice_to_the_skill(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=orch.default_prompt_text("project-alpha"))
+    (project / "orchestration-profile.md").write_text("x")
+    fake = Fake()
+    assert run(fake, "project-alpha") == 0
+    assert fake.launched[0][2] == orch.FIRST_MESSAGE and "first orchestration" not in fake.err.getvalue()
 
 
-def test_missing_prompt_without_a_terminal_names_init(env: Path) -> None:
-    make_project(env, "project-alpha", prompt=None)
-    fake = Fake(stdin_tty=False, answers=["y"])
-    assert run(fake, "project-alpha") == 1
-    assert fake.reads == 0
-    assert "has no prompt file" in fake.err.getvalue()
-    assert "ccp init project-alpha" in fake.err.getvalue()
+def test_a_default_with_windows_line_ends_is_untouched(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt="x")
+    orch.prompt_path(project).write_bytes(orch.default_prompt_text("project-alpha").replace("\n", "\r\n").encode())
+    assert orch.is_first_run(project)
+
+
+@pytest.mark.parametrize("prompt", [None, "# profile\nReading list: x\n"])
+def test_a_draft_is_named_to_the_user_and_to_the_session(env: Path, prompt: str | None) -> None:
+    project = make_project(env, "project-alpha", prompt=prompt)
+    (project / "prompts").mkdir(exist_ok=True)
+    (project / "prompts" / "orchestration.draft.md").write_text("x")
+    fake = Fake()
+    assert run(fake, "project-alpha") == 0
+    message = fake.launched[0][2]
+    assert message.startswith(orch.FIRST_RUN_MESSAGE if prompt is None else orch.FIRST_MESSAGE) and message.endswith(orch.DRAFT_MESSAGE)
+    assert "prompts/orchestration.draft.md" in fake.err.getvalue()
+
+
+def test_the_first_messages_name_files_that_the_skill_has() -> None:
+    assert orch.skill_reference("first-orchestration.md").is_file()
+    assert "first-orchestration.md" in orch.FIRST_RUN_MESSAGE and "first-orchestration.md" in orch.DRAFT_MESSAGE
+    assert not any(char in orch.FIRST_RUN_MESSAGE + orch.DRAFT_MESSAGE for char in "\n`$")
 
 
 # ---------- init ----------
@@ -810,7 +826,6 @@ def test_dry_run_prints_the_launch_and_creates_nothing(env: Path) -> None:
     ("prepare", "fragment", "claude"),
     [
         (lambda p: orch.prompt_path(p).write_text(""), "is empty", True),
-        (lambda p: orch.prompt_path(p).unlink(), "has no prompt file", True),
         (lambda p: None, "claude is not on PATH", False),
     ],
 )
@@ -821,8 +836,33 @@ def test_dry_run_fails_where_a_start_would(env: Path, prepare, fragment: str, cl
     assert run(fake, "--dry-run", "project-alpha") == 1
     assert fragment in fake.err.getvalue()
     assert fake.reads == 0
-    if fragment == "has no prompt file":
-        assert not orch.prompt_path(project).exists()
+
+
+def test_dry_run_of_a_first_orchestration(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=None)
+    fake = Fake(stdin_tty=False, stdout_tty=False)
+    assert run(fake, "--dry-run", "project-alpha") == 0
+    assert "prompt: prompts/orchestration.md (missing)" in fake.out.getvalue() and "first-orchestration.md" in fake.out.getvalue()
+    assert fake.launched == [] and not (project / "prompts").exists()
+
+
+def test_an_untouched_default_is_not_shown_as_a_prompt(env: Path) -> None:
+    make_project(env, "project-alpha", prompt=orch.default_prompt_text("project-alpha"))
+    fake = Fake()
+    assert run(fake, "--dry-run", "project-alpha") == 0 and run(fake, "status") == 0
+    assert "prompt: prompts/orchestration.md (default)" in fake.out.getvalue()
+    assert fake.out.getvalue().splitlines()[-1].endswith("default, not filled in")
+
+
+def test_status_names_a_draft(env: Path) -> None:
+    for name, prompt in (("project-alpha", None), ("project-bravo", "x")):
+        project = make_project(env, name, prompt=prompt)
+        (project / "prompts").mkdir(exist_ok=True)
+        (project / "prompts" / "orchestration.draft.md").write_text("x")
+    fake = Fake()
+    assert run(fake, "status") == 0
+    lines = fake.out.getvalue().splitlines()
+    assert lines[-2].endswith("missing, a draft waits for review") and lines[-1].endswith("present, a draft waits for review")
 
 
 def test_dry_run_runs_the_tag_check(env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -950,19 +990,6 @@ def test_init_in_a_read_only_project_is_a_structured_error(env: Path) -> None:
     assert not (project / "prompts").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
-def test_the_start_offer_in_a_read_only_project_is_a_structured_error(env: Path) -> None:
-    project = make_project(env, "project-alpha", prompt=None)
-    project.chmod(0o555)
-    try:
-        fake = Fake(answers=["y"])
-        assert run(fake, "project-alpha") == 1
-    finally:
-        project.chmod(0o755)
-    assert "cannot write" in fake.err.getvalue()
-    assert fake.launched == []
-
-
 def test_init_force_failing_to_replace_leaves_no_temp_file_and_the_original(
     env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1046,15 +1073,6 @@ def test_status_counts_a_used_session_whose_transcript_is_gone(env: Path) -> Non
     fake = Fake()
     assert run(fake, "status") == 0
     assert fake.out.getvalue().splitlines()[-1].split()[1] == "20261101-project-bravo-orchestration"
-
-
-def test_start_offer_writes_nothing_when_claude_is_missing_or_stdout_is_redirected(env: Path) -> None:
-    project = make_project(env, "project-alpha", prompt=None)
-    for fake in (Fake(claude=False, answers=["y"]), Fake(stdout_tty=False, answers=["y"])):
-        assert run(fake, "project-alpha") == 1
-        assert fake.reads == 0
-        assert not (project / "prompts").exists()
-        assert fake.launched == []
 
 
 def test_an_absolute_path_argument_is_never_followed(env: Path, tmp_path: Path) -> None:

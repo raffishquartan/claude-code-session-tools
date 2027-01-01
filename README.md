@@ -358,7 +358,7 @@ It changes into the project's directory and runs `ccd` there with the tag
 file is the project's orchestration profile; each project edits its own copy.
 
 ```sh
-ccp init project-alpha     # write the default prompt (never overwrites an edited one)
+ccp init project-alpha     # optional: write the default prompt (never overwrites an edited one)
 ccp status                 # per project: last orchestration session, prompt state
 ccp run project-alpha      # unattended: work through the project's waiting messages
 ccp status project-alpha   # what waits, and how the last run went (--json for programs)
@@ -366,6 +366,8 @@ ccp stop project-alpha     # end the run
 ccp --dry-run project-alpha
 ccp project-alpha          # start; omit the name to pick from a list
 ```
+
+The first session of a project reviews how the project already works and writes its orchestration prompt with you, then goes on with the orchestration.
 
 `ccp run` starts a session in the background that handles the `ccmsg` messages waiting for the project. Nobody watches it, so it has closed rules: it
 writes only in the project, and has no network, no sending tool and no MCP server. What needs you stays open as a question. One run per project at a

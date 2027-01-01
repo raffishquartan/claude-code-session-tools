@@ -510,6 +510,8 @@ def test_the_run_loads_no_settings_but_its_own_and_denies_the_rest(world: World)
 
 
 def test_the_rules_allow_writing_in_the_project_only_and_not_its_instructions(world: World) -> None:
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / "prompts" / "orchestration.md").write_text("Reading list: x")
     permissions = _settings(world)["permissions"]
     writes = [rule for rule in permissions["allow"] if rule.startswith(("Edit", "Write"))]
     assert writes == [f"Edit(/{world.alpha}/**)"]
@@ -586,6 +588,81 @@ def test_no_login_no_run(world: World) -> None:
     world.send()
     code, text = world.ccp("run", "project-alpha")
     assert code == 1 and "no subscription login" in text and run_store.latest(world.alpha) is None
+
+
+# ---------- a project without a prompt of its own ----------
+
+
+DRAFT = "prompts/orchestration.draft.md"
+
+
+def _prompt(world: World) -> str:
+    world.send()
+    world.run()
+    text: str = world.seen()["prompt"]
+    return text
+
+
+def test_a_first_run_uses_the_default_prompt_and_drafts_one(world: World) -> None:
+    text = _prompt(world)
+    assert orch.default_prompt_text("project-alpha") in text and f"Write `{DRAFT}`" in text
+    assert text.index(f"Write `{DRAFT}`") < text.index("ccmsg read"), "the draft comes before any message is read"
+    assert "<first-run>" not in text and "<default-prompt>" not in text and "<project>" not in text
+
+
+@pytest.mark.parametrize(("name", "gets_default"), [("prompts/orchestration.md", False), (DRAFT, True), ("orchestration-profile.md", False)])
+def test_no_draft_is_asked_for_when_there_is_something_to_go_by(world: World, name: str, gets_default: bool) -> None:
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / name).write_text("Reading list: x")
+    text = _prompt(world)
+    assert f"Write `{DRAFT}`" not in text and "<first-run>" not in text
+    assert (orch.default_prompt_text("project-alpha") in text) is gets_default
+    assert ("its orchestration profile in an older place: orchestration-profile.md" in text) is (name == "orchestration-profile.md")
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_only_a_run_that_was_asked_for_a_draft_can_write_it(world: World, monkeypatch: pytest.MonkeyPatch, asked: bool) -> None:
+    monkeypatch.setenv(run_limits.DRAFT_ENV_VAR, "1")  # what the program that starts the run has set does not count
+    (world.alpha / "prompts").mkdir()
+    if not asked:
+        (world.alpha / DRAFT).write_text("x")
+    settings = _settings(world)
+    env = world.seen()["env"]
+    assert env.get(run_limits.DRAFT_ENV_VAR) == ("1" if asked else None)
+    assert (f"Edit(/{world.alpha}/prompts/**)" in settings["permissions"]["deny"]) is not asked
+    assert f"Edit(/{world.alpha}/prompts/orchestration.md)" in settings["permissions"]["deny"] or not asked
+    world.send("Another")
+    run = world.start(datetime.now()).run
+    assert run is not None
+    monkeypatch.setenv("CCST_RUN_ID", run.run_id)
+    if not asked:
+        monkeypatch.delenv(run_limits.DRAFT_ENV_VAR)
+    assert _check(world, _call("Write", file_path=DRAFT)).returncode == (0 if asked else 2)
+    for name in ("prompts/orchestration.md", "prompts/other.md", "sub/prompts/../../prompts/orchestration.md", "CLAUDE.md"):
+        assert _check(world, _call("Write", file_path=name)).returncode == 2
+
+
+def test_an_untouched_default_counts_as_no_prompt(world: World) -> None:
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / "prompts" / "orchestration.md").write_text(orch.default_prompt_text("project-alpha"))
+    assert f"Write `{DRAFT}`" in _prompt(world)
+    assert json.loads(world.ccp("status", "project-alpha", "--json")[1])["projects"][0]["prompt"] == "default"
+
+
+def test_programs_are_told_of_a_draft(world: World) -> None:
+    world.send()
+    _code, text = world.ccp("status", "project-alpha", "--json")
+    assert json.loads(text)["projects"][0]["notice"] is None
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / DRAFT).write_text("x")
+    for argv in (("run", "project-alpha", "--dry-run"), ("run", "project-alpha", "--json")):
+        _code, text = world.ccp(*argv)
+        assert "ccp project-alpha" in json.loads(text)["notice"] and DRAFT in json.loads(text)["notice"]
+    _code, text = world.ccp("status", "project-alpha", "--json")
+    assert DRAFT in json.loads(text)["projects"][0]["notice"]
+    for verb in ("run", "status"):
+        _code, text = world.ccp(verb, "project-alpha")
+        assert DRAFT in text and "ccp project-alpha" in text
 
 
 # ---------- the check of each call ----------
@@ -669,6 +746,44 @@ def test_a_run_cannot_write_what_later_sessions_obey_or_outside(world: World, in
     for tool in ("Write", "Edit"):
         done = _check(world, _call(tool, file_path=path.replace("SESSION", str(in_run.session_dir))))
         assert done.returncode == 2 and "an unattended run can" in done.stderr
+
+
+@pytest.mark.parametrize(("link", "target", "refused"), [
+    ("prompts", "shared", ["shared/weekly.md", "shared/orchestration.md", "shared/orchestration.draft.md", "shared/new/x.md", "SHARED/weekly.md"]),
+    ("prompts/orchestration.md", "../shared/rules.md", ["shared/rules.md"]),
+    ("prompts/orchestration.draft.md", "../shared/draft.md", ["shared/draft.md"]),
+    (".claude", "shared", ["shared/settings.json"]),
+])
+def test_a_run_cannot_write_where_a_protected_name_leads(
+    world: World, in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch, link: str, target: str, refused: list[str]
+) -> None:
+    monkeypatch.setenv(run_limits.DRAFT_ENV_VAR, "1")
+    (world.alpha / "shared").mkdir()
+    (world.alpha / link).parent.mkdir(exist_ok=True)
+    (world.alpha / link).symlink_to(target)
+    for path in [*refused, link if "/" in link else f"{link}/weekly.md"]:
+        done = _check(world, _call("Write", file_path=path))
+        assert done.returncode == 2 and "an unattended run cannot" in done.stderr
+    assert _check(world, _call("Write", file_path="notes.md")).returncode == 0
+
+
+def test_a_hidden_link_to_the_project_itself_does_not_stop_all_writing(world: World, in_run: run_store.Run) -> None:
+    (world.alpha / ".self").symlink_to(".")
+    assert _check(world, _call("Write", file_path="notes.md")).returncode == 0
+
+
+def test_no_draft_is_asked_for_where_prompts_is_a_link(world: World) -> None:
+    (world.alpha / "shared").mkdir()
+    (world.alpha / "prompts").symlink_to("shared")
+    assert not orch_run.asks_for_draft(world.alpha)
+
+
+def test_the_line_that_keeps_the_defaults_ends_the_first_run(world: World) -> None:
+    line = "The defaults of the orchestration skill apply."
+    assert line in orch.skill_reference("first-orchestration.md").read_text()
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / "prompts" / "orchestration.md").write_text(line + "\n")
+    assert not orch.is_first_run(world.alpha) and not orch_run.asks_for_draft(world.alpha)
 
 
 def test_a_folder_that_instructions_mention_can_be_written_in(world: World, in_run: run_store.Run) -> None:
