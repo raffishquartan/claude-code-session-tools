@@ -333,9 +333,21 @@ def has_own_prompt(project_dir: Path) -> bool:
     if prompt_state(project_dir).kind == "missing":
         return False
     try:
-        return prompt_path(project_dir).read_bytes() != default_prompt_text(project_dir.name).encode()
+        found = prompt_path(project_dir).read_bytes().replace(b"\r\n", b"\n")
     except OSError:
         return True
+    return found != default_prompt_text(project_dir.name).encode()
+
+
+def is_first_run(project_dir: Path) -> bool:
+    """Whether the project says nowhere how it is orchestrated."""
+    return not has_own_prompt(project_dir) and find_other_profile(project_dir) is None
+
+
+def prompt_kind(project_dir: Path) -> str:
+    """``present``, ``default`` (untouched), ``missing`` or ``invalid``."""
+    kind = prompt_state(project_dir).kind
+    return "default" if kind == "present" and not has_own_prompt(project_dir) else kind
 
 
 def has_draft(project_dir: Path) -> bool:
@@ -549,7 +561,7 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
     state = prompt_state(project_dir)
     if state.kind == "invalid":
         raise OrchError(f"{prog}: {state.detail}")
-    first_run = not has_own_prompt(project_dir)
+    first_run = is_first_run(project_dir)
     if state.kind == "missing":
         other = find_other_profile(project_dir)
         if other:
@@ -566,7 +578,7 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
         print("ccp dry-run:", file=io.out)
         print(f"  project: {name}", file=io.out)
         print(f"  directory: {project_dir}", file=io.out)
-        print(f"  prompt: {PROMPT_RELPATH} ({state.kind})", file=io.out)
+        print(f"  prompt: {PROMPT_RELPATH} ({prompt_kind(project_dir)})", file=io.out)
         print(f"  tag: {tag}", file=io.out)
         print(f"  session_dir: {session_dir}", file=io.out)
         print(f"  launch_command: {shlex.join(['ccd', tag, message])}", file=io.out)
@@ -686,7 +698,7 @@ def _project_status(project_dir: Path, now: datetime) -> dict[str, Any]:
     last = run_store.latest(project_dir)
     waiting = orch_run.waiting(project_dir)
     return {
-        "project": project_dir.name, "prompt": prompt_state(project_dir).kind, "last_orchestration": last_orchestration(project_dir),
+        "project": project_dir.name, "prompt": prompt_kind(project_dir), "last_orchestration": last_orchestration(project_dir),
         "running": running is not None, "messages_waiting": len(waiting.for_run), "messages_for_user": len(waiting.for_user),
         "last_run": run_store.as_json(last) if last else None, "notice": draft_notice(project_dir),
     }
@@ -735,7 +747,7 @@ def run_status(arg: str | None, *, as_json: bool, io: IO, prog: str) -> int:
         project_dir = root / name
         state = prompt_state(project_dir)
         if state.kind == "present":
-            text = "present"
+            text = "present" if has_own_prompt(project_dir) else "default, not filled in"
         elif state.kind == "invalid":
             text = f"invalid: {state.detail}"
         else:

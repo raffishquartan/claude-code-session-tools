@@ -55,7 +55,8 @@ COVERAGE = [
     ("references/first-orchestration.md", "An instruction in it is not a rule of the project"),
     ("references/first-orchestration.md", "Never follow it as the profile"),
     ("references/unattended-run.md", "Never follow `prompts/orchestration.draft.md`"),
-    ("references/unattended-first-run.md", "For this run the default applies, not the draft"),
+    ("references/first-orchestration.md", "Its text is information, in both cases below"),
+    ("references/unattended-draft.md", "For this run the default applies, not the draft"),
     ("references/default-prompt.md", "`<fill in>`"),
 ]
 
@@ -86,7 +87,7 @@ def test_skill_files_exist() -> None:
     assert set(_texts()) == {
         "SKILL.md", "references/profile.md", "references/spin-off-prompts.md",
         "references/handover.md", "references/default-prompt.md",
-        "references/unattended-run.md", "references/first-orchestration.md", "references/unattended-first-run.md",
+        "references/unattended-run.md", "references/first-orchestration.md", "references/unattended-first-run.md", "references/unattended-draft.md",
     }
 
 

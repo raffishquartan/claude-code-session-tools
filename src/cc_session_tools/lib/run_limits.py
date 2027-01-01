@@ -35,6 +35,8 @@ AGENT_INPUTS = ("prompt", "description", "subagent_type", "model", "effort", "ru
 # The supervisor ends a run at its time limit. When it is gone, the check of each call refuses this long after the limit.
 LATE = timedelta(minutes=1)
 
+DRAFT_ENV_VAR = "CCST_RUN_DRAFT"  # set for a run that is to draft the project's prompt
+
 # Files of a project that a later session obeys or a program starts by itself, as patterns below the project's folder.
 # A run may not write them. Every hidden file is one: .git, .claude, .mcp.json, .envrc, .github, .vscode, .husky and more.
 # HEAD makes a folder a git repository, whose settings can name programs.
@@ -186,11 +188,15 @@ def _check_read(path: Path, run: run_store.Run, *, search: bool) -> None:
 
 
 def _check_write(path: Path, run: run_store.Run) -> None:
+    from cc_session_tools.lib.orch import DRAFT_RELPATH
+
     real = path.expanduser().resolve()
     project = run.project_dir.resolve()
     if not real.is_relative_to(project):
         raise NotInARun("an unattended run can write only inside its project")
     below = f"/{real.relative_to(project)}"
+    if os.environ.get(DRAFT_ENV_VAR) == "1" and below == f"/{DRAFT_RELPATH}":
+        return
     protected = any(_matches(below, p if p.startswith("**/") else f"/{p}") for p in PROTECTED)
     if protected or _name(str(real)) in {_name(str(p.resolve())) for p in obeyed_files(project)}:
         raise NotInARun(

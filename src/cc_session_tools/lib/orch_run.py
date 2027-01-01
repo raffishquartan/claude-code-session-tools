@@ -37,7 +37,7 @@ from cc_session_tools.lib.messaging import repository, store
 from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.orch import (
     ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, default_prompt_text, find_other_profile, has_draft, has_own_prompt,
-    skill_reference,
+    is_first_run, skill_reference,
 )
 from cc_session_tools.lib.run_store import RUN_ENV_VAR, Run, RunMessage
 
@@ -169,6 +169,11 @@ def _denials(project_dir: Path) -> list[str]:
     return found
 
 
+def asks_for_draft(project_dir: Path) -> bool:
+    """Whether a run is to draft a prompt for the user to review."""
+    return is_first_run(project_dir) and not has_draft(project_dir)
+
+
 def permission_settings(project_dir: Path) -> dict[str, Any]:
     projects = sorted({f"/{project_dir}", f"/{project_dir.resolve()}"})  # a rule's path is absolute when it starts with two slashes
     allow = [
@@ -176,8 +181,11 @@ def permission_settings(project_dir: Path) -> dict[str, Any]:
         "Bash(ccmsg list)", *(f"Bash(ccmsg {command} *)" for command in run_limits.MESSAGE_COMMANDS),
         *(f"Bash(ccst pdata {verb} *)" for verb in run_limits.RECORD_VERBS),
     ]
+    protected: tuple[str, ...] = run_limits.PROTECTED
+    if asks_for_draft(project_dir):  # a deny rule has no exceptions; run_limits refuses the other files in the folder
+        protected = tuple(PROMPT_RELPATH if name == "prompts/**" else name for name in protected)
     deny = [
-        *(f"Edit({project}/{name})" for project in projects for name in run_limits.PROTECTED),
+        *(f"Edit({project}/{name})" for project in projects for name in protected),
         *(f"Edit(/{path})" for path in sorted(run_limits.obeyed_files(project_dir))),
         *(f"Read({name})" for name in run_limits.secrets()),
         "WebFetch", "WebSearch", "Skill",
@@ -213,17 +221,24 @@ def run_environment(run: Run) -> dict[str, str]:
     env["CLD_SESSION_TAG"] = run.session.split("-", 1)[1]
     env["CLD_SESSION_DIR"] = str(run.session_dir)
     env["CCST_NO_AUTO_SYNC"] = "1"
+    env.pop(run_limits.DRAFT_ENV_VAR, None)
+    if asks_for_draft(run.project_dir):
+        env[run_limits.DRAFT_ENV_VAR] = "1"
     # git takes a folder with the right files in it for a repository, and its settings can name programs to start.
     env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.bareRepository", "GIT_CONFIG_VALUE_0": "explicit"}
     return env
 
 
 def _first_run_text(project_dir: Path) -> str:
-    """For a project that says nowhere how it is orchestrated: use the default, and draft a prompt for the user to review."""
-    if has_own_prompt(project_dir) or has_draft(project_dir) or find_other_profile(project_dir):
+    """For a project without a prompt of its own: where its older profile is, or the default and the task to draft a prompt."""
+    if has_own_prompt(project_dir):
         return ""
+    other = find_other_profile(project_dir)
+    if other:
+        return f"\nThis project keeps its orchestration profile in an older place: {other}. Read it too, its standing rules apply.\n"
+    draft = skill_reference("unattended-draft.md").read_text(encoding="utf-8") if asks_for_draft(project_dir) else ""
     text = skill_reference("unattended-first-run.md").read_text(encoding="utf-8")
-    return text.replace("<default-prompt>", default_prompt_text(project_dir.name).strip())
+    return draft + text.replace("<default-prompt>", default_prompt_text(project_dir.name).strip())
 
 
 def prompt_text(run: Run) -> str:

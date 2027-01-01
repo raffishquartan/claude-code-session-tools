@@ -113,7 +113,7 @@ directory.
 - A missing prompt, or one that is the untouched default: `ccp` says that this is the project's first orchestration and starts it. It creates no
   prompt itself.
 - Cancelling the list (blank, `q`, end of input) exits 0 with nothing started, so a wrapper cannot tell
-  it from a session that ran and finished. Ctrl-C at the list or the question exits 130.
+  it from a session that ran and finished. Ctrl-C at the list exits 130.
 - A real start needs a terminal (stdin and stdout). The list needs stdin and stderr to be terminals;
   without them it prints the list and exits 2.
 - `ccp status` counts an orchestration folder even when Claude Code has already deleted its transcript
@@ -128,13 +128,16 @@ When a project has no `prompts/orchestration.md`, or only the untouched default,
 and the files that names, recent sessions and handover notes, mirror skills, scheduled jobs and records. It shows you what it found, with sources, and a
 complete proposal for the prompt. When you agree it writes `prompts/orchestration.md`, then goes straight on with the orchestration.
 
-Check: afterwards `ccp status` shows `present` for the project.
+Check: afterwards `ccp status` shows `present` for the project. Before, it shows `missing` or `default, not filled in`. A default that an older version
+of this package wrote can differ and then also shows `present`; `ccp` still starts the review when no field is filled in, `ccp run` does not notice.
 
-An unattended run (`ccp run`) in such a project works by the default and leaves its proposal in `prompts/orchestration.draft.md`. Nothing follows the
-draft. It is for you to review:
+With an older profile in another place nothing is reviewed: `ccp` asks you to move it when there is no prompt, and `ccp run` works by it.
+
+An unattended run (`ccp run`) in such a project works by the default and leaves its proposal in `prompts/orchestration.draft.md`, unless a draft is
+there already. Nothing follows the draft. It is for you to review:
 
 - `ccp run`, `ccp status` and the JSON field `notice` say that it waits, and to start `ccp project-alpha` in a terminal.
-- That session tells you about it and offers to go through it: the differences to `prompts/orchestration.md` if there is one, otherwise the whole
+- That session tells you about it and offers to go through it, rule by rule with the source of each: the differences to `prompts/orchestration.md` if there is one, otherwise the whole
   text. It changes `prompts/orchestration.md` and takes the draft away only when you say so.
 
 Check: `ls project-alpha/prompts/` no longer lists `orchestration.draft.md`, and `notice` is `null`.
@@ -165,7 +168,7 @@ an app or a script can start it.
 A run cannot write:
 
 - `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, the files that those in the project's own folder, the folders above it, `~/.claude` and `.claude/rules/` import with `@path`, and an orchestration profile
-- `prompts/`, and the `cc-sessions/` folders of other sessions
+- `prompts/`, other than a first draft as above, and the `cc-sessions/` folders of other sessions
 - anything whose name starts with a dot, or inside such a folder: `.claude/`, `.git/`, `.mcp.json`, `.envrc`, `.github/`, `.vscode/` and others
 - `HEAD`, `Makefile`, `GNUmakefile`, `justfile`, `mise.toml`, `package.json` and `conftest.py`
 
@@ -219,7 +222,7 @@ less than one run per day. Other variables of that program do not reach the run,
 | `messages_waiting` | Messages that runs can take; one run gets 20 at most |
 | `messages_for_user` | Messages that wait for you |
 | `last_run` | The newest run, in the form above, or `null`. `status` is `running`, `done`, `failed`, `timed-out`, `over-budget`, `stopped` or `lost` (the process that watched it is gone) |
-| `prompt` | The prompt file: `present`, `missing` or `invalid` (`ccp status` says why) |
+| `prompt` | The prompt file: `present`, `default` (the untouched default), `missing` or `invalid` (`ccp status` says why) |
 | `last_orchestration` | As in `ccp status` |
 | `notice` | As above |
 

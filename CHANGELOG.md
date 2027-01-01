@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The first `ccp PROJECT` in a project writes its orchestration prompt with you.** The session reviews how the project already works (its `CLAUDE.md`, recent
   sessions, mirror skills, scheduled jobs), proposes a prompt, writes `prompts/orchestration.md` when you agree, and goes straight on with the
   orchestration. `ccp` used to offer an empty default. This also applies to a project whose prompt is the untouched default.
+- `ccp --dry-run` in a project without a prompt now succeeds and shows the first orchestration. It used to exit 1.
+- `ccp status` shows an untouched default prompt as `default`, in JSON too. It used to say `present`.
 
 ### Added
 

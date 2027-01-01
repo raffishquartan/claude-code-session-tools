@@ -480,6 +480,20 @@ def test_a_project_with_a_prompt_starts_with_it(env: Path) -> None:
     assert fake.launched[0][2] == orch.FIRST_MESSAGE and "draft" not in fake.err.getvalue()
 
 
+def test_an_untouched_default_beside_an_older_profile_leaves_the_choice_to_the_skill(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt=orch.default_prompt_text("project-alpha"))
+    (project / "orchestration-profile.md").write_text("x")
+    fake = Fake()
+    assert run(fake, "project-alpha") == 0
+    assert fake.launched[0][2] == orch.FIRST_MESSAGE and "first orchestration" not in fake.err.getvalue()
+
+
+def test_a_default_with_windows_line_ends_is_untouched(env: Path) -> None:
+    project = make_project(env, "project-alpha", prompt="x")
+    orch.prompt_path(project).write_bytes(orch.default_prompt_text("project-alpha").replace("\n", "\r\n").encode())
+    assert orch.is_first_run(project)
+
+
 @pytest.mark.parametrize("prompt", [None, "# profile\nReading list: x\n"])
 def test_a_draft_is_named_to_the_user_and_to_the_session(env: Path, prompt: str | None) -> None:
     project = make_project(env, "project-alpha", prompt=prompt)
@@ -830,6 +844,14 @@ def test_dry_run_of_a_first_orchestration(env: Path) -> None:
     assert run(fake, "--dry-run", "project-alpha") == 0
     assert "prompt: prompts/orchestration.md (missing)" in fake.out.getvalue() and "first-orchestration.md" in fake.out.getvalue()
     assert fake.launched == [] and not (project / "prompts").exists()
+
+
+def test_an_untouched_default_is_not_shown_as_a_prompt(env: Path) -> None:
+    make_project(env, "project-alpha", prompt=orch.default_prompt_text("project-alpha"))
+    fake = Fake()
+    assert run(fake, "--dry-run", "project-alpha") == 0 and run(fake, "status") == 0
+    assert "prompt: prompts/orchestration.md (default)" in fake.out.getvalue()
+    assert fake.out.getvalue().splitlines()[-1].endswith("default, not filled in")
 
 
 def test_status_names_a_draft(env: Path) -> None:
