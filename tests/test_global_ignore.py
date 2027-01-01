@@ -476,6 +476,29 @@ def test_uninstall_says_whether_an_upgrade_adds_it_again(
     assert ("CCST_GIT_IGNORE=0" in capsys.readouterr().out.split("removed")[1]) is not off
 
 
+def test_uninstall_of_an_edited_block_says_so_and_keeps_a_copy(
+    mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    edited = global_ignore.block().replace("# CCST END", "my-notes/\n# CCST END") + "*.log\n"
+    mine.write_text(edited)
+    assert _ccst(monkeypatch, "git-ignore", "uninstall") == 0
+    assert "edited by hand" in capsys.readouterr().out and mine.read_text() == edited
+    assert _ccst(monkeypatch, "git-ignore", "uninstall", "--apply") == 0
+    out = capsys.readouterr().out
+    [copy] = (data_home() / "git-ignore-backups").iterdir()
+    assert "edited by hand" in out and str(copy) in out
+    assert copy.read_text() == edited and mine.read_text() == "*.log\n"
+
+
+def test_uninstall_of_an_unedited_block_does_not_speak_of_edits(
+    mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install(monkeypatch)
+    assert _ccst(monkeypatch, "git-ignore", "uninstall") == 0
+    assert _ccst(monkeypatch, "git-ignore", "uninstall", "--apply") == 0
+    assert "by hand" not in capsys.readouterr().out
+
+
 def test_uninstall_without_a_block(mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert _ccst(monkeypatch, "git-ignore", "uninstall", "--apply") == 0
     assert mine.read_text() == "# mine\n*.log\n"

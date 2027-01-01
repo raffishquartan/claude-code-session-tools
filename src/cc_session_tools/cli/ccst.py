@@ -802,10 +802,12 @@ def _uninstall_git_ignore(*, apply: bool) -> bool:
         change, copy = global_ignore.update(remove=True) if apply else (global_ignore.plan(remove=True), None)
         if change.state is global_ignore.State.MISSING:
             print(f"no block in {change.path}")
-        elif not apply:
-            print(f"would remove the block from {change.path}")
         else:
-            print(f"removed the block from {change.path}. The old file is in {copy}")
+            print(
+                f"{'removed' if apply else 'would remove'} the block from {change.path}"
+                + (". It was edited by hand, and those lines go too" if change.state is global_ignore.State.EDITED else "")
+                + (f". The old file is in {copy}" if apply else ". A copy of the file will be kept")
+            )
     except (global_ignore.Problem, OSError) as exc:
         print(f"not removed: {exc}")
         return False
