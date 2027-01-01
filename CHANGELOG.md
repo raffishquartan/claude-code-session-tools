@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Of two messages to a session or project sent in the same second, one could stay hidden until the next session start.
 - A locked store could leave messages marked read that nobody was shown.
+- A session that sent a message to its own project could be the one to receive it.
 - Line breaks and control characters in a message's subject or in a read receipt no longer reach the digest.
 
 ## [6.20.0] - 2027-01-01

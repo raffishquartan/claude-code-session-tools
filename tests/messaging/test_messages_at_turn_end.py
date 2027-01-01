@@ -79,7 +79,7 @@ def test_a_message_from_the_same_project_is_handed_over_once(
     assert message_id not in _hook(alpha, monkeypatch, capsys, "UserPromptSubmit")[0]
 
 
-@pytest.mark.parametrize("sender", [STRANGER, REPO_TWIN, "66666666-6666-4666-8666-666666666666", "../x", "", ME])
+@pytest.mark.parametrize("sender", [STRANGER, REPO_TWIN, "66666666-6666-4666-8666-666666666666", "../x", ""])
 def test_any_other_message_is_only_announced_once_and_stays_for_the_next_prompt(
     alpha: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], sender: str
 ) -> None:
@@ -315,3 +315,13 @@ def test_a_message_of_the_same_second_with_a_lower_id_is_delivered(
     for expected in ("20270101T120000Z-ffff", "20270101T120000Z-0001"):
         assert _send(STRANGER, "Hello") == expected
         assert expected in _hook(alpha, monkeypatch, capsys, "UserPromptSubmit")[0]
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit", "Stop"])
+def test_a_session_leaves_what_it_sent_to_its_project_for_the_others(
+    alpha: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], event: str
+) -> None:
+    sent = _send(ME, "For another session")
+    assert _hook(alpha, monkeypatch, capsys, event) == ("", "")
+    message = repository.get_by_id(sent)
+    assert message is not None and message.status == "sent"

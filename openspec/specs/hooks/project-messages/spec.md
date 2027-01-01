@@ -19,6 +19,10 @@ sessions' transcripts, never from the message or from the folder a shell is in.
 - **WHEN** a session started in `project-alpha` has its shell in `project-bravo`
 - **THEN** it is given `project-alpha`'s messages and not `project-bravo`'s
 
+#### Scenario: own message
+- **WHEN** a session has sent a message to its own project
+- **THEN** that session is not shown it, and it stays unread for another session of the project
+
 #### Scenario: same name, other root
 - **WHEN** the sender was started in a repository that has the project's name
 - **THEN** the message is only announced

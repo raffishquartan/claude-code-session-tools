@@ -224,6 +224,12 @@ def _swept_partitions(ctx: SessionContext) -> list[str]:
     return parts
 
 
+def _unread(ctx: SessionContext) -> list[Message]:
+    """Messages waiting for this session, oldest first. What it sent to its own project is for the others there."""
+    found = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.project)
+    return [m for m in found if m.to_kind == "session" or m.from_uuid != ctx.uuid]
+
+
 def _handling(claim_hint: str) -> str:
     """How a session handles messages from its own project's sessions."""
     return (
@@ -248,7 +254,7 @@ def deliver_at_turn_end(ctx: SessionContext, *, is_own: Callable[[Message], bool
     """Hand over waiting messages for which *is_own* is true, each once. Of other waiting messages tell only
     the user, once; they stay unread, so the next prompt delivers them as usual."""
     now = datetime.now(timezone.utc)
-    waiting = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.project)
+    waiting = _unread(ctx)
     own = [m for m in waiting if is_own(m)]
     others = [m for m in waiting if m not in own]
 
@@ -328,7 +334,7 @@ def deliver(
         unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.project) if in_view(m)]
     # By status, not by cursor: that also finds a message restored by `ccmsg unarchive`, and one sent in the same
     # second as the cursor's with a lower id.
-    waiting = [m for m in repository.unread_for_recipient(partitions, ctx.uuid, ctx.project) if in_view(m)]
+    waiting = [m for m in _unread(ctx) if in_view(m)]
     receipts = repository.pending_receipts(ctx.uuid)[:PENDING_LIST_CAP]
     from_own = {m.id for m in waiting if is_own(m)}
     waiting.sort(key=lambda m: m.id not in from_own)  # work first, then what is only announced
