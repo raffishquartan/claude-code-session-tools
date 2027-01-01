@@ -30,6 +30,7 @@ SWITCH = "CCST_GIT_IGNORE"
 DUMPS = f"{DUMP_ROOT_DIR_NAME}/"
 _START, _END = b"# CCST START", b"# CCST END"
 _BOM = b"\xef\xbb\xbf"
+_PROBE = "ccst-ignore-probe"  # stands for any session note: a name that only a rule for the folder matches
 _ATTEMPTS = 3  # at a file that changes while it is being updated
 # The digest of each block text a release wrote, the present one last. A block with another text was edited by hand.
 _RELEASED = ("24ced1a92253a9156d9b2c2eabe485208ef880322424582d26e55ba5c708b6f8",)
@@ -287,5 +288,10 @@ def tracked(names: Sequence[str], ignore_file: bytes) -> Tracked:
 def notes_not_ignored(folder: Path) -> bool:
     """Whether *folder* is in a git work tree where no rule covers its session notes. With ``-v`` git also names a rule that
     starts with ``!``: the user has chosen to keep them."""
-    answer = run_git("-C", str(folder), "check-ignore", "-v", SESSIONS_DIR_NAME, f"{SESSIONS_DIR_NAME}/x")
+    answer = run_git("-C", str(folder), "check-ignore", "-v", SESSIONS_DIR_NAME, f"{SESSIONS_DIR_NAME}/{_PROBE}")
     return answer is not None and answer.returncode == 1
+
+
+def without_effect() -> list[Path]:
+    """The projects and repos where git leaves session notes in view although the block is in the user's file: git reads another file there."""
+    return [place for place in projects.all_refs().values() if notes_not_ignored(place)]

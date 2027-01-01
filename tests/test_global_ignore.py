@@ -588,6 +588,23 @@ def test_doctor_names_folders_whose_ignored_files_are_tracked(home: Path, defaul
     assert _check("git:ignored-but-tracked").status is Status.OK
 
 
+def test_doctor_names_repositories_that_read_another_ignore_file(home: Path, default: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The usual split of private and work settings."""
+    work = home / "repos" / "project-alpha"
+    (home / "work-ignore").write_text("*.o\n")
+    (home / "work.inc").write_text(f"[core]\n\texcludesFile = {home}/work-ignore\n")
+    (home / ".gitconfig").write_text(f'[includeIf "gitdir:{work}/"]\n\tpath = {home}/work.inc\n')
+    _repo(work)
+    _repo(home / "repos" / "project-bravo")
+    (home / "repos" / "plain").mkdir()
+    _install(monkeypatch)
+    result = _check("git:ignore")
+    assert result.status is Status.WARN and str(work) in result.reason and str(default) in result.reason
+    assert "project-bravo" not in result.reason and "plain" not in result.reason
+    (home / "work-ignore").write_text(global_ignore.block())
+    assert _check("git:ignore").status is Status.OK
+
+
 def test_doctor_without_git_has_nothing_to_report(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(home))
     [result] = check_global_ignore()
@@ -647,6 +664,7 @@ def launched(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 @pytest.mark.parametrize(("rule", "told"), [
     (None, True), ("cc-sessions/", False), ("/cc-sessions/*", False), ("!cc-sessions/", False), ("other/", True),
+    ("x", True), ("?", True), (".*", True), ("*.*", True), ("[a-z]", True),  # files that are not session notes
 ])
 def test_ccd_says_when_notes_are_not_ignored(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], launched: list[list[str]],

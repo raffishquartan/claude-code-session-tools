@@ -662,7 +662,13 @@ def check_global_ignore() -> list[CheckResult]:
         left = change.state is not global_ignore.State.MISSING
         stays = f", but the block stays in {change.path} until `ccst git-ignore uninstall --apply`" if left else ""
         return [CheckResult(name, Status.OK, f"off ({global_ignore.SWITCH}){stays}")]
-    if change.state is global_ignore.State.CURRENT:
+    if change.state is global_ignore.State.CURRENT and (elsewhere := global_ignore.without_effect()):
+        results = [CheckResult(name, Status.WARN, (
+            f"the block in {change.path} is up to date, but git reads another ignore file in {len(elsewhere)} folder(s): "
+            f"{_first_three(elsewhere)}. `git -C <folder> config --show-origin core.excludesFile` names it. Copy the block into that "
+            "file, or add the line cc-sessions/ to the folder's .gitignore"
+        ))]
+    elif change.state is global_ignore.State.CURRENT:
         results = [CheckResult(name, Status.OK, f"the block in {change.path} is up to date")]
     else:
         results = [CheckResult(name, Status.FAIL, (
