@@ -63,7 +63,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
 from cc_session_tools.lib import approval_service
-from hooks import bash_security_review, remote_approval
+from hooks import bash_security_review, remote_approval, review_policy
 
 if TYPE_CHECKING:
     from cc_session_tools.lib.install_sync import FailedAttempt
@@ -404,14 +404,14 @@ def check_security_review(settings: dict[str, Any]) -> CheckResult:
     """Say what the Bash security review does with a dangerous command and one it could not check."""
     name = "bash-hard-deny:security-review"
     blocks = _settings_env_string(settings, bash_security_review.BLOCK_ENV_VAR) == "1"
-    value = _settings_env_string(settings, bash_security_review.UNAVAILABLE_ENV_VAR)
+    value = _settings_env_string(settings, review_policy.UNAVAILABLE_ENV_VAR)
     wanted = value.strip().lower() if isinstance(value, str) else ""
-    known = wanted in bash_security_review.UNAVAILABLE_POLICIES
+    known = wanted in review_policy.UNAVAILABLE_POLICIES
     reason = f"dangerous: {'block' if blocks else 'say so and run'}; could not be checked: {wanted if known else 'ask'}"
     if value is not None and not known and value != "":
-        choices = ", ".join(bash_security_review.UNAVAILABLE_POLICIES)
+        choices = ", ".join(review_policy.UNAVAILABLE_POLICIES)
         return CheckResult(
-            name, Status.WARN, f"{reason} ({bash_security_review.UNAVAILABLE_ENV_VAR}={value!r} is not one of {choices})"
+            name, Status.WARN, f"{reason} ({review_policy.UNAVAILABLE_ENV_VAR}={value!r} is not one of {choices})"
         )
     return CheckResult(name, Status.OK, reason)
 

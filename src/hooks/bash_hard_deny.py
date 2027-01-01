@@ -1,11 +1,13 @@
 """PreToolUse hook: hard-deny gate for all Bash commands.
 
 This is the FIRST line of defence for Bash tool calls. It categorically blocks a
-fixed set of dangerous patterns before any other hook or permission rule runs. It
-then auto-approves everything else so compound or piped commands that don't match
-an individual Bash prefix rule in settings.json still work.
+fixed set of dangerous patterns before any other hook or permission rule runs, and
+reviews the rest (hooks.bash_security_review). It auto-approves what passes both, so
+compound or piped commands that don't match an individual Bash prefix rule in
+settings.json still work.
 
 Exit code 0 + JSON permissionDecision "allow" = auto-approve (skips prompt).
+Exit code 0 + JSON permissionDecision "ask" = the review could not check it: the user decides.
 Exit code 2 = block the tool call; the stderr message is shown to Claude.
 
 Categorically blocked, in file order (checks run in this exact order):
@@ -329,6 +331,7 @@ from hooks.hard_deny_shapes import (
     runner_own_words,
 )
 from hooks.merged_branch import parse_branch_delete, refusal_reason
+from hooks.review_policy import unavailable_policy
 from hooks.shell_names import (
     ADDED_WRAPPER_PAIRS,
     ADDED_WRAPPERS,
@@ -1341,11 +1344,19 @@ def _scan_simple(
             scan.documents.add(document)
         else:
             scan.data_heredoc = True  # e.g. `cat > s.sh <<EOF`, which something may then run
+            scan.data_heredoc_to_code = scan.data_heredoc_to_code or not _written_as_text(cmd)
     scan.runs_code = scan.runs_code or ran_code_before
 
 
 _DOCUMENT_RE = re.compile(r"[\w.-]+\.md", re.IGNORECASE)
-_DOCUMENT_READERS = frozenset({"cat", "grep", "head", "tail", "wc", "ls"})
+_DOCUMENT_READERS = frozenset({"cat", "echo", "grep", "head", "ls", "printf", "tail", "wc"})
+_COMPUTED_ARGUMENT_RE = re.compile(r"[*?\[{$`]")
+
+
+def _written_as_text(cmd: SimpleCommand) -> bool:
+    """True for `cat <<EOF`, with its output shown or written to `.md` and `.txt` files only."""
+    outputs = [target.value for op, target in cmd.redirects if not op.startswith("<<")]
+    return [w.value for w in cmd.words] == ["cat"] and all(re.search(r"\.(?:md|txt)$", o, re.IGNORECASE) for o in outputs)
 
 
 def _document_written(cmd: SimpleCommand) -> str:
@@ -1355,13 +1366,15 @@ def _document_written(cmd: SimpleCommand) -> str:
         return ""
     op, target = outputs[0]
     name = target.value.rsplit("/", 1)[-1]
-    return name.casefold() if op in (">", ">>", ">|") and _DOCUMENT_RE.fullmatch(name) else ""
+    written = op in (">", ">>", ">|") and not target.expansions and not target.has_glob and not target.brace
+    return name.casefold() if written and _DOCUMENT_RE.fullmatch(name) else ""
 
 
 def _only_writes_documents(command: str, scan: _Scan, cwd: str | None) -> bool:
-    """True if nothing in the line can run a document it writes: apart from commands that print a file, no
-    other command holds its name or `.md`, none makes a link, and no document is a link already."""
-    if any(e.kind == "pattern" for e in scan.executions) or "ln" in scan.command_names:
+    """True if nothing in the line can run a document it writes: apart from commands that only print, no other
+    command holds its name, `.md` or a pattern or expansion that could stand for it, none makes a link or changes
+    folder, and no document is a link already."""
+    if any(e.kind == "pattern" for e in scan.executions) or scan.command_names & {"ln", "cd", "pushd", "popd", "chdir"}:
         return False
     marks = {".md", *(name.removesuffix(".md") for name in scan.documents)}
     for cmd in split_commands(command):
@@ -1370,11 +1383,17 @@ def _only_writes_documents(command: str, scan: _Scan, cwd: str | None) -> bool:
             if os.path.islink(os.path.join(cwd or "", os.path.expanduser(target.value))):
                 return False
             continue
-        if cmd.words and cmd.words[0].value in _DOCUMENT_READERS and cmd.terminator not in _PIPES:
+        words = [*cmd.words, *cmd.herestrings, *(w for op, w in cmd.redirects if not op.startswith("<<"))]
+        only_prints = (
+            bool(cmd.words) and cmd.words[0].value in _DOCUMENT_READERS and cmd.terminator not in _PIPES
+            and not cmd.subshell
+            and all(op in (">&", "<&", "<") or w.value == "/dev/null" for op, w in cmd.redirects)
+            and not any(e.kind not in ("param", "special") or e.ops for w in words for e in w.expansions)
+        )
+        if only_prints:
             continue
-        words = [*cmd.words, *cmd.herestrings, *(w for _, w in cmd.redirects)]
         texts = [*(w.value for w in words), *(w.raw for w in words), *(d.body for d in cmd.heredocs)]
-        if any(mark in text.casefold() for mark in marks for text in texts):
+        if any(_COMPUTED_ARGUMENT_RE.search(text) or any(m in text.casefold() for m in marks) for text in texts):
             return False
     return True
 
@@ -3274,7 +3293,9 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
         if own_words is not None:
             mention_text = "\n".join(own_words)
     mention_re = (
-        _HEREDOC_DELETE_MENTION_RE if set(scan.opacity) == {_OPAQUE_DATA_HEREDOC} else _OPAQUE_DELETE_MENTION_RE
+        _HEREDOC_DELETE_MENTION_RE
+        if set(scan.opacity) == {_OPAQUE_DATA_HEREDOC} and not scan.data_heredoc_to_code
+        else _OPAQUE_DELETE_MENTION_RE
     )
     mention = mention_re.search(mention_text) if scan.opaque else None
     if mention is None and any(
@@ -3898,12 +3919,10 @@ def main(argv: list[str] | None = None) -> int:
             if bash_security_review.run(raw) == 2:
                 return 2
         except bash_security_review.ReviewUnavailable as exc:
-            return _answer_unreviewed(str(exc), bash_security_review.unavailable_policy())
+            return _answer_unreviewed(str(exc), unavailable_policy())
     except Exception as exc:  # noqa: BLE001 - a broken review is an unavailable one
         print(f"[security review unavailable: {type(exc).__name__}]", file=sys.stderr)
-        # The module that reads the setting may be what is broken.
-        policy = os.environ.get("CCST_REVIEW_UNAVAILABLE", "").strip().lower()
-        return _answer_unreviewed(type(exc).__name__, policy)
+        return _answer_unreviewed(type(exc).__name__, unavailable_policy())
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
     # permission prompt for compound/piped commands that do not match individual

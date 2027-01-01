@@ -153,7 +153,7 @@ from cc_session_tools.hooks_install import (
     prune_stale_hooks,
     write_json_atomic,
 )
-from cc_session_tools.lib import command_recovery, machine_identity
+from cc_session_tools.lib import command_recovery, machine_identity, telemetry_store
 from cc_session_tools.lib.claude_md_install import OPTIONAL_SECTIONS as CLAUDE_MD_OPTIONAL_SECTIONS
 from cc_session_tools.lib.claude_md_install import SECTION_IDS as CLAUDE_MD_SECTION_IDS
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER, MarkdownAction, MarkdownResult
@@ -1222,7 +1222,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from cc_session_tools.lib.scheduler.store import scheduler_dir      # Phase 3 (moved here from .state)
     from cc_session_tools.lib.messaging.store import store_root         # Phase 2
     from cc_session_tools.lib.sessions_db import default_db_path as sessions_db_path  # Phase 4 (full .db path)
-    from cc_session_tools.lib import telemetry_store                    # Phase 5 (db_path() -> full .db path)
     from hooks.gate_ledger import ledger_path as gate_ledger_path
     from hooks.cache import _db_path as command_cache_db_path      # Phase 6 (replaces deleted _DEFAULT_DB)
     from cc_session_tools.lib.claude_flags import _cache_file as claude_flags_file  # Phase 6 (full .json path)
@@ -4392,7 +4391,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--hook", default=None, metavar="NAME", help="Filter by exact hook name",
     )
     telemetry_query_parser.add_argument(
-        "--decision", default=None, choices=["allow", "deny", "annotate"],
+        "--decision", default=None, choices=telemetry_store.DECISIONS,
         help="Filter by decision",
     )
     telemetry_query_parser.add_argument(

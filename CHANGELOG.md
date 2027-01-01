@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **A command the security review could not check, or gave no verdict on, is put to you.** It ran without a word before. `CCST_REVIEW_UNAVAILABLE=allow` restores
-  that, and `block` refuses the command. A run with nobody to ask (`claude -p`) treats the question as a refusal.
+  that, and `block` refuses the command. **A run with nobody to ask (`claude -p`) treats the question as a refusal**: set `allow` for a scheduled
+  run that must go on without the review.
+- `ccst telemetry query --decision ask` lists those commands. An answer without a verdict is recorded as `unavailable`.
 - `ccst doctor` shows what the security review does, as `bash-hard-deny:security-review`.
 
 ### Fixed

@@ -138,8 +138,12 @@ def test_a_broken_review_asks(
         raise RuntimeError("store is gone")
 
     monkeypatch.setattr(bash_security_review, "run", broken)
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "ask")
     assert _hook(tmp_path, monkeypatch) == 0
-    assert "security review unavailable: RuntimeError" in capsys.readouterr().err
+    printed = capsys.readouterr()
+    assert "security review unavailable: RuntimeError" in printed.err and '"ask"' in printed.out
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "block")
+    assert _hook(tmp_path, monkeypatch) == 2
 
 
 def test_the_review_is_no_longer_a_hook_of_its_own() -> None:
@@ -227,3 +231,70 @@ def test_a_review_that_cannot_start_follows_the_setting(
     monkeypatch.setattr(bash_security_review, "run", broken)
     monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "block")
     assert _hook(tmp_path, monkeypatch) == 2
+
+
+def _decisions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    written: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        bash_security_review, "log_event", lambda entry, **_: written.append((entry.decision, entry.verdict))
+    )
+    return written
+
+
+def test_an_answer_without_a_verdict_is_recorded_as_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reviews: list[str]
+) -> None:
+    written = _decisions(monkeypatch)
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "ask")
+    monkeypatch.setattr(bash_security_review, "call_claude", lambda *a, **k: ("SUMMARY: cut off", None))
+    _hook(tmp_path, monkeypatch)
+    assert written == [("ask", "unavailable")]
+    assert "security review unavailable: the answer holds no verdict" in capsys.readouterr().err
+
+
+def test_a_review_that_breaks_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviews: list[str]
+) -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise OSError("no cache folder")
+
+    written = _decisions(monkeypatch)
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "ask")
+    monkeypatch.setattr(bash_security_review, "call_claude", broken)
+    _hook(tmp_path, monkeypatch)
+    assert written == [("ask", "unavailable")]
+
+
+@pytest.mark.parametrize("command", ["ls", "grep a b | sort"])
+def test_a_record_that_cannot_be_written_does_not_change_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, reviews: list[str]
+) -> None:
+    def no_folder(*_: object, **__: object) -> None:
+        raise NotADirectoryError("cache")
+
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "ask")
+    monkeypatch.setattr(bash_security_review.cache_mod, "invocations_record", no_folder)
+    assert _hook(tmp_path, monkeypatch, command) == 0
+    assert '"allow"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["ls", "grep a b | sort"])
+def test_a_locked_database_does_not_hold_back_the_first_tiers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, reviews: list[str]
+) -> None:
+    locked = threading.Event()
+    monkeypatch.setattr(bash_security_review, "_RECORD_WAIT_S", 0.05)
+    monkeypatch.setattr(bash_security_review.cache_mod, "invocations_record", lambda *_a, **_k: locked.wait(30))
+    begun = time.monotonic()
+    assert _hook(tmp_path, monkeypatch, command) == 0 and time.monotonic() - begun < 10
+    locked.set()
+
+
+def test_nothing_is_held_back_when_the_gate_only_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reviews: list[str]
+) -> None:
+    monkeypatch.setenv("CCST_ENFORCE_8DIGIT", "warn")
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "block")
+    monkeypatch.setattr(bash_security_review, "call_claude", lambda *a, **k: (None, "timeout"))
+    assert _hook(tmp_path, monkeypatch) == 0
+    assert '"allow"' in capsys.readouterr().out

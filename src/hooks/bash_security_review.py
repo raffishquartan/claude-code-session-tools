@@ -32,7 +32,8 @@ fire drops to well under 1k. It must keep working on a subscription login, so it
 neither uses --bare (needs ANTHROPIC_API_KEY) nor redirects CLAUDE_CONFIG_DIR
 (changes where OAuth credentials are looked up).
 
-A review that cannot run prints "[security review unavailable: ...]" and allows the command.
+A review that cannot run, or gives no verdict, prints "[security review unavailable: ...]" and raises
+ReviewUnavailable; hooks.review_policy says what then happens to the command.
 With CCST_REVIEW_BLOCK=1 a `dangerous` or unreadable verdict, or a review that breaks, blocks it
 unless an 8-digit code approves that exact command in that folder. Telemetry is always written, regardless of tier.
 """
@@ -54,6 +55,7 @@ from pathlib import Path
 from hooks import cache as cache_mod
 from hooks import normalise as norm_mod
 from hooks import script_allowlist
+from hooks.review_policy import unavailable_policy
 from hooks.telemetry import TelemetryEntry, log_event, shorten_cwd
 
 
@@ -85,8 +87,6 @@ _HEURISTIC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 BLOCK_ENV_VAR = "CCST_REVIEW_BLOCK"
-UNAVAILABLE_ENV_VAR = "CCST_REVIEW_UNAVAILABLE"
-UNAVAILABLE_POLICIES = ("ask", "allow", "block")
 
 REVIEW_SYSTEM_PROMPT = (
     "You are a shell-command security reviewer for a developer's own machine. Follow the requested "
@@ -419,12 +419,6 @@ def _update_allowlist(
 _APPROVAL_NAME = "Bash:dangerous"
 
 
-def unavailable_policy() -> str:
-    """What happens to a command the review could not check. Anything but a known value means ask."""
-    value = os.environ.get(UNAVAILABLE_ENV_VAR, "").strip().lower()
-    return value if value in UNAVAILABLE_POLICIES else "ask"
-
-
 class ReviewUnavailable(Exception):
     """The review could not give a verdict. The message says why."""
 
@@ -434,10 +428,53 @@ _UNAVAILABLE_DECISIONS = {"ask": "ask", "allow": "allow", "block": "deny"}
 
 def _bounded(work: Callable[[], None]) -> None:
     """Do *work*, waiting at most ``_RECORD_WAIT_S``: a locked database must not hold back a verdict
-    until the hook is timed out. What is not written by then is lost."""
-    writer = threading.Thread(target=work, daemon=True)
+    until the hook is timed out. What is not written by then, or cannot be, is lost."""
+
+    def attempt() -> None:
+        try:
+            work()
+        except (OSError, sqlite3.Error) as exc:
+            sys.stderr.write(f"[security review: no record written: {type(exc).__name__}]\n")
+
+    writer = threading.Thread(target=attempt, daemon=True)
     writer.start()
     writer.join(_RECORD_WAIT_S)
+
+
+def _record(
+    hi: HookInput,
+    sha: str,
+    *,
+    decision: str,
+    verdict: str,
+    tier: int | None = None,
+    counted_as: str | None = None,
+    cache_state: str = "none",
+    cache_source: str | None = None,
+    hits: list[str] | None = None,
+    ms_elapsed: int | None = None,
+    also: Callable[[], None] = lambda: None,
+) -> None:
+    """Write what the review records about one command: *also* first, then telemetry and, with a *tier*, the count of
+    invocations (under *counted_as*, or the verdict)."""
+
+    def write() -> None:
+        also()
+        _emit_telemetry(hi=hi, decision=decision, cache_state=cache_state, verdict=verdict, sha=sha)
+        if tier is not None:
+            cache_mod.invocations_record(
+                exit_tier=tier,
+                verdict=counted_as or verdict,
+                session_id=hi.session_id or None,
+                tool_name=hi.tool_name,
+                heuristic_fired=bool(hits),
+                heuristic_names=hits or None,
+                cache_source=cache_source,
+                exact_hash=sha,
+                ms_elapsed=ms_elapsed,
+            )
+
+    _bounded(write)
 
 
 def _blocking() -> bool:
@@ -482,6 +519,9 @@ def run(stdin_text: str) -> int:
         sys.stderr.write(f"[security review unavailable: {type(e).__name__}]\n")
         hi = parse_input(stdin_text)
         blocked = _block_message(hi, "the security review broke on this command") if hi else None
+        if hi:
+            decision = "deny" if blocked else "allow" if _blocking() else _UNAVAILABLE_DECISIONS[unavailable_policy()]
+            _record(hi, cache_mod.sha256_command(hi.command), decision=decision, verdict="unavailable")
         if blocked is None:
             if _blocking():
                 return 0  # a code approved it
@@ -503,16 +543,7 @@ def _review(stdin_text: str) -> int:
 
     # ---- Tier 0: trivial allowlist ----
     if is_trivial(command):
-        _emit_telemetry(
-            hi=hi, decision="allow", cache_state="none", verdict="trivial", sha=sha
-        )
-        cache_mod.invocations_record(
-            exit_tier=0,
-            verdict="allow",
-            session_id=hi.session_id or None,
-            tool_name=hi.tool_name,
-            exact_hash=sha,
-        )
+        _record(hi, sha, decision="allow", verdict="trivial", tier=0, counted_as="allow")
         return 0
 
     hits = heuristic_flags(command)
@@ -533,16 +564,7 @@ def _review(stdin_text: str) -> int:
     # be consulted for every command that reaches this point, not only ones
     # with shell composition or over the length threshold.
     if not hits and not has_write_risk(command):
-        _emit_telemetry(
-            hi=hi, decision="allow", cache_state="none", verdict="read-only", sha=sha
-        )
-        cache_mod.invocations_record(
-            exit_tier=0,
-            verdict="allow",
-            session_id=hi.session_id or None,
-            tool_name=hi.tool_name,
-            exact_hash=sha,
-        )
+        _record(hi, sha, decision="allow", verdict="read-only", tier=0, counted_as="allow")
         return 0
 
     # ---- Tier 1.5: reviewed-script allowlist ----
@@ -562,21 +584,11 @@ def _review(stdin_text: str) -> int:
                 f"(script allowlist, source={script_entry.source}, "
                 f"uses={script_entry.use_count + 1})\n"
             )
-            _emit_telemetry(
-                hi=hi, decision="allow", cache_state="hit", verdict="safe", sha=sha
+            path = str(script_ref.path)
+            _record(
+                hi, sha, decision="allow", verdict="safe", tier=2, cache_state="hit", cache_source="script-allowlist",
+                also=lambda: cache_mod.allowlist_touch(path),
             )
-            cache_mod.invocations_record(
-                exit_tier=2,
-                verdict="safe",
-                session_id=hi.session_id or None,
-                tool_name=hi.tool_name,
-                cache_source="script-allowlist",
-                exact_hash=sha,
-            )
-            try:
-                cache_mod.allowlist_touch(str(script_ref.path))
-            except sqlite3.Error:
-                pass
             return 0
         mismatch = True
         sys.stderr.write(
@@ -597,34 +609,20 @@ def _review(stdin_text: str) -> int:
                 f"(cached, source={entry.cache_source}, fires={entry.fire_count})"
             )
             sys.stderr.write(review + "\n")
-            _emit_telemetry(
-                hi=hi,
-                decision="allow",
-                cache_state="hit",
-                verdict=entry.verdict,
-                sha=sha,
-            )
-            cache_source = "exact" if entry.exact_hash == sha else "norm"
-            cache_mod.invocations_record(
-                exit_tier=2,
-                verdict=entry.verdict,
-                session_id=hi.session_id or None,
-                tool_name=hi.tool_name,
-                cache_source=cache_source,
-                exact_hash=sha,
+            _record(
+                hi, sha, decision="allow", verdict=entry.verdict, tier=2, cache_state="hit",
+                cache_source="exact" if entry.exact_hash == sha else "norm",
             )
             return 0
 
     # ---- Tier 3: claude escalation ----
+    cache_state = "miss" if use_cache and not skip_cache else "none"
     claude_bin = _resolve_claude_bin()
     if claude_bin is None:
         sys.stderr.write("[security review unavailable: claude CLI not found]\n")
-        _emit_telemetry(
-            hi=hi,
-            decision=_UNAVAILABLE_DECISIONS[unavailable_policy()],
-            cache_state=("miss" if use_cache and not skip_cache else "none"),
-            verdict="unavailable",
-            sha=sha,
+        _record(
+            hi, sha, decision=_UNAVAILABLE_DECISIONS[unavailable_policy()], verdict="unavailable",
+            cache_state=cache_state,
         )
         raise ReviewUnavailable("claude CLI not found")
 
@@ -646,37 +644,20 @@ def _review(stdin_text: str) -> int:
     _t0 = time.monotonic()
     review_text, err = call_claude(prompt, claude_bin=claude_bin, timeout=timeout, model=model)
     _ms_elapsed = int((time.monotonic() - _t0) * 1000)
+    verdict = extract_verdict(review_text) if review_text is not None else "unavailable"
+    if verdict not in _VERDICTS and not _blocking():
+        err = err or "the answer holds no verdict"
     if err is not None:
         sys.stderr.write(f"[security review unavailable: {err}]\n")
-
-        def record_failure() -> None:
-            _emit_telemetry(
-                hi=hi,
-                decision=_UNAVAILABLE_DECISIONS[unavailable_policy()],
-                cache_state=("miss" if use_cache and not skip_cache else "none"),
-                verdict="unavailable",
-                sha=sha,
-            )
-            cache_mod.invocations_record(
-                exit_tier=3,
-                verdict="unavailable",
-                session_id=hi.session_id,
-                tool_name=hi.tool_name,
-                heuristic_fired=bool(hits),
-                heuristic_names=list(hits) if hits else None,
-                cache_source=mismatch_source,
-                exact_hash=sha,
-                ms_elapsed=_ms_elapsed,
-            )
-
-        _bounded(record_failure)
+        _record(
+            hi, sha, decision=_UNAVAILABLE_DECISIONS[unavailable_policy()], verdict="unavailable", tier=3,
+            cache_state=cache_state, cache_source=mismatch_source, hits=hits, ms_elapsed=_ms_elapsed,
+        )
         raise ReviewUnavailable(err)
 
     assert review_text is not None
-    sys.stderr.write(format_review_for_stderr(review_text, hits) + "\n")
-    verdict = extract_verdict(review_text)
-
-    cache_state = "miss" if use_cache and not skip_cache else "none"
+    text = review_text
+    sys.stderr.write(format_review_for_stderr(text, hits) + "\n")
     blocked = None
     if verdict in ("dangerous", "unknown"):
         called = "dangerous" if verdict == "dangerous" else "unclear (no verdict was given)"
@@ -686,38 +667,21 @@ def _review(stdin_text: str) -> int:
         sys.stderr.write(blocked + "\n")
         sys.stderr.flush()
 
-    def record() -> None:
+    def remember() -> None:
         if use_cache and not skip_cache and verdict == "safe":
             cache_mod.cache_record(
                 sha,
                 verdict,
-                risks_summary=_extract_field(review_text, "RISKS") or "none",
+                risks_summary=_extract_field(text, "RISKS") or "none",
                 command_preview=_command_preview(command),
                 norm_sha=norm_sha,
             )
-        _emit_telemetry(
-            hi=hi,
-            decision="allow" if blocked is None else "deny",
-            cache_state=cache_state,
-            verdict=verdict,
-            sha=sha,
-        )
-        cache_mod.invocations_record(
-            exit_tier=3,
-            verdict=verdict,
-            session_id=hi.session_id or None,
-            tool_name=hi.tool_name,
-            heuristic_fired=bool(hits),
-            heuristic_names=list(hits) if hits else None,
-            cache_source=mismatch_source,
-            exact_hash=sha,
-            ms_elapsed=_ms_elapsed,
-        )
         _update_allowlist(script_ref, script_content, script_entry, verdict=verdict)
 
-    _bounded(record)
-    if verdict not in _VERDICTS and not _blocking():
-        raise ReviewUnavailable("the answer holds no verdict")
+    _record(
+        hi, sha, decision="allow" if blocked is None else "deny", verdict=verdict, tier=3, cache_state=cache_state,
+        cache_source=mismatch_source, hits=hits, ms_elapsed=_ms_elapsed, also=remember,
+    )
     return 0 if blocked is None else 2
 
 

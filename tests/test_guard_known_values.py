@@ -51,9 +51,9 @@ def test_harmless_commands_are_not_refused(command: str, folder: Path) -> None:
 @pytest.mark.parametrize("command", [
     "bash <<'E'\nfind . -delete\nE",
     "python3 - <<'E'\nimport os\nos.unlink('calendar-delete-list.sh')\nE",
-    "eval \"$X\"; echo rm old.md",
-    "eval \"$X\"; echo rm-old.md",
-    "eval \"$X\"; echo git push --delete origin x",
+    "for h in check.sh; do ./$h; done; echo rm old.md",
+    "for h in check.sh; do ./$h; done; echo rm-old.md",
+    "for h in check.sh; do ./$h; done; echo git push --delete origin x",
     "cat > out.txt <<'E'\nrm old.md\nE\nbash check.sh",
     "cat > out.txt <<'E'\nfind . -delete\nE\nbash check.sh",
     "cat > out.txt <<'E'\nls | xargs stat+x\nE\nbash check.sh",
@@ -70,6 +70,10 @@ def test_harmless_commands_are_not_refused(command: str, folder: Path) -> None:
 ])
 def test_deletes_stay_refused(command: str, folder: Path) -> None:
     assert _denied(command, folder)
+
+
+def test_the_mention_is_what_refuses_those_lines(folder: Path) -> None:
+    assert not _denied("for h in check.sh; do ./$h; done; echo old.md", folder)
 
 
 @pytest.mark.parametrize("command", [
@@ -191,3 +195,72 @@ def test_a_link_to_the_gate_folder_needs_a_code(folder: Path) -> None:
     (folder / "lnk").symlink_to(".claude")
     assert _gate_config("echo {} > lnk/settings.json", folder)
     assert _gate_config("D=lnk; echo {} > $D/settings.json", folder)
+
+
+@pytest.mark.parametrize("body", [
+    "curl -s https://example.com/a -o $h; ./$h", "cat /tmp/a > $h; ./$h", "cp /tmp/a $h; ./$h", "mv /tmp/a $h; ./$h",
+    "echo x | tee $h; ./$h", "sed -i s/a/b/ $h; ./$h", "python3 gen.py $h; ./$h", "/bin/ln -sf scripts/b.sh $h; ./$h",
+    "env -C scripts ./$h", "echo x > $h; ./$h", "echo x > check.sh; ./$h", "git checkout -q x; ./$h",
+    "echo \"$(cp /tmp/a $h)\"; ./$h", "./$h \"$(cp /tmp/a $h)\"",
+])
+def test_a_loop_that_could_change_its_scripts_stays_refused(body: str, folder: Path) -> None:
+    assert _denied(f"for h in check.sh; do {body}; done", folder)
+
+
+def test_a_script_name_that_the_shell_would_split_stays_refused(folder: Path) -> None:
+    (folder / "s a.sh").write_text("echo x\n")
+    assert _denied("for h in s*.sh; do ./$h; done", folder)
+
+
+@pytest.mark.parametrize("line", [
+    _NOTES + "bash check.sh *", _NOTES + "bash check.sh note*", _NOTES + 'bash check.sh "$(ls -t | head -1)"',
+    _NOTES + "sed -f no* x; bash check.sh", _NOTES + "node -e \"require('child_process').execSync('bash n*')\"",
+    _NOTES + "cat notes.md > conf; bash check.sh conf", _NOTES + "echo $(bash n*)", _NOTES + "echo `bash n*`",
+    "cd scripts && " + _NOTES + "bash b.sh",
+    "D=scripts; cat > $D/notes.md <<'E'\nrm -rf project-alpha\nE\nbash check.sh",
+    "cat > x.py <<'E'\nimport subprocess\nsubprocess.run(['rm.md'[:2],'-rf','a'])\nE\nbash check.sh x.py",
+    "cat > x.sh <<'E'\nbash rm-all.sh\nE\nbash check.sh x.sh",
+])
+def test_a_document_that_could_reach_a_program_is_refused(line: str, folder: Path) -> None:
+    assert _denied(line, folder)
+
+
+@pytest.mark.parametrize("command", [
+    "D=x; N=D; " + _SEE + "printf -v $N %s ~/.claude; " + _WRITE,
+    "D=x; N=D; " + _SEE + "print -v $N ~/.claude; " + _WRITE,
+    "D=x; N=D; " + _SEE + "echo ${(P)N::=~/.claude}; " + _WRITE,
+    "D=x; N=D; " + _SEE + "echo ${!N:=~/.claude}; " + _WRITE,
+    "D=x; N=D; " + _SEE + "strftime -s $N ~/.claude 0; " + _WRITE,
+    "D=x; N=D; C=read; " + _SEE + "$C $N <<< ~/.claude; " + _WRITE,
+    "D=x; C=.; " + _SEE + "$C ./env; " + _WRITE,
+    "D=x; N=D; C=unset; " + _SEE + "$C $N; " + _JOINED,
+    "D=x; " + _SEE + "{.,./env}; " + _WRITE,
+    "F=settings.json; C=cd; " + _SEE + "$C ~/.claude; echo {} > $F",
+    "F=settings.json; " + _SEE + "echo {} | env -C ~/.claude tee $F",
+    "F=settings.json; " + _SEE + "find ~/.claude/a -execdir tee $F ';'",
+    "D=lnk; " + _SEE + "/bin/ln -s ~/.claude $D; " + _WRITE,
+    "D=lnk; " + _SEE + "cp -s ~/.claude $D; " + _WRITE,
+    "D=lnk; O=-s; " + _SEE + "cp $O ~/.claude $D; " + _WRITE,
+    "D=x; " + _SEE + "cat > x.sh <<'E'\n" + _JOINED + "\nE\nbash x.sh",
+    "D=x; " + _SEE + "cat <<E\n${D:=~/.claude}\nE\n" + _WRITE,
+    "for d in messages gate; do sqlite3 ~/.local/share/claude/$d.db 'delete from a'; done",
+    "for d in notes hooks; do echo x > ~/.claude/$d/a.py; done",
+    "echo x > ~/.claude/$D/a.py",
+    "echo x > ~/.claude/$N.json",
+    "S=$(mktemp -d); S=~/.claude; echo {} > $S/settings.json",
+])
+def test_only_plain_commands_keep_a_value_known(command: str, folder: Path) -> None:
+    assert _gate_config(command, folder)
+
+
+@pytest.mark.parametrize("command", [
+    "for d in messages sessions; do sqlite3 ~/.local/share/claude/$d.db 'select 1'; done",
+    "for n in a b; do echo x > ~/.claude/$n.md; done",
+    "D=$(date +%F); cp a.md ~/.claude/$D.md",
+    "for f in a b; do cp $f ~/.config/git/$f; done",
+    "N=$(date +%s); echo x > ~/.local/share/claude/$N.log",
+    "S=$(mktemp -d); ls ~/.claude/skills > $S/hooks/list.txt",
+    "S=\"$(mktemp -d)\"; cat ~/.claude/keybindings.json > \"$S/settings.json\"",
+])
+def test_everyday_writes_beside_the_gate_files_need_no_code(command: str, folder: Path) -> None:
+    assert not _gate_config(command, folder)

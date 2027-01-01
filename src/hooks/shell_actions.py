@@ -25,7 +25,7 @@ from hooks.hard_deny_arguments import GIT_VALUE_OPTS
 from hooks.hard_deny_git import _spelled
 from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
-from hooks.known_values import known_value
+from hooks.known_values import known_values
 from hooks.shell_parse import DYNAMIC, Word
 
 PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
@@ -709,6 +709,10 @@ _CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/s
 _CONFIG_FOLDER_MENTION_RE = re.compile(
     r"\.claude\b|\.config/git\b|\.config/ccst\b|\.local/share/claude\b", re.IGNORECASE
 )
+_CONFIG_NAMES = (
+    "settings.json", "settings.local.json", "hooks", "git-hooks", "gate-required.json", "gate.db", "gate.db-wal",
+    "gate.db-shm", "gate.db-journal",
+)
 # The files named in code, where the path may be put together from parts.
 _CONFIG_MENTION_RE = re.compile(
     r"""\.claude['"]?\s*[/,)]+\s*['"]?(settings|hooks)|gate-required\.json|gate\.db|ccst/git-hooks|config/git/hooks"""
@@ -783,30 +787,43 @@ def _writes_gate_config(written: Sequence[Word], folder: str | None, scan: _Scan
     for word in written:
         if is_gate_config(word.value, folder):
             return True
-        value = known_value(word, scan.command)
-        if value is not None:
-            if is_gate_config(value, folder):
+        values = known_values(word, scan.command)
+        if values is not None:
+            if any(is_gate_config(value, folder) for value in values):
                 return True
             continue
         if _CONFIG_MENTION_RE.search(scan.command):
             return True
         # `$D/settings.json`, where the line names a folder that $D could be, and `~/.claude/$F`.
-        ending = word.value.rpartition(DYNAMIC)[2]
-        if (DYNAMIC in word.value and _CONFIG_FOLDER_RE.search(word.value.partition(DYNAMIC)[0])) or any(
+        start, _, after = word.value.partition(DYNAMIC)
+        ending = after.rpartition(DYNAMIC)[2]
+        if DYNAMIC in word.value and _CONFIG_FOLDER_RE.search(start) and _could_end_a_config_name(after, ending):
+            return True
+        if any(
             _CONFIG_FILE_RE.search(f"/{found}{ending}") for found in _CONFIG_FOLDER_MENTION_RE.findall(scan.command)
         ):
             return True
     return False
 
 
+def _could_end_a_config_name(after: str, ending: str) -> bool:
+    """True if a path into a gate folder that goes on with *after*, from its first unknown part, may be a gate file:
+    it has a further folder, which may be `hooks`, or its *ending* is how the name of such a file ends."""
+    return "/" in after or any(name.endswith(ending.lower()) for name in _CONFIG_NAMES)
+
+
 def _file_actions(name: str, args: tuple[Word, ...], folder: str | None, scan: _Scan) -> bool:
     """True if program *name* changes one of the gate's files."""
     if _writes_gate_config(_written_words(name, args), folder, scan):
         return True
-    known = tuple(
-        w if (value := known_value(w, scan.command)) is None else replace(w, value=value) for w in args
+    values = [known_values(w, scan.command) or [w.value] for w in args]
+    # Only a loop gives several values, and a line has one loop at most: the n-th values belong together.
+    return _moves_gate_config(name, args, folder) or any(
+        _moves_gate_config(
+            name, tuple(replace(w, value=v[min(turn, len(v) - 1)]) for w, v in zip(args, values)), folder
+        )
+        for turn in range(max(map(len, values), default=0))
     )
-    return _moves_gate_config(name, args, folder) or _moves_gate_config(name, known, folder)
 
 
 def _moves_gate_config(name: str, args: tuple[Word, ...], folder: str | None) -> bool:

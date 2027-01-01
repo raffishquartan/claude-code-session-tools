@@ -347,6 +347,8 @@ class _Scan:
     functions: set[str] = field(default_factory=set)
     piped_names: set[str] = field(default_factory=set)
     reads_inherited_stdin: bool = False
+    # A heredoc was written to anything but a `.md` or `.txt` file.
+    data_heredoc_to_code: bool = False
     # Names of the Markdown files the line writes from a heredoc.
     documents: set[str] = field(default_factory=set)
     # The whole command line, for hooks.known_values.
