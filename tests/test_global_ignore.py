@@ -7,6 +7,7 @@ import os
 import stat
 import subprocess
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
@@ -558,13 +559,45 @@ def test_doctor_without_git_has_nothing_to_report(home: Path, monkeypatch: pytes
     assert result.status is Status.OK and "not installed" in result.reason
 
 
-def test_a_root_that_cannot_be_listed_does_not_stop_the_install(home: Path, default: Path, steps: None) -> None:
-    (home / "cc").chmod(0)
-    try:
-        _install_everything()
-    finally:
-        (home / "cc").chmod(0o755)
+@pytest.fixture
+def locked_root(home: Path) -> Iterator[Path]:
+    root = home / "cc"
+    root.chmod(0)
+    yield root
+    root.chmod(0o755)
+
+
+def test_a_root_that_cannot_be_listed_is_named_and_the_other_is_still_checked(home: Path, default: Path, steps: None, locked_root: Path) -> None:
+    repo = _repo(home / "repos" / "project-alpha", f"{dump.DUMP_ROOT_DIR_NAME}/v4/latest.sql")
+    lines = _install_everything().splitlines()
     assert default.exists()
+    assert any(line.startswith(global_ignore.NOTE) and "not checked" in line and str(locked_root) in line for line in lines)
+    assert any("!.pdata-db-dump/" in line and str(repo) in line for line in lines)
+    result = _check("git:ignored-but-tracked")
+    assert result.status is Status.WARN and "not checked" in result.reason
+    assert str(locked_root) in result.reason and str(repo) in result.reason
+
+
+@pytest.mark.parametrize("apply", [True, False])
+def test_a_repository_that_git_refuses_is_named_as_not_checked(
+    home: Path, default: Path, steps: None, monkeypatch: pytest.MonkeyPatch, apply: bool,
+) -> None:
+    repo = _repo(home / "cc" / "project-alpha", f"{dump.DUMP_ROOT_DIR_NAME}/v4/latest.sql")
+    (home / "cc" / "plain").mkdir()
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    [line] = [line for line in _install_everything(apply=apply).splitlines() if "not checked" in line]
+    assert line.startswith(global_ignore.NOTE) and str(repo) in line and "plain" not in line
+    result = _check("git:ignored-but-tracked")
+    assert result.status is Status.WARN and "not checked" in result.reason
+    assert str(repo) in result.reason and "plain" not in result.reason and "tracks" not in result.reason
+
+
+def test_a_folder_in_no_repository_counts_as_checked_in_every_language(home: Path, default: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (home / "cc" / "plain").mkdir()
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de")
+    _install(monkeypatch)
+    assert _check("git:ignored-but-tracked").status is Status.OK
 
 
 # ---------- ccd ----------

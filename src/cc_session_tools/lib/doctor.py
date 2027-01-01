@@ -670,12 +670,20 @@ def check_global_ignore() -> list[CheckResult]:
             f"{change.path}. `ccst install-everything --apply` puts it right"
         ))]
     name = "git:ignored-but-tracked"
-    if found := global_ignore.tracked(global_ignore.folders(), global_ignore.patterns(), change.new):
-        return [*results, CheckResult(name, Status.WARN, (
-            f"git tracks files that ccst makes for itself in {len(found)} folder(s): {_first_three(found)}. List them with "
-            "`git ls-files -ci --exclude-standard`. To stop tracking one and keep it on disk: `git rm -r --cached <path>`. To keep "
-            "them in git, add the pattern with a ! before it, for example !cc-sessions/, to that folder's .gitignore"
-        ))]
+    tracked = global_ignore.tracked(global_ignore.patterns(), change.new)
+    reasons = []
+    if tracked.found:
+        reasons.append(
+            f"git tracks files that ccst makes for itself in {len(tracked.found)} folder(s): {_first_three(tracked.found)}. List them "
+            "with `git ls-files -ci --exclude-standard`. To stop tracking one and keep it on disk: `git rm -r --cached <path>`. To "
+            "keep them in git, add the pattern with a ! before it, for example !cc-sessions/, to that folder's .gitignore"
+        )
+    if tracked.not_checked:
+        reasons.append(
+            f"{len(tracked.not_checked)} folder(s) not checked: {_first_three(tracked.not_checked)}. `git -C <folder> status` says why"
+        )
+    if reasons:
+        return [*results, CheckResult(name, Status.WARN, ". ".join(reasons))]
     return [*results, CheckResult(name, Status.OK, "git tracks no file that ccst makes for itself")]
 
 

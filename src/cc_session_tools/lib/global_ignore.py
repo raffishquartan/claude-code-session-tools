@@ -11,7 +11,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -250,23 +250,31 @@ def _check_unchanged(change: Change) -> None:
 # ---------- what it does in projects and repos ----------
 
 
-def folders() -> list[Path]:
-    """Every project and repo, or none when a root cannot be listed: what is asked about them is only advice."""
-    try:
-        return list(projects.all_refs().values())
-    except OSError:
-        return []
+@dataclass(frozen=True, slots=True)
+class Tracked:
+    """What git said about the projects and repos."""
+
+    found: list[Path]
+    not_checked: list[Path]  # git gave no answer, or the folders in it could not be listed
 
 
-def tracked(places: Iterable[Path], names: Sequence[str], ignore_file: bytes) -> list[Path]:
-    """Those of *places* where git tracks files that match *names* and that it would ignore with *ignore_file* as the global one."""
+def tracked(names: Sequence[str], ignore_file: bytes) -> Tracked:
+    """The projects and repos where git tracks files that match *names* and that it would ignore with *ignore_file* as the global one."""
     specs = [f":(glob)**/{name.removeprefix('**/')}{'**' if name.endswith('/') else ''}" for name in names]
+    found: list[Path] = []
+    not_checked = projects.closed_roots(*projects.KINDS)
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "ignore"
         file.write_bytes(ignore_file)
         command = ("-c", f"core.excludesFile={file}", "ls-files", "--cached", "--ignored", "--exclude-standard", "--", *specs)
-        answers = ((place, run_git("-C", str(place), *command)) for place in places)
-        return [place for place, answer in answers if answer is not None and answer.returncode == 0 and answer.stdout]
+        for place in projects.all_refs().values():
+            answer = run_git("-C", str(place), *command)
+            # git names the parents it searched only when none of them is a repository, not when one is broken.
+            if answer is None or answer.returncode != 0 and "not a git repository (or any" not in answer.stderr:
+                not_checked.append(place)
+            elif answer.stdout:
+                found.append(place)
+    return Tracked(found, not_checked)
 
 
 def notes_not_ignored(folder: Path) -> bool:

@@ -194,8 +194,8 @@ def remove_check(path: Path) -> None:
 
 
 def run_git(*args: str) -> subprocess.CompletedProcess[str] | None:
-    """git's answer, whatever its exit code, or None when it cannot be run or takes too long."""
-    env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
+    """git's answer, in English and whatever its exit code, or None when it cannot be run or takes too long."""
+    env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV} | {"LC_ALL": "C"}
     try:
         return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", timeout=10, env=env)
     except (OSError, subprocess.TimeoutExpired):

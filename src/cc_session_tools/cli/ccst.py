@@ -745,10 +745,16 @@ def _install_git_ignore(*, apply: bool) -> bool:
         if change.state is State.CURRENT:
             print(f"  up to date: {change.path}")
             return True
-        for folder in global_ignore.tracked(global_ignore.folders(), [global_ignore.DUMPS], change.new):
+        dumps = global_ignore.tracked([global_ignore.DUMPS], change.new)
+        for folder in dumps.found:
             print(
                 f"{NOTE} {folder} keeps {global_ignore.DUMPS} in git, and new files there will now be left out. To keep them, add "
                 f"the line !{global_ignore.DUMPS} to {folder / '.gitignore'}"
+            )
+        for folder in dumps.not_checked:
+            print(
+                f"{NOTE} {folder} was not checked: it cannot be listed, or git gives no answer there. If it keeps {global_ignore.DUMPS} in git, "
+                f"add the line !{global_ignore.DUMPS} to its .gitignore"
             )
         if not apply:
             new = change.state is State.MISSING
