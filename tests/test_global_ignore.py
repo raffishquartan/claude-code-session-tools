@@ -7,9 +7,10 @@ import os
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -240,11 +241,10 @@ def test_a_git_that_is_too_old_is_reported_in_one_line(home: Path, default: Path
     assert "update git to 2.26 or later" in line and "usage" not in line and not default.exists()
 
 
-def test_another_error_of_git_is_reported_in_one_line(home: Path, default: Path, steps: None) -> None:
-    (home / ".gitconfig").write_text("[core\n")
-    out = _install_everything()
-    [line] = [line for line in out.splitlines() if global_ignore.NOTE in line]
-    assert "bad config" in line and line.endswith(")") and not default.exists()
+def test_another_error_of_git_is_reported_in_one_line(home: Path, default: Path, steps: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in_for_git(home, monkeypatch, "echo 'warning: first' >&2; echo 'fatal: second' >&2; exit 128")
+    [line] = [line for line in _install_everything().splitlines() if global_ignore.NOTE in line]
+    assert "warning: first fatal: second" in line and not default.exists()
 
 
 # ---------- only the block changes ----------
@@ -381,21 +381,23 @@ def test_a_file_that_cannot_be_used_is_reported_and_does_not_fail_the_install(
 
 
 def test_no_copy_no_change(mine: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    (tmp_path / "file").touch()
-    monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path / "file"))
+    monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "git-ignore-backups").touch()
     assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
     assert mine.read_text() == "# mine\n*.log\n"
 
 
-def _save_after_each_plan(monkeypatch: pytest.MonkeyPatch, file: Path, lines: list[str]) -> None:
-    """The user saves the file, one more line each time, just after ccst has read it."""
+def _save_after_each_plan(monkeypatch: pytest.MonkeyPatch, file: Path, lines: Sequence[str | None]) -> None:
+    """The user saves the file, one more line each time, just after ccst has read it. None: that time the user does nothing."""
+    left = list(lines)
     original = global_ignore.plan
 
     def plan(*, remove: bool = False) -> global_ignore.Change:
         change = original(remove=remove)
-        if lines:
+        if left and (line := left.pop(0)) is not None:
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text((file.read_text() if file.exists() else "") + lines.pop(0))
+            file.write_text((file.read_text() if file.exists() else "") + line)
         return change
 
     monkeypatch.setattr(global_ignore, "plan", plan)
@@ -404,7 +406,7 @@ def _save_after_each_plan(monkeypatch: pytest.MonkeyPatch, file: Path, lines: li
 @pytest.mark.parametrize("saves", [1, 2, 3])
 def test_a_line_saved_while_install_runs_is_kept(mine: Path, monkeypatch: pytest.MonkeyPatch, saves: int) -> None:
     lines = [f"new-{number}\n" for number in range(saves)]
-    _save_after_each_plan(monkeypatch, mine, list(lines))
+    _save_after_each_plan(monkeypatch, mine, lines)
     _install(monkeypatch)
     assert mine.read_text() == global_ignore.block() + "# mine\n*.log\n" + "".join(lines)
 
@@ -417,16 +419,24 @@ def test_a_line_saved_while_uninstall_runs_is_kept(mine: Path, monkeypatch: pyte
 
 
 def test_a_file_that_appears_while_install_runs_is_kept(default: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _save_after_each_plan(monkeypatch, default, ["", "new\n"])
+    """The second read is the one that the change is made from."""
+    _save_after_each_plan(monkeypatch, default, [None, "new\n"])
     _install(monkeypatch)
     assert default.read_text() == global_ignore.block() + "new\n"
+
+
+def test_a_line_saved_in_a_file_with_two_names_is_kept(home: Path, mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    os.link(mine, home / "other-name")
+    _save_after_each_plan(monkeypatch, mine, [None, "new\n"])
+    _install(monkeypatch)
+    assert (home / "other-name").read_text() == mine.read_text() == global_ignore.block() + "# mine\n*.log\nnew\n"
 
 
 def test_a_file_that_keeps_changing_is_left_alone(
     mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     lines = [f"new-{number}\n" for number in range(20)]
-    _save_after_each_plan(monkeypatch, mine, list(lines))
+    _save_after_each_plan(monkeypatch, mine, lines)
     assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
     out = capsys.readouterr().out
     assert "keeps changing" in out and str(mine) in out and "added" not in out
@@ -446,6 +456,18 @@ def test_a_second_ccst_at_the_same_time_changes_nothing(
         assert _ccst(monkeypatch, "git-ignore", verb, "--apply") == 1
     assert "another ccst" in capsys.readouterr().out and mine.read_bytes() == before
     assert _ccst(monkeypatch, "git-ignore", verb, "--apply") == 0
+
+
+def test_a_lock_that_stays_is_named_with_its_holder(
+    mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """After a crash the pid in the lock can belong to another program, and only the user can tell."""
+    lock = data_home() / ".git-ignore.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(json.dumps({"pid": os.getpid()}))
+    assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
+    out = capsys.readouterr().out
+    assert str(lock) in out and f"pid {os.getpid()}" in out and mine.read_text() == "# mine\n*.log\n"
 
 
 def test_the_scratch_file_of_another_process_is_left_alone(mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -646,12 +668,32 @@ def test_a_repository_that_git_refuses_is_named_as_not_checked(
     assert str(repo) in result.reason and "plain" not in result.reason and "tracks" not in result.reason
 
 
-def test_a_folder_in_no_repository_counts_as_checked_in_every_language(home: Path, default: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (home / "cc" / "plain").mkdir()
+def test_git_is_asked_in_english(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its message tells a folder in no repository from a broken one."""
     monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
-    monkeypatch.setenv("LANGUAGE", "de")
-    _install(monkeypatch)
-    assert _check("git:ignored-but-tracked").status is Status.OK
+    languages = []
+    original = subprocess.run
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        languages.append(kwargs["env"].get("LC_ALL"))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    (home / "cc" / "plain").mkdir()
+    assert global_ignore.tracked([global_ignore.DUMPS], b"").not_checked == []
+    assert languages == ["C"]
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_repository_without_a_work_tree_counts_as_checked(home: Path, steps: None, beside: bool) -> None:
+    """A bare clone, or one in `.bare` with a `.git` file and worktrees beside it."""
+    folder = home / "repos" / "project-alpha"
+    folder.mkdir()
+    _git(folder, "init", "-q", "--bare", ".bare" if beside else ".")
+    if beside:
+        (folder / ".git").write_text("gitdir: ./.bare\n")
+    assert "not checked" not in _install_everything()
+    assert {result.status for result in check_global_ignore()} == {Status.OK}
 
 
 # ---------- ccd ----------

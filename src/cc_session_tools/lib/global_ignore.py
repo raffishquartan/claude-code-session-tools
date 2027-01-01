@@ -30,6 +30,9 @@ SWITCH = "CCST_GIT_IGNORE"
 DUMPS = f"{DUMP_ROOT_DIR_NAME}/"
 _START, _END = b"# CCST START", b"# CCST END"
 _BOM = b"\xef\xbb\xbf"
+# How git says that a folder has no files of a repository. It names the parents it searched only when none of them is a
+# repository, not when one is broken. The second is for a bare repository.
+_NOTHING_TRACKED = ("not a git repository (or any", "must be run in a work tree")
 _PROBE = "ccst-ignore-probe"  # stands for any session note: a name that only a rule for the folder matches
 _ATTEMPTS = 3  # at a file that changes while it is being updated
 # The digest of each block text a release wrote, the present one last. A block with another text was edited by hand.
@@ -212,7 +215,7 @@ def update(*, remove: bool = False) -> tuple[Change, Path | None]:
                 except OSError as exc:
                     raise Problem(f"{change.path} cannot be written ({exc})") from exc
     except LockHeld as exc:
-        raise Problem("another ccst is changing the file. Run this again when it has finished") from exc
+        raise Problem(f"another ccst is changing the file ({exc}). Run this again when it has finished") from exc
     raise Problem(f"{change.path} keeps changing while ccst updates it. Run this again when nothing else writes to it")
 
 
@@ -277,8 +280,7 @@ def tracked(names: Sequence[str], ignore_file: bytes) -> Tracked:
         command = ("-c", f"core.excludesFile={file}", "ls-files", "--cached", "--ignored", "--exclude-standard", "--", *specs)
         for place in projects.all_refs().values():
             answer = run_git("-C", str(place), *command)
-            # git names the parents it searched only when none of them is a repository, not when one is broken.
-            if answer is None or answer.returncode != 0 and "not a git repository (or any" not in answer.stderr:
+            if answer is None or answer.returncode != 0 and not any(text in answer.stderr for text in _NOTHING_TRACKED):
                 not_checked.append(place)
             elif answer.stdout:
                 found.append(place)

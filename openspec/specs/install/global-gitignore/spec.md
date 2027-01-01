@@ -75,7 +75,7 @@ the new content, at most three times in all, and then SHALL stop with a message 
 
 #### Scenario: Two at once
 - **WHEN** `ccst git-ignore install --apply` runs while another `ccst` updates the file
-- **THEN** it changes nothing, says so and exits 1
+- **THEN** it changes nothing, names the lock file and the process that holds it, and exits 1
 
 ### Requirement: The old file is kept, and a file that is not safe to change is left alone
 Before a change CCST SHALL keep a copy of the old file in `git-ignore-backups` in the data folder and name it. When the block holds text that no release wrote, the output
@@ -169,6 +169,10 @@ how to stop tracking the files and how to keep them. It SHALL also WARN, and nam
 #### Scenario: Not checked
 - **WHEN** git gives no answer in a repository, or a root cannot be listed
 - **THEN** the check is WARN and names it as not checked
+
+#### Scenario: No work tree
+- **WHEN** a folder is a bare repository or in no repository
+- **THEN** it counts as checked
 
 #### Scenario: Kept on purpose
 - **WHEN** that repo's `.gitignore` has `!cc-sessions/`
