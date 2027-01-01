@@ -373,7 +373,8 @@ The first session of a project reviews how the project already works and writes 
 writes only in the project, and has no network, no sending tool and no MCP server. What needs you stays open as a question. One run per project at a
 time, with limits on time, cost and runs per day.
 
-A missing or unknown project name shows a numbered list to pick from (a unique prefix also works). A
+A missing or unknown project name shows a numbered list to pick from (a unique prefix also works; `project:<name>` is always
+the exact name). A
 real start needs a terminal; `--dry-run` works anywhere. Setup with a check for each step, how a
 second same-day session is named, and an error-to-fix table:
 [docs/orchestration-command.md](docs/orchestration-command.md).
@@ -385,7 +386,7 @@ next works on this project", delivered automatically the next time a matching se
 starts:
 
 ```sh
-ccmsg send --to-project myproject \
+ccmsg send --to-project project:myproject \
   --subject "heads up: shared config file renamed" \
   --body "renamed config/settings.yaml -> config/app.yaml, update references"
 
@@ -400,9 +401,9 @@ ccmsg unarchive <id>  # restore archived messages that were never claimed
 
 Three ways to address a message:
 
-- `--to-project <name or path>` - any session in that project (by far the most common). A
-  path such as `~/repos/myproject` or a folder inside it resolves to the project; a path
-  inside no known project is rejected and nothing is stored.
+- `--to-project project:<name>`, `repo:<name>` or a path - any session in that project or repo (by far the
+  most common). A path such as `~/repos/myproject` or a folder inside it resolves to the project. A name or
+  path that no folder has is rejected and nothing is stored. See [Names of projects and repos](#names-of-projects-and-repos).
 - `--to-session <session name or uuid prefix>` - one specific session, for example
   `--to-session 20261015-fix-login-bug` or `--to-session 3f9c1a2b`. An ambiguous or unknown
   reference is rejected and nothing is stored.
@@ -959,15 +960,15 @@ A project found only in `~/cc` is used there. If `ccst doctor` reports `pdata:pr
 `pdata` files in `~/cc` as well, which are not used: compare the two folders and merge what is missing by hand.
 
 ```sh
-ccst pdata readiness-scan --project myproject   # read-only: what would block a migration?
-ccst pdata init --project myproject             # dry run: classifies each file
-ccst pdata init --project myproject --write     # migrate (backs up first, verifies after)
+ccst pdata readiness-scan --project project:myproject   # read-only: what would block a migration?
+ccst pdata init --project project:myproject             # dry run: classifies each file
+ccst pdata init --project project:myproject --write     # migrate (backs up first, verifies after)
 
-ccst pdata add --project myproject --group invoices --content '{"status": "open", "amount": 120}'
-ccst pdata query --project myproject --group invoices --where 'status = "open"'
-ccst pdata search --project myproject --group invoices --group letters --text acme \
+ccst pdata add --project project:myproject --group invoices --content '{"status": "open", "amount": 120}'
+ccst pdata query --project project:myproject --group invoices --where 'status = "open"'
+ccst pdata search --project project:myproject --group invoices --group letters --text acme \
   --date-field created_at --since 2026-01-01 --select content --snippet 40
-ccst pdata schema list --project myproject
+ccst pdata schema list --project project:myproject
 ```
 
 - **Search** - `ccst pdata search` finds records across one or more groups by substring or
@@ -983,7 +984,7 @@ ccst pdata schema list --project myproject
   (`pdata-fixed-limit:<file>`) about a `--limit` from 2 to 9999 written into your global
   `CLAUDE.md`, installed skills, or a project's `CLAUDE.md` or skills (for `search`, only
   without `--sort`); it does not read scripts or scheduled prompts. Delete the limit, or mute a
-  deliberate one with `ccst doctor --mute <check>` (`--project NAME` for one project's files).
+  deliberate one with `ccst doctor --mute <check>` (`--project project:NAME` for one project's files).
 - **Output shapes** - read commands take `--format`, and each command's `--help` ends with an
   `Output:` section. A record's keys are `id`, `record_group`, `content`, `file_path`,
   `created_at`, `updated_at`, `version`, `deleted_at` and then the group's extension fields.
@@ -1002,8 +1003,8 @@ ccst pdata schema list --project myproject
   `ccst pdata schema add-field` adds typed columns when a record shape settles.
 - **Safe edits** - soft deletes (`ccst pdata delete`), optimistic-concurrency versioning (a stale `update` or
   `delete` exits non-zero rather than clobbering), and `ccst pdata verify` as an integrity
-  backstop (also run daily by a bundled job). `ccst pdata restore --project NAME --id UUID` brings a deleted record back.
-- **Large folders** - `ccst pdata reorganize --project NAME --folder PATH --strategy by-year` (or `by-year-month`) sorts a
+  backstop (also run daily by a bundled job). `ccst pdata restore --project project:NAME --id UUID` brings a deleted record back.
+- **Large folders** - `ccst pdata reorganize --project project:NAME --folder PATH --strategy by-year` (or `by-year-month`) sorts a
   folder's files into dated subfolders and updates the records that point at them. Dry run unless `--write`.
 - **Multi-machine sync** - each project's database is published as a deterministic SQL dump
   inside the project folder, so any folder-sync service carries it between your machines. A
@@ -1051,9 +1052,9 @@ work handed to other sessions, in the project's `pdata` store. A project opts in
 nothing is checked.
 
 ```sh
-ccst pm adopt --project project-alpha --write    # opt in (leave --write off for a dry run)
-ccst pm due --project project-alpha              # overdue, due soon, not checked lately
-ccst pm show WS-01 --project project-alpha       # everything on one workstream
+ccst pm adopt --project project:project-alpha --write    # opt in (leave --write off for a dry run)
+ccst pm due --project project:project-alpha              # overdue, due soon, not checked lately
+ccst pm show WS-01 --project project:project-alpha       # everything on one workstream
 ccst pm overview --all-projects                  # where every project stands
 ccst pm status --all-projects                    # records that break the standard
 ```
@@ -1271,6 +1272,7 @@ flag.
 | `shell`              | install/uninstall the `ccl` shell function                                |
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
+| `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
@@ -1283,6 +1285,26 @@ flag.
 | `context-override`   | toggle the context-window warning for the current session                 |
 | `orch`               | start a project's weekly orchestration session (same as `ccp`); `init`, `status`, `run`, `stop` |
 | `self-improvement`   | init, signal snapshot, headless review, nudge preview, status (see above) |
+
+### Names of projects and repos
+
+`project:<name>` is a folder directly under `CLAUDE_SESSION_TOOLS_PROJ_ROOT`, `repo:<name>` one directly under
+`CLAUDE_SESSION_TOOLS_REPO_ROOT`. Every command with a project argument takes both, so a project and a repo may have the same
+name. `ccst projects list` shows them all.
+
+- A name without its kind works as before, and the command prints one line on stderr with the qualified command to use instead.
+  A later major version will refuse it.
+- Only projects have records (`ccst pdata`, `ccst pm`) and weekly orchestration (`ccp`) at present; repos follow in a later release.
+
+| Message | Cause and fix |
+| --- | --- |
+| `... does not say whether it is a project or a repo` | The name has no kind. It was read as the line says; use the command it prints |
+| `... is a repo, and repos get records in a later release` | Record commands take projects only. Nothing was made |
+| `there is no project:...` | Spell the name as the folder is, also in upper and lower case: `ccst projects list` |
+| `there is no project:..., only repo:...` | To start a new project of that name: `ccst pdata init --project project:<name>` |
+| `no project and no repo is called ...` (`ccmsg`) | No folder has the name, so nobody would get the message. Check it with `ccst projects list` |
+| `not published: project:... has records but no folder` | An older version made a store for the name of a repo. If it is a project, run the command in the message; otherwise leave it |
+| `pdata:store-names` FAIL in `ccst doctor` | A store or folder has `:` in its name. Move its contents to the real project, or rename it |
 
 Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccp`, `ccmsg`, `ccsched`,
 `claude-code-usage`, `cccs-stats`. Every command has `--help` and `--version`.
@@ -1371,10 +1393,10 @@ when a new model ships, so the skill records the models it was written for.
   | Command | Mutes |
   | --- | --- |
   | `ccst doctor --mute git:commit-hooks` | the check, for every repository or project |
-  | `ccst doctor --mute git:commit-hooks --repo project-alpha` | that repository only; give its name or its path |
-  | `ccst doctor --mute pm:records --project project-alpha` | that project only |
+  | `ccst doctor --mute git:commit-hooks --repo repo:project-alpha` | that repository only; give `repo:<name>` or its path |
+  | `ccst doctor --mute pm:records --project project:project-alpha` | that project only |
   | `ccst doctor --list-mutes` | nothing: lists the mutes, each as `--unmute` takes it |
-  | `ccst doctor --unmute git:commit-hooks --repo project-alpha` | nothing: removes that mute |
+  | `ccst doctor --unmute git:commit-hooks --repo repo:project-alpha` | nothing: removes that mute |
 
   `--repo` works with `git:commit-hooks`. `--project` works with `pdata-fixed-limit`, `pdata-init:pending`,
   `pdata:projects-root`, `pdata-verify`, `pm:records` and `migration-to-4.0.0:pdata-uuid`.
