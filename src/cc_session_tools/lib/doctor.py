@@ -8,6 +8,7 @@ are passed in (makes unit testing straightforward).
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib.metadata
 import json
 import os
@@ -36,6 +37,7 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
     parse_exceptions,
     parse_gated_tools,
 )
+from cc_session_tools.lib.doctor_mutes import Scope, ScopeKind, mute_key
 from cc_session_tools.lib.db import connect as _db_connect
 from cc_session_tools.lib.db import migration_applied as _migration_applied
 from cc_session_tools.lib.pdata import fixed_limits
@@ -68,6 +70,10 @@ class CheckResult:
     name: str
     status: Status
     reason: str
+    # For a check that reports on repositories or projects: its name without either, and the one
+    # this result is about. `--mute` takes both (lib/doctor_mutes.py).
+    check: str | None = None
+    scope: Scope | None = None
 
     def __str__(self) -> str:
         return f"[{self.status.value:<4}] {self.name}: {self.reason}"
@@ -99,6 +105,28 @@ def _markdown_under(directory: Path) -> list[Path]:
     return found
 
 
+GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
+PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
+PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
+PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
+PDATA_VERIFY_CHECK = "pdata-verify"
+PDATA_UUID_MIGRATION_CHECK = f"migration-to-{FORMAT4_RELEASE}:pdata-uuid"
+PM_RECORDS_CHECK = "pm:records"
+
+# The checks that can be muted for one repository or one project.
+SCOPED_CHECKS: dict[ScopeKind, tuple[str, ...]] = {
+    "repo": (GIT_COMMIT_HOOKS_CHECK,),
+    "project": (
+        PDATA_FIXED_LIMIT_CHECK, PDATA_INIT_PENDING_CHECK, PDATA_PROJECTS_ROOT_CHECK,
+        PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK,
+    ),
+}
+
+
+def _project_result(check: str, project: str, status: Status, reason: str) -> CheckResult:
+    return CheckResult(f"{check}:{project}", status, reason, check, Scope("project", project))
+
+
 def _project_folders(projects_roots: list[Path]) -> list[Path]:
     return [p for root in projects_roots if root.is_dir() for p in sorted(root.iterdir()) if p.is_dir()]
 
@@ -108,20 +136,24 @@ def check_pdata_fixed_limits(
 ) -> list[CheckResult]:
     """WARN for each instruction file or skill that hard-codes a `ccst pdata` --limit which will
     drop the newest records once the group outgrows it (lib/pdata/fixed_limits.py)."""
-    files = [claude_dir / "CLAUDE.md"]
-    files += _markdown_under(claude_dir / "claude-md-specifics")
-    files += _markdown_under(skills_dir)
+    shared = [claude_dir / "CLAUDE.md"]
+    shared += _markdown_under(claude_dir / "claude-md-specifics")
+    shared += _markdown_under(skills_dir)
+    files: list[tuple[Path, Scope | None]] = [(path, None) for path in shared]
     for project in _project_folders(projects_roots):
-        files += [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
-        files += _markdown_under(project / ".claude" / "skills")
+        own = [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
+        own += _markdown_under(project / ".claude" / "skills")
+        files += [(path, Scope("project", project.name)) for path in own]
 
     results: list[CheckResult] = []
-    for path in (f for f in files if f.is_file()):
-        name = f"pdata-fixed-limit:{path}"
+    for path, scope in files:
+        if not path.is_file():
+            continue
+        name = f"{PDATA_FIXED_LIMIT_CHECK}:{path}"
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            results.append(CheckResult(name=name, status=Status.WARN, reason=f"cannot read: {exc}"))
+            results.append(CheckResult(name, Status.WARN, f"cannot read: {exc}", PDATA_FIXED_LIMIT_CHECK, scope))
             continue
         lines = fixed_limits.find_lines(text)
         if lines:
@@ -133,9 +165,10 @@ def check_pdata_fixed_limits(
                     "once the group outgrows it. Delete --limit, or use --newest N "
                     "(search: --sort created_at --desc)"
                 ),
+                check=PDATA_FIXED_LIMIT_CHECK, scope=scope,
             ))
     return results or [CheckResult(
-        name="pdata-fixed-limit", status=Status.OK, reason="no fixed pdata --limit found",
+        name=PDATA_FIXED_LIMIT_CHECK, status=Status.OK, reason="no fixed pdata --limit found",
     )]
 
 
@@ -484,17 +517,31 @@ def check_hooks_path(directory: Path) -> CheckResult:
     return CheckResult(name=name, status=Status.WARN, reason=problem.message())
 
 
-def check_commit_hooks(repo_root: str | None) -> CheckResult:
-    """WARN when a commit hook does not call ``ccst gate pre-commit``, or is missing, where that check would act."""
-    name = "git:commit-hooks"
+def check_commit_hooks(repo_root: str | None, *, muted_repos: frozenset[Path] = frozenset()) -> list[CheckResult]:
+    """WARN when a commit hook does not call ``ccst gate pre-commit``, or is missing, where that check would act.
+
+    One result for everything except *muted_repos* (resolved paths), then one for each of those that has a problem.
+    A hook that several repositories use is muted when all of them are, and then counts for the first."""
+    name = GIT_COMMIT_HOOKS_CHECK
     root = git_hooks.usable_root(repo_root)
     if git_hooks.switched_off():
         left = len(git_hooks.written(root)) + len(git_hooks.edited())
         reason = "off (CCST_GIT_HOOKS)"
         if left:
             reason += f", but {left} installed hook(s) stay active until `ccst gate uninstall-hooks --apply`"
-        return CheckResult(name=name, status=Status.OK, reason=reason)
-    hooks = git_hooks.survey(root)
+        return [CheckResult(name=name, status=Status.OK, reason=reason)]
+    surveyed = git_hooks.survey(root)
+    muted = [hook for hook in surveyed if hook.repos and hook.repos <= muted_repos]
+    results = [_commit_hooks_result([hook for hook in surveyed if hook not in muted])]
+    for repo in sorted(muted_repos):
+        result = _commit_hooks_result([hook for hook in muted if min(hook.repos) == repo])
+        if result.status is not Status.OK:
+            results.append(dataclasses.replace(result, scope=Scope("repo", str(repo))))
+    return results
+
+
+def _commit_hooks_result(hooks: list[git_hooks.HookFile]) -> CheckResult:
+    name = GIT_COMMIT_HOOKS_CHECK
     lacking, missing = git_hooks.unguarded(hooks), git_hooks.missing(hooks)
     problems = []
     if lacking:
@@ -512,6 +559,7 @@ def check_commit_hooks(repo_root: str | None) -> CheckResult:
         return CheckResult(
             name=name, status=Status.WARN,
             reason=f"sessions can commit on a protected branch, because {'. Also, '.join(problems)}",
+            check=name,
         )
     unread = sum(hook.state is git_hooks.State.UNKNOWN for hook in hooks)
     not_ours = {
@@ -1175,15 +1223,14 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
 
     if not pending:
         return [CheckResult(
-            name="pdata-init:pending", status=Status.OK,
+            name=PDATA_INIT_PENDING_CHECK, status=Status.OK,
             reason="no archived-but-undeleted migration sources found",
         )]
 
     return [
-        CheckResult(
-            name=f"pdata-init:pending:{project_name}",
-            status=Status.WARN,
-            reason=(
+        _project_result(
+            PDATA_INIT_PENDING_CHECK, project_name, Status.WARN,
+            (
                 f"{count} archived migrated-source file(s) remain at {archive_dir} — "
                 "safe to remove once verified (ccst pdata init never deletes "
                 "automatically, spec §7.1 step 7; manual delete only)"
@@ -1196,7 +1243,7 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
 def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
     """A project's pdata files in two projects folders: only the first folder's are used. FAIL
     while the used one has no published dump, since the data may then be only in the other."""
-    name = "pdata:projects-root"
+    name = PDATA_PROJECTS_ROOT_CHECK
     markers = (DUMP_ROOT_DIR_NAME, MIGRATED_ARCHIVE_DIRNAME, PROPOSAL_FILENAME, LEGACY_PROPOSAL_FILENAME)
     results = []
     for ignored_root in roots[1:]:
@@ -1207,9 +1254,9 @@ def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
             if not any((ignored / marker).exists() for marker in markers):
                 continue
             published = any((used / DUMP_ROOT_DIR_NAME).rglob("latest.sql"))
-            results.append(CheckResult(
-                name=f"{name}:{ignored.name}", status=Status.WARN if published else Status.FAIL,
-                reason=(
+            results.append(_project_result(
+                name, ignored.name, Status.WARN if published else Status.FAIL,
+                (
                     f"{used} is this project's folder, but {ignored} also holds pdata files, which are not "
                     "read or updated. Compare the two and merge anything missing into the first by hand; "
                     f"to use {ignored_root} for every project, set CCST_PROJECTS_ROOT={ignored_root}"
@@ -1243,33 +1290,26 @@ def check_pdata_verify(projects: list[str]) -> list[CheckResult]:
 
     results: list[CheckResult] = []
     for project in projects:
-        name = f"pdata-verify:{project}"
         summary = verify.last_run(project)
         if summary is None:
-            results.append(CheckResult(
-                name=name, status=Status.WARN,
-                reason="ccst pdata verify has not run yet for this project",
+            results.append(_project_result(
+                PDATA_VERIFY_CHECK, project, Status.WARN, "ccst pdata verify has not run yet for this project",
             ))
             continue
         if summary.status == "OK":
-            results.append(CheckResult(
-                name=name, status=Status.OK,
-                reason=f"last run {_fmt_epoch(summary.run_at)}, no issues",
+            results.append(_project_result(
+                PDATA_VERIFY_CHECK, project, Status.OK, f"last run {_fmt_epoch(summary.run_at)}, no issues",
             ))
         else:
             status = Status.FAIL if summary.status == "FAIL" else Status.WARN
-            results.append(CheckResult(
-                name=name, status=status,
-                reason=(
+            results.append(_project_result(
+                PDATA_VERIFY_CHECK, project, status, (
                     f"last run {_fmt_epoch(summary.run_at)}: {len(summary.issues)} "
                     f"issue(s), worst={summary.status} — run 'ccst pdata verify "
                     f"--project {project}' for details"
                 ),
             ))
     return results
-
-
-PDATA_UUID_MIGRATION_CHECK = f"migration-to-{FORMAT4_RELEASE}:pdata-uuid"
 
 
 def pdata_uuid_migration_remedy(project: str) -> str:
@@ -1293,20 +1333,20 @@ def check_pm_records(projects: list[str]) -> list[CheckResult]:
 
     results: list[CheckResult] = []
     for project in projects:
-        name = f"pm:records:{project}"
         try:
             if not standard.is_adopted(project):
                 continue
             broken = standard.violations(project)
         except (OSError, sqlite3.Error, ValueError) as exc:
-            results.append(CheckResult(name=name, status=Status.WARN, reason=f"could not check: {exc}"))
+            results.append(_project_result(
+                PM_RECORDS_CHECK, project, Status.WARN, f"could not check: {exc}"))
             continue
         if broken:
-            results.append(CheckResult(
-                name=name, status=Status.WARN,
-                reason=f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project}`",
+            results.append(_project_result(
+                PM_RECORDS_CHECK, project, Status.WARN,
+                f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project}`",
             ))
-    return results or [CheckResult(name="pm:records", status=Status.OK, reason="no record problems")]
+    return results or [CheckResult(name=PM_RECORDS_CHECK, status=Status.OK, reason="no record problems")]
 
 
 def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
@@ -1327,47 +1367,43 @@ def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
 
     results: list[CheckResult] = []
     for project in projects:
-        name = f"{PDATA_UUID_MIGRATION_CHECK}:{project}"
         db_path = store.db_path(project)
         try:
             fmt = formats.database_format(db_path)
         except formats.UnknownPdataFormatError as exc:
-            results.append(CheckResult(name=name, status=Status.FAIL, reason=f"{db_path}: {exc}"))
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.FAIL, f"{db_path}: {exc}"))
             continue
         except sqlite3.DatabaseError as exc:
-            results.append(CheckResult(
-                name=name, status=Status.FAIL,
-                reason=f"{db_path} exists but failed to open: {exc}",
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.FAIL, f"{db_path} exists but failed to open: {exc}",
             ))
             continue
         if fmt is None:
-            results.append(CheckResult(
-                name=name, status=Status.OK, reason="no database - nothing to migrate",
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.OK, "no database - nothing to migrate",
             ))
             continue
         marker = _migration_recorded(db_path, formats.UUID_IDS_MIGRATION)
         remedy = pdata_uuid_migration_remedy(project)
         if fmt == formats.PDATA_FORMAT_INTEGER_IDS and not marker:
-            results.append(CheckResult(
-                name=name, status=Status.FAIL,
-                reason=(
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.FAIL, (
                     "database is format 3 (integer record ids); record commands, sync and "
                     f"the pdata jobs refuse it until it is migrated - {remedy}"
                 ),
             ))
         elif fmt == formats.PDATA_FORMAT_INTEGER_IDS:
-            results.append(CheckResult(
-                name=name, status=Status.FAIL,
-                reason=(
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.FAIL, (
                     f"the {formats.UUID_IDS_MIGRATION} marker is recorded but the database is "
                     "still format 3 (integer record ids) - it was restored from a pre-migration "
                     f"backup or the marker was copied in; back up {db_path}, then {remedy}"
                 ),
             ))
         elif not marker:
-            results.append(CheckResult(
-                name=name, status=Status.FAIL,
-                reason=(
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.FAIL, (
                     "database is format 4 but the "
                     f"{formats.UUID_IDS_MIGRATION} marker is missing - an earlier "
                     f"`{formats.MIGRATE_COMMAND} --write` stopped before finishing; re-run "
@@ -1376,8 +1412,8 @@ def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
                 ),
             ))
         else:
-            results.append(CheckResult(
-                name=name, status=Status.OK, reason="database is format 4 (UUID record ids)",
+            results.append(_project_result(
+                PDATA_UUID_MIGRATION_CHECK, project, Status.OK, "database is format 4 (UUID record ids)",
             ))
     return results
 
@@ -1569,6 +1605,7 @@ def run_all_checks(
     claude_md_path: Path | None = None,
     self_improvement_backlog: Path | None = None,
     git_directory: Path | None = None,
+    muted_repos: frozenset[Path] = frozenset(),
 ) -> list[CheckResult]:
     """Run the full doctor suite and return results.
 
@@ -1620,6 +1657,8 @@ def run_all_checks(
     git_directory:
         Where to check git's core.hooksPath; when None, that check and the one on commit hooks
         are skipped.
+    muted_repos:
+        Repositories the check on commit hooks is muted for: it reports them apart from the others.
     """
     results: list[CheckResult] = []
 
@@ -1669,7 +1708,7 @@ def run_all_checks(
 
     if git_directory is not None:
         results.append(check_hooks_path(git_directory))
-        results.append(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT")))
+        results.extend(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"), muted_repos=muted_repos))
 
     results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))
@@ -1809,7 +1848,7 @@ def _wrap_reason(reason: str, *, indent: str = "    ") -> str:
     return wrap_block(reason, indent=indent)
 
 
-def format_results(results: list[CheckResult], *, show_all: bool = False) -> str:
+def format_results(results: list[CheckResult], *, show_all: bool = False, muted: set[str] | None = None) -> str:
     """Return a human-readable table of check results.
 
     By default (show_all=False) only WARN/FAIL results are printed, with a
@@ -1824,10 +1863,14 @@ def format_results(results: list[CheckResult], *, show_all: bool = False) -> str
     shown via show_all) stay a single fixed-width `[OK]   name  reason` line;
     their reasons are short and there's nothing to disambiguate from a
     neighbouring result.
+
+    A problem that *muted* covers is left out and counted; show_all=True shows it as `[MUTED]`.
     """
     if not results:
         return "(no checks ran)"
-    shown = results if show_all else [r for r in results if r.status is not Status.OK]
+    unmuted = filter_unmuted_issues(results, muted or set())
+    hidden = sum(r.status is not Status.OK for r in results) - len(unmuted)
+    shown = results if show_all else unmuted
     lines = []
     if shown:
         ok_shown = [r for r in shown if r.status is Status.OK]
@@ -1836,12 +1879,14 @@ def format_results(results: list[CheckResult], *, show_all: bool = False) -> str
             if r.status is Status.OK:
                 lines.append(f"[{r.status.value:<4}] {r.name:<{name_w}}  {r.reason}")
             else:
-                lines.append(f"[{r.status.value:<4}] {r.name}")
+                muted_one = is_muted(r, muted or set())
+                lines.append(f"[MUTED] {r.name} ({r.status.value})" if muted_one else f"[{r.status.value:<4}] {r.name}")
                 lines.append(_wrap_reason(r.reason))
     elif not show_all:
-        lines.append(f"All {len(results)} checks OK.")
-    has_issues = any(r.status in (Status.WARN, Status.FAIL) for r in results)
-    if has_issues:
+        lines.append(f"{len(results) - hidden} checks OK." if hidden else f"All {len(results)} checks OK.")
+    if hidden and not show_all:
+        lines.append(f"{hidden} muted, see `ccst doctor --list-mutes`")
+    if unmuted:
         lines.append("")
         lines.append(
             wrap_block(
@@ -1857,18 +1902,18 @@ def format_results(results: list[CheckResult], *, show_all: bool = False) -> str
 # ---------- drift monitor (ccst doctor --drift) ----------
 
 
+def is_muted(result: CheckResult, muted: set[str]) -> bool:
+    """Whether *muted* holds this result's name, its check, or its check for this repository or project."""
+    if result.name in muted or result.check in muted:
+        return True
+    return result.check is not None and result.scope is not None and mute_key(result.check, result.scope) in muted
+
+
 def filter_unmuted_issues(
     results: list[CheckResult], muted: set[str]
 ) -> list[CheckResult]:
-    """Return the WARN/FAIL results whose ``name`` is not muted.
-
-    OK results never appear; muted names are dropped. Order is preserved.
-    """
-    return [
-        r
-        for r in results
-        if r.status in (Status.WARN, Status.FAIL) and r.name not in muted
-    ]
+    """Return the WARN/FAIL results that are not muted, in order."""
+    return [r for r in results if r.status is not Status.OK and not is_muted(r, muted)]
 
 
 def format_drift_report(unmuted: list[CheckResult], *, muted_count: int) -> str:
@@ -1887,6 +1932,6 @@ def format_drift_report(unmuted: list[CheckResult], *, muted_count: int) -> str:
     lines.append("")
     lines.append(
         "Acknowledge an item with:  ccst doctor --mute <name>"
-        f"   ({muted_count} already muted)"
+        f"   ({muted_count} already muted). For one repository or project only, see 'ccst doctor --help'"
     )
     return "\n".join(lines)

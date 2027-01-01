@@ -12,7 +12,8 @@ line.
 `ccst doctor`'s normal output (`format_results`) and its `--drift` report
 (`format_drift_report`) SHALL render each WARN/FAIL result as the check's `[STATUS] name` on its
 own line, followed by the check's reason as a separate, indented block on the line(s) below —
-never concatenated onto the same line as `[STATUS] name`.
+never concatenated onto the same line as `[STATUS] name`. A muted result that `--all` shows SHALL have the header line
+`[MUTED] name (STATUS)` instead.
 
 #### Scenario: A single WARN result
 - **WHEN** `ccst doctor` reports one WARN result
@@ -23,6 +24,10 @@ never concatenated onto the same line as `[STATUS] name`.
 - **WHEN** `ccst doctor` reports two or more non-OK results
 - **THEN** each result's `[STATUS] name` header line is distinguishable from the indented reason
   text of the result before it, regardless of terminal width
+
+#### Scenario: A muted result
+- **WHEN** `ccst doctor --all` reports a muted WARN result
+- **THEN** its header line is `[MUTED] <name> (WARN)` with the reason indented below it
 
 ### Requirement: The reason block wraps to the detected terminal width
 The indented reason block SHALL word-wrap to the width reported by

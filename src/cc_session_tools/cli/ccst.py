@@ -135,6 +135,7 @@ import importlib
 import json
 import math
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -142,7 +143,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TextIO, cast
+from typing import TYPE_CHECKING, Any, NoReturn, TextIO, cast
 
 from cc_session_tools import __version__
 from cc_session_tools.hooks_install import (
@@ -160,6 +161,7 @@ from cc_session_tools.lib.paths import claude_settings_path
 from cc_session_tools.lib.text_wrap import wrap_block
 
 if TYPE_CHECKING:
+    from cc_session_tools.lib.doctor_mutes import Scope, ScopeKind
     # Type-only, so the handler's own lazy `from ... import sync_check` (this file's convention:
     # pdata modules are imported inside the handler that needs them, never at module scope) is
     # still the only runtime import.
@@ -974,14 +976,103 @@ def _remove_hooks(
 # ---------- doctor ----------
 
 
+def _doctor_usage_error(message: str) -> NoReturn:
+    print(f"ccst doctor: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
+    """The repository or project that --repo or --project names, or None without either.
+
+    *stored* holds the mutes there are, so that one for a repository that is gone can be un-muted."""
+    from cc_session_tools.lib.doctor import SCOPED_CHECKS
+    from cc_session_tools.lib.doctor_mutes import Scope
+    from cc_session_tools.lib.pdata import verify
+    from cc_session_tools.lib.pdata.store import project_folders_roots
+
+    kind: ScopeKind
+    if args.repo is not None:
+        kind = "repo"
+    elif args.project is not None:
+        kind = "project"
+    else:
+        return None
+    if check not in SCOPED_CHECKS[kind]:
+        _doctor_usage_error(f"--{kind} works only with: {', '.join(SCOPED_CHECKS[kind])}")
+    unmuting = args.unmute is not None
+    if kind == "repo":
+        return _muted_repo(args.repo, check, stored) if unmuting else _repo_to_mute(args.repo, check)
+    known = {p.name for root in project_folders_roots() if root.is_dir() for p in root.iterdir() if p.is_dir()}
+    if not unmuting and args.project not in known.union(verify.discover_projects()):
+        _doctor_usage_error(f"there is no project {args.project!r}")
+    return Scope("project", args.project)
+
+
+def _repo_path(text: str) -> Path | None:
+    """The resolved folder of a repository given by path, or by name under the repository root."""
+    from cc_session_tools.lib import git_hooks
+
+    if "/" in text or text in (".", "..", "~"):
+        try:
+            return Path(text).expanduser().resolve()
+        except RuntimeError:
+            _doctor_usage_error(f"{text!r}: there is no such user")
+    root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
+    return (root / text).resolve() if root else None
+
+
+def _repo_to_mute(text: str, check: str) -> Scope:
+    from cc_session_tools.lib import git_hooks
+    from cc_session_tools.lib.doctor_mutes import Scope
+
+    root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
+    path = _repo_path(text)
+    if path is None or path not in {repo.resolve() for repo in git_hooks.repositories(root)}:
+        where = str(root) if root else "CLAUDE_SESSION_TOOLS_REPO_ROOT, which is not set or cannot be read"
+        _doctor_usage_error(f"{text!r} is not a repository directly under {where}; {check} reads only those")
+    used = [hook for hook in git_hooks.survey(root) if path in hook.repos]
+    if not used:
+        _doctor_usage_error(
+            f"{text!r} takes its hooks from {git_hooks.shared_folder()}, which your other repositories use too. "
+            f"Mute {check} without --repo, or add the check to that hook"
+        )
+    if others := sorted({repo.name for hook in used for repo in hook.repos} - {path.name}):
+        print(f"Its hooks are also used by {', '.join(others)}: a problem in them is left out once those are muted too.")
+    return Scope("repo", str(path))
+
+
+def _muted_repo(text: str, check: str, stored: list[str]) -> Scope:
+    """The muted repository that *text* names, also when it no longer exists."""
+    from cc_session_tools.lib.doctor_mutes import Scope, split_key
+
+    path = _repo_path(text)
+    scopes = [scope for name, scope in map(split_key, stored) if name == check and scope and scope.kind == "repo"]
+    as_listed = Scope("repo", text)  # first: the folder can have become a link to another since
+    wanted = as_listed if as_listed in scopes or path is None else Scope("repo", str(path))
+    same_name = [scope for scope in scopes if Path(scope.value).name == text]
+    if wanted in scopes or not same_name:
+        return wanted
+    if len(same_name) > 1:
+        _doctor_usage_error(f"more than one muted repository is called {text!r}; give its path")
+    return same_name[0]
+
+
+def _shown_mute(key: str) -> str:
+    """A stored mute as the arguments that --mute and --unmute take."""
+    from cc_session_tools.lib.doctor_mutes import split_key
+
+    check, scope = split_key(key)
+    return check if scope is None else f"{check} --{scope.kind} {shlex.quote(scope.value)}"
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Run the full health-check suite, or a mute/drift sub-mode."""
     from datetime import date
 
     from cc_session_tools.lib import doctor_mutes
     from cc_session_tools.lib.doctor import (
+        GIT_COMMIT_HOOKS_CHECK,
         LegacyMigrationPaths,
-        Status,
         filter_unmuted_issues,
         format_drift_report,
         format_results,
@@ -993,23 +1084,31 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     )
 
     # Mute-management modes short-circuit before running any checks.
-    if args.mute is not None:
-        doctor_mutes.add_mute(mutes_path, args.mute, today=date.today().isoformat())
-        print(f"Muted {args.mute!r}; 'ccst doctor --drift' will skip it.")
-        return 0
-    if args.unmute is not None:
-        if doctor_mutes.remove_mute(mutes_path, args.unmute):
-            print(f"Un-muted {args.unmute!r}.")
+    check = args.mute if args.mute is not None else args.unmute
+    if check is None and (args.repo is not None or args.project is not None):
+        _doctor_usage_error("--repo and --project go with --mute or --unmute")
+    mutes = doctor_mutes.load_mutes(mutes_path)
+    if check is not None:
+        scope = _mute_scope(args, check, list(mutes))
+        key = check if scope is None else doctor_mutes.mute_key(check, scope)
+        shown = repr(check) if scope is None else f"{check!r} for {scope.kind} {scope.value}"
+        if args.mute is not None:
+            doctor_mutes.add_mute(mutes_path, key, today=date.today().isoformat())
+            print(f"Muted {shown}; 'ccst doctor' will leave it out.")
             return 0
-        print(f"{args.unmute!r} was not muted.")
+        if doctor_mutes.remove_mute(mutes_path, key):
+            print(f"Un-muted {shown}.")
+            return 0
+        print(f"{shown} was not muted.")
+        for other in sorted(k for k in mutes if doctor_mutes.split_key(k)[0] == check):
+            print(f"  muted: {_shown_mute(other)}")
         return 1
     if args.list_mutes:
-        mutes = doctor_mutes.load_mutes(mutes_path)
         if not mutes:
             print("No checks are muted.")
             return 0
         for name in sorted(mutes):
-            print(f"{name}  (muted {mutes[name]})")
+            print(f"{_shown_mute(name)}  (muted {mutes[name]})")
         return 0
 
     settings_path = Path(args.settings) if args.settings else claude_settings_path()
@@ -1094,20 +1193,22 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         claude_md_path=Path.home() / ".claude" / "CLAUDE.md",
         self_improvement_backlog=self_improvement_state.backlog_path(),
         git_directory=Path.cwd(),
+        muted_repos=frozenset(
+            Path(scope.value) for name, scope in map(doctor_mutes.split_key, mutes)
+            if name == GIT_COMMIT_HOOKS_CHECK and scope and scope.kind == "repo"
+        ),
     )
+    muted = set(mutes)
+    unmuted = filter_unmuted_issues(results, muted)
 
     if args.drift or getattr(args, "mode", None) == "drift":
-        muted = set(doctor_mutes.load_mutes(mutes_path))
-        unmuted = filter_unmuted_issues(results, muted)
         report = format_drift_report(unmuted, muted_count=len(muted))
         if report:
             print(report)
         return 1 if unmuted else 0
 
-    print(format_results(results, show_all=getattr(args, "all", False)))
-
-    any_issue = any(r.status in (Status.WARN, Status.FAIL) for r in results)
-    return 1 if any_issue else 0
+    print(format_results(results, show_all=getattr(args, "all", False), muted=muted))
+    return 1 if unmuted else 0
 
 
 # ---------- shell install / uninstall ----------
@@ -3497,6 +3598,8 @@ def run_install_everything(
                     drift=False,
                     mute=None,
                     unmute=None,
+                    repo=None,
+                    project=None,
                     list_mutes=False,
                     mutes_file=None,
                     mode=None,
@@ -4000,29 +4103,39 @@ def _build_parser() -> argparse.ArgumentParser:
     doctor_parser.add_argument(
         "--all",
         action="store_true",
-        help="Show every check result, including OK (default: only non-OK)",
+        help="Show every check result, including OK and muted ones (default: un-muted problems)",
     )
     doctor_parser.add_argument(
         "--drift",
         action="store_true",
         help="Drift-monitor mode: print only un-muted WARN/FAIL, exit 1 if any",
     )
-    doctor_parser.add_argument(
+    doctor_mute = doctor_parser.add_mutually_exclusive_group()
+    doctor_mute.add_argument(
         "--mute",
         metavar="NAME",
         default=None,
-        help="Mute a check by name so --drift ignores it",
+        help="Leave a check's problems out, everywhere or with --repo or --project for one only",
     )
-    doctor_parser.add_argument(
+    doctor_mute.add_argument(
         "--unmute",
         metavar="NAME",
         default=None,
-        help="Un-mute a previously muted check",
+        help="Un-mute a previously muted check; takes --repo and --project too",
+    )
+    doctor_scope = doctor_parser.add_mutually_exclusive_group()
+    doctor_scope.add_argument(
+        "--repo", metavar="NAME|PATH", default=None,
+        help="With --mute or --unmute: this repository only (for git:commit-hooks)",
+    )
+    doctor_scope.add_argument(
+        "--project", metavar="NAME", default=None,
+        help="With --mute or --unmute: this project only (for checks that report per project)",
     )
     doctor_parser.add_argument(
         "--list-mutes",
         action="store_true",
-        help="List all muted check names",
+        help="List all mutes, as --unmute takes them",
     )
     doctor_parser.add_argument(
         "--mutes-file",

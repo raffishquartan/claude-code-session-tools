@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib import git_hooks
-from cc_session_tools.lib.doctor import Status, check_commit_hooks
+from cc_session_tools.lib.doctor import CheckResult, Status, check_commit_hooks
+from cc_session_tools.lib.doctor_mutes import Scope
 from cc_session_tools.lib.git_hooks import State
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
@@ -439,6 +440,11 @@ def _own_hook(folder: Path, name: str = "pre-commit") -> Path:
     return path
 
 
+def _check(root: str | None) -> CheckResult:
+    [result] = check_commit_hooks(root)
+    return result
+
+
 @pytest.mark.parametrize(("value", "installed"), [(None, True), ("1", True), ("0", False), ("False", False), ("off", False)])
 def test_install_everything_adds_them_unless_told_not_to(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sync_env: dict[str, str], value: str | None, installed: bool,
@@ -506,13 +512,13 @@ def test_doctor_reports_an_existing_hook_until_it_has_the_line(env: dict[str, st
     folder = _shared(env)
     mine = _own_hook(folder)
     _install(env, "--apply")
-    assert check_commit_hooks(None).status is Status.OK
+    assert _check(None).status is Status.OK
     _own_hook(folder)  # something else deployed it again
-    result = check_commit_hooks(None)
+    result = _check(None)
     assert result.status is Status.WARN
     assert str(mine) in result.reason and "`ccst install-everything --apply` adds" in result.reason
     mine.write_text("#!/bin/sh\n" + git_hooks.lines_to_add("pre-commit"))
-    assert check_commit_hooks(None).status is Status.OK
+    assert _check(None).status is Status.OK
 
 
 def test_doctor_reports_a_repositorys_own_hook_and_a_missing_shared_one(
@@ -520,11 +526,11 @@ def test_doctor_reports_a_repositorys_own_hook_and_a_missing_shared_one(
 ) -> None:
     repo, root = _repo(env), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
     mine = _own_hook(repo / ".git" / "hooks")
-    assert str(mine) in check_commit_hooks(root).reason
+    assert str(mine) in _check(root).reason
     _run(env, repo, "git", "config", "ccst.allowProtectedCommits", "true")
-    assert check_commit_hooks(root).status is Status.OK  # nothing to guard
+    assert _check(root).status is Status.OK  # nothing to guard
     folder = _shared(env)
-    result = check_commit_hooks(root)
+    result = _check(root)
     assert result.status is Status.WARN and str(folder / "pre-commit") in result.reason
 
 
@@ -532,45 +538,45 @@ def test_doctor_reports_a_repository_without_commit_hooks_where_the_check_would_
     monkeypatch: pytest.MonkeyPatch, env: dict[str, str], sync_env: dict[str, str],
 ) -> None:
     repo, root = _repo(env), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
-    result = check_commit_hooks(root)
+    result = _check(root)
     assert result.status is Status.WARN and "2 commit hook(s) are missing" in result.reason
     assert str(repo / ".git" / "hooks" / "pre-commit") in result.reason
     assert "`ccst install-everything --apply`" in result.reason
     _install_everything()
-    assert check_commit_hooks(root).status is Status.OK
+    assert _check(root).status is Status.OK
     other = _repo(env, "project-bravo")
     _run(env, other, "git", "config", "core.hooksPath", ".husky")  # its own choice: not looked at
-    assert check_commit_hooks(root).status is Status.OK
+    assert _check(root).status is Status.OK
     _run(env, other, "git", "config", "--unset", "core.hooksPath")
-    assert check_commit_hooks(root).status is Status.WARN
+    assert _check(root).status is Status.WARN
     with monkeypatch.context() as off:
         off.setenv("CCST_GIT_HOOKS", "0")
-        assert check_commit_hooks(root).status is Status.OK
+        assert _check(root).status is Status.OK
     _run(env, other, "git", "config", "ccst.allowProtectedCommits", "true")
-    assert check_commit_hooks(root).status is Status.OK
+    assert _check(root).status is Status.OK
     _run(env, other, "git", "config", "--unset", "ccst.allowProtectedCommits")
     _run(env, other, "git", "remote", "remove", "origin")
-    assert check_commit_hooks(root).status is Status.OK
+    assert _check(root).status is Status.OK
 
 
 @pytest.mark.parametrize("value", ["hooks", "/dev/null"])
 def test_doctor_names_folders_it_adds_nothing_to(env: dict[str, str], sync_env: dict[str, str], value: str) -> None:
     _repo(env)
     _share(env, value)
-    result = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
+    result = _check(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
     assert result.status is Status.OK and "1 folder(s) that ccst does not write to have none" in result.reason
 
 
 def test_doctor_says_how_many_repositories_it_could_not_read(env: dict[str, str], sync_env: dict[str, str]) -> None:
     root = Path(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
     (root / "project-alpha" / ".git").mkdir(parents=True)
-    result = check_commit_hooks(str(root))
+    result = _check(str(root))
     assert result.status is Status.OK and "could not read 1 repositories" in result.reason
 
 
 def test_doctor_reports_missing_hooks_beside_one_without_the_check(env: dict[str, str], sync_env: dict[str, str]) -> None:
     mine = _own_hook(_repo(env) / ".git" / "hooks")
-    reason = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]).reason
+    reason = _check(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]).reason
     assert "1 hook(s) do not check" in reason and str(mine) in reason
     assert "1 commit hook(s) are missing" in reason and str(mine.with_name("pre-merge-commit")) in reason
 
@@ -581,11 +587,82 @@ def test_doctor_leaves_push_hooks_and_a_user_who_said_no_alone(
     folder = _shared(env)
     _own_hook(folder, "pre-push")
     _install(env, "--apply")
-    assert check_commit_hooks(None).status is Status.OK
+    assert _check(None).status is Status.OK
     _own_hook(folder)
     monkeypatch.setenv("CCST_GIT_HOOKS", "0")
-    off = check_commit_hooks(None)
+    off = _check(None)
     assert off.status is Status.OK and "1 installed hook(s) stay active" in off.reason
+
+
+def test_doctor_gives_a_muted_repositorys_problem_apart_from_the_others(
+    env: dict[str, str], sync_env: dict[str, str],
+) -> None:
+    alpha, root = _repo(env).resolve(), env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    others, muted = check_commit_hooks(root, muted_repos=frozenset({alpha}))
+    assert others.status is Status.OK
+    assert muted.status is Status.WARN and muted.scope == Scope("repo", str(alpha)) and str(alpha) in muted.reason
+    bravo = _repo(env, "project-bravo")
+    others = check_commit_hooks(root, muted_repos=frozenset({alpha}))[0]
+    assert others.status is Status.WARN and str(bravo) in others.reason and str(alpha) not in others.reason
+    _install_everything()
+    assert [r.status for r in check_commit_hooks(root, muted_repos=frozenset({alpha}))] == [Status.OK]
+
+
+def test_muting_a_repository_does_not_hide_the_shared_folder(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    alpha = _repo(env).resolve()
+    mine = _own_hook(_shared(env))
+    [result] = check_commit_hooks(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"], muted_repos=frozenset({alpha}))
+    assert result.status is Status.WARN and str(mine) in result.reason
+
+
+@pytest.mark.parametrize(("owner", "user"), [("project-alpha", "project-bravo"), ("project-bravo", "project-alpha")])
+def test_hooks_that_two_repositories_use_are_muted_when_both_are(
+    env: dict[str, str], sync_env: dict[str, str], owner: str, user: str,
+) -> None:
+    root = env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
+    owning, using = _repo(env, owner).resolve(), _repo(env, user).resolve()
+    _run(env, using, "git", "config", "core.hooksPath", str(owning / ".git" / "hooks"))
+    for one in (owning, using):
+        [result] = check_commit_hooks(root, muted_repos=frozenset({one}))
+        assert result.status is Status.WARN and "missing" in result.reason
+    others, muted = check_commit_hooks(root, muted_repos=frozenset({owning, using}))
+    assert (others.status, muted.status) == (Status.OK, Status.WARN)
+    out = _run(env | {"CCST_NO_AUTO_SYNC": "1"}, using, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", user).stdout
+    assert f"also used by {owner}" in out
+
+
+def test_a_repository_on_the_shared_folder_is_not_muted_alone(env: dict[str, str]) -> None:
+    repo = _repo(env)
+    _own_hook(_shared(env))
+    result = _run(
+        env | {"CCST_NO_AUTO_SYNC": "1"}, repo, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project-alpha")
+    assert result.returncode == 2 and "without --repo" in result.stderr
+
+
+def test_a_repository_that_is_a_link_is_muted_by_where_it_leads(env: dict[str, str], sync_env: dict[str, str]) -> None:
+    root = Path(env["CLAUDE_SESSION_TOOLS_REPO_ROOT"])
+    elsewhere = Path(env["HOME"]) / "elsewhere"
+    _repo(env).rename(elsewhere)
+    (root / "project-alpha").symlink_to(elsewhere)
+    others, muted = check_commit_hooks(str(root), muted_repos=frozenset({elsewhere.resolve()}))
+    assert (others.status, muted.status) == (Status.OK, Status.WARN)
+
+
+def test_doctor_leaves_a_muted_repository_out_from_the_command_line(env: dict[str, str]) -> None:
+    _repo(env)
+    home = Path(env["HOME"])
+    env = env | {"CCST_NO_AUTO_SYNC": "1", "CCST_GIT_HOOKS": "1"}
+
+    def doctor(*args: str) -> str:
+        return _run(env, home, "ccst", "doctor", "--no-pypi", *args).stdout
+
+    assert "[WARN] git:commit-hooks" in doctor()
+    assert _run(env, home, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project-alpha").returncode == 0
+    assert "git:commit-hooks" not in doctor() and "1 muted" in doctor()
+    assert "git:commit-hooks" not in doctor("--drift")
+    assert "[MUTED] git:commit-hooks (WARN)" in doctor("--all")
+    _repo(env, "project-bravo")
+    assert "[WARN] git:commit-hooks" in doctor("--drift")
 
 
 def test_doctor_runs_the_check(env: dict[str, str]) -> None:
@@ -624,11 +701,11 @@ def test_the_push_hook_is_added_where_the_gate_covers_publish(
 def test_the_step_creates_a_missing_shared_folder_and_says_so(env: dict[str, str], sync_env: dict[str, str]) -> None:
     folder = _shared(env)
     folder.rmdir()
-    assert str(folder / "pre-commit") in check_commit_hooks(None).reason
+    assert str(folder / "pre-commit") in _check(None).reason
     note = next(x for x in _install_everything().splitlines() if x.startswith(git_hooks.NOTE))
     assert f"created {folder}" in note and "restore" in note
     assert _commit(env, _repo_with_history(env)).returncode != 0
-    assert check_commit_hooks(None).status is Status.OK
+    assert _check(None).status is Status.OK
 
 
 def test_the_step_says_what_it_could_not_write(env: dict[str, str], sync_env: dict[str, str]) -> None:
@@ -702,7 +779,7 @@ def test_a_quoted_path_to_ccst_counts_as_the_call(env: dict[str, str], sync_env:
     mine = _own_hook(_shared(env))
     mine.write_text('#!/bin/sh\n[ -z "$CLAUDECODE" ] || "$HOME/.local/bin/ccst" gate pre-commit || exit 1\n')
     _install(env, "--apply")
-    assert check_commit_hooks(None).status is Status.OK
+    assert _check(None).status is Status.OK
 
 
 def _repo_with_history(env: dict[str, str]) -> Path:

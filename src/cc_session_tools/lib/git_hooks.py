@@ -42,7 +42,7 @@ class State(enum.Enum):
 class HookFile:
     path: Path
     state: State
-
+    repos: frozenset[Path] = frozenset()  # those that use it, resolved; empty for the shared folder, which new ones use too
 
 
 def switched_off() -> bool:
@@ -215,7 +215,8 @@ def shared_folder() -> Path | None:
     return folder if os.path.isdir(folder) or not os.path.lexists(folder) else None
 
 
-def _repositories(repo_root: Path | None) -> list[Path]:
+def repositories(repo_root: Path | None) -> list[Path]:
+    """The repositories directly under *repo_root*, the ones :func:`survey` looks at."""
     if repo_root is None:
         return []
     # A linked worktree or submodule has a .git file: its hooks belong to another repository.
@@ -250,17 +251,25 @@ def survey(repo_root: Path | None) -> list[HookFile]:
     """The state of each hook in the shared folder, which new repositories use, and in every hooks
     folder git uses for the repositories directly under *repo_root*, if there is one."""
     shared = shared_folder()
-    found = {shared / hook: _state(shared / hook, may_add=True, may_edit=True) for hook in HOOKS} if shared else {}
-    for repo in _repositories(repo_root):
+    found: dict[Path, HookFile] = {}
+    if shared:
+        for hook in HOOKS:
+            path = shared / hook
+            found[path] = HookFile(path, _state(path, may_add=True, may_edit=True))
+    for repo in repositories(repo_root):
         folder = _hooks_folder(repo)
         if folder is None:
-            found[repo] = State.UNKNOWN
+            found[repo] = HookFile(repo, State.UNKNOWN, frozenset({repo.resolve()}))
             continue
         if shared and folder.resolve() == shared.resolve():
             continue
+        own = folder.resolve() == _own_folder(repo)
         for hook in HOOKS:
-            found[folder / hook] = _state(folder / hook, may_add=folder.resolve() == _own_folder(repo))
-    return [HookFile(path, state) for path, state in found.items()]
+            path = folder / hook
+            before = found.get(path)
+            state = _state(path, may_add=True) if own else before.state if before else _state(path, may_add=False)
+            found[path] = HookFile(path, state, (before.repos if before else frozenset()) | {repo.resolve()})
+    return list(found.values())
 
 
 def unguarded(hooks: list[HookFile]) -> list[Path]:
@@ -305,7 +314,7 @@ def written(repo_root: Path | None) -> list[Path]:
     """The hook files that hold exactly what :func:`add` writes or wrote, also where git now uses another folder."""
     shared = shared_folder()
     folders = [shared] if shared else []
-    folders += [repo / ".git" / "hooks" for repo in _repositories(repo_root) if _own_folder(repo)]
+    folders += [repo / ".git" / "hooks" for repo in repositories(repo_root) if _own_folder(repo)]
     unique = {folder.resolve(): folder for folder in reversed(folders)}.values()
     return [folder / hook for folder in unique for hook in HOOKS if _holds_our_text(folder / hook)]
 

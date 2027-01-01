@@ -137,6 +137,8 @@ the installer does not write to is not a WARN. One
 result SHALL cover both kinds: for each it SHALL name files, say how many there are, and name the command that adds the check or the
 hook or prints the line to add. When `CCST_GIT_HOOKS` turns the hooks off it SHALL be OK and say how many installed hooks are still active.
 When it is OK it SHALL say how many repositories git could not read and how many folders the installer does not write to have no commit hook, when any.
+A problem in a hooks folder whose repositories are all muted on their own SHALL be left out of that result and given as a separate, muted one. A
+problem in the shared folder SHALL NOT be muted that way.
 
 #### Scenario: Another tool deploys the hook
 - **WHEN** the shared folder has a `pre-commit` hook without the call
@@ -157,6 +159,14 @@ When it is OK it SHALL say how many repositories git could not read and how many
 #### Scenario: Both problems at once
 - **WHEN** one hook lacks the check and another is missing
 - **THEN** the result names both
+
+#### Scenario: A repository muted on its own
+- **WHEN** the check is muted for one repository and no other repository has a problem
+- **THEN** the result for the others is OK, and the muted repository's problem is a separate muted result
+
+#### Scenario: Two repositories use the same hooks
+- **WHEN** `project-bravo` takes its hooks from `project-alpha`, and only one of them is muted
+- **THEN** the problem is still reported
 
 ### Requirement: Removing the hooks says how to keep them off
 `ccst gate uninstall-hooks --apply` SHALL say that the next upgrade adds the hooks again, unless `CCST_GIT_HOOKS` turns that off. It SHALL say where it

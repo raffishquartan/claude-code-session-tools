@@ -1,21 +1,51 @@
-"""Persistent mute store for ``ccst doctor --drift``.
+"""Persistent mute store for ``ccst doctor``, with and without ``--drift``.
 
 A *mute* records that the user has acknowledged a specific doctor check (by its
-stable ``name``, e.g. ``version:pypi`` or ``skill:foo``) and does not want the
-drift monitor to flag it again until it is un-muted.
+stable ``name``, e.g. ``version:pypi`` or ``skill:foo``) and does not want
+it reported again until it is un-muted.
 
 Backed by the doctor_mutes table in sessions.db (consolidated per the
 data-store-uplift migration — see docs/superpowers/plans/2026-07-13-data-store-uplift-04-sessions-db.md
 design decision D7). File I/O lives here so the check/filter/format logic in
 :mod:`doctor` stays pure. Function signatures are unchanged from the pre-SQLite
 version; only ``path`` now names a sqlite db file instead of a JSON file.
+
+A mute for one repository or project is a row named by :func:`mute_key`. Releases before 6.15.0 have
+no check of such a name, so they ignore it.
 """
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from cc_session_tools.lib import sessions_db
+
+
+ScopeKind = Literal["repo", "project"]
+_KINDS: tuple[ScopeKind, ...] = ("repo", "project")
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    """The one repository (by resolved path) or project (by name) that a result or a mute is about."""
+
+    kind: ScopeKind
+    value: str
+
+
+def mute_key(check: str, scope: Scope) -> str:
+    return f"{check}@{scope.kind}:{scope.value}"
+
+
+def split_key(key: str) -> tuple[str, Scope | None]:
+    """The check a stored mute names, and its scope: the reverse of :func:`mute_key`."""
+    for kind in _KINDS:
+        check, found, value = key.partition(f"@{kind}:")
+        if found:
+            return check, Scope(kind, value)
+    return key, None
 
 
 def default_mutes_path() -> Path:
