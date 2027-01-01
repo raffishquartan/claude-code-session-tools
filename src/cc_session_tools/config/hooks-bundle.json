@@ -35,6 +35,12 @@
           },
           {
             "type": "command",
+            "command": "ccst hooks run correspondence-mirror",
+            "timeout": 5,
+            "statusMessage": "Checking whether correspondence needs mirroring..."
+          },
+          {
+            "type": "command",
             "command": "ccst hooks run pdata-sync",
             "timeout": 10,
             "statusMessage": "Checking for cross-machine pdata updates..."

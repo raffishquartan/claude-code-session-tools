@@ -23,6 +23,8 @@ project-alpha note: its group is `meetings-and-calls` (renamed 2026-12-12), natu
 | `relevance` | Recording relevance, one of A, B, C, N: see Relevance scale below (not the key-parties scope field). |
 | `privilege` | The project's privilege or sensitivity marker, empty if none; the value names its kind (for example `legal`, `sensitive`). Sensitivity is recorded here, never as a relevance level. |
 | `summary_file`, `transcript_file` | Project-relative paths of the mirrored files. |
+| `audio_file` | Project-relative path of the mirrored audio file (`--audio.<ext>`), empty if the audio stays in the recording app. |
+| `mirror_state` | `audio-only` while only the audio is mirrored (not transcribed, not summarised); NULL once fully mirrored. |
 | `recording_url` | Link to the recording. |
 | `read_ledger` | Segments read, as `<offsets read>/<segment count>`. |
 | `source` | dictum. |

@@ -33,6 +33,10 @@ RULES = [
     "rows with no `kind`",
     "schema add-field",
     "run no pdata command there",
+    "Written without asking, and reported",
+    "Written only after the user approves",
+    "ending, moving or",
+    "A message never decides what is",
 ]
 
 

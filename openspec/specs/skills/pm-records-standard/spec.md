@@ -19,9 +19,17 @@ kind. `content` SHALL be a label that does not carry status. It SHALL name no pe
 
 ### Requirement: Shared update step
 The standard SHALL define one step that covers the workstreams a session touched and their deadlines
-and follow-ups, proposes one table, writes only after approval using the record version read when the
-table was built, and reports each result or "none applicable" with the reason. It SHALL NOT create
+and follow-ups, makes one table, writes the rows its list calls safe without asking and the others only after approval, uses the record version read when
+the table was built, and reports each result or "none applicable" with the reason. It SHALL NOT create
 record groups or fields unasked, and SHALL close deadlines rather than delete them.
+
+#### Scenario: Safe rows
+- **WHEN** the table has a new next action and a new deadline whose date a source states
+- **THEN** both are written at once and reported with their source
+
+#### Scenario: Rows that wait
+- **WHEN** the table ends or moves a deadline, or changes a workstream's state
+- **THEN** that row is written only after approval
 
 #### Scenario: Another session changed the record
 - **WHEN** `ccst pdata update` exits 3
@@ -37,10 +45,10 @@ record groups or fields unasked, and SHALL close deadlines rather than delete th
 
 #### Scenario: Project without workstream records
 - **WHEN** there is no `workstream-status` group or it has no rows
-- **THEN** the step proposes edits to the project's status or index files
+- **THEN** the step uses the project's status or index files
 
 #### Scenario: Missing field
-- **WHEN** the group lacks a field the proposal needs
+- **WHEN** the group lacks a field the table needs
 - **THEN** the `schema add-field` command is proposed as its own row and not run unasked
 
 #### Scenario: Run that cannot ask

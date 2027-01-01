@@ -25,7 +25,7 @@ Typical sources are email accounts, case or customer portals, messaging apps (Wh
 
 ## Hard stops
 
-- **The new skill is read only on the source** unless the user states otherwise for this source. Never send, delete, label or mark anything in the source.
+- **The new skill is read only on the source** unless the user states otherwise for this source. Never send, delete, label or mark anything in the source. The one exception is a mail source's two mirror labels (`pm-project-mirror-reference/references/closeout.md` section 8).
 - **A verdict comes before any write** in the new skill, and it says so as a hard stop.
 - **Never invent access.** If one real read of one real unit is not proven, stop at phase 3 and report what is missing.
 - **No personal details in the new skill's text or tests**: examples use invented names and the placeholder projects (`project-alpha`, `project-bravo`).

@@ -18,13 +18,14 @@ archived items), status (archived, scheduled, unsure, rejected), reason, basis
 (required for archived).
 
 Recording item: id, start ("yyyy-MM-dd HH:mm"), duration_min, participants,
-topic, paths (absolute), pdata_ids, original, status (mirrored, ready,
-not-ready, skipped), reason.
+topic, paths (absolute), pdata_ids, original, status (mirrored, audio-only,
+ready, not-ready, skipped), reason. audio-only is a recording whose audio is
+mirrored without a transcript or a summary.
 
 Recording items in the second table may also carry row (int), class, people
 and link; the table shows row, id, start, duration_min, topic, people, class,
-reason and original. A mirrored recording needs a non-empty pdata_ids list and
-original.
+reason and original. A mirrored or audio-only recording needs a non-empty
+pdata_ids list and original.
 
 Triage input adds considered_count (int, at least suggested + unsure) and
 candidates are the ids of the suggested and unsure items. Triage item: id, row
@@ -50,7 +51,7 @@ GMAIL_PREFIX = "https://mail.google.com/"
 
 MAIN_STATUSES = {
     "correspondence": ("archived", "scheduled"),
-    "recording": ("mirrored",),
+    "recording": ("mirrored", "audio-only"),
     "triage": ("suggested",),
 }
 SECOND_STATUSES = {
@@ -68,7 +69,7 @@ MAIN_COLUMNS = {
     "recording": [
         ("id", "ID"), ("start", "Start"), ("duration_min", "Min"),
         ("participants", "Participants"), ("topic", "Topic"), ("paths", "Files"),
-        ("pdata_ids", "pdata ids"), ("original", "Original"),
+        ("pdata_ids", "pdata ids"), ("original", "Original"), ("status", "Status"),
     ],
     "triage": [
         ("row", "Row"), ("id", "ID"), ("start", "Start"), ("duration_min", "Min"),
@@ -176,9 +177,9 @@ def _validate_item(kind: str, item: Any) -> str:
             not isinstance(item["row"], int) or isinstance(item["row"], bool)
         ):
             raise _fail(item_id, "row must be an integer")
-        if status == "mirrored":
+        if status in MAIN_STATUSES[kind]:
             if not isinstance(item.get("pdata_ids"), list) or not item["pdata_ids"]:
-                raise _fail(item_id, "mirrored item needs a non-empty pdata_ids list")
+                raise _fail(item_id, f"{status} item needs a non-empty pdata_ids list")
             if not _text(item.get("original")):
                 raise _fail(item_id, "original is required")
         if status in MAIN_STATUSES[kind] and not isinstance(value, list):

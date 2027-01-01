@@ -256,7 +256,7 @@ class RecordingTests(Base):
         self.assertIn("Weekly sync", out)
         self.assertIn("/example/project/meetings/2026.03.05-sync.md", out)
         self.assertIn("Still transcribing", out)
-        self.assertIn("Reconciliation: 4 candidates = 1 mirrored + 1 ready + 1 not-ready + 1 skipped", out)
+        self.assertIn("Reconciliation: 4 candidates = 1 mirrored + 0 audio-only + 1 ready + 1 not-ready + 1 skipped", out)
         self.assertTrue(out.rstrip().endswith("Mirror complete."))
 
     def test_optional_fields_missing(self) -> None:
@@ -288,6 +288,16 @@ class RecordingTests(Base):
         doc["candidates"].append("r5")
         self.assert_rejected(doc, "r5")
 
+
+    def test_audio_only_is_listed_as_mirrored_with_its_status(self) -> None:
+        doc = rec_doc()
+        doc["items"][0]["status"] = "audio-only"
+        r = run(doc)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("| audio-only |", r.stdout.split("## Not mirrored")[0])
+        self.assertIn("0 mirrored + 1 audio-only", r.stdout)
+        doc["items"][0]["pdata_ids"] = []
+        self.assert_rejected(doc, "audio-only item needs a non-empty pdata_ids list")
 
     def test_mirrored_needs_pdata_ids(self) -> None:
         for bad in (None, []):
