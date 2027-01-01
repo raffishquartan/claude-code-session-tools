@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.16.0] - 2027-01-01
+
+### Changed
+
+- **The copy that `>lss` keeps in a session's `working/` folder is named `lss-MESG<N>-<original name>`.** N is the number of the reply to that
+  message, so you can see which message each screenshot belongs to. It needs replies that start with a `RESP<N>` header under a line of 70 `#`; in
+  a session whose replies have none, the name stays `lss-<original name>`. A screenshot used in two messages is now kept twice.
+
 ## [6.15.1] - 2027-01-01
 
 ### Fixed

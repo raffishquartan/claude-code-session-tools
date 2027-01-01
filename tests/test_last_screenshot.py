@@ -157,11 +157,13 @@ def test_context_dir_but_no_image() -> None:
 
 # ---------- CLI entry point ----------
 
-def _run(prompt: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    prompt: str, env: dict[str, str] | None = None, **fields: str,
+) -> subprocess.CompletedProcess[str]:
     full_env = {**os.environ, **(env or {})}
     return subprocess.run(
         [sys.executable, "-m", "hooks.last_screenshot"],
-        input=json.dumps({"prompt": prompt, "session_id": "t", "cwd": "/tmp"}),
+        input=json.dumps({"prompt": prompt, "session_id": "t", "cwd": "/tmp", **fields}),
         capture_output=True, text=True, env=full_env,
     )
 
@@ -294,6 +296,88 @@ def test_copy_removes_partial_file_on_error(
     with pytest.raises(OSError, match="disk full"):
         copy_to_session(shot, session_dir / "working")
     assert list((session_dir / "working").iterdir()) == []
+
+
+# ---------- the message's number in the name ----------
+
+_LINE = "#" * 70
+
+
+def _reply(text: str, **fields: object) -> dict[str, object]:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}, **fields}
+
+
+def _header(number: int) -> str:
+    return f"{_LINE}\nRESP{number} - 2026-01-02 10:00\n\n- {number}.1 Done."
+
+
+def _transcript(folder: Path, *records: dict[str, object]) -> Path:
+    path = folder / "transcript.jsonl"
+    path.write_text("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in records))
+    return path
+
+
+@pytest.mark.parametrize(("records", "number"), [
+    ([], 1),
+    ([{"type": "user", "message": {"content": _header(8)}}], 1),
+    ([_reply(_header(3)), _reply(_header(4))], 5),
+    ([_reply("Starting.\n\n" + _header(1)), _reply("no header here")], 2),
+    ([_reply(_header(12)), _reply(_header(2))], 13),
+    ([_reply(_header(2)), _reply(f"As in:\n```\n{_header(9)}\n```\nand RESP40 - so")], 3),
+    ([_reply(_header(2)), _reply(_header(9), isSidechain=True)], 3),
+    ([_reply("Hello."), _reply("RESP is not a header")], None),
+])
+def test_the_number_is_the_one_the_reply_will_have(
+    tmp_path: Path, records: list[dict[str, object]], number: int | None,
+) -> None:
+    assert last_screenshot.message_number(_transcript(tmp_path, *records)) == number
+
+
+def test_a_line_still_being_written_is_skipped(tmp_path: Path) -> None:
+    path = _transcript(tmp_path, _reply(_header(3)))
+    with path.open("a") as out:
+        out.write(json.dumps(_reply(_header(4)), separators=(",", ":"))[:-9])
+    assert last_screenshot.message_number(path) == 4
+
+
+def test_a_transcript_that_does_not_exist_yet_is_the_first_message(tmp_path: Path) -> None:
+    assert last_screenshot.copy_prefix(str(tmp_path / "absent.jsonl")) == "lss-MESG1"
+
+
+@pytest.mark.parametrize("value", [None, "", 7])
+def test_without_a_transcript_the_name_has_no_number(value: object) -> None:
+    assert last_screenshot.copy_prefix(value) == "lss"
+
+
+def test_a_transcript_that_cannot_be_read_gives_a_name_without_a_number(tmp_path: Path) -> None:
+    assert last_screenshot.copy_prefix(str(tmp_path)) == "lss"  # a folder
+
+
+def test_a_transcript_that_blocks_gives_a_name_without_a_number(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    def block(_path: Path) -> int:
+        signal.pause()
+        return 1
+
+    monkeypatch.setattr(last_screenshot, "_READ_LIMIT_SECONDS", 0.05)
+    monkeypatch.setattr(last_screenshot, "message_number", block)
+    assert last_screenshot.copy_prefix(str(tmp_path / "x")) == "lss"
+
+
+def test_the_same_screenshot_in_two_messages_gives_two_copies(session_dir: Path, shot: Path) -> None:
+    working = session_dir / "working"
+    names = [copy_to_session(shot, working, prefix).name for prefix in ("lss-MESG2", "lss-MESG3", "lss-MESG3")]
+    assert names == [f"lss-MESG2-{shot.name}", f"lss-MESG3-{shot.name}", f"lss-MESG3-{shot.name}"]
+
+
+def test_cli_puts_the_number_in_the_name(tmp_path: Path, session_dir: Path, shot: Path) -> None:
+    transcript = _transcript(tmp_path, _reply(_header(4)))
+    r = _run("see >lss", {
+        "CCST_SCREENSHOT_DIR": str(shot.parent), "CLD_SESSION_DIR": str(session_dir),
+    }, transcript_path=str(transcript))
+    copy = session_dir / "working" / f"lss-MESG5-{shot.name}"
+    assert copy.is_file() and str(copy) in _context(r)
 
 
 # ---------- copy, through the CLI ----------
@@ -469,7 +553,7 @@ def test_blocked_copy_is_abandoned_and_the_path_still_given(
     assert signal.getitimer(signal.ITIMER_REAL)[0] == 0
 
 
-def test_copy_limit_is_below_the_hook_timeout() -> None:
+def test_the_limits_are_below_the_hook_timeout() -> None:
     bundle = json.loads(
         (Path(__file__).parents[1] / "src/cc_session_tools/config/hooks-bundle.json").read_text()
     )
@@ -478,4 +562,5 @@ def test_copy_limit_is_below_the_hook_timeout() -> None:
         for groups in bundle["hooks"].values() for group in groups for hook in group["hooks"]
         if hook["command"] == "ccst hooks run last-screenshot"
     ]
-    assert timeouts and last_screenshot._COPY_LIMIT_SECONDS <= min(timeouts) - 2
+    limits = last_screenshot._READ_LIMIT_SECONDS + last_screenshot._COPY_LIMIT_SECONDS
+    assert timeouts and limits <= min(timeouts) - 1

@@ -889,7 +889,9 @@ These keep the rest of CCST working without any action from you:
 - `last-screenshot` - type `>lss` in a prompt and Claude gets the path of your newest
   screenshot (set `CCST_SCREENSHOT_DIR`; several directories may be separated by `:`). In a
   `ccd`/`ccr` session the screenshot is also copied to the session's `working/` folder as
-  `lss-<original name>`, so it is still there after you clear your screenshots. Nothing is
+  `lss-MESG<N>-<original name>`, so it is still there after you clear your screenshots. N is the number
+  of the reply to your message: `>lss` sent after `RESP4` gives `lss-MESG5-...`. That needs replies that start with a line
+  of 70 `#` and then `RESP<N> - `; without them the name is `lss-<original name>`. Nothing is
   overwritten: a different file with that name is kept and the copy gets a suffix (`-2`, `-3`, ...).
   Merely mentioning `>lss` makes a copy too. **Screenshots can hold private information, and CCST does
   not make git ignore `cc-sessions/`:** in a repository that does not ignore it, `git add -A` stages

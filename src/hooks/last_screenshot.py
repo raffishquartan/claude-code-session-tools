@@ -5,8 +5,10 @@ the newest screenshot plus a note telling Claude whether to read it. Text only;
 the image enters context only if Claude then calls Read. Always exits 0.
 
 In a ccd/ccr session (``CLD_SESSION_DIR``) the screenshot is also copied to the
-session's ``working/`` folder as ``lss-<original name>``, so that it outlives
-the screenshot folder. The copy never replaces an existing file.
+session's ``working/`` folder as ``lss-MESG<N>-<original name>``, so that it
+outlives the screenshot folder. N is the number that the reply to this message
+will have, where replies start with a numbered ``RESP<N>`` header. The copy never
+replaces an existing file.
 
 The screenshot directory comes from the ``CCST_SCREENSHOT_DIR`` environment
 variable, which may list several directories separated by ``os.pathsep`` - the
@@ -34,8 +36,11 @@ from types import FrameType
 _TOKEN = re.compile(r"(?<![A-Za-z0-9])>lss(?![A-Za-z0-9])")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg"}
 _STALE_SECONDS = 10 * 60
-# Well below the hook's 5 second timeout, so the note is still emitted when a copy blocks.
+# Together well below the hook's 5 second timeout, so the note is still emitted when both block.
+_READ_LIMIT_SECONDS = 1.0
 _COPY_LIMIT_SECONDS = 3.0
+_REPLY_HEADER = re.compile(r"^#{70}\nRESP(\d{1,6}) - ", re.MULTILINE)
+_CODE_BLOCK = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.MULTILINE | re.DOTALL)
 
 
 def find_token(text: str) -> bool:
@@ -108,15 +113,55 @@ def _same_content(shot: Path, existing: Path) -> bool:
         return False
 
 
-def copy_to_session(shot: Path, working_dir: Path) -> Path:
-    """Copy ``shot`` to ``working_dir`` as ``lss-<name>`` and return the copy's path.
+def message_number(transcript: Path) -> int | None:
+    """The number the reply to the current message will have: one above the highest so far.
+
+    1 when there is no reply yet, and None when the replies so far have no numbered header.
+    """
+    highest, replied = 0, False
+    try:
+        lines = transcript.open("rb")
+    except FileNotFoundError:
+        return 1  # Claude Code creates it with the first message
+    with lines:
+        for line in lines:
+            if b'"assistant"' not in line:
+                continue
+            if b"RESP" not in line:
+                replied = True
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue  # a line that is still being written
+            if record.get("type") != "assistant" or record.get("isSidechain"):
+                continue
+            replied = True
+            for block in record["message"]["content"]:
+                if block["type"] == "text":
+                    numbers = _REPLY_HEADER.findall(_CODE_BLOCK.sub("", block["text"]))
+                    highest = max([highest, *map(int, numbers)])
+    return highest + 1 if highest or not replied else None
+
+
+def copy_prefix(transcript: object) -> str:
+    """What the name of a copy starts with, for the hook input's ``transcript_path``."""
+    number = None
+    if isinstance(transcript, str) and transcript:
+        with contextlib.suppress(OSError), _time_limit(_READ_LIMIT_SECONDS):
+            number = message_number(Path(transcript))
+    return "lss" if number is None else f"lss-MESG{number}"
+
+
+def copy_to_session(shot: Path, working_dir: Path, prefix: str = "lss") -> Path:
+    """Copy ``shot`` to ``working_dir`` as ``<prefix>-<name>`` and return the copy's path.
 
     An existing copy with identical content is returned as it is. A name taken
     by anything else is left alone and the next numeric suffix is tried. Raises
     OSError if the copy cannot be made, leaving no partial file.
     """
     working_dir.mkdir(exist_ok=True)
-    target = working_dir / f"lss-{shot.name}"
+    target = working_dir / f"{prefix}-{shot.name}"
     suffix = 1
     while True:
         try:
@@ -127,7 +172,7 @@ def copy_to_session(shot: Path, working_dir: Path) -> Path:
             if _same_content(shot, target):
                 return target
             suffix += 1
-            target = working_dir / f"lss-{shot.stem}-{suffix}{shot.suffix}"
+            target = working_dir / f"{prefix}-{shot.stem}-{suffix}{shot.suffix}"
     try:
         with dst, shot.open("rb") as src:
             shutil.copyfileobj(src, dst)
@@ -254,9 +299,10 @@ def main(argv: list[str] | None = None) -> int:
     copy_failed = False
     working_dir = session_working_dir()
     if shot is not None and working_dir is not None:
+        prefix = copy_prefix(data.get("transcript_path"))
         try:
             with _time_limit(_COPY_LIMIT_SECONDS):
-                copy = copy_to_session(shot, working_dir)
+                copy = copy_to_session(shot, working_dir, prefix)
         except OSError as exc:
             copy_failed = True
             print(
