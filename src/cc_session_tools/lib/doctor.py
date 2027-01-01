@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cc_session_tools import DISTRIBUTION_NAME
-from cc_session_tools.lib import bun_tools, git_hooks, hooks_path, update_check
+from cc_session_tools.lib import bun_tools, git_hooks, global_ignore, hooks_path, update_check
 from cc_session_tools.lib import claude_md_offer
 from cc_session_tools.lib.claude_md_install import (
     OPTIONAL_SECTIONS,
@@ -642,6 +642,41 @@ def _commit_hooks_result(hooks: list[git_hooks.HookFile]) -> CheckResult:
     if unread:
         reason += f"; git could not read {unread} repositories"
     return CheckResult(name=name, status=Status.OK, reason=reason)
+
+
+def check_global_ignore() -> list[CheckResult]:
+    """FAIL when the user's global git ignore file lacks the present block. WARN when git tracks files that the block
+    matches: ignoring a file does not stop git from tracking it."""
+    name = "git:ignore"
+    off = global_ignore.switched_off()
+    try:
+        change = global_ignore.plan()
+    except global_ignore.Problem as problem:
+        if off or isinstance(problem, global_ignore.NoGit):
+            return [CheckResult(name, Status.OK, f"off ({global_ignore.SWITCH})" if off else str(problem))]
+        return [CheckResult(name, Status.FAIL, (
+            f"git may show the files that ccst makes, such as cc-sessions/, as new: {problem}. Then run "
+            f"`ccst install-everything --apply`, or set {global_ignore.SWITCH}=0"
+        ))]
+    if off:
+        left = change.state is not global_ignore.State.MISSING
+        stays = f", but the block stays in {change.path} until `ccst git-ignore uninstall --apply`" if left else ""
+        return [CheckResult(name, Status.OK, f"off ({global_ignore.SWITCH}){stays}")]
+    if change.state is global_ignore.State.CURRENT:
+        results = [CheckResult(name, Status.OK, f"the block in {change.path} is up to date")]
+    else:
+        results = [CheckResult(name, Status.FAIL, (
+            f"the block that makes git ignore the files that ccst makes, such as cc-sessions/, is {change.state.value} in "
+            f"{change.path}. `ccst install-everything --apply` puts it right"
+        ))]
+    name = "git:ignored-but-tracked"
+    if found := global_ignore.tracked(global_ignore.folders(), global_ignore.patterns(), change.new):
+        return [*results, CheckResult(name, Status.WARN, (
+            f"git tracks files that ccst makes for itself in {len(found)} folder(s): {_first_three(found)}. List them with "
+            "`git ls-files -ci --exclude-standard`. To stop tracking one and keep it on disk: `git rm -r --cached <path>`. To keep "
+            "them in git, add the pattern with a ! before it, for example !cc-sessions/, to that folder's .gitignore"
+        ))]
+    return [*results, CheckResult(name, Status.OK, "git tracks no file that ccst makes for itself")]
 
 
 def _first_three(paths: list[Path]) -> str:
@@ -1763,8 +1798,8 @@ def run_all_checks(
     self_improvement_backlog:
         The self-improvement backlog; when None, the loop set-up check is skipped.
     git_directory:
-        Where to check git's core.hooksPath; when None, that check and the one on commit hooks
-        are skipped.
+        Where to check git's core.hooksPath; when None, that check and the ones on commit hooks
+        and on the global ignore file are skipped.
     muted_repos:
         Repositories the check on commit hooks is muted for: it reports them apart from the others.
     """
@@ -1817,6 +1852,7 @@ def run_all_checks(
     if git_directory is not None:
         results.append(check_hooks_path(git_directory))
         results.extend(check_commit_hooks(env.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"), muted_repos=muted_repos))
+        results.extend(check_global_ignore())
 
     results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))

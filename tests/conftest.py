@@ -79,8 +79,10 @@ def _clean_session_root_env(monkeypatch, tmp_path_factory):
     # name their real hooks folder. Tests of the hooks turn the step on and set a configuration of their own.
     monkeypatch.setenv("CCST_GIT_HOOKS", "0")
     git_config = tmp_path_factory.mktemp("git-config") / "config"
-    git_config.touch()
+    # Without this setting git reads the ignore file in the developer's home, and install-everything would write to it.
+    git_config.write_text(f'[core]\n\texcludesFile = "{git_config.with_name("ignore")}"\n')
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(git_config))
+    monkeypatch.setenv("CCST_GIT_IGNORE", "0")
     # The update notice spawns a lookup child when stderr is a terminal (e.g. `pytest -s`),
     # which would reach real PyPI and the real store. Off for the whole suite, in-process
     # and in subprocesses alike; tests of the notice pass env= explicitly.

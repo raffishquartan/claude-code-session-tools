@@ -1,0 +1,243 @@
+"""Keeps a block in the user's global git ignore file that names the files CCST makes in projects and repos.
+
+Only the block is ever changed. It goes above the user's lines: in an ignore file the last match wins, so a line of the user's,
+``!cc-sessions/`` included, keeps its effect. The file is handled as bytes, because its other lines can be in any encoding.
+"""
+from __future__ import annotations
+
+import enum
+import hashlib
+import os
+import re
+import shutil
+import tempfile
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from cc_session_tools.lib import orch, projects
+from cc_session_tools.lib.git_hooks import run_git, turned_off
+from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, data_home
+from cc_session_tools.lib.pdata import init_paths
+from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
+from cc_session_tools.lib.pdata.reorganize import REORGANIZE_WRITE_LOG_FILENAME
+from cc_session_tools.lib.pdata.write_log import LOG_FILENAME as INIT_WRITE_LOG_FILENAME
+
+# Starts the lines an automatic install passes on; the rest of its output is not shown.
+NOTE = "git ignore:"
+SWITCH = "CCST_GIT_IGNORE"
+DUMPS = f"{DUMP_ROOT_DIR_NAME}/"
+_START, _END = b"# CCST START", b"# CCST END"
+_BOM = b"\xef\xbb\xbf"
+# The digest of each block text a release wrote, the present one last. A block with another text was edited by hand.
+_RELEASED = ("24ced1a92253a9156d9b2c2eabe485208ef880322424582d26e55ba5c708b6f8",)
+
+
+class Problem(Exception):
+    """Why the file cannot be used, as a sentence for the user."""
+
+
+class NoGit(Problem):
+    pass
+
+
+class State(enum.Enum):
+    MISSING = "missing"
+    CURRENT = "current"
+    OLD = "old"  # what an earlier release wrote
+    EDITED = "edited by hand"
+
+
+@dataclass(frozen=True, slots=True)
+class Change:
+    path: Path  # as git names it; can be a link
+    state: State
+    old: bytes | None  # None when there is no file
+    new: bytes
+
+
+def switched_off() -> bool:
+    return turned_off(SWITCH)
+
+
+def patterns() -> tuple[str, ...]:
+    """Without a leading slash, so that they also match when a whole root is one repository."""
+    prompts = f"**/{Path(orch.PROMPT_RELPATH).parent}"
+    return (
+        f"{SESSIONS_DIR_NAME}/",
+        DUMPS,
+        f"{init_paths.MIGRATED_ARCHIVE_DIRNAME}/",
+        init_paths.PROPOSAL_FILENAME,
+        init_paths.LEGACY_PROPOSAL_FILENAME,
+        INIT_WRITE_LOG_FILENAME,
+        REORGANIZE_WRITE_LOG_FILENAME,
+        f"{init_paths.REHEARSAL_DB_DIRNAME}/",
+        f"{init_paths.REHEARSAL_BACKUP_DIRNAME}/",
+        f"**/{orch.DRAFT_RELPATH}",
+        f"{prompts}/{orch.PROMPT_BACKUP_PREFIX}*{orch.PROMPT_BACKUP_SUFFIX}",
+        f"{prompts}/{orch.PROMPT_SCRATCH_PREFIX}*{orch.PROMPT_SCRATCH_SUFFIX}",
+        ".worktrees/",
+    )
+
+
+def block() -> str:
+    return "\n".join((
+        _START.decode(),
+        "# Files that ccst makes for itself in projects and repos. Edits between these markers are replaced.",
+        "# To keep one in git, add it to that repository's .gitignore with a ! before it, for example !cc-sessions/",
+        *patterns(),
+        _END.decode(),
+        "",
+    ))
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# ---------- finding the file ----------
+
+
+def _find() -> Path:
+    """The ignore file that git reads in every repository of the user's. It need not exist."""
+    # Asked from "/", where a setting for one repository does not count.
+    answer = run_git("-C", "/", "config", "--show-scope", "--type=path", "--get", "core.excludesFile")
+    if answer is None:
+        raise Problem("git gave no answer") if shutil.which("git") else NoGit("git is not installed")
+    if answer.returncode == 1:
+        config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+        path, source = Path(config) / "git" / "ignore", "XDG_CONFIG_HOME"
+    elif answer.returncode != 0:
+        raise Problem(f"git cannot read core.excludesFile ({answer.stderr.strip()})")
+    else:
+        scope, _, value = answer.stdout.removesuffix("\n").partition("\t")
+        if scope == "system":
+            raise Problem(
+                f"core.excludesFile is set for the whole machine, to {value}. Name a file of your own with "
+                "`git config --global core.excludesFile <file>`"
+            )
+        if not value:
+            raise Problem("core.excludesFile is empty, so git reads no global ignore file")
+        path, source = Path(value), "core.excludesFile"
+    if not path.is_absolute():
+        raise Problem(f"{source} gives the relative path {path}, which is another file in each folder")
+    return path
+
+
+def _read(path: Path) -> bytes | None:
+    """The file's content, or None when there is none."""
+    if not os.path.lexists(path):
+        return None
+    if not os.path.exists(path):
+        raise Problem(f"{path} is a link to {os.path.realpath(path)}, which does not exist or cannot be reached")
+    if not path.is_file():
+        raise Problem(f"{path} is not a regular file")
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise Problem(f"{path} cannot be read ({exc.strerror})") from exc
+
+
+# ---------- the block in it ----------
+
+
+def _split(path: Path, content: bytes) -> tuple[bytes, bytes | None, bytes]:
+    """What is before the block, the block, or None, and what is after it."""
+    lines = re.findall(rb"[^\n]*\n|[^\n]+", content)
+    marks = [(line.strip(), at) for at, line in enumerate(lines) if line.strip() in (_START, _END)]
+    if not marks:
+        return b"", None, content
+    if [mark for mark, _ in marks] != [_START, _END]:
+        raise Problem(
+            f"the lines `{_START.decode()}` and `{_END.decode()}` in {path} are not one pair, so it is not clear what belongs to ccst. "
+            "Delete those lines and the patterns of ccst between them"
+        )
+    start, end = marks[0][1], marks[1][1] + 1
+    return b"".join(lines[:start]), b"".join(lines[start:end]), b"".join(lines[end:])
+
+
+def _state(found: bytes | None) -> State:
+    if found is None:
+        return State.MISSING
+    text = found.replace(b"\r\n", b"\n").decode(errors="replace").rstrip("\n") + "\n"
+    if text == block():
+        return State.CURRENT
+    return State.OLD if digest(text) in _RELEASED else State.EDITED
+
+
+def plan(*, remove: bool = False) -> Change:
+    """What the file is and would become with the present block in it, or without any. Raises Problem when it cannot be used."""
+    path = _find()
+    old = _read(path)
+    content = old or b""
+    mark = _BOM if content.startswith(_BOM) else b""
+    before, found, after = _split(path, content.removeprefix(_BOM))
+    state = _state(found)
+    text = b"" if remove else block().encode()
+    if b"\r\n" in (found or after).partition(b"\n")[0] + b"\n":
+        text = text.replace(b"\n", b"\r\n")
+    new = content if state is State.CURRENT and not remove else mark + before + text + after
+    return Change(path, state, old, new)
+
+
+def write(change: Change) -> Path | None:
+    """Put the new content in place and return the copy kept of the old file, if there was one."""
+    try:
+        return _write(change)
+    except OSError as exc:
+        raise Problem(f"{change.path} cannot be written ({exc})") from exc
+
+
+def _write(change: Change) -> Path | None:
+    target = Path(os.path.realpath(change.path))
+    if change.old is None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as file:  # never replaces a file that appeared meanwhile
+            file.write(change.new)
+        return None
+    if not os.access(target, os.W_OK):
+        raise Problem(f"{change.path} is read-only")
+    copy = data_home() / "git-ignore-backups" / f"{target.name}-{hashlib.sha256(change.old).hexdigest()[:12]}"
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(change.old)
+    shutil.copymode(target, copy)
+    if target.stat().st_nlink > 1:  # a new file would leave the other names with the old text
+        target.write_bytes(change.new)
+        return copy
+    scratch = target.with_name(f".{target.name}.ccst-new")
+    try:
+        scratch.write_bytes(change.new)
+        shutil.copymode(target, scratch)
+        scratch.replace(target)
+    finally:
+        scratch.unlink(missing_ok=True)
+    return copy
+
+
+# ---------- what it does in projects and repos ----------
+
+
+def folders() -> list[Path]:
+    """Every project and repo, or none when a root cannot be listed: what is asked about them is only advice."""
+    try:
+        return list(projects.all_refs().values())
+    except OSError:
+        return []
+
+
+def tracked(places: Iterable[Path], names: Sequence[str], ignore_file: bytes) -> list[Path]:
+    """Those of *places* where git tracks files that match *names* and that it would ignore with *ignore_file* as the global one."""
+    specs = [f":(glob)**/{name.removeprefix('**/')}{'**' if name.endswith('/') else ''}" for name in names]
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "ignore"
+        file.write_bytes(ignore_file)
+        command = ("-c", f"core.excludesFile={file}", "ls-files", "--cached", "--ignored", "--exclude-standard", "--", *specs)
+        answers = ((place, run_git("-C", str(place), *command)) for place in places)
+        return [place for place, answer in answers if answer is not None and answer.returncode == 0 and answer.stdout]
+
+
+def notes_not_ignored(folder: Path) -> bool:
+    """Whether *folder* is in a git work tree where no rule covers its session notes. With ``-v`` git also names a rule that
+    starts with ``!``: the user has chosen to keep them."""
+    answer = run_git("-C", str(folder), "check-ignore", "-v", SESSIONS_DIR_NAME, f"{SESSIONS_DIR_NAME}/x")
+    return answer is not None and answer.returncode == 1

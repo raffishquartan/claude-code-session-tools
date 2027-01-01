@@ -47,7 +47,11 @@ class HookFile:
 
 def switched_off() -> bool:
     """Whether ``CCST_GIT_HOOKS`` says, in either place, not to install the hooks."""
-    return any(value.strip().lower() in ("0", "false", "no", "off") for value in configured("CCST_GIT_HOOKS"))
+    return turned_off("CCST_GIT_HOOKS")
+
+
+def turned_off(name: str) -> bool:
+    return any(value.strip().lower() in ("0", "false", "no", "off") for value in configured(name))
 
 
 def configured(name: str) -> list[str]:
@@ -189,13 +193,18 @@ def remove_check(path: Path) -> None:
         _replace(path, without_check(text, path.name))
 
 
-def _git(*args: str) -> str | None:
+def run_git(*args: str) -> subprocess.CompletedProcess[str] | None:
+    """git's answer, whatever its exit code, or None when it cannot be run or takes too long."""
     env = {k: v for k, v in os.environ.items() if k not in _LOCAL_ENV}
     try:
-        result = subprocess.run(["git", *args], capture_output=True, text=True, timeout=10, env=env)
+        return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace", timeout=10, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _git(*args: str) -> str | None:
+    result = run_git(*args)
+    return result.stdout.strip() if result is not None and result.returncode == 0 else None
 
 
 def _hooks_folder(repo: Path) -> Path | None:

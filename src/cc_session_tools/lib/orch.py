@@ -34,6 +34,9 @@ from cc_session_tools.lib.sessions import session_is_empty_safe, session_name_ta
 
 PROMPT_RELPATH = "prompts/orchestration.md"
 DRAFT_RELPATH = "prompts/orchestration.draft.md"
+# What `init --force` makes beside the prompt: a copy of the old one, and for a moment the new one.
+PROMPT_BACKUP_PREFIX, PROMPT_BACKUP_SUFFIX = "orchestration.md.", ".bak"
+PROMPT_SCRATCH_PREFIX, PROMPT_SCRATCH_SUFFIX = ".orchestration.md.", ".tmp"
 # One read of the session's Read tool returns about 25,000 tokens (roughly 100 KiB); 64 KiB is what
 # it reliably holds in one call.
 MAX_PROMPT_BYTES = 65536
@@ -440,12 +443,12 @@ class InitResult:
 
 
 def _backup_path(directory: Path, now: datetime) -> Path:
-    base = f"orchestration.md.{now:%Y.%m.%d-%H%M}"
-    candidate = directory / f"{base}.bak"
+    base = f"{PROMPT_BACKUP_PREFIX}{now:%Y.%m.%d-%H%M}"
+    candidate = directory / f"{base}{PROMPT_BACKUP_SUFFIX}"
     number = 1
     while candidate.exists() or candidate.is_symlink():
         number += 1
-        candidate = directory / f"{base}-{number}.bak"
+        candidate = directory / f"{base}-{number}{PROMPT_BACKUP_SUFFIX}"
     return candidate
 
 
@@ -490,7 +493,7 @@ def _replace_with_backup(target: Path, prompts_dir: Path, text: str, now: dateti
     with target.open("rb") as source, backup.open("xb") as saved:
         saved.write(source.read())
     shutil.copymode(target, backup)
-    descriptor, scratch_name = tempfile.mkstemp(prefix=".orchestration.md.", suffix=".tmp", dir=prompts_dir)
+    descriptor, scratch_name = tempfile.mkstemp(prefix=PROMPT_SCRATCH_PREFIX, suffix=PROMPT_SCRATCH_SUFFIX, dir=prompts_dir)
     scratch = Path(scratch_name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
