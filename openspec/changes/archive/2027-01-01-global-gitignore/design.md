@@ -21,6 +21,15 @@ a dotfiles repository and link to it. It applies in every repository on the mach
 8. **`ccd` asks `git check-ignore -v`**, which also reports a rule with `!`. A user who wants `cc-sessions/` in git writes that line, and the note stops.
 9. **The step never fails the install.** A failed install is retried and reported at every command, and a file that only the user can repair must not cause that.
    Doctor FAILs instead.
+10. **Read again right before the replacement.** Asking git about every project takes seconds, and the user or a dotfiles tool can save the file in that time. The
+   update reads the file under a lock, and compares it once more just before the rename; after a change it starts again, at most three times. A save in the
+   instant between that comparison and the rename is still lost: no file system offers a replace that depends on the content.
+11. **The lock does not wait.** It is the one that the other parts of `ccst` use. The second of two installs says that another one is at work.
+12. **"Not checked" is not OK.** A folder in which git gives no answer is named, in install and in doctor. git is asked in English (`LC_ALL=C`), because only its message tells
+   "no repository here" from "a broken one".
+13. **Names that stay literals.** `.worktrees/` is made by sessions, not by code, so there is no constant to take it from. `cc-sessions` has the constant `SESSIONS_DIR_NAME`, which the
+   block and `ccd`, where the folder is made for a session, use; about 25 other places in the source (readers, hooks that run without the package, bundled scripts) still spell it out.
+   The name is on disk in every project, so it does not change, and a sweep over them is a change of its own.
 
 ## Risks
 

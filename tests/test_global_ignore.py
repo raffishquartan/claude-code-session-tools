@@ -17,7 +17,7 @@ from cc_session_tools.cli import ccd, ccst
 from cc_session_tools.lib import global_ignore, install_sync, orch
 from cc_session_tools.lib.doctor import CheckResult, Status, check_global_ignore
 from cc_session_tools.lib.pdata import dump, init_paths, reorganize, write_log
-from cc_session_tools.lib.paths import data_home
+from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, data_home
 from cc_session_tools.lib.proc_lock import exclusive_lock
 
 UNDO = "ccst git-ignore uninstall --apply"
@@ -108,10 +108,12 @@ def _install_everything(*, apply: bool = True, **targets: str) -> str:
 
 
 def _names_written() -> list[str]:
-    """A path of every kind that CCST writes into a project, from the code that writes it."""
-    backup = orch._backup_path(Path("prompts"), datetime(2027, 1, 1))
+    """A path of each kind that CCST is known to write into a project. The names come from the constants of the writing code; the
+    list itself is kept by hand, so a new kind of file has to be added here and to the block."""
+    prompts = Path(orch.PROMPT_RELPATH).parent
+    backup = orch._backup_path(prompts, datetime(2027, 1, 1))
     return [
-        "cc-sessions/20270101-x/working/WORKLOG.md",
+        f"{SESSIONS_DIR_NAME}/20270101-x/working/WORKLOG.md",
         f"{dump.DUMP_ROOT_DIR_NAME}/v4/latest.sql",
         f"{init_paths.MIGRATED_ARCHIVE_DIRNAME}/data.csv",
         init_paths.PROPOSAL_FILENAME,
@@ -122,8 +124,8 @@ def _names_written() -> list[str]:
         f"{init_paths.REHEARSAL_BACKUP_DIRNAME}/project-alpha.tar.gz",
         orch.DRAFT_RELPATH,
         str(backup),
-        f"prompts/{orch.PROMPT_SCRATCH_PREFIX}abc{orch.PROMPT_SCRATCH_SUFFIX}",
-        ".worktrees/x/README.md",
+        f"{prompts}/{orch.PROMPT_SCRATCH_PREFIX}abc{orch.PROMPT_SCRATCH_SUFFIX}",
+        ".worktrees/x/README.md",  # made by sessions, not by code
     ]
 
 

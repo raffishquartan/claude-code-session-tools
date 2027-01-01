@@ -206,7 +206,10 @@ ccst-pdata-reorganize-write.log
 # CCST END
 ```
 
-- **Which file**: the one your global `core.excludesFile` names, otherwise `~/.config/git/ignore`, which git reads without any setting. `ccst` changes no git setting.
+- **Which file**: the one your global `core.excludesFile` names, otherwise `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore` when that variable is not set.
+  git reads it without any setting. `ccst` changes no git setting.
+- **Not in a repository that reads another ignore file**, for example through `[includeIf "gitdir:..."]` with a `core.excludesFile` of its own. `ccst doctor` names
+  such repositories (`git:ignore` WARN). Copy the block into that file too; `ccst` does not keep it up to date there.
 - **Only the block changes.** Your own lines stay as they are and win over it, because the last match counts. A copy of the old file is kept in
   `~/.local/share/claude/git-ignore-backups/`. Put lines of your own outside the block: each upgrade renews it.
 - **Not ignored**, because you may want them in git: `CLAUDE.md`, `prompts/orchestration.md`, `correspondence/`, `meetings-and-calls/`, `workstreams/`
@@ -232,6 +235,11 @@ Name the folder (`rg <text> cc-sessions`), or search session notes with `ccs --c
 | Message | Fix |
 | --- | --- |
 | `git:ignore` FAIL: the block is `missing`, `old` or `edited by hand` | `ccst install-everything --apply` |
+| `git:ignore` WARN: `git reads another ignore file in ...` | copy the block into the file that `git -C <folder> config --show-origin core.excludesFile` names, or add `cc-sessions/` to that folder's `.gitignore` |
+| `git:ignored-but-tracked` WARN, or install: a folder was `not checked` | `git -C <folder> status` says why. For `dubious ownership`, follow git's advice if you trust the folder |
+| `another ccst is changing the file`, or `... keeps changing while ccst updates it` | wait until the other program has finished, then run `ccst git-ignore install --apply` |
+| `git is too old ...` | update git to 2.26 or later |
+| `core.excludesFile does not come from your global settings` | run the command again without `git -c core.excludesFile=...`, or without the `GIT_CONFIG_COUNT` setting |
 | `... is a link to ..., which does not exist or cannot be reached` | restore the file the link names, or remove the link |
 | `... is not a regular file`, `... cannot be read`, `... is read-only`, `... cannot be written` | repair the file or its permissions. If a tool deploys it, put the block in that tool's source, or turn this off |
 | `core.excludesFile is set for the whole machine` | copy the lines you need to a file of your own and name it: `git config --global core.excludesFile ~/.config/git/ignore` |
