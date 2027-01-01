@@ -2615,3 +2615,16 @@ def test_doctor_checks_the_projects_in_every_folder(tmp_path: Path) -> None:
     (tmp_path / "work").mkdir()
     (result,) = check_pending_pdata_migration([tmp_path / "work", tmp_path / "cc"])
     assert (result.name, result.status) == ("pdata-init:pending:project-alpha", Status.WARN)
+
+
+@pytest.mark.parametrize(("env", "status", "says"), [
+    ({}, Status.OK, "could not be checked: ask"),
+    ({"CCST_REVIEW_BLOCK": "1", "CCST_REVIEW_UNAVAILABLE": "block"}, Status.OK, "dangerous: block; could not be checked: block"),
+    ({"CCST_REVIEW_UNAVAILABLE": "never"}, Status.WARN, "'never' is not one of ask, allow, block"),
+    ({"CCST_ENFORCE_8DIGIT": "warn", "CCST_REVIEW_UNAVAILABLE": "block"}, Status.OK, "could not be checked: allow"),
+])
+def test_security_review_settings_are_shown(env: dict[str, str], status: Status, says: str) -> None:
+    from cc_session_tools.lib.doctor import check_security_review
+
+    result = check_security_review({"env": env})
+    assert result.status is status and says in result.reason

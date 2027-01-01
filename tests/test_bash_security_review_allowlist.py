@@ -189,7 +189,8 @@ def test_mismatch_with_unavailable_review_leaves_the_entry_alone(
     script.write_text("print('v2')\n")
     mocker.patch.object(bsr, "call_claude", return_value=(None, "timeout after 30s"))
 
-    bsr.run(_fire(project))
+    with pytest.raises(bsr.ReviewUnavailable):
+        bsr.run(_fire(project))
 
     assert cache_mod.allowlist_get(str(script.resolve())) == original
 

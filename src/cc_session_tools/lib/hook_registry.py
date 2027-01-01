@@ -41,7 +41,7 @@ HOOK_VERBS: dict[str, str] = {
 
 
 HOOK_DESCRIPTIONS: dict[str, str] = {
-    "bash-hard-deny": "Hard-deny gate for Bash: blocks deletes (except inside the session's own scratchpad), delete-by-move, gh/curl mutations, sudo, opentabs self-approval, telemetry-log reads (telemetry.db/fires.jsonl); names the rule in each refusal and logs it to telemetry; then reviews what is left (tiered: allowlist, heuristics, model; CCST_REVIEW_BLOCK=1 lets a dangerous verdict block) and auto-allows it (PreToolUse, Bash)",
+    "bash-hard-deny": "Hard-deny gate for Bash: blocks deletes (except inside the session's own scratchpad), delete-by-move, gh/curl mutations, sudo, opentabs self-approval, telemetry-log reads (telemetry.db/fires.jsonl); names the rule in each refusal and logs it to telemetry; then reviews what is left (tiered: allowlist, heuristics, model; CCST_REVIEW_BLOCK=1 lets a dangerous verdict block, CCST_REVIEW_UNAVAILABLE says what happens when it cannot check: ask, allow or block) and auto-allows it (PreToolUse, Bash)",
     "marker-allow": "Auto-approves a bare `touch` of a skill marker under ~/.cache/claude/markers/ (PreToolUse, Bash)",
     "confirm-8digit": "Enforces an 8-digit confirmation gate before risky tool calls",
     "after-response": "Touches a .last-active sentinel so `ccs --order-by active` can sort by recency",

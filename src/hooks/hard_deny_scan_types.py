@@ -347,6 +347,12 @@ class _Scan:
     functions: set[str] = field(default_factory=set)
     piped_names: set[str] = field(default_factory=set)
     reads_inherited_stdin: bool = False
+    # A heredoc was written to anything but a `.md` or `.txt` file.
+    data_heredoc_to_code: bool = False
+    # Names of the Markdown files the line writes from a heredoc.
+    documents: set[str] = field(default_factory=set)
+    # The whole command line, for hooks.known_values.
+    command: str = ""
     # A command that could show its content names the telemetry database.
     telemetry_db_named: bool = False
     # The rules that refuse the gh, curl, wget, http and xh commands found (hard_deny_remote).
@@ -374,5 +380,18 @@ _OPAQUE_DELETE_MENTION_RE = re.compile(
     + r"|-delete\b|-exec(dir)?\b|-ok(dir)?\b|\bxargs\b"
     + r"|os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree|unlinkSync|rmdirSync|rmSync"
     + r"|\.unlink\(|\.rmdir\(|\bunlink\(|\bsystem\(|\bDeno\.remove",
+    re.IGNORECASE,
+)
+# The same, for a line that is opaque only because it writes a heredoc and runs code. There a verb that begins a
+# file's name (`rm-old.md`), `-delete` inside one, and `xargs` with a program that only prints are no mentions.
+_XARGS_PRINTS = r"(?:\s+-(?:0|r|t|[nPL]\s*\d+))*\s+(?:basename|dirname|wc|stat|file|readlink|realpath)(?=[\s|;&)]|$)"
+_HEREDOC_DELETE_MENTION_RE = re.compile(
+    _OPAQUE_DELETE_MENTION_RE.pattern
+    .replace(
+        _DELETE_VERB_MENTION_RE.pattern,
+        _DELETE_VERB_MENTION_RE.pattern + r"(?!(?:-[\w-]+)?\.(?:md|txt|sh|bash|zsh|bats|py|json|ya?ml|toml|html)\b)",
+    )
+    .replace(r"|-delete\b", r"|(?<![\w./])-{1,2}delete\b(?!-)")
+    .replace(r"\bxargs\b", r"\bxargs\b(?!" + _XARGS_PRINTS + ")"),
     re.IGNORECASE,
 )

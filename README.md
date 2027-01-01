@@ -519,19 +519,24 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   and `ccst telemetry recover <hash>` finds a refused command in its session transcript.
   **Security review.** What the rules allow, the same hook then reviews in tiers: a fast
   allowlist and command cache, read-only pre-filters and heuristics, and a model call only for
-  anything unusual. A model that is missing or times out allows the command. To let a `dangerous`
+  anything unusual. When the review gives no verdict (no model, a timeout, an error, an unclear answer), Claude Code asks you
+  whether the command may run. Set `CCST_REVIEW_UNAVAILABLE` to `allow` to let it run or to `block` to
+  refuse it; a run with nobody to ask (`claude -p`) treats the question as a refusal. To let a `dangerous`
   verdict (or an unreadable one, or a broken review) block, set `CCST_REVIEW_BLOCK=1` in the `env` section of `~/.claude/settings.json`; the refusal
   prints the line an 8-digit code approves. Use `ccst hooks allowlist list` to see which
   scripts are pre-approved, `ccst hooks allowlist add <script>` and `remove <script>` to change that, and
   `ccst hooks allowlist verify` to find approved scripts that have changed or are gone (it then exits 1). Use the `update-command-cache` skill to curate the cache. Run
-  `ccst hooks install --apply` after setting it, so a hook that times out blocks too. Commands
+  `ccst hooks install --apply` after setting either to block, so a hook that times out blocks too.
+  `ccst doctor` shows both settings as `bash-hard-deny:security-review`. Commands
   starting with `python3`, `npm`, `node` and similar are not sent to the model. With
   `CCST_ENFORCE_8DIGIT=warn` nothing blocks.
 
   | Symptom | Fix |
   |---------|-----|
   | `ccst hooks run: unknown hook 'bash-security-review'` | `ccst hooks install --apply` removes the old entry |
-  | `[security review unavailable: ...]` | Check `claude` is on `PATH` (or `CCST_CLAUDE_BIN`); the command ran |
+  | `[security review unavailable: ...]` | Check `claude` is on `PATH` (or `CCST_CLAUDE_BIN`) |
+  | Claude Code asks about a command with "The security review could not check this command" | No rule stops it: read it and answer. To stop the questions, set `CCST_REVIEW_UNAVAILABLE=allow` |
+  | A scheduled or `claude -p` run is refused commands with that text | Set `CCST_REVIEW_UNAVAILABLE=allow` for that run |
   | A safe command is called `dangerous` | Approve it with the code, or unset `CCST_REVIEW_BLOCK` |
 - **`confirm-8digit`** - for tools you choose to gate, Claude must show you a fresh random
   8-digit code and you type it back in your own message before the call runs. Gate tools
@@ -1268,6 +1273,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
 | `CCST_ENFORCE_8DIGIT`                    | `warn` lets unconfirmed gated calls through; anything else blocks (default)  |
+| `CCST_REVIEW_BLOCK`                      | `1`: a command the security review calls dangerous needs the code (default: it says so and runs) |
+| `CCST_REVIEW_UNAVAILABLE`                | a command that review could not check: `ask` you (default), `allow` or `block` |
 | `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |

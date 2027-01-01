@@ -166,7 +166,10 @@ def set_gate_failure_mode(settings: dict[str, Any]) -> tuple[dict[str, Any], boo
     an installation that gates nothing is never locked out by it."""
     result = copy.deepcopy(settings)
     env = settings.get("env")
-    reviewing = isinstance(env, dict) and env.get("CCST_REVIEW_BLOCK") == "1"
+    reviewing = isinstance(env, dict) and (
+        env.get("CCST_REVIEW_BLOCK") == "1"
+        or str(env.get("CCST_REVIEW_UNAVAILABLE", "")).strip().lower() == "block"
+    )
     # A review that can block must also block when its hook times out.
     wanted_by_command = {GATE_COMMAND: gate_should_block_on_failure(settings), HARD_DENY_COMMAND: reviewing}
     changed = False

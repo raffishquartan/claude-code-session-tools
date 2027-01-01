@@ -37,7 +37,7 @@ def query_events(
 
     verdict is an exact match (e.g. "safe", "suspicious", "dangerous") — added per
     ccst-migration-and-cli-update-spec.md Section 5.1, which requires filters on
-    "hook name, verdict, time range, at minimum"; decision (allow/deny/annotate) and
+    "hook name, verdict, time range, at minimum"; decision (allow/deny/ask/annotate) and
     verdict are distinct columns and decision cannot substitute for this filter.
     """
     conn = telemetry_store.connect(hooks_dir)
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--hook", default=None, metavar="NAME", help="Filter by exact hook name")
     p.add_argument(
-        "--decision", default=None, choices=["allow", "deny", "annotate"],
+        "--decision", default=None, choices=telemetry_store.DECISIONS,
         help="Filter by decision",
     )
     p.add_argument(

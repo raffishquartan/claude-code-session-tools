@@ -32,11 +32,15 @@ import datetime
 import os
 import sqlite3
 from pathlib import Path
+from typing import Literal, get_args
 
 from cc_session_tools.lib import db, paths
 
 HOOKS_DIR_ENV = "CCST_HOOKS_DIR"
 DB_FILENAME = "telemetry.db"
+
+Decision = Literal["allow", "deny", "ask", "annotate"]
+DECISIONS: tuple[str, ...] = get_args(Decision)
 
 # Marker name recorded in the migrations table by cli.migrate_telemetry once
 # the fires.jsonl* import has completed. Read by that script (to refuse a

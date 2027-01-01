@@ -14,7 +14,7 @@ import re
 import shlex
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -25,7 +25,8 @@ from hooks.hard_deny_arguments import GIT_VALUE_OPTS
 from hooks.hard_deny_git import _spelled
 from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
-from hooks.shell_parse import Word
+from hooks.known_values import known_values
+from hooks.shell_parse import DYNAMIC, Word
 
 PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
 
@@ -700,10 +701,24 @@ _CONFIG_FILE_RE = re.compile(
     r"/\.claude/(settings(\.local)?\.json$|hooks(/|$))"
     r"|/\.config/git/hooks(/|$)"
     r"|/\.config/ccst/(gate-required\.json$|git-hooks(/|$))"
-    r"|/\.local/share/claude/gate\.db"
+    r"|/\.local/share/claude/gate\.db",
+    re.IGNORECASE,  # as the usual file systems of macOS and Windows do
 )
 # Folders that hold those files: removing, moving or copying over one takes them with it.
-_CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/share/claude)/?$")
+_CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/share/claude)/?$", re.IGNORECASE)
+_CONFIG_FOLDER_MENTION_RE = re.compile(
+    r"\.claude\b|\.config/git\b|\.config/ccst\b|\.local/share/claude\b", re.IGNORECASE
+)
+_CONFIG_NAMES = (
+    "settings.json", "settings.local.json", "hooks", "git-hooks", "gate-required.json", "gate.db", "gate.db-wal",
+    "gate.db-shm", "gate.db-journal",
+)
+# Such a folder as a whole where a variable can get it from: an assignment, the list of a loop, or text that is printed
+# or worked out in one. Elsewhere, as in `ls ~/.claude; rm $T`, it is not what the variable holds.
+_CONFIG_FOLDER_GIVEN_RE = re.compile(
+    r"(?:\w=[\"']?[^\s;&|]*|\bin\s[^;\n]*|\b(?:echo|printf|realpath|readlink|cd)\s[^;&|\n]*)"
+    rf"(?:{_CONFIG_FOLDER_MENTION_RE.pattern})/?(?![\w./-])", re.IGNORECASE,
+)
 # The files named in code, where the path may be put together from parts.
 _CONFIG_MENTION_RE = re.compile(
     r"""\.claude['"]?\s*[/,)]+\s*['"]?(settings|hooks)|gate-required\.json|gate\.db|ccst/git-hooks|config/git/hooks"""
@@ -743,7 +758,11 @@ def _starts_claude_without_gate(name: str, values: list[str], command: str) -> b
 
 
 def is_gate_config(path: str, folder: str | None) -> bool:
-    return _CONFIG_FILE_RE.search(_join(folder, path)) is not None
+    """True if *path* is one of the gate's files, by name or through a link."""
+    joined = _join(folder, path)
+    if _CONFIG_FILE_RE.search(joined):
+        return True
+    return DYNAMIC not in joined and _CONFIG_FILE_RE.search(os.path.realpath(joined)) is not None
 
 
 def _written_words(name: str, args: tuple[Word, ...]) -> list[Word]:
@@ -769,14 +788,69 @@ def _written_words(name: str, args: tuple[Word, ...]) -> list[Word]:
     return []
 
 
-def _file_actions(name: str, args: tuple[Word, ...], folder: str | None, command: str) -> bool:
+def _writes_gate_config(written: Sequence[Word], folder: str | None, scan: _Scan) -> bool:
+    """True if a written path is one of the gate's files, or cannot be known in a line that names one."""
+    for word in written:
+        if is_gate_config(word.value, folder):
+            return True
+        values = known_values(word, scan.command)
+        if values is not None:
+            if any(is_gate_config(value, folder) for value in values):
+                return True
+            continue
+        if _CONFIG_MENTION_RE.search(scan.command):
+            return True
+        # `$D/settings.json`, where the line names a folder that $D could be, and `~/.claude/$F`.
+        start, _, after = word.value.partition(DYNAMIC)
+        ending = after.rpartition(DYNAMIC)[2]
+        if start and DYNAMIC in word.value and _CONFIG_FOLDER_RE.search(_join(folder, start)) and _could_end_a_config_name(after, ending):
+            return True
+        if any(
+            _CONFIG_FILE_RE.search(f"/{found}{ending}") for found in _CONFIG_FOLDER_MENTION_RE.findall(scan.command)
+        ):
+            return True
+    return False
+
+
+def _could_end_a_config_name(after: str, ending: str) -> bool:
+    """True if a path into a gate folder that goes on with *after*, from its first unknown part, may be a gate file:
+    it has a further folder, which may be `hooks`, or its *ending* is how the name of such a file ends."""
+    return "/" in after or any(name.endswith(ending.lower()) for name in _CONFIG_NAMES)
+
+
+def _file_actions(name: str, args: tuple[Word, ...], folder: str | None, scan: _Scan) -> bool:
     """True if program *name* changes one of the gate's files."""
-    written = _written_words(name, args)
+    if _writes_gate_config(_written_words(name, args), folder, scan):
+        return True
+    if _may_move_gate_config(name, args, scan):
+        return True
+    values = [known_values(w, scan.command) or [w.value] for w in args]
+    # Only a loop gives several values, and a line has one loop at most: the n-th values belong together.
+    return _moves_gate_config(name, args, folder) or any(
+        _moves_gate_config(
+            name, tuple(replace(w, value=v[min(turn, len(v) - 1)]) for w, v in zip(args, values)), folder
+        )
+        for turn in range(max(map(len, values), default=0))
+    )
+
+
+def _may_move_gate_config(name: str, args: tuple[Word, ...], scan: _Scan) -> bool:
+    """True if *name* removes or moves something unknown, or copies a gate file into it, in a line that gives a
+    whole gate folder to a variable."""
+    if not _CONFIG_FOLDER_GIVEN_RE.search(scan.command):
+        return False
     words = [w for w in args if not w.value.startswith("-")]
-    if any(is_gate_config(w.value, folder) for w in written):
+    unknown = [w.value.rstrip("/").endswith(DYNAMIC) and known_values(w, scan.command) is None for w in words]
+    if name in ("rm", "trash", "mv") and any(unknown if name != "mv" else unknown[:-1]):
         return True
-    if any(_computed(w) for w in written) and _CONFIG_MENTION_RE.search(command):
-        return True
+    return name in _COPIERS and len(words) > 1 and unknown[-1] and any(
+        os.path.basename(w.value.rstrip("/")).lower() in _CONFIG_NAMES or w.dynamic or w.has_glob for w in words[:-1]
+    )
+
+
+def _moves_gate_config(name: str, args: tuple[Word, ...], folder: str | None) -> bool:
+    """True if program *name* copies over, moves or removes one of the gate's files or folders."""
+    words = [w for w in args if not w.value.startswith("-")]
     if name in _COPIERS and len(words) > 1:
         destination = _join(folder, words[-1].value)
         for source in words[:-1]:
@@ -1228,14 +1302,11 @@ def _actions(
         yield from _tool_change_actions(name, values, folder)
         if _starts_claude_without_gate(name, values, command):
             yield Action(GATE_CONFIG, "starts Claude Code with other gate settings")
-        if _file_actions(name, args, folder, command):
+        if _file_actions(name, args, folder, scan):
             yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")
         nested += filter(None, [_nested_command(name, values)])
 
-    if any(
-        is_gate_config(w.value, folder) or (_computed(w) and _CONFIG_MENTION_RE.search(command))
-        for w in scan.redirect_targets
-    ):
+    if _writes_gate_config(scan.redirect_targets, folder, scan):
         yield Action(GATE_CONFIG, "writes to the gate's settings, hooks or records")
     if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):
         yield Action(GATE_CONFIG, "runs code that writes to the gate's settings, hooks or records")

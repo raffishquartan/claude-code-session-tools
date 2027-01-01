@@ -32,7 +32,7 @@ class TelemetryEntry:
     tool: str
     session_id: str
     cwd_short: str
-    decision: Literal["allow", "deny", "annotate"]
+    decision: telemetry_store.Decision
     cache: Literal["hit", "miss", "none"]
     verdict: str
     input_hash: str
