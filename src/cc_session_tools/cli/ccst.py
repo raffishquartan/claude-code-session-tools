@@ -469,9 +469,90 @@ def _cmd_skills_uninstall(args: argparse.Namespace) -> int:
 # ---------- gate ----------
 
 
+def _gate_offer_call(args: argparse.Namespace) -> dict[str, object]:
+    """The hook input for the call the offer is for. Raises ValueError."""
+    if args.command is not None:
+        call: object = {"tool_name": "Bash", "tool_input": {"command": args.command}}
+    else:
+        text = sys.stdin.read() if args.call_file == "-" else Path(args.call_file).read_text(encoding="utf-8")
+        call = json.loads(text)
+    if not (
+        isinstance(call, dict)
+        and set(call) == {"tool_name", "tool_input"}
+        and isinstance(call["tool_name"], str)
+        and isinstance(call["tool_input"], dict)
+    ):
+        raise ValueError('the call must be a JSON object with "tool_name" and an object "tool_input"')
+    # The hook is given the folder without links, and the folder is part of the approval line.
+    folder = os.path.realpath(args.folder or os.getcwd())
+    return {**call, "cwd": folder, "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
+
+
+def _cmd_gate_offer(args: argparse.Namespace) -> int:
+    from hooks import confirm_8digit, remote_approval
+
+    try:
+        call = _gate_offer_call(args)
+    except (OSError, ValueError) as exc:
+        print(f"ccst gate offer: {exc}", file=sys.stderr)
+        return 2
+    need = confirm_8digit.classify(call, *confirm_8digit.settings_from_env())
+    if isinstance(need, confirm_8digit.Free):
+        print("No code is needed for this call.")
+        return 0
+    if isinstance(need, confirm_8digit.Refused):
+        print(f"No code unlocks this call: {need.detail}", file=sys.stderr)
+        return 1
+    print(confirm_8digit.offer_text([need.line], remote_approval.parse_settings(os.environ)))
+    return 0
+
+
+def _cmd_gate_wait(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import approval_service
+    from hooks import remote_approval
+    from hooks.transcript import session_folder
+
+    settings = remote_approval.parse_settings(os.environ)
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if settings.service is None:
+        reason = settings.problem or "no approval service is set"
+        print(f"ccst gate wait: {reason}. See docs/approve-from-your-phone.md.", file=sys.stderr)
+        return approval_service.COULD_NOT_ASK
+    try:
+        request = approval_service.find_request(session_id, args.code)
+        project = os.path.basename(session_folder(session_id) or os.getcwd())
+        call = approval_service.http_call(settings.service)
+    except (ValueError, approval_service.ServiceError) as exc:
+        print(f"ccst gate wait: nothing was asked: {exc}", file=sys.stderr)
+        return approval_service.COULD_NOT_ASK
+    code = approval_service.wait(request, project, settings.service, call)
+    if code == approval_service.COULD_NOT_ASK and settings.typed_codes:
+        print("The user can still approve by typing the code in this conversation, in a terminal session.")
+    return code
+
+
+def _cmd_gate_answers(limit: int) -> int:
+    from hooks.gate_ledger import recent_answers
+
+    answers = recent_answers(limit)
+    if not answers:
+        print("No answers have been received from an approval service.")
+        return 0
+    for row in answers:
+        # Anyone can write this table; only the gate decides what counts, so show what it holds.
+        try:
+            state = json.loads(row["payload"])["state"]
+        except (ValueError, KeyError, TypeError):
+            state = "unreadable"
+        print(f"{row['received_at'][:19]}  {row['code']}  {state}")
+    return 0
+
+
 def _cmd_gate_log(args: argparse.Namespace) -> int:
     from hooks.gate_ledger import recent_uses
 
+    if args.answers:
+        return _cmd_gate_answers(args.limit)
     uses = recent_uses(args.limit)
     if not uses:
         print("No approvals have been used.")
@@ -4204,7 +4285,21 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_sub.required = True
     gate_log_parser = gate_sub.add_parser("log", help="List the approvals that have been used, newest first")
     gate_log_parser.add_argument("--limit", type=int, default=20, metavar="N", help="Rows to show (default 20)")
+    gate_log_parser.add_argument("--answers", action="store_true",
+                                 help="List the approval service's answers instead (the gate checks their signatures)")
     gate_log_parser.set_defaults(func=_cmd_gate_log)
+    gate_offer_parser = gate_sub.add_parser(
+        "offer", help="Print the message that asks the user to approve a call, before trying it. Runs nothing",
+    )
+    gate_offer_call = gate_offer_parser.add_mutually_exclusive_group(required=True)
+    gate_offer_call.add_argument("--command", metavar="TEXT", help="The shell command, exactly as it will be run")
+    gate_offer_call.add_argument("--call-file", metavar="FILE",
+                                 help='A file holding {"tool_name": ..., "tool_input": {...}}, or - for standard input')
+    gate_offer_parser.add_argument("--folder", metavar="DIR", help="The folder the call runs in (default: this one)")
+    gate_wait_parser = gate_sub.add_parser(
+        "wait", help="Ask the approval service about an offered code and wait up to 30 minutes for the answer",
+    )
+    gate_wait_parser.add_argument("code", metavar="CODE", help="The code in the offer just sent to the user")
     gate_verify_parser = gate_sub.add_parser(
         "verify", help="Check that every action on your required list is still blocked without a code",
     )
@@ -5492,6 +5587,10 @@ def main() -> None:
     if args.noun == "gate":
         if args.verb == "log":
             sys.exit(_cmd_gate_log(args))
+        if args.verb == "offer":
+            sys.exit(_cmd_gate_offer(args))
+        if args.verb == "wait":
+            sys.exit(_cmd_gate_wait(args))
         if args.verb == "verify":
             sys.exit(_cmd_gate_verify(args))
         if args.verb == "pre-push":

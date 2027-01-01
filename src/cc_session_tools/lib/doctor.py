@@ -13,8 +13,11 @@ import importlib.metadata
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import subprocess
+import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -59,6 +62,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 )
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
+from hooks import remote_approval
 
 if TYPE_CHECKING:
     from cc_session_tools.lib.install_sync import FailedAttempt
@@ -393,6 +397,43 @@ def check_confirm_gate_shell_actions(settings: dict[str, Any]) -> CheckResult:
             reason=f"{reason} ({GATE_BRANCH_PUSHES_ENV_VAR}={text!r} is not free or code)",
         )
     return CheckResult(name=name, status=Status.OK, reason=reason)
+
+
+def _listens(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    try:
+        socket.create_connection((str(parts.hostname), parts.port or 80), timeout=1).close()
+    except OSError:
+        return False
+    return True
+
+
+def check_confirm_gate_remote_approval(
+    settings: dict[str, Any], listens: Callable[[str], bool] = _listens
+) -> CheckResult:
+    """Say whether codes can be approved outside the conversation; FAIL when the settings are wrong."""
+    name = "confirm-8digit:remote-approval"
+    values = {var: _settings_env_string(settings, var) for var in (*remote_approval.ENV_VARS, remote_approval.TYPED_ENV_VAR)}
+    if wrong := [var for var, value in values.items() if value is not None and not isinstance(value, str)]:
+        return CheckResult(name, Status.FAIL, f"settings.json env {', '.join(wrong)} must be a string")
+    parsed = remote_approval.parse_settings({var: str(value) for var, value in values.items() if value is not None})
+    if parsed.problem:
+        blocked = "" if parsed.typed_codes else "; no gated call can be approved until this is corrected"
+        return CheckResult(name, Status.FAIL, f"{parsed.problem}{blocked}")
+    if parsed.service is None:
+        return CheckResult(name, Status.OK, "off: only a code typed in the conversation approves (see docs/approve-from-your-phone.md)")
+    typed = "typed codes also approve" if parsed.typed_codes else "typed codes are off"
+    if not parsed.service.token_file.is_file():
+        return CheckResult(name, Status.FAIL, f"the token file {parsed.service.token_file} does not exist")
+    if not listens(parsed.service.url):
+        return CheckResult(name, Status.WARN, f"nothing answers at {parsed.service.url}; {typed}")
+    kinds = _settings_env_string(settings, GATE_SHELL_ACTIONS_ENV_VAR)
+    if "gate-config" not in parse_shell_kinds(kinds if isinstance(kinds, str) else None).kinds:
+        return CheckResult(
+            name, Status.WARN,
+            f"on, but a session can replace the service's key: add gate-config to {GATE_SHELL_ACTIONS_ENV_VAR}; {typed}",
+        )
+    return CheckResult(name, Status.OK, f"on, through {parsed.service.url}; {typed}")
 
 
 def check_confirm_gate_tools(settings: dict[str, Any], process_value: str | None) -> CheckResult:
@@ -1740,6 +1781,7 @@ def run_all_checks(
     results.append(check_confirm_gate_failure_mode(settings_data))
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))
     results.append(check_confirm_gate_shell_actions(settings_data))
+    results.append(check_confirm_gate_remote_approval(settings_data))
     results.append(
         check_confirm_gate_exceptions(
             settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR), env.get(GATED_TOOLS_ENV_VAR)

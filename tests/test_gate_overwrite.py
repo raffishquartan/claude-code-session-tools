@@ -10,7 +10,7 @@ import pytest
 from hooks.confirm_8digit import VerificationResult, verify
 
 from test_confirm_8digit import _write_transcript
-from test_confirm_8digit import _assistant_text, _user
+from test_confirm_8digit import _assistant_text, _user, line_in
 from test_gate_shell import _call
 
 _KINDS = frozenset({"overwrite"})
@@ -61,7 +61,7 @@ def _verify(call: dict[str, object]) -> VerificationResult:
 
 
 def _approve(repo: Path, call: dict[str, object]) -> None:
-    line = _verify(call).message.rsplit("\n", 1)[1]
+    line = line_in(_verify(call).message)
     _write_transcript(repo.parent, str(repo.parent), "s1", [
         _assistant_text(f"```\n{line}\n```\nRespond with 12345678 to confirm."), _user("12345678"),
     ])

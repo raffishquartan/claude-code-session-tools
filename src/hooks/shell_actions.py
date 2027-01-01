@@ -720,6 +720,22 @@ _EVERY_WORD = frozenset({"tee", "truncate", "rm", "trash", "rmdir", "unlink", "c
 _COPIERS = frozenset({"cp", "ln", "install", "rsync", "mv"})
 
 
+# Options and variables that start Claude Code without the user's own settings, so without this gate
+# or with another key in it.
+_CLAUDE_COMMANDS = frozenset({"claude", "ccd", "ccr", "ccdapi", "ccrapi", "ccp"})
+_OWN_SETTINGS_OPTIONS = ("--settings", "--setting-sources", "--bare", "--safe-mode")
+_GATE_VARIABLE_RE = re.compile(
+    r"(?<!\w)(?:CCST_(?:CONFIRM_8DIGIT|ENFORCE_8DIGIT|GATE_|MARKERS_DIR|DATA_HOME)\w*|CLAUDE_CONFIG_DIR|HOME)\+?="
+)
+
+
+def _starts_claude_without_gate(name: str, values: list[str], command: str) -> bool:
+    return name in _CLAUDE_COMMANDS and (
+        any(v.split("=", 1)[0] in _OWN_SETTINGS_OPTIONS for v in values)
+        or _GATE_VARIABLE_RE.search(command) is not None
+    )
+
+
 def is_gate_config(path: str, folder: str | None) -> bool:
     return _CONFIG_FILE_RE.search(_join(folder, path)) is not None
 
@@ -1204,6 +1220,8 @@ def _actions(
             else:
                 yield Action(TERRAFORM, "applies a reviewed Terraform plan", tf_digest=digest)
         yield from _tool_change_actions(name, values, folder)
+        if _starts_claude_without_gate(name, values, command):
+            yield Action(GATE_CONFIG, "starts Claude Code with other gate settings")
         if _file_actions(name, args, folder, command):
             yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")
         nested += filter(None, [_nested_command(name, values)])

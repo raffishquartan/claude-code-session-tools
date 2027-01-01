@@ -296,7 +296,7 @@ def test_confirm_gate_section_states_both_ways_to_sign_off(tmp_path: Path) -> No
 def test_confirm_gate_section_keeps_the_code_rules(tmp_path: Path) -> None:
     text = _installed_confirm_gate(tmp_path)
     assert "`generate-8digit-code` skill, never invent one" in text
-    assert "`APPROVE` line, unchanged" in text
+    assert "Send it unchanged" in text
     assert "types the code back verbatim in their own message" in text
     assert "is never confirmation" in text
     assert "Never get a blocked call done any other way" in text
