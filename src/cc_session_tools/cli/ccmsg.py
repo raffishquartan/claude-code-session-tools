@@ -254,6 +254,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
         _validate_attachments(args.attach)
         from_uuid, from_session, from_project, from_partition = _resolve_sender(args)
         to_partition = _resolve_to_partition(recipient, args.to_partition)
+        run_limits.count_message()
     except ValueError as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2

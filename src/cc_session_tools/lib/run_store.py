@@ -230,12 +230,12 @@ def count_since(project_dir: Path, moment: datetime) -> int:
 
 def left_for_the_user(project_dir: Path) -> set[str]:
     """Messages no further run is given: a run left a question on them, or MAX_ATTEMPTS runs worked and ended without an
-    answer. A run that was stopped, or failed before it cost anything (no login, a usage limit), is not a try."""
+    answer. A run that was stopped, or failed and says that it cost nothing (no login, a usage limit), is not a try."""
     with _read() as conn:
         rows = conn.execute(
             "SELECT message_id FROM run_messages JOIN runs USING (run_id) WHERE project_dir=? GROUP BY message_id "
             "HAVING SUM(outcome='open') > 0 OR SUM(claude_pid IS NOT NULL AND status NOT IN ('running', 'stopped') "
-            "AND (status != 'failed' OR COALESCE(cost_usd, 0) > 0)) >= ?",
+            "AND (status != 'failed' OR cost_usd IS NULL OR cost_usd > 0)) >= ?",
             (str(project_dir), MAX_ATTEMPTS),
         ).fetchall()
         return {row["message_id"] for row in rows}

@@ -136,7 +136,7 @@ an app or a script can start it.
 
 | It can | It cannot |
 | --- | --- |
-| Read files | Read files that hold passwords and keys (`~/.ssh`, `.env`, `.envrc`, browser profiles, shell histories and others), transcripts of other sessions, or what your own rules name |
+| Read files | Read files that hold passwords and keys (`~/.ssh`, every `.env*` and `*.key` file, browser profiles, shell histories and others), what Claude Code keeps of other sessions (transcripts, saved output, memory notes), or what your own rules name; search a folder that has such a place further down, such as your home folder |
 | Write files in the project | Write anywhere else, or write files that later sessions obey or programs start by themselves (below) |
 | `ccmsg list`, `read`, `claim`, `send` | Claim other messages than its own, send as somebody else, attach files, send more than 20 messages |
 | `ccst pdata` `add`, `get`, `list`, `query`, `search`, `update` | Use another project's records, or delete any |
@@ -144,7 +144,7 @@ an app or a script can start it.
 
 A run cannot write:
 
-- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, the files that those in the project's own folder import with `@path`, and an orchestration profile
+- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, the files that those in the project's own folder, the folders above it, `~/.claude` and `.claude/rules/` import with `@path`, and an orchestration profile
 - `prompts/`, and the `cc-sessions/` folders of other sessions
 - anything whose name starts with a dot, or inside such a folder: `.claude/`, `.git/`, `.mcp.json`, `.envrc`, `.github/`, `.vscode/` and others
 - `HEAD`, `Makefile`, `GNUmakefile`, `justfile`, `mise.toml`, `package.json` and `conftest.py`
@@ -158,7 +158,7 @@ the messages a run is working on. It can still be working on a message itself wh
 
 A message that needs you (a decision, an approval, a code, something the run may not do) stays unclaimed. The run leaves a question, no further
 run takes the message, and your next session in the project lists it. A message that a run ended without answering gets one more try. A run that
-you stopped, or that failed before it cost anything, does not count as a try.
+you stopped, or that failed and reports no cost, does not count as a try.
 
 ### Settings
 
@@ -167,7 +167,7 @@ less than one run per day. Other variables of that program do not reach the run,
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CCST_RUN_MINUTES` | 30 | The run is ended after this time |
+| `CCST_RUN_MINUTES` | 30 | The run is ended after this time. If the process that ends it is gone, its tool calls are refused a minute later |
 | `CCST_RUN_BUDGET_USD` | 5 | The run is ended at this cost, as Claude Code counts it |
 | `CCST_RUNS_PER_DAY` | 12 | Runs per project and day |
 | `CCST_RUN_MODEL` | `sonnet` | The model |
@@ -245,6 +245,7 @@ argument errors with `usage:`.
 | `is not a valid limit` | A `CCST_RUN...` setting is not a number above 0, or is too small | Correct or remove the setting. |
 | `cannot be understood` | The settings file it names is not valid, so a run cannot apply its deny rules | Fix the file; for your own, `ccst doctor` names the fault. |
 | `no subscription login` | `claude` is not signed in with a subscription | `claude auth login` |
+| `check of its tool calls cannot be loaded` | Python finds this package only in your user folder, which a run leaves out for safety | Install it with `uv tool install` or `pipx`. |
 | `message or run store` | `ccmsg.db` or `ccp-runs.db` is locked or damaged | Try again; `ccst doctor` checks the stores. |
 | `unattended run` (from `ccmsg` or `ccst pdata`) | A run asked for something it may not do | Nothing to fix: the message stays open for you. |
 | `unrecognized arguments` | A typo or an extra argument (exit 2), for example `ccp status project-alpha project-bravo` | See `ccp --help`. |

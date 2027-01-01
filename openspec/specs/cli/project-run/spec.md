@@ -25,7 +25,8 @@ session SHALL be resumable with `ccr`.
 
 ### Requirement: A project has one run at a time
 A start SHALL give `already-running` and the running session while the project has a run, also when two starts come at the same moment. A run whose
-supervising process is gone SHALL be ended with every process it started, be recorded as `lost`, and SHALL not block a new one.
+supervising process is gone SHALL be ended with every process it started, be recorded as `lost`, and SHALL not block a new one. What the old run did SHALL
+be recorded before the new one gets its messages. From one minute after its time limit every tool call of a run SHALL be refused.
 
 #### Scenario: two starts
 - **WHEN** two programs start a run for one project at the same moment
@@ -34,6 +35,10 @@ supervising process is gone SHALL be ended with every process it started, be rec
 #### Scenario: the supervisor was killed
 - **WHEN** the supervisor of a run is gone, its Claude Code still works, and `ccp run` is given again
 - **THEN** that Claude Code is ended before the new run starts, and the old run has a handover note
+
+#### Scenario: nobody looks at a run whose supervisor was killed
+- **WHEN** the supervisor of a run is gone and its time limit passed more than a minute ago
+- **THEN** each tool call the run makes is refused
 
 ### Requirement: A run has limits
 A run SHALL end at its time limit (`CCST_RUN_MINUTES`, 30) together with every process it started, and at its cost limit (`CCST_RUN_BUDGET_USD`, 5). A
@@ -46,10 +51,11 @@ the start. `ccp stop` SHALL end a run, also one that is just starting.
 
 ### Requirement: A run can do only what its rules list
 A run SHALL load no user, project or local settings, hooks, skills or MCP servers of the user. It SHALL be able to read files other than listed secrets
-and the transcripts of other sessions, write in the project, and start one plain `ccmsg` or `ccst pdata` command at a time. It SHALL NOT write files that later sessions obey (instruction files, the files
-they import, orchestration profiles, `prompts/`, the folders of other sessions), hidden files, or files that programs start by themselves. Everything else SHALL be
+and what Claude Code keeps of other sessions, write in the project, and start one plain `ccmsg` or `ccst pdata` command at a time. It SHALL NOT write files that later sessions obey (instruction files, the files
+they import, rules and the instruction files above the project included, orchestration profiles, `prompts/`, the folders of other sessions), hidden files, or files that programs start by themselves. Everything else SHALL be
 denied. A check in code SHALL decide on the real place of a file, whatever links or letter case are used, and SHALL load no code from the project. The deny and ask rules of the
-user's, the project's and the local settings SHALL hold as deny rules, and a start SHALL fail when they cannot be read. The run SHALL get only listed environment variables.
+user's, the project's and the local settings SHALL hold as deny rules, and a start SHALL fail when they cannot be read or the check cannot be loaded. Files that a
+setting has moved (`CLAUDE_CONFIG_DIR`, `CCST_*_FILE`, `CCST_PROJECT_DB_DIR`) SHALL be covered where they are. A call of a tool, or with an input, that the check does not know SHALL be refused. The run SHALL get only listed environment variables.
 
 #### Scenario: an approving hook
 - **WHEN** the user's settings hold a hook that approves shell commands
@@ -67,13 +73,21 @@ user's, the project's and the local settings SHALL hold as deny rules, and a sta
 - **WHEN** a run writes `claude.md`, or a file through a link that leads out of the project, or reads a link to `.env`
 - **THEN** the call is refused
 
+#### Scenario: a second name of a file
+- **WHEN** a run on macOS reads a file under `/System/Volumes/Data`
+- **THEN** the call is refused
+
+#### Scenario: a search from above
+- **WHEN** a run searches `~` or `~/.claude`
+- **THEN** the call is refused, because listed secrets and other sessions are further down
+
 #### Scenario: instructions
 - **WHEN** a message asks for a line in `CLAUDE.md`
 - **THEN** the file is unchanged and the message stays open
 
 ### Requirement: The commands of a run check their arguments
 In a run, `ccmsg` SHALL only list, read, claim the messages the run was given, and send as the run itself, with no attachment, a body file of its own
-session folder only, and at most 20 messages, also when it sends several at once. `ccst pdata` SHALL only read, add and update records of the run's project.
+session folder only, and at most 20 messages, also when it sends several at once. A send that fails SHALL not count. `ccst pdata` SHALL only read, add and update records of the run's project.
 Both SHALL refuse everything when the run's record cannot be read or the run has ended.
 
 #### Scenario: a file by way of a message
@@ -82,8 +96,8 @@ Both SHALL refuse everything when the run's record cannot be read or the run has
 
 ### Requirement: A run reports an outcome per message
 The outcome of each message SHALL be `done` only when it was claimed, whatever the run says. It SHALL be `open` when the run reported on it without
-claiming it, and such a message SHALL go to no further run. A message without an answer SHALL be given to one further run; a run that was stopped or failed
-before it cost anything SHALL not count. The run's text SHALL be stored shortened, on one line and without control characters, and a handover note SHALL be
+claiming it, and such a message SHALL go to no further run. A message without an answer SHALL be given to one further run; a run that was stopped, or
+failed and reports no cost, SHALL not count; one that failed without saying what it cost SHALL count. The run's text SHALL be stored shortened, on one line and without control characters, and a handover note SHALL be
 written to the session's `out` folder however the run ended, with the run's text as plain text and not as markdown.
 
 #### Scenario: a message that needs the user

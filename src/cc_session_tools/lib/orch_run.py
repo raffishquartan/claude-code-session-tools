@@ -32,7 +32,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from cc_session_tools.lib import paths, run_limits, run_store, sessions_db
+from cc_session_tools.lib import run_limits, run_store, sessions_db
 from cc_session_tools.lib.messaging import repository, store
 from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.orch import ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, skill_reference
@@ -150,7 +150,8 @@ def _denials(project_dir: Path) -> list[str]:
     """The deny and ask rules of the user's own settings and the project's. They also hold for a run, which has nobody to ask."""
     found: list[str] = []
     claude_dir = project_dir / ".claude"
-    for path in (paths.claude_settings_path(), claude_dir / "settings.json", claude_dir / "settings.local.json"):
+    own = [folder / "settings.json" for folder in run_limits.claude_folders()]
+    for path in (*own, claude_dir / "settings.json", claude_dir / "settings.local.json"):
         try:
             settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
             permissions = settings.get("permissions", {})
@@ -175,8 +176,7 @@ def permission_settings(project_dir: Path) -> dict[str, Any]:
     deny = [
         *(f"Edit({project}/{name})" for project in projects for name in run_limits.PROTECTED),
         *(f"Edit(/{path})" for path in sorted(run_limits.obeyed_files(project_dir))),
-        *(f"Read({name})" for name in run_limits.SECRETS),
-        f"Read(/{paths.data_home()}/**)",
+        *(f"Read({name})" for name in run_limits.secrets()),
         "WebFetch", "WebSearch", "Skill",
         *_denials(project_dir),
     ]
@@ -184,7 +184,7 @@ def permission_settings(project_dir: Path) -> dict[str, Any]:
     # -I: a module that the run wrote into its folder must not be loaded in place of this package.
     check = f"{shlex.quote(sys.executable)} -I -m {run_limits.__name__} || exit 2"
     hook = {"type": "command", "command": check, "onFailure": "block"}
-    hooks = {"PreToolUse": [{"matcher": "|".join(run_limits.TOOLS), "hooks": [hook]}]}
+    hooks = {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}
     return {"permissions": {"allow": allow, "deny": deny}, "hooks": hooks}
 
 
@@ -261,6 +261,13 @@ def check_login(claude: str, env: Mapping[str, str]) -> None:
         raise OrchError(f"{ERROR_FRAGMENTS['no_login']}; run: claude auth login")
 
 
+def check_hook() -> None:
+    """Raise when the check of the tool calls cannot be loaded the way a run loads it: each call would be refused."""
+    done = subprocess.run([sys.executable, "-I", "-c", f"import {run_limits.__name__}"], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise OrchError(f"the {ERROR_FRAGMENTS['no_check']} by {sys.executable} -I: {_plain(done.stderr[-300:])}")
+
+
 def planned(project_dir: Path, now: datetime) -> Run:
     """The run that ``start`` would record now."""
     return Run(
@@ -291,12 +298,12 @@ def current(project_dir: Path, now: datetime) -> Run | None:
     return None if recorded else run_store.running(project_dir)
 
 
-def refusal(project_dir: Path, now: datetime, chosen: Limits, plan: Run) -> Started | None:
-    """Why no run starts now, or None."""
+def refusal(project_dir: Path, now: datetime, chosen: Limits) -> Started | None:
+    """Why no run starts now, or None. Ends a dead run, which can change what waits: plan a run after this."""
     running = current(project_dir, now)
     if running is not None:
         return Started("already-running", running)
-    if not plan.messages:
+    if not waiting(project_dir).for_run:
         return Started("nothing-waiting", None)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if run_store.count_since(project_dir, midnight) >= chosen.per_day:
@@ -309,12 +316,15 @@ def start(
     supervise_in_background: Callable[[str], None] = _start_supervisor,
 ) -> Started:
     chosen = limits()
-    plan = planned(project_dir, now)
-    refused = refusal(project_dir, now, chosen, plan)
+    refused = refusal(project_dir, now, chosen)
     if refused is not None:
         return refused
     permission_settings(project_dir)  # refuse here, where the caller sees why
-    login(claude, run_environment(plan))
+    check_hook()
+    login(claude, run_environment(planned(project_dir, now)))
+    plan = planned(project_dir, now)  # the login check takes seconds, and a session can deal with a message meanwhile
+    if not plan.messages:
+        return Started("nothing-waiting", None)
     try:
         run_store.insert(plan.run_id, project_dir, plan.session, [m.message_id for m in plan.messages], now)
     except run_store.AlreadyRunning:
@@ -336,6 +346,8 @@ def stop(project_dir: Path, now: datetime) -> Run | None:
         return None
     if run.pid is None:
         if run_store.finish(run.run_id, "stopped", now, detail="stopped before it began", only_without_supervisor=True):
+            if (run.session_dir / "out").exists():
+                _write_handover(run.run_id)
             return run
         run = run_store.running(project_dir)  # its supervisor has just begun
     if run is not None and run.pid is not None and run_store.process_is_of_run(run.pid, run.run_id):
@@ -442,7 +454,7 @@ def read_result(run: Run, returncode: int, output: bytes, errors: bytes) -> Repo
 
 def _as_text(text: str) -> str:
     """*text* without a meaning in markdown: a remote image in it would send data out when somebody opens the note."""
-    return re.sub(r"([\\`*_\[\]<>!#|])", r"\\\1", text)
+    return re.sub(r"([\\`*\[\]<>!#|])", r"\\\1", text)
 
 
 def _write_handover(run_id: str) -> None:

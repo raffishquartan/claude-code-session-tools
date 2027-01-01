@@ -79,6 +79,7 @@ ERROR_FRAGMENTS: dict[str, str] = {
     "settings_unreadable": "cannot be understood",
     "no_login": "no subscription login",
     "no_store": "message or run store",
+    "no_check": "check of its tool calls cannot be loaded",
 }
 
 _ARG_RE = re.compile(r"[a-z0-9-]+")
@@ -601,8 +602,9 @@ def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str)
         if claude is None:
             raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
         if dry_run:
+            refused = orch_run.refusal(project_dir, io.now(), orch_run.limits())
             plan = orch_run.planned(project_dir, io.now())
-            refused = orch_run.refusal(project_dir, io.now(), orch_run.limits(), plan)
+            orch_run.check_hook()
             orch_run.check_login(claude, orch_run.run_environment(plan))
             answer |= {
                 "reason": "dry-run", "would": refused.reason if refused else "started",

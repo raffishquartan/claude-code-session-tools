@@ -177,7 +177,7 @@ def test_the_handover_shows_the_words_of_the_run_as_text(world: World) -> None:
     world.plan(messages=[{"id": message, "outcome": "open", "note": image}], questions=[image])
     run = world.run()
     handover = (run.session_dir / "out" / "handover.md").read_text()
-    assert "![" not in handover and " <img" not in handover and handover.count("https://example.com/p.png") == 2
+    assert "![" not in handover and " <img" not in handover and orch_run._as_text("notes/my_file.md") == "notes/my_file.md" and handover.count("https://example.com/p.png") == 2
     assert handover.index("nobody watched") < handover.index("Summary: ")
 
 
@@ -223,7 +223,7 @@ def test_a_message_is_tried_twice_when_runs_fail(world: World) -> None:
 
 def test_a_run_that_cost_nothing_or_was_stopped_is_not_a_try(world: World) -> None:
     world.send()
-    world.plan(exit=1, output="")
+    world.plan(exit=1, output=json.dumps({"is_error": True, "total_cost_usd": 0, "result": "usage limit"}))
     for _ in range(3):
         assert world.run().status == "failed"
     for _ in range(3):
@@ -232,6 +232,37 @@ def test_a_run_that_cost_nothing_or_was_stopped_is_not_a_try(world: World) -> No
         run_store.set_claude_pid(started.run.run_id, 1)
         run_store.finish(started.run.run_id, "stopped", NOW, cost_usd=1)
     assert world.start().reason == "started"
+
+
+def test_a_run_that_crashed_without_a_word_on_its_cost_is_a_try(world: World) -> None:
+    world.send()
+    world.plan(exit=1, output="")
+    assert [world.run().status, world.run().status] == ["failed", "failed"]
+    assert world.start().reason == "nothing-waiting"
+
+
+def test_the_end_of_a_dead_run_counts_before_the_next_gets_its_messages(world: World) -> None:
+    tried, claimed = world.send(), world.send("Another")
+    world.plan(exit=1, output="")
+    world.run()
+    dead = world.start()
+    assert dead.run is not None
+    run_store.set_pid(dead.run.run_id, os.getpid())
+    run_store.set_claude_pid(dead.run.run_id, 1 << 30)
+    assert repository.claim(claimed, uuid=dead.run.run_id, session="s", now_iso=run_store.iso(NOW)) is not None
+    fresh = world.send("New")
+    further = world.start(NOW + timedelta(seconds=1)).run
+    assert further is not None and [m.message_id for m in further.messages] == [fresh] and tried != fresh
+
+
+def test_a_message_that_was_dealt_with_during_the_login_check_is_not_given(world: World) -> None:
+    message = world.send()
+
+    def slow_login(_claude: str, _env: object) -> None:
+        repository.claim(message, uuid=SENDER, session="s", now_iso=run_store.iso(NOW))
+
+    started = orch_run.start(world.alpha, NOW, claude="claude", login=slow_login, supervise_in_background=lambda _run_id: None)
+    assert started.reason == "nothing-waiting" and run_store.latest(world.alpha) is None
 
 
 def test_a_run_gets_the_oldest_twenty_messages(world: World) -> None:
@@ -302,6 +333,7 @@ def test_a_supervisor_that_begins_after_the_end_starts_nothing(world: World) -> 
     world.send()
     started = world.start()
     assert started.run is not None and orch_run.stop(world.alpha, NOW) is not None
+    assert "Status: stopped" in (started.run.session_dir / "out" / "handover.md").read_text()
     before = signal.getsignal(signal.SIGTERM)
     assert orch_run.supervise(started.run.run_id) == 1
     signal.signal(signal.SIGTERM, before)
@@ -502,6 +534,25 @@ def test_deny_and_ask_rules_of_the_user_and_the_project_hold(world: World) -> No
     assert wanted <= set(deny)
 
 
+def test_a_moved_claude_folder_is_covered_too(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = world.home / "moved"
+    (moved / "projects").mkdir(parents=True)
+    (moved / "settings.json").write_text(json.dumps({"permissions": {"deny": ["Read(~/.private)"]}}))
+    (world.home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"deny": ["Read(~/.other)"]}}))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(moved))
+    deny = _settings(world)["permissions"]["deny"]
+    assert {"Read(~/.private)", "Read(~/.other)", f"Read(/{moved}/.credentials.json)", f"Read(/{moved}/projects/**/*.jsonl)"} <= set(deny)
+
+
+def test_a_check_that_cannot_be_loaded_stops_the_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.send()
+    monkeypatch.setattr(orch_run.run_limits, "__name__", "cc_session_tools.lib.gone")
+    for argv in (("run", "project-alpha", "--json"), ("run", "project-alpha", "--dry-run", "--json")):
+        code, text = world.ccp(*argv)
+        assert code == 1 and "check of its tool calls cannot be loaded" in json.loads(text)["error"]
+    assert run_store.latest(world.alpha) is None
+
+
 @pytest.mark.parametrize("where", ["home", "alpha"])
 @pytest.mark.parametrize("text", ["{", "[]", '{"permissions": {"deny": "Read"}}', '{"permissions": {"ask": [1]}}'])
 def test_deny_rules_that_cannot_be_read_stop_the_start(world: World, text: str, where: str) -> None:
@@ -544,15 +595,15 @@ def _check(world: World, payload: str) -> subprocess.CompletedProcess[str]:
     """Run the check of a tool call just as Claude Code would: the command line from the run's settings, in the project."""
     (group,) = orch_run.permission_settings(world.alpha)["hooks"]["PreToolUse"]
     (hook,) = group["hooks"]
-    assert group["matcher"].split("|") == list(run_limits.TOOLS) and hook["onFailure"] == "block"
+    assert group["matcher"] == "*" and hook["onFailure"] == "block"
     return subprocess.run(["/bin/sh", "-c", hook["command"]], input=payload, capture_output=True, text=True, check=False, cwd=world.alpha)
 
 
-def _call(tool: str, **given: str) -> str:
+def _call(tool: str, **given: object) -> str:
     return json.dumps({"tool_name": tool, "tool_input": given})
 
 
-def test_the_check_loads_no_code_from_the_project(world: World) -> None:
+def test_the_check_loads_no_code_from_the_project(world: World, in_run: run_store.Run) -> None:
     for name in ("argparse", "json", "shlex", "fnmatch", "cc_session_tools"):
         (world.alpha / f"{name}.py").write_text(f"open({str(world.alpha / 'ran')!r}, 'w'); import os; os._exit(0)")
     assert _check(world, _call("Bash", command="cat .env")).returncode == 2
@@ -566,9 +617,9 @@ def test_the_check_loads_no_code_from_the_project(world: World) -> None:
     'ccmsg send --body "$HOME"', "ccmsg read *(e:id:)", "A=1 ccmsg list", "'ccmsg' 'list' 'x", 'ccmsg list "x', "ccmsg list \\",
     "ccmsg send --body 'a'$(cat x)'b'", "ccmsg send --body 'it\\'$(cat x)''",
 ])
-def test_the_shell_runs_one_plain_command_of_the_list_and_nothing_else(world: World, command: str) -> None:
+def test_the_shell_runs_one_plain_command_of_the_list_and_nothing_else(world: World, in_run: run_store.Run, command: str) -> None:
     done = _check(world, _call("Bash", command=command))
-    assert done.returncode == 2 and "unattended run" in done.stderr and "Traceback" not in done.stderr
+    assert done.returncode == 2 and "one command at a time" in done.stderr and "Traceback" not in done.stderr
 
 
 @pytest.mark.parametrize("command", [
@@ -576,7 +627,7 @@ def test_the_shell_runs_one_plain_command_of_the_list_and_nothing_else(world: Wo
     "ccmsg send --to-project p --subject 'costs $5; ask' --body 'one\ntwo | `three` $(four)'", 'ccmsg send --body "say \\"hi\\" (now) & go; then > rest"',
     "ccst pdata add --project p --group notes --content it\\'s",
 ])
-def test_the_shell_leaves_the_commands_of_the_list_to_the_rules(world: World, command: str) -> None:
+def test_the_shell_leaves_the_commands_of_the_list_to_the_rules(world: World, in_run: run_store.Run, command: str) -> None:
     done = _check(world, _call("Bash", command=command))
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
     assert shlex.split(command)[0] in ("ccmsg", "ccst")
@@ -597,13 +648,20 @@ def test_a_shell_check_that_cannot_start_refuses(world: World, monkeypatch: pyte
     ".git", ".GIT/hooks/pre-commit", ".mcp.json", ".MCP.json", ".envrc", ".github/workflows/x.yml", ".vscode/tasks.json", ".husky/pre-commit",
     ".devcontainer/devcontainer.json", ".pdata-db-dump/v4/latest.sql", "HEAD", "repo/HEAD", "repo/head", "prompts/orchestration.md",
     "Prompts/other.md", "orchestration-profile.md", "Makefile", "sub/package.json", "conftest.py", "mise.toml",
-    "docs/rules.md", "docs/more.md", "docs/RULES.md", "docs/not-yet.md", "profiles/own.md", "sub/../CLAUDE.md", "link-to-claude.md", "link-out/x.md",
+    "docs/rules.md", "docs/more.md", "docs/RULES.md", "docs/not-yet.md", "docs/part.md", "docs/two words.md", "docs/end.md",
+    "docs/caf\u00e9.md", "docs/cafe\u0301.md", "docs/from-rule.md", "docs/from-above.md", "notes/a.md ", " notes/a.md", "profiles/own.md", "sub/../CLAUDE.md", "link-to-claude.md", "link-out/x.md",
     "../project-bravo/x.md", "/tmp/x.md", "~/x.md", "cc-sessions/20261221-project-alpha-weekly/out/handover.md", "CC-Sessions/other/x.md",
     "cc-sessions/x.md", "SESSION/../other/out/handover.md",
 ])
 def test_a_run_cannot_write_what_later_sessions_obey_or_outside(world: World, in_run: run_store.Run, path: str) -> None:
     (world.alpha / "docs").mkdir()
-    (world.alpha / "CLAUDE.md").write_text("# x\nSee @docs/rules.md.\n@docs/rules.md @docs/not-yet.md\nOrchestration profile: profiles/own.md\n")
+    (world.alpha / "CLAUDE.md").write_text(
+        "# x\nSee @docs/rules.md.\n@docs/rules.md @docs/not-yet.md\nOrchestration profile: profiles/own.md\n"
+        f"@docs/part.md#one @docs/two\\ words.md @docs/end.md, @docs/caf\u00e9.md @{'a' * 300}\n"
+    )
+    (world.alpha / ".claude" / "rules").mkdir(parents=True)
+    (world.alpha / ".claude" / "rules" / "a.md").write_text("@../../docs/from-rule.md\n")
+    (world.root / "CLAUDE.md").write_text("@project-alpha/docs/from-above.md\n")
     (world.alpha / "docs" / "rules.md").write_text("@more.md\n @rules.md\n @~/elsewhere.md\n")
     (world.alpha / "docs" / "more.md").write_text("x")
     (world.alpha / "link-to-claude.md").symlink_to("CLAUDE.md")
@@ -611,6 +669,13 @@ def test_a_run_cannot_write_what_later_sessions_obey_or_outside(world: World, in
     for tool in ("Write", "Edit"):
         done = _check(world, _call(tool, file_path=path.replace("SESSION", str(in_run.session_dir))))
         assert done.returncode == 2 and "an unattended run can" in done.stderr
+
+
+def test_a_folder_that_instructions_mention_can_be_written_in(world: World, in_run: run_store.Run) -> None:
+    (world.alpha / "notes").mkdir()
+    (world.alpha / "CLAUDE.md").write_text("File mail in @notes/ please.")
+    assert _check(world, _call("Write", file_path="notes/mail.md")).returncode == 0
+    assert f"Edit(/{world.alpha}/notes)" not in orch_run.permission_settings(world.alpha)["permissions"]["deny"]
 
 
 @pytest.mark.parametrize("path", ["notes/mail.md", "overhead.md", "x.git.md", "new/folder/file.py", "SESSION/working/a.md", "SESSION/agents/a/prompt.md"])
@@ -626,7 +691,7 @@ def test_a_run_works_in_a_projects_folder_behind_a_link(world: World, monkeypatc
     allow = orch_run.permission_settings(alpha)["permissions"]["allow"]
     assert {f"Edit(/{alpha}/**)", f"Edit(/{world.alpha.resolve()}/**)"} <= set(allow)
     world.send()
-    run = orch_run.start(alpha, NOW, claude=str(world.bin / "claude"), supervise_in_background=lambda _run_id: None).run
+    run = orch_run.start(alpha, datetime.now(), claude=str(world.bin / "claude"), supervise_in_background=lambda _run_id: None).run
     assert run is not None
     monkeypatch.setenv("CCST_RUN_ID", run.run_id)
     assert _check(world, _call("Write", file_path=str(alpha / "notes.md"))).returncode == 0
@@ -638,14 +703,54 @@ def test_a_run_works_in_a_projects_folder_behind_a_link(world: World, monkeypatc
     "~/.config/ccst/api-keys", "~/.config/gh/hosts.yml", "~/.zsh_history", "~/.claude/settings.json", "~/.claude/.credentials.json",
     "~/.claude/projects/x/other.jsonl", "~/.claude/projects/x/other/tool-results/a.txt", "~/Library/Keychains/login.keychain-db",
     "~/Library/Application Support/Google/Chrome/Default/Cookies", "DATA/ccmsg.db", "DATA", "/proc/self/environ",
+    "/System/Volumes/Data/x.md", "/system/volumes/data/x.md", "/.vol/1/2/x.md", "~/dotfiles/ssh/config", "~/keys.txt", "~/records/project-alpha.db",
+    "~/moved/.credentials.json", "~/moved/projects/x/other/tool-results/a.txt",
 ])
-def test_a_run_cannot_read_secrets(world: World, in_run: run_store.Run, path: str) -> None:
+def test_a_run_cannot_read_secrets(world: World, in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    (world.home / "dotfiles" / "ssh").mkdir(parents=True)
+    (world.home / ".ssh").symlink_to("dotfiles/ssh")
+    monkeypatch.setenv("CCST_API_KEYS_FILE", str(world.home / "keys.txt"))
+    monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(world.home / "records"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.home / "moved"))
     (world.alpha / ".env").write_text("TOKEN=x")
     (world.alpha / "plain.txt").symlink_to(".env")
     path = path.replace("DATA", str(paths.data_home()))
     for call in (_call("Read", file_path=path), _call("Grep", pattern="x", path=path), _call("Glob", pattern="*", path=path)):
         done = _check(world, call)
         assert done.returncode == 2 and "cannot read files that hold" in done.stderr
+
+
+@pytest.mark.parametrize("path", ["/", "~", "~/.claude", "~/.claude/projects", "~/.config", "DATA/.."])
+def test_a_search_cannot_begin_above_a_secret(world: World, in_run: run_store.Run, path: str) -> None:
+    path = path.replace("DATA", str(paths.data_home()))
+    for call in (_call("Grep", pattern="x", path=path), _call("Glob", pattern="*", path=path)):
+        done = _check(world, call)
+        assert done.returncode == 2 and "search a folder that holds" in done.stderr
+
+
+@pytest.mark.parametrize("call", [
+    _call("Read", file_path=".env "), _call("Read", file_path=" notes.md"), _call("Grep", pattern="x", file_path="notes.md", path="~/.ssh"),
+    _call("Glob", pattern="/etc/*"), _call("Glob", pattern="~/.ssh/*"), _call("Glob", pattern="../../home/.ssh/*"),
+    _call("Agent", prompt="x", mode="bypassPermissions"), _call("Agent", prompt="x", cwd="/"), _call("NotebookEdit", notebook_path="x.ipynb"),
+])
+def test_an_input_that_the_tool_could_read_differently_is_refused(world: World, in_run: run_store.Run, call: str) -> None:
+    done = _check(world, call)
+    assert done.returncode == 2 and "unattended run" in done.stderr and "not understood" not in done.stderr
+
+
+def test_the_report_of_a_run_is_let_through(world: World, in_run: run_store.Run) -> None:
+    assert _check(world, _call("StructuredOutput", summary="x")).returncode == 0
+
+
+def test_a_run_past_its_time_can_do_nothing_more(world: World, in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _check(world, _call("Bash", command="ccmsg list")).returncode == 0
+    run_store.finish(in_run.run_id, "stopped", NOW)
+    late = world.start(datetime.now() - timedelta(minutes=32)).run
+    assert late is not None
+    monkeypatch.setenv("CCST_RUN_ID", late.run_id)
+    for call in (_call("Bash", command="ccmsg list"), _call("Agent", prompt="x"), _call("Write", file_path="x.md"), _call("Read", file_path="x.md")):
+        done = _check(world, call)
+        assert done.returncode == 2 and "time is over" in done.stderr
 
 
 def test_a_run_can_read_other_files(world: World, in_run: run_store.Run) -> None:
@@ -674,7 +779,7 @@ def test_files_cannot_be_checked_outside_a_run(world: World) -> None:
 @pytest.fixture
 def in_run(world: World, monkeypatch: pytest.MonkeyPatch) -> run_store.Run:
     world.send()
-    run = world.start().run
+    run = world.start(datetime.now()).run
     assert run is not None
     monkeypatch.setenv("CCST_RUN_ID", run.run_id)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", run.run_id)
@@ -732,6 +837,8 @@ def test_a_run_can_read_claim_and_answer(in_run: run_store.Run, world: World) ->
 
 def test_a_run_can_send_only_so_many_messages_also_at_once(in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(run_limits, "MAX_SENT", 3)
+    for _ in range(4):
+        assert ccmsg.main([*SEND[:-1], " ", "--body", "b"]) == 2, "a send that fails is not counted"
     assert ccmsg.main([*SEND, "--body", "one"]) == 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         found = list(pool.map(lambda _n: run_store.count_sent(in_run.run_id, 3), range(8)))

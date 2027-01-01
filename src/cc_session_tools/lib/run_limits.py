@@ -20,6 +20,8 @@ import re
 import shlex
 import sqlite3
 import sys
+import unicodedata
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,9 @@ MAX_SENT = 20
 MESSAGE_COMMANDS = ("list", "read", "claim", "send")
 RECORD_VERBS = ("add", "get", "list", "query", "search", "update")
 TOOLS = ("Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent")
+AGENT_INPUTS = ("prompt", "description", "subagent_type", "model", "effort", "run_in_background", "name")
+# The supervisor ends a run at its time limit. When it is gone, the check of each call refuses this long after the limit.
+LATE = timedelta(minutes=1)
 
 # Files of a project that a later session obeys or a program starts by itself, as patterns below the project's folder.
 # A run may not write them. Every hidden file is one: .git, .claude, .mcp.json, .envrc, .github, .vscode, .husky and more.
@@ -38,7 +43,7 @@ PROTECTED = (
     "**/Makefile", "**/GNUmakefile", "**/justfile", "**/mise.toml", "**/package.json", "**/conftest.py",
 )
 
-# Where programs keep passwords, keys, logins and what was typed or printed.
+# Where programs keep passwords, keys, logins and what was typed or printed. The last two are second names that macOS has for every file.
 SECRETS = (
     "~/.ssh/**", "~/.aws/**", "~/.azure/**", "~/.gnupg/**", "~/.kube/**", "~/.docker/**", "~/.netrc", "~/.npmrc", "~/.pypirc", "~/.pgpass",
     "~/.git-credentials", "~/.cargo/credentials*", "~/.terraform.d/**", "~/.config/gh/**", "~/.config/gcloud/**", "~/.config/op/**",
@@ -50,8 +55,9 @@ SECRETS = (
     "~/.mozilla/**", "~/.config/google-chrome/**", "~/.config/chromium/**", "~/.config/BraveSoftware/**", "~/.config/microsoft-edge/**",
     "//proc/**", "//**/.env", "//**/.env.*", "//**/.envrc", "//**/*.pem", "//**/*.key", "//**/*.p12", "//**/*.pfx",
     "//**/id_rsa", "//**/id_dsa", "//**/id_ecdsa", "//**/id_ed25519",
+    "//System/Volumes/**", "//.vol/**",
 )
-_IMPORT_RE = re.compile(r"(?:^|(?<=\s))@([^\s`'\")\]]+)")
+_IMPORT_RE = re.compile(r"(?:^|(?<=\s))@((?:\\ |[^\s`'\")\]])+)")
 
 
 class NotInARun(ValueError):
@@ -92,39 +98,91 @@ def check_shell_command(text: str) -> None:
         )
 
 
+def _imports(path: Path) -> set[Path]:
+    """The files that an instruction file names with ``@``. A full stop or comma after a name can belong to the sentence."""
+    found: set[Path] = set()
+    for text in _IMPORT_RE.findall(path.read_text(encoding="utf-8", errors="replace")):
+        name = text.split("#")[0].replace("\\ ", " ")
+        found |= {Path(os.path.normpath(path.parent / os.path.expanduser(n))) for n in (name, name.rstrip(".,;:!?")) if n}
+    return found
+
+
 def obeyed_files(project_dir: Path) -> set[Path]:
-    """The files that the project's instructions bring in, also those that do not exist yet: what its ``CLAUDE.md``
-    imports, and its orchestration profile."""
+    """The files that the project's instructions bring in, also those that do not exist yet: what the ``CLAUDE.md`` files
+    and rules import that Claude Code reads at the start of a session there, and the project's orchestration profile."""
     from cc_session_tools.lib.orch import named_profile
 
     found: set[Path] = set()
-    left = [project_dir / name for name in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md")]
+    names = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/CLAUDE.md")
+    left = [folder / name for folder in (project_dir, *project_dir.parents, *claude_folders()) for name in names]
+    left += (project_dir / ".claude" / "rules").rglob("*.md")
     while left:
         path = left.pop()
         if path in found:
             continue
-        found.add(path)
-        if not path.is_file():
+        try:
+            if path.is_dir():
+                continue
+            found.add(path)
+            if path.is_file():
+                left += _imports(path)
+        except OSError:  # a name too long for a file, or a file that cannot be read: nothing comes in from it
             continue
-        for name in _IMPORT_RE.findall(path.read_text(encoding="utf-8", errors="replace")):
-            left.append(Path(os.path.normpath(path.parent / os.path.expanduser(name))))
     profile = named_profile(project_dir)
     return found | {Path(os.path.normpath(profile))} if profile else found
 
 
+def claude_folders() -> list[Path]:
+    """Claude Code's own folder, and the one that a setting puts in its place."""
+    moved = os.environ.get("CLAUDE_CONFIG_DIR")
+    return [Path.home() / ".claude", *([Path(moved).absolute()] if moved else [])]
+
+
+def secrets() -> list[str]:
+    """SECRETS, this package's own data, and where settings have moved such files. Patterns as in Claude Code's rules."""
+    found = [*SECRETS, f"/{paths.data_home()}/**"]
+    for folder in claude_folders()[1:]:
+        found += [f"/{folder}/.claude.json", *(f"/{folder}/{p.removeprefix('~/.claude/')}" for p in SECRETS if p.startswith("~/.claude/"))]
+    for name, value in os.environ.items():
+        if value and name.startswith("CCST_") and name.endswith("_FILE"):
+            found.append(f"/{Path(value).expanduser().absolute()}")
+    records = os.environ.get("CCST_PROJECT_DB_DIR")
+    return found + ([f"/{Path(records).expanduser().absolute()}/**"] if records else [])
+
+
+def _name(path: str) -> str:
+    """*path* in the form in which names of one file are equal, also where the file system ignores case and accents' spelling."""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
 def _matches(path: str, pattern: str) -> bool:
-    """Whether *path* fits a pattern of SECRETS or PROTECTED, in any mix of upper and lower case."""
-    return fnmatch.fnmatchcase(path.casefold(), pattern.replace("**", "*").casefold())
+    """Whether *path* fits a pattern of SECRETS or PROTECTED."""
+    return fnmatch.fnmatchcase(_name(path), _name(pattern.replace("**", "*")))
 
 
-def _check_read(path: Path, run: run_store.Run) -> None:
+def _places(patterns: list[str]) -> list[tuple[str, str]]:
+    """For each pattern the real place of its fixed first part, and the whole pattern from there on."""
+    found = []
+    for pattern in patterns:
+        text = str(Path.home()) + pattern[1:] if pattern.startswith("~") else pattern[1:]
+        fixed = text.split("*")[0]
+        head = fixed if fixed == text else fixed[: fixed.rindex("/") + 1]
+        place = str(Path(head).resolve())
+        found.append((place, place.rstrip("/") + "/" + text[len(head):] if fixed != text else place))
+    return found
+
+
+def _check_read(path: Path, run: run_store.Run, *, search: bool) -> None:
     real = str(path.expanduser().resolve())
-    home = str(Path.home().resolve())
-    patterns = [home + p[1:] if p.startswith("~") else p[1:] for p in SECRETS] + [f"{paths.data_home().resolve()}/**"]
-    sessions = f"{home}/.claude/projects/"  # also holds long output, of which a run may read its own
-    other_session = _matches(real, f"{sessions}**") and run.run_id not in Path(real).parts
-    if other_session or any(_matches(name, p) for p in patterns for name in (real, f"{real}/")):
+    # These folders also hold long output, of which a run may read its own.
+    sessions = [str((folder / "projects").resolve()) for folder in claude_folders()]
+    other_session = any(_matches(real, f"{folder}/**") for folder in sessions) and run.run_id not in Path(real).parts
+    places = _places(secrets())
+    if other_session or any(_matches(name, pattern) for _, pattern in places for name in (real, f"{real}/")):
         raise NotInARun("an unattended run cannot read files that hold passwords, keys or other sessions")
+    above = _name(real.rstrip("/") + "/")
+    if search and any(_name(f"{place}/").startswith(above) for place in [*sessions, *(place for place, _ in places)]):
+        raise NotInARun("an unattended run cannot search a folder that holds such files further down. Search a folder of the project")
 
 
 def _check_write(path: Path, run: run_store.Run) -> None:
@@ -134,7 +192,7 @@ def _check_write(path: Path, run: run_store.Run) -> None:
         raise NotInARun("an unattended run can write only inside its project")
     below = f"/{real.relative_to(project)}"
     protected = any(_matches(below, p if p.startswith("**/") else f"/{p}") for p in PROTECTED)
-    if protected or str(real).casefold() in {str(p.resolve()).casefold() for p in obeyed_files(project)}:
+    if protected or _name(str(real)) in {_name(str(p.resolve())) for p in obeyed_files(project)}:
         raise NotInARun(
             "an unattended run cannot write hidden files, or files that later sessions obey or programs start by themselves"
         )
@@ -142,24 +200,45 @@ def _check_write(path: Path, run: run_store.Run) -> None:
         raise NotInARun("an unattended run cannot write into the folder of another session")
 
 
+def _check_time(run: run_store.Run) -> None:
+    from cc_session_tools.lib.orch_run import limits
+
+    if run.started_at < run_store.iso(datetime.now() - timedelta(minutes=limits().minutes) - LATE):
+        raise NotInARun("the time is over for this unattended run")
+
+
+def _given_paths(given: dict[str, Any]) -> list[Path]:
+    """Every path in the input of a file tool, whichever of them the tool looks at."""
+    found = [given[key] for key in ("file_path", "path") if given.get(key) is not None] or ["."]
+    if any(text != text.strip() for text in found):
+        raise NotInARun("an unattended run cannot use a path that begins or ends with a space")
+    return [Path(text) for text in found]
+
+
 def check_tool(name: str, given: dict[str, Any]) -> None:
     """Raise NotInARun for a tool call that an unattended run may not make."""
-    if name == "Bash":
-        check_shell_command(given["command"])
+    if name == "StructuredOutput":  # the report that Claude Code asks for at the end
         return
-    if name == "Agent":
-        if given.get("isolation"):
-            raise NotInARun("an unattended run starts agents only in its own folder: leave out isolation")
-        return
+    if name not in TOOLS:
+        raise NotInARun(f"an unattended run cannot use {name}")
     run = _own_run()
     if run is None:
         raise NotInARun("this is not an unattended run")
-    if name in ("Edit", "Write"):
-        _check_write(Path(given["file_path"]), run)
-    elif name in ("Read", "Glob", "Grep"):
-        _check_read(Path(given.get("file_path") or given.get("path") or "."), run)
+    _check_time(run)
+    if name == "Bash":
+        check_shell_command(given["command"])
+    elif name == "Agent":
+        other = [key for key, value in given.items() if value is not None and key not in AGENT_INPUTS]
+        if other:
+            raise NotInARun(f"an unattended run starts agents only in its own folder and with its own rules: leave out {', '.join(other)}")
+    elif name in ("Edit", "Write"):
+        for path in _given_paths(given):  # without one this is the project's folder itself, which is refused
+            _check_write(path, run)
     else:
-        raise NotInARun(f"an unattended run cannot use {name}")
+        if name == "Glob" and (given["pattern"].startswith(("/", "~")) or ".." in given["pattern"]):
+            raise NotInARun("an unattended run gives the folder of a search in path, not in pattern")
+        for path in _given_paths(given):
+            _check_read(path, run, search=name != "Read")
 
 
 def _own_run() -> run_store.Run | None:
@@ -193,7 +272,12 @@ def _check_send(args: argparse.Namespace, run: run_store.Run) -> None:
         raise NotInARun("an unattended run cannot attach files")
     if args.body_file is not None and not Path(args.body_file).resolve().is_relative_to(run.session_dir.resolve()):
         raise NotInARun("an unattended run can send only a file from its own session folder")
-    if not run_store.count_sent(run.run_id, MAX_SENT):
+
+
+def count_message() -> None:
+    """Count a message that is about to be sent. Raises NotInARun when an unattended run has sent all it may."""
+    run = _own_run()
+    if run is not None and not run_store.count_sent(run.run_id, MAX_SENT):
         raise NotInARun(f"an unattended run can send at most {MAX_SENT} messages")
 
 
