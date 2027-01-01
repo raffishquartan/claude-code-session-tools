@@ -88,9 +88,9 @@ def test_sweep_new_respects_high_water(root: Path) -> None:
 
 def test_mark_read_is_first_writer_wins(root: Path) -> None:
     repo.insert(_msg("20260620T000000Z-0001", to_kind="project"))
-    assert repo.mark_read("20260620T000000Z-0001", "uuid-A", "2026-06-20T02:00:00Z", "projA") is True
-    # Second attempt: row is already 'read', so it stamps nothing and returns False.
-    assert repo.mark_read("20260620T000000Z-0001", "uuid-B", "2026-06-20T03:00:00Z", "projB") is False
+    assert repo.mark_read(["20260620T000000Z-0001"], "uuid-A", "2026-06-20T02:00:00Z", "projA") == {"20260620T000000Z-0001"}
+    # Second attempt: row is already 'read', so it stamps nothing and returns no id.
+    assert repo.mark_read(["20260620T000000Z-0001"], "uuid-B", "2026-06-20T03:00:00Z", "projB") == set()
     got = repo.get_by_id("20260620T000000Z-0001")
     assert got is not None
     assert got.status == "read"
@@ -257,7 +257,7 @@ def test_insert_leaves_updated_at_null_and_version_at_default(root: Path) -> Non
 
 def test_mark_read_bumps_updated_at_and_version(root: Path) -> None:
     repo.insert(_msg("20260620T000000Z-0001"))
-    repo.mark_read("20260620T000000Z-0001", "uuid-A", "2026-06-20T02:00:00Z", "projA")
+    repo.mark_read(["20260620T000000Z-0001"], "uuid-A", "2026-06-20T02:00:00Z", "projA")
     updated_at, version = _row_audit("20260620T000000Z-0001")
     assert updated_at == "2026-06-20T02:00:00Z"
     assert version == 2

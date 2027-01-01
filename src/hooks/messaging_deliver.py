@@ -1,19 +1,74 @@
-"""SessionStart / UserPromptSubmit hook: deliver inter-session messages.
+"""SessionStart / UserPromptSubmit / Stop hook: deliver inter-session messages.
 
 Builds a session context from the hook stdin payload, runs the shared
 ``service.deliver`` sweep, and injects a compact digest as additionalContext.
 Never blocks a session: any failure degrades to empty additionalContext and is
-logged via the CCST telemetry channel."""
+logged via the CCST telemetry channel.
+
+A message from another session of the same project folder, or a folder inside it, is
+given to this session to process; any other is only announced. At the end of a turn
+(Stop) that starts one continuation, never two in a row, so two sessions cannot keep each
+other going. Sessions with ``CCST_PROJECT_MESSAGES=announce`` process nothing. ``claude -p``
+runs have a task of their own: they process nothing, and are shown only what is addressed to that
+very session, so they do not take a message away from the project's open session."""
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
 
 from cc_session_tools.lib.messaging import service, store
 from cc_session_tools.lib.messaging.addressing import SessionContext
+from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.messaging.service import DeliverMode
+from cc_session_tools.lib.roots import RootsConfigError
+from hooks import transcript
+
+SWITCH_ENV_VAR = "CCST_PROJECT_MESSAGES"
+
+
+def _is_one_off_run() -> bool:
+    """True in a ``claude -p`` run. Claude Code sets the variable itself, whatever the run inherited."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+
+
+def _processes_messages() -> bool:
+    return not _is_one_off_run() and os.environ.get(SWITCH_ENV_VAR, "").strip().lower() != "announce"
+
+
+def _session_folder(uuid: str) -> str:
+    """The folder session *uuid* was started in, or an empty string when its transcript is not there."""
+    try:
+        return transcript.session_folder(uuid)
+    except (transcript.TranscriptNotFound, OSError, ValueError):
+        return ""
+
+
+def _project_folder(folder: str) -> Path | None:
+    try:
+        return store.project_dir_for_path(Path(folder)) if folder else None
+    except RootsConfigError:
+        return None
+
+
+def _from_own_project(message: Message, ctx: SessionContext, project_folder: Path) -> bool:
+    """True if another session, started in *project_folder* or a folder inside it, sent *message*. The sender's
+    folder comes from its transcript, not from the message."""
+    if message.from_uuid == ctx.uuid:
+        return False
+    return _project_folder(_session_folder(message.from_uuid)) == project_folder
+
+
+def _emit_turn_end(found: service.TurnEnd) -> None:
+    payload: dict[str, object] = {}
+    if found.for_session:
+        payload["hookSpecificOutput"] = {"hookEventName": "Stop", "additionalContext": found.for_session}
+    if found.for_user:
+        payload["systemMessage"] = found.for_user
+    if payload:
+        json.dump(payload, sys.stdout)
 
 
 def _emit(context: str, event: str) -> None:
@@ -57,17 +112,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     event = str(data.get("hook_event_name", "UserPromptSubmit"))
+    if event == "Stop" and (data.get("stop_hook_active") or not _processes_messages()):
+        return 0
     mode: DeliverMode = "full" if event == "SessionStart" else "incremental"
     try:
         uuid = str(data.get("session_id", ""))
-        cwd = Path(str(data.get("cwd", Path.cwd())))
-        partition = store.partition_for_cwd(cwd)
+        # The session belongs to the folder it was started in: `cwd` follows every `cd` of its shell.
+        started_in = _session_folder(uuid) or str(data.get("cwd", Path.cwd()))
+        folder = _project_folder(started_in)
+        partition = store.partition_for_cwd(folder or Path(started_in))
         project = partition.split("/", 1)[-1]
         ctx = SessionContext(uuid=uuid, project=project, partition=partition)
-        digest = service.deliver(ctx, mode=mode)
+
+        def is_own(message: Message) -> bool:
+            return folder is not None and _processes_messages() and _from_own_project(message, ctx, folder)
+
+        if event == "Stop":
+            _emit_turn_end(service.deliver_at_turn_end(ctx, is_own=is_own))
+            return 0
+        digest = service.deliver(ctx, mode=mode, is_own=is_own, direct_only=_is_one_off_run())
     except (OSError, ValueError, sqlite3.Error) as exc:
         _log_failure(type(exc).__name__)
-        _emit("", event)
+        if event != "Stop":
+            _emit("", event)
         return 0
 
     _emit(digest, event)
