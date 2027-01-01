@@ -3779,8 +3779,8 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         elif delete is None:
             reason = (
                 "Only 'git push <remote> --delete <branch>', run on its own or after "
-                "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
-                "pull request."
+                "'cd <absolute path> &&', or 'git -C <absolute path> push <remote> --delete "
+                "<branch>', can be allowed, and only for the branch of a merged pull request."
             )
         else:
             with _timer_paused():

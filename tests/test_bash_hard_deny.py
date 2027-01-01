@@ -1225,8 +1225,12 @@ def test_merged_delete_fails_closed(
     # A quote that is part of the path stays in it: only the enclosing pair is removed.
     ("""cd "/example/repo'" && git push origin --delete f/done""", "/example/repo'"),
     ("""cd '/example/repo"' && git push origin --delete f/done""", '/example/repo"'),
+    ("git -C /example/repo2 push origin --delete f/done", "/example/repo2"),
+    ("git  -C\t/example/repo2  push -d origin f/done 2>&1", "/example/repo2"),
+    ("git -C '/example/my repo' push origin -d f/done", "/example/my repo"),
+    ('git -C "/example/my repo" push --delete origin f/done', "/example/my repo"),
 ])
-def test_allows_a_merged_delete_after_cd_and_checks_that_directory(
+def test_allows_a_merged_delete_in_a_named_directory_and_checks_it(
     monkeypatch: pytest.MonkeyPatch, command: str, directory: str
 ) -> None:
     fake = _FakeRun()
@@ -1269,11 +1273,54 @@ def test_blocks_a_merged_delete_after_any_other_prefix(
     assert fake.calls == []
 
 
-def test_merged_delete_after_cd_into_a_missing_directory_is_blocked(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("git", [
+    "git -C repo",
+    "git -C ~/repo",
+    "git -C /example/../other",
+    "git -C '/example/..'",
+    "git -C $REPO",
+    'git -C "/example/$REPO"',
+    "git -C /example/`pwd`",
+    "git -C /example/re*",
+    "git -C /example/a\\ b",
+    "git -C /example/'..'",
+    "git -C /example -C repo",
+    "git -C /example/repo -c remote.origin.pushurl=https://github.com/example/other",
+    "git -c remote.origin.pushurl=https://github.com/example/other -C /example/repo",
+    "git -C /example/repo --git-dir=/example/other/.git",
+    "git --git-dir=/example/other/.git",
+    "git -C/example/repo",
+    "cd /example/repo && git -C /example/other",
+    "GIT_DIR=/example/other/.git git -C /example/repo",
+    "/usr/bin/git -C /example/repo",
+])
+def test_blocks_a_merged_delete_with_any_other_git_option(
+    monkeypatch: pytest.MonkeyPatch, git: str
+) -> None:
+    fake = _FakeRun()
+    rc, _err = _delete(monkeypatch, fake, f"{git} push origin --delete f/done")
+    assert rc == 2
+    assert fake.calls == []
+
+
+def test_a_merged_delete_with_git_c_still_needs_a_merged_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeRun(reply=_reply(heads=[_pr("CLOSED")]))
+    rc, err = _delete(monkeypatch, fake, "git -C /example/repo push origin --delete f/done")
+    assert rc == 2
+    assert "no merged pull request" in err
+
+
+@pytest.mark.parametrize("template", [
+    "cd {} && git push origin --delete f/done",
+    "git -C {} push origin --delete f/done",
+])
+def test_merged_delete_in_a_missing_directory_is_blocked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, template: str
 ) -> None:
     # No fake: the real subprocess cannot start in a directory that does not exist.
-    command = f"cd {tmp_path}/absent && git push origin --delete f/done"
+    command = template.format(f"{tmp_path}/absent")
     rc, _out, err = _run(
         monkeypatch, {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp"}
     )
@@ -1298,7 +1345,8 @@ def test_merged_delete_needs_a_working_directory(monkeypatch: pytest.MonkeyPatch
     "git push origin --delete 'f/done'",
     "git push origin --delete $BRANCH",
     "git push git@github.com:example/repo.git --delete f/done",
-    "git -C /example/other push origin --delete f/done",
+    "git -C /example/repo push origin --delete f/done other",
+    "git -C /example/repo push origin --delete f/done; true",
     "GIT_DIR=/example/other/.git git push origin --delete f/done",
     "cd other && git push origin --delete f/done",
     "git push origin --delete f/done && git push origin --delete other",
