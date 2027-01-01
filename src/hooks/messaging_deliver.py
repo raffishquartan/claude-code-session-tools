@@ -8,8 +8,9 @@ logged via the CCST telemetry channel.
 A message from another session of the same project folder, or a folder inside it, is
 given to this session to process; any other is only announced. At the end of a turn
 (Stop) that starts one continuation, never two in a row, so two sessions cannot keep each
-other going. ``claude -p`` runs, which have a task of their own, and sessions with
-``CCST_PROJECT_MESSAGES=announce`` process nothing."""
+other going. Sessions with ``CCST_PROJECT_MESSAGES=announce`` process nothing. ``claude -p``
+runs have a task of their own: they process nothing, and are shown only what is addressed to that
+very session, so they do not take a message away from the project's open session."""
 from __future__ import annotations
 
 import json
@@ -28,9 +29,21 @@ from hooks import transcript
 SWITCH_ENV_VAR = "CCST_PROJECT_MESSAGES"
 
 
+def _is_one_off_run() -> bool:
+    """True in a ``claude -p`` run. Claude Code sets the variable itself, whatever the run inherited."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
+
+
 def _processes_messages() -> bool:
-    announce_only = os.environ.get(SWITCH_ENV_VAR, "").strip().lower() == "announce"
-    return not announce_only and os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "sdk-cli"
+    return not _is_one_off_run() and os.environ.get(SWITCH_ENV_VAR, "").strip().lower() != "announce"
+
+
+def _session_folder(uuid: str) -> str:
+    """The folder session *uuid* was started in, or an empty string when its transcript is not there."""
+    try:
+        return transcript.session_folder(uuid)
+    except (transcript.TranscriptNotFound, OSError, ValueError):
+        return ""
 
 
 def _project_folder(folder: str) -> Path | None:
@@ -45,10 +58,7 @@ def _from_own_project(message: Message, ctx: SessionContext, project_folder: Pat
     folder comes from its transcript, not from the message."""
     if message.from_uuid == ctx.uuid:
         return False
-    try:
-        return _project_folder(transcript.session_folder(message.from_uuid)) == project_folder
-    except (transcript.TranscriptNotFound, OSError, ValueError):
-        return False
+    return _project_folder(_session_folder(message.from_uuid)) == project_folder
 
 
 def _emit_turn_end(found: service.TurnEnd) -> None:
@@ -107,19 +117,20 @@ def main(argv: list[str] | None = None) -> int:
     mode: DeliverMode = "full" if event == "SessionStart" else "incremental"
     try:
         uuid = str(data.get("session_id", ""))
-        cwd = Path(str(data.get("cwd", Path.cwd())))
-        partition = store.partition_for_cwd(cwd)
+        # The session belongs to the folder it was started in: `cwd` follows every `cd` of its shell.
+        started_in = _session_folder(uuid) or str(data.get("cwd", Path.cwd()))
+        folder = _project_folder(started_in)
+        partition = store.partition_for_cwd(folder or Path(started_in))
         project = partition.split("/", 1)[-1]
         ctx = SessionContext(uuid=uuid, project=project, partition=partition)
-        folder = _project_folder(str(cwd)) if _processes_messages() else None
 
         def is_own(message: Message) -> bool:
-            return folder is not None and _from_own_project(message, ctx, folder)
+            return folder is not None and _processes_messages() and _from_own_project(message, ctx, folder)
 
         if event == "Stop":
             _emit_turn_end(service.deliver_at_turn_end(ctx, is_own=is_own))
             return 0
-        digest = service.deliver(ctx, mode=mode, is_own=is_own)
+        digest = service.deliver(ctx, mode=mode, is_own=is_own, direct_only=_is_one_off_run())
     except (OSError, ValueError, sqlite3.Error) as exc:
         _log_failure(type(exc).__name__)
         if event != "Stop":

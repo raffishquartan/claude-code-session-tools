@@ -40,7 +40,13 @@ DeliverMode = Literal["full", "incremental"]
 # Max pending (unclaimed) messages listed by a full delivery; the rest are counted.
 PENDING_LIST_CAP = 5
 
-# Messages handed over at the end of one turn; the rest wait for the next one.
+# New messages delivered at once; the rest wait for the next prompt. With the lengths below, the digest stays under the
+# 10,000 characters beyond which Claude Code shows a session only the beginning of a hook's text.
+NEW_LIST_CAP = 10
+_MAX_SUBJECT = 150
+_MAX_NAME = 60
+
+# Messages handed over or announced at the end of one turn; the rest wait for the next one.
 TURN_END_CAP = 5
 # The cursor row that holds the ids of the waiting messages the user was told of at the end of a turn.
 _TOLD_AT_TURN_END = "told-at-turn-end"
@@ -197,10 +203,16 @@ def _one_line(text: str) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
+def _short(text: str, limit: int) -> str:
+    """*text* on one line, cut to *limit* characters."""
+    line = _one_line(text)
+    return line if len(line) <= limit else line[: limit - 3] + "..."
+
+
 def _digest_line(message: Message, now: datetime) -> str:
     return (
-        f"[{message.id}] from {_one_line(message.from_session)} ({_one_line(message.from_project)}) · "
-        f"{_one_line(message.subject)} · {relative_age(message.sent_at, now)}"
+        f"[{message.id}] from {_short(message.from_session, _MAX_NAME)} ({_short(message.from_project, _MAX_NAME)}) · "
+        f"{_short(message.subject, _MAX_SUBJECT)} · {relative_age(message.sent_at, now)}"
     )
 
 
@@ -235,130 +247,111 @@ def deliver_at_turn_end(ctx: SessionContext, *, is_own: Callable[[Message], bool
     """Hand over waiting messages for which *is_own* is true, each once. Of other waiting messages tell only
     the user, once; they stay unread, so the next prompt delivers them as usual."""
     now = datetime.now(timezone.utc)
-    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     waiting = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.project)
-    own: list[str] = []
-    others: list[Message] = []
-    for message in waiting:
-        if not is_own(message):
-            others.append(message)
-        elif len(own) < TURN_END_CAP and repository.mark_read(message.id, ctx.uuid, now_iso, ctx.project):
-            own.append(_digest_line(message, now))
+    own = [m for m in waiting if is_own(m)]
+    others = [m for m in waiting if m not in own]
 
     told = repository.load_cursor(ctx.uuid).get(_TOLD_AT_TURN_END, "").split()
-    untold = [m for m in others if m.id not in told]
+    untold = [m for m in others if m.id not in told][:TURN_END_CAP]
     for_user = ""
     if untold:
-        repository.save_cursor(ctx.uuid, {_TOLD_AT_TURN_END: " ".join(m.id for m in others)})
+        still_told = [m.id for m in others if m.id in told or m in untold]
+        repository.save_cursor(ctx.uuid, {_TOLD_AT_TURN_END: " ".join(still_told)})
         for_user = "\n".join([
             "[cc-messages] Waiting for your next prompt, from outside this project:",
-            *_cap_lines([_digest_line(m, now) for m in untold], "sent"),
+            *(_digest_line(m, now) for m in untold),
         ])
+    # Last, so that no later failure can lose a message that is marked read.
+    taken = _mark_read(own[:TURN_END_CAP], ctx, now)
     for_session = ""
-    if own:
+    if taken:
         for_session = "\n".join([
-            "[cc-messages] Messages from other sessions of this project arrived while you worked:",
-            *own,
-            _handling(_claim_hint(ctx)),
-            "If your last reply asked the user anything, repeat those questions at the end of your next reply.",
+            "[cc-messages] Messages from other sessions of this project arrived while you worked. " + _handling(_claim_hint(ctx)),
+            "If your last reply asked the user anything, repeat those questions at the end of your next reply. The offer of "
+            "an 8-digit code is different: it still stands, so point to it and do not show the code again.",
+            *(_digest_line(m, now) for m in taken),
         ])
     return TurnEnd(for_session, for_user)
 
 
-def deliver(
-    ctx: SessionContext, *, mode: DeliverMode, is_own: Callable[[Message], bool] = lambda _message: False
-) -> str:
-    """Sweep relevant partitions, auto-read recipient messages, surface
-    description proposals, emit receipts, run opportunistic retention, and
-    return a compact digest (empty if nothing to show). An ``incremental``
-    delivery shows only what the cursor has not yet passed. A ``full`` delivery
-    (session start) additionally re-lists every unclaimed description proposal and
-    every read-but-unhandled session/project message, whatever the cursor. New
-    messages for which *is_own* is true are listed as work to do, not only announced."""
-    now = datetime.now(timezone.utc)
-    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    cur = cursor_mod.load(ctx.uuid)
-    inbound: list[str] = []
-    own: list[str] = []
-    delivered_ids: set[str] = set()
-    proposals: list[str] = []
+def _mark_read(messages: list[Message], ctx: SessionContext, now: datetime) -> list[Message]:
+    """Mark *messages* read and return those that this session took. First-writer-wins (R2): a message that
+    another session read first is left out.
 
+    SessionContext carries no display tag (the hook stdin does not include one), so auto-read stamps the project
+    label (ctx.project). The sender's receipt therefore reads "by <project>" for auto-read and "by <session-tag>"
+    for an explicit claim. This is intentional - do NOT "fix" it by inventing a tag. If a true session tag is ever
+    wanted in receipts, add a ``session_tag`` field to SessionContext threaded from the hook stdin."""
+    taken = repository.mark_read([m.id for m in messages], ctx.uuid, now.strftime("%Y-%m-%dT%H:%M:%SZ"), ctx.project)
+    return [m for m in messages if m.id in taken]
+
+
+def deliver(
+    ctx: SessionContext, *, mode: DeliverMode, is_own: Callable[[Message], bool] = lambda _message: False,
+    direct_only: bool = False,
+) -> str:
+    """Auto-read the messages for this session, surface description proposals, emit receipts, run opportunistic
+    retention, and return a compact digest (empty if nothing to show). An ``incremental`` delivery shows new
+    messages, and proposals the cursor has not yet passed. A ``full`` delivery (session start) additionally
+    re-lists every unclaimed description proposal and every read-but-unhandled session/project message, whatever
+    the cursor. New messages for which *is_own* is true are listed as work to do, not only announced. With
+    *direct_only*, only messages addressed to this very session are looked at."""
+    now = datetime.now(timezone.utc)
     partitions = _swept_partitions(ctx)
+
+    def in_view(message: Message) -> bool:
+        return not direct_only or message.to_kind == "session"
+
+    # An incremental delivery surfaces a new proposal once, then the cursor advances so it is not re-nudged
+    # every prompt. Other sessions still see it (their own cursors are independent), so first-claim-wins is
+    # unaffected.
+    cur = cursor_mod.load(ctx.uuid)
+    proposals: list[Message] = []
     for message in repository.sweep_new(partitions, cur.high_water):
         kind = targets(message, ctx)
-        if kind is MatchKind.RECIPIENT:
-            # First-writer-wins (R2): only the session that actually flips
-            # sent->read surfaces the line and back-fills read_by_session.
-            # SessionContext carries no display tag (the SessionStart/
-            # UserPromptSubmit stdin does not include one), so auto-read stamps
-            # the project label (ctx.project). The sender's receipt therefore
-            # reads "by <project>" for auto-read and "by <session-tag>" for an
-            # explicit claim. This is intentional — do NOT "fix" it by inventing
-            # a tag. If a true session tag is ever wanted in receipts, add a
-            # ``session_tag`` field to SessionContext threaded from the hook stdin.
-            if repository.mark_read(message.id, ctx.uuid, now_iso, ctx.project):
-                (own if is_own(message) else inbound).append(_digest_line(message, now))
-                delivered_ids.add(message.id)
+        if kind is not MatchKind.NONE and in_view(message):
             cur = cursor_mod.advance(cur, message)
-        elif kind is MatchKind.CANDIDATE:
-            # An incremental delivery surfaces a new proposal once, then the cursor
-            # advances so it is not re-nudged every prompt. A full delivery
-            # replaces this list with every pending proposal (below). Other
-            # sessions still see it (their own cursors are independent), so
-            # first-claim-wins is unaffected.
-            proposals.append(_digest_line(message, now))
-            cur = cursor_mod.advance(cur, message)
+            if kind is MatchKind.CANDIDATE:
+                proposals.append(message)
 
-    # The sweep cannot return a message behind the cursor: one restored by `ccmsg unarchive`, or
-    # one sent in the same second as the cursor's with a lower id. Deliver it now like any new message.
-    for message in repository.unread_for_recipient(partitions, ctx.uuid, ctx.project):
-        if repository.mark_read(message.id, ctx.uuid, now_iso, ctx.project):
-            (own if is_own(message) else inbound).append(_digest_line(message, now))
-            delivered_ids.add(message.id)
-
-    unhandled: list[str] = []
+    unhandled: list[Message] = []
     if mode == "full":
         # Session start: re-list everything still waiting on someone, even if an earlier
         # digest showed it, so an unhandled hand-off never silently drops out of view.
         # Unclaimed description proposals stay until claimed or archived; auto-read
         # session/project messages stay until claimed (handled) or archived (discarded). Both
         # lists are oldest first, so the cap never hides the longest-waiting items.
-        proposals = _cap_lines(
-            [_digest_line(m, now) for m in repository.pending_proposals(partitions)],
-            "sent",
-        )
-        unhandled = _cap_lines(
-            [
-                _digest_line(m, now)
-                for m in repository.unhandled_read(partitions, ctx.uuid, ctx.project)
-                if m.id not in delivered_ids
-            ],
-            "read",
-        )
-
-    # Retention runs once per swept partition (opportunistic, atomic per R1).
-    for partition in partitions:
-        retention.archive_old(partition, now)
-
+        proposals = [m for m in repository.pending_proposals(partitions) if in_view(m)]
+        unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.project) if in_view(m)]
+    # By status, not by cursor: that also finds a message restored by `ccmsg unarchive`, and one sent in the same
+    # second as the cursor's with a lower id.
+    waiting = [m for m in repository.unread_for_recipient(partitions, ctx.uuid, ctx.project) if in_view(m)]
+    receipts = repository.pending_receipts(ctx.uuid)[:PENDING_LIST_CAP]
     cursor_mod.save(ctx.uuid, cur)
-    receipts = _collect_receipts(ctx, now)
-    claim_hint = _claim_hint(ctx)
-    return _format_digest(inbound, own, proposals, unhandled, receipts, claim_hint)
+
+    from_own = {m.id for m in waiting if is_own(m)}
+    taken = _mark_read(waiting[:NEW_LIST_CAP], ctx, now)
+    try:
+        repository.mark_receipts_shown([m.id for m in receipts])
+        for partition in partitions:
+            retention.archive_old(partition, now)
+    except sqlite3.Error:
+        # What was just marked read must still be shown. The next delivery repeats these two steps.
+        pass
+    return _format_digest(
+        inbound=[_digest_line(m, now) for m in taken if m.id not in from_own],
+        own=[_digest_line(m, now) for m in taken if m.id in from_own],
+        later=len(waiting) - len(waiting[:NEW_LIST_CAP]),
+        proposals=_cap_lines([_digest_line(m, now) for m in proposals], "sent"),
+        unhandled=_cap_lines([_digest_line(m, now) for m in unhandled], "read"),
+        receipts=[_receipt_line(m, now) for m in receipts],
+        claim_hint=_claim_hint(ctx),
+    )
 
 
-def _collect_receipts(ctx: SessionContext, now: datetime) -> list[str]:
-    pending = repository.pending_receipts(ctx.uuid)
-    lines: list[str] = []
-    shown: list[str] = []
-    for message in pending:
-        who = message.read_by_session or "a session"
-        lines.append(
-            f'✓ read: "{message.subject}" by {who} '
-            f"({relative_age(message.sent_at, now)}) [{message.id}]"
-        )
-        shown.append(message.id)
-    repository.mark_receipts_shown(shown)
-    return lines
+def _receipt_line(message: Message, now: datetime) -> str:
+    who = _short(message.read_by_session or "a session", _MAX_NAME)
+    return f'✓ read: "{_short(message.subject, _MAX_SUBJECT)}" by {who} ({relative_age(message.sent_at, now)}) [{message.id}]'
 
 
 def _claim_hint(ctx: SessionContext) -> str:
@@ -379,8 +372,10 @@ def _cap_lines(lines: list[str], status: str) -> list[str]:
 
 
 def _format_digest(
+    *,
     inbound: list[str],
     own: list[str],
+    later: int,
     proposals: list[str],
     unhandled: list[str],
     receipts: list[str],
@@ -389,11 +384,14 @@ def _format_digest(
     if not (inbound or own or proposals or unhandled or receipts):
         return ""
     out: list[str] = ["[cc-messages] You have inter-session messages:"]
-    out.extend(inbound)
     if own:
-        out.append("From other sessions of this project, to process after the user's own request:")
+        out.append("From other sessions of this project, to process after the user's own request. " + _handling(claim_hint))
         out.extend(own)
-        out.append(_handling(claim_hint))
+        if inbound:
+            out.append("From elsewhere, for information:")
+    out.extend(inbound)
+    if later:
+        out.append(f"+{later} more, delivered with the next prompt")
     if proposals:
         out.append(
             "Unclaimed messages addressed by description "

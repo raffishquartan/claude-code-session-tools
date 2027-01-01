@@ -289,20 +289,24 @@ def unread_for_recipient(partitions: list[str], uuid: str, project: str) -> list
     return [_row_to_message(r) for r in rows]
 
 
-def mark_read(message_id: str, uuid: str, now_iso: str, session_label: str) -> bool:
-    """Atomically flip a 'sent' message to 'read', stamping the reader. Returns
-    True iff this call was the writer (first-writer-wins under WAL); False if the
-    message was already non-'sent'."""
+def mark_read(message_ids: list[str], uuid: str, now_iso: str, session_label: str) -> set[str]:
+    """Flip 'sent' messages to 'read' in one transaction, stamping the reader: all of them, or none when it
+    fails. Returns the ids this call flipped (first-writer-wins under WAL), without those that were
+    already non-'sent'."""
+    if not message_ids:
+        return set()
     conn = connect()
     try:
         with _immediate(conn):
-            cur = conn.execute(
-                "UPDATE messages SET status='read', read_at=?, read_by_uuid=?, "
-                "read_by_session=?, updated_at=?, version=version+1 "
-                "WHERE id=? AND status='sent'",
-                (now_iso, uuid, session_label, now_iso, message_id),
-            )
-            return cur.rowcount == 1
+            return {
+                message_id for message_id in message_ids
+                if conn.execute(
+                    "UPDATE messages SET status='read', read_at=?, read_by_uuid=?, "
+                    "read_by_session=?, updated_at=?, version=version+1 "
+                    "WHERE id=? AND status='sent'",
+                    (now_iso, uuid, session_label, now_iso, message_id),
+                ).rowcount == 1
+            }
     finally:
         conn.close()
 

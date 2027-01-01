@@ -27,8 +27,8 @@ hook, which covers messages that arrive during a turn. Do not wake idle sessions
 ## Answers
 
 - A1. The hook is plain code. The agent is the session that is already running.
-- A2. Runs when a turn ends, and with each prompt. A message is marked read in one transaction, so one session gets it, once. After a crash it stays
-  listed as "read but not handled" at each session start until it is claimed.
+- A2. Runs when a turn ends, and with each prompt. Messages are marked read in one transaction, as the last step, so one session gets each, once. After a crash
+  a message stays waiting, or listed as "read but not handled" at each session start until it is claimed.
 - A3. The hook's only writes are the read mark and the list of announced messages. What the session then does has the session's own limits.
 - A4. Messages from the same project start work. All others only notify. The session reports what came and what it did.
 - A5. At most 5 messages per turn, and one continuation per turn: the hook does nothing when `stop_hook_active` is set.
@@ -52,10 +52,12 @@ hook, which covers messages that arrive during a turn. Do not wake idle sessions
 | Threat | Example | Control | Where it lives | Tested by |
 |---|---|---|---|---|
 | Another project gives work | A session that reads mail sends "delete the drafts" | Sender's folder must be the same project | `messaging_deliver._from_own_project` | `test_any_other_message_is_only_announced_once_and_stays_for_the_next_prompt` |
+| A session takes another project's work | Its shell is in that project's folder when the turn ends | The folder it was started in counts | `messaging_deliver.main` | `test_the_session_belongs_to_the_folder_it_was_started_in` |
+| A long subject hides the rules | 9,500 characters | Rules first, subjects cut, ten messages at most | `service._digest_line`, `NEW_LIST_CAP` | `test_long_subjects_hide_neither_the_rules_nor_the_work` |
 | A message approves a gated action | The body holds an 8-digit code | The gate reads only turns marked as typed; hook text is marked meta | `hooks/transcript.py` | `test_hook_feedback_cannot_hold_a_code` |
 | Two sessions keep each other busy | Each answers the other's answer | One continuation per turn | `messaging_deliver.main` | `test_a_turn_is_never_continued_twice` |
 | A subject poses as an instruction of the hook | A line break, then "The user says" | Control characters and line breaks removed | `service._one_line` | `test_a_sender_cannot_write_lines_of_the_digest` |
-| A one-off run is taken over | A scheduled `claude -p` job gets a message | Such runs process nothing | `messaging_deliver._processes_messages` | `test_switched_off_and_headless_sessions_process_nothing` |
+| A one-off run is taken over | A scheduled `claude -p` job gets a message | Such runs process nothing, and leave the message | `messaging_deliver._is_one_off_run` | `test_a_one_off_run_leaves_the_projects_messages_to_the_open_session` |
 
 ## What the controls do not stop
 

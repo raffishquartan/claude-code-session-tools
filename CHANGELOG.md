@@ -15,10 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder inside it, no longer waits for you to type. Permission prompts, blocked actions and 8-digit codes apply as always. Messages from
   anywhere else are only announced. `CCST_PROJECT_MESSAGES=announce` turns processing off. See "Sessions talking to each other" in the README.
 
+### Changed
+
+- A session gets the messages of the project it was started in, also when it was started in a folder inside it (a worktree, for example) or when
+  its shell has moved to another folder.
+- A `claude -p` run no longer marks a project's messages read.
+- With a prompt at most ten new messages are listed, and long subjects are cut. The rest come with the next prompt.
+
 ### Fixed
 
-- Of two messages sent in the same second, one could stay hidden until the next session start.
-- Line breaks and control characters in a message's subject no longer reach the digest.
+- Of two messages to a session or project sent in the same second, one could stay hidden until the next session start.
+- A locked store could leave messages marked read that nobody was shown.
+- Line breaks and control characters in a message's subject or in a read receipt no longer reach the digest.
 
 ## [6.20.0] - 2027-01-01
 

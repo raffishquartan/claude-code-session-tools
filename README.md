@@ -411,7 +411,8 @@ What an open session does with a message depends on who sent it:
 | Any other session | You see a notice | Announced to you and the session |
 
 Permission prompts, blocked actions and 8-digit codes apply as always, and a message can never supply a code. Questions the session had asked you
-are repeated. A message that arrives while the session is idle waits for your next prompt. `claude -p` runs process no messages.
+are repeated. A message that arrives while the session is idle waits for your next prompt. `claude -p` runs process no messages
+and leave them for the project's open session. A session started in a folder inside a project, such as a worktree, gets the project's messages.
 
 To have all messages only announced, set `CCST_PROJECT_MESSAGES` to `announce` in the `env` section of `~/.claude/settings.json`.
 What this does not protect against is in [the decision record](docs/adr/adr-001-messages-between-sessions.md).

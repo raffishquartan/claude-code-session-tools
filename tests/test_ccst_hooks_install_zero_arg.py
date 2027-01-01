@@ -365,3 +365,15 @@ def test_hooks_install_table_mixed_status_after_partial_install(tmp_path: Path) 
     line_se = next(ln for ln in result.stdout.splitlines() if ln.startswith("after-response"))
     assert "install" in line_se
     assert "already-installed" not in line_se
+
+
+def test_the_bundle_delivers_messages_at_every_event_that_needs_it() -> None:
+    import json
+    from importlib.resources import files
+
+    bundle = json.loads(files("cc_session_tools").joinpath("config/hooks-bundle.json").read_text())["hooks"]
+    delivering = {
+        event for event, groups in bundle.items()
+        if any("messaging-deliver" in hook["command"] for group in groups for hook in group["hooks"])
+    }
+    assert delivering == {"SessionStart", "UserPromptSubmit", "Stop"}

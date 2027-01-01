@@ -13,7 +13,11 @@ carries on. Claude Code records that text as a `isMeta` user line, which the 8-d
 - With a prompt, such messages are listed as work to do after the user's request.
 - Messages from anywhere else are only announced. At the end of a turn the user sees a notice, and the next prompt delivers them as before.
 - `CCST_PROJECT_MESSAGES=announce` turns processing off.
-- Two messages sent in the same second are both delivered. One could be skipped before.
+- A session belongs to the folder it was started in, whatever folder its shell is in now. One started in a folder inside a project, such as a
+  worktree, now gets the project's messages.
+- A `claude -p` run is shown only messages addressed to that very run, so it no longer takes them from the project's open session.
+- Two messages to a session or project sent in the same second are both delivered. One could be skipped before.
+- A digest holds at most ten new messages with shortened subjects, so its rules are never cut off.
 
 ## Capabilities
 
