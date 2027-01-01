@@ -17,6 +17,7 @@ from cc_session_tools.lib import global_ignore, install_sync, orch
 from cc_session_tools.lib.doctor import CheckResult, Status, check_global_ignore
 from cc_session_tools.lib.pdata import dump, init_paths, reorganize, write_log
 from cc_session_tools.lib.paths import data_home
+from cc_session_tools.lib.proc_lock import exclusive_lock
 
 UNDO = "ccst git-ignore uninstall --apply"
 
@@ -346,6 +347,74 @@ def test_no_copy_no_change(mine: Path, monkeypatch: pytest.MonkeyPatch, tmp_path
     monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path / "file"))
     assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
     assert mine.read_text() == "# mine\n*.log\n"
+
+
+def _save_after_each_plan(monkeypatch: pytest.MonkeyPatch, file: Path, lines: list[str]) -> None:
+    """The user saves the file, one more line each time, just after ccst has read it."""
+    original = global_ignore.plan
+
+    def plan(*, remove: bool = False) -> global_ignore.Change:
+        change = original(remove=remove)
+        if lines:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text((file.read_text() if file.exists() else "") + lines.pop(0))
+        return change
+
+    monkeypatch.setattr(global_ignore, "plan", plan)
+
+
+@pytest.mark.parametrize("saves", [1, 2, 3])
+def test_a_line_saved_while_install_runs_is_kept(mine: Path, monkeypatch: pytest.MonkeyPatch, saves: int) -> None:
+    lines = [f"new-{number}\n" for number in range(saves)]
+    _save_after_each_plan(monkeypatch, mine, list(lines))
+    _install(monkeypatch)
+    assert mine.read_text() == global_ignore.block() + "# mine\n*.log\n" + "".join(lines)
+
+
+def test_a_line_saved_while_uninstall_runs_is_kept(mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch)
+    _save_after_each_plan(monkeypatch, mine, ["new-1\n", "new-2\n"])
+    assert _ccst(monkeypatch, "git-ignore", "uninstall", "--apply") == 0
+    assert mine.read_text() == "# mine\n*.log\nnew-1\nnew-2\n"
+
+
+def test_a_file_that_appears_while_install_runs_is_kept(default: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _save_after_each_plan(monkeypatch, default, ["", "new\n"])
+    _install(monkeypatch)
+    assert default.read_text() == global_ignore.block() + "new\n"
+
+
+def test_a_file_that_keeps_changing_is_left_alone(
+    mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    lines = [f"new-{number}\n" for number in range(20)]
+    _save_after_each_plan(monkeypatch, mine, list(lines))
+    assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
+    out = capsys.readouterr().out
+    assert "keeps changing" in out and str(mine) in out and "added" not in out
+    text = mine.read_text()
+    assert "# CCST START" not in text and text == "# mine\n*.log\n" + "".join(lines[:text.count("new-")])
+    assert [path.name for path in mine.parent.iterdir()] == [mine.name]
+
+
+@pytest.mark.parametrize("verb", ["install", "uninstall"])
+def test_a_second_ccst_at_the_same_time_changes_nothing(
+    mine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str,
+) -> None:
+    if verb == "uninstall":
+        _install(monkeypatch)
+    before = mine.read_bytes()
+    with exclusive_lock(data_home() / ".git-ignore.lock"):
+        assert _ccst(monkeypatch, "git-ignore", verb, "--apply") == 1
+    assert "another ccst" in capsys.readouterr().out and mine.read_bytes() == before
+    assert _ccst(monkeypatch, "git-ignore", verb, "--apply") == 0
+
+
+def test_the_scratch_file_of_another_process_is_left_alone(mine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = mine.with_name(f".{mine.name}.ccst-new")
+    other.write_text("half written")
+    _install(monkeypatch)
+    assert other.read_text() == "half written" and mine.read_text().startswith("# CCST START")
 
 
 # ---------- install, upgrade, uninstall ----------

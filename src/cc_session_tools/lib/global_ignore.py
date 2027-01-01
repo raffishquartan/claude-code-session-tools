@@ -22,6 +22,7 @@ from cc_session_tools.lib.pdata import init_paths
 from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
 from cc_session_tools.lib.pdata.reorganize import REORGANIZE_WRITE_LOG_FILENAME
 from cc_session_tools.lib.pdata.write_log import LOG_FILENAME as INIT_WRITE_LOG_FILENAME
+from cc_session_tools.lib.proc_lock import LockHeld, exclusive_lock
 
 # Starts the lines an automatic install passes on; the rest of its output is not shown.
 NOTE = "git ignore:"
@@ -29,6 +30,7 @@ SWITCH = "CCST_GIT_IGNORE"
 DUMPS = f"{DUMP_ROOT_DIR_NAME}/"
 _START, _END = b"# CCST START", b"# CCST END"
 _BOM = b"\xef\xbb\xbf"
+_ATTEMPTS = 3  # at a file that changes while it is being updated
 # The digest of each block text a release wrote, the present one last. A block with another text was edited by hand.
 _RELEASED = ("24ced1a92253a9156d9b2c2eabe485208ef880322424582d26e55ba5c708b6f8",)
 
@@ -39,6 +41,10 @@ class Problem(Exception):
 
 class NoGit(Problem):
     pass
+
+
+class _Changed(Exception):
+    """The file is no longer what the change was planned from."""
 
 
 class State(enum.Enum):
@@ -180,19 +186,37 @@ def plan(*, remove: bool = False) -> Change:
     return Change(path, state, old, new)
 
 
-def write(change: Change) -> Path | None:
-    """Put the new content in place and return the copy kept of the old file, if there was one."""
+def update(*, remove: bool = False) -> tuple[Change, Path | None]:
+    """Put the present block in the file, or take it out. Returns what was done and the copy kept of the old file, if there was one.
+
+    The file is read here, not taken from an earlier :func:`plan`, and read again just before it is replaced: the user or
+    another tool can save it at any moment."""
     try:
-        return _write(change)
-    except OSError as exc:
-        raise Problem(f"{change.path} cannot be written ({exc})") from exc
+        with exclusive_lock(data_home() / ".git-ignore.lock"):
+            for _ in range(_ATTEMPTS):
+                change = plan(remove=remove)
+                if change.state is (State.MISSING if remove else State.CURRENT):
+                    return change, None
+                try:
+                    return change, _write(change)
+                except _Changed:
+                    continue
+                except OSError as exc:
+                    raise Problem(f"{change.path} cannot be written ({exc})") from exc
+    except LockHeld as exc:
+        raise Problem("another ccst is changing the file. Run this again when it has finished") from exc
+    raise Problem(f"{change.path} keeps changing while ccst updates it. Run this again when nothing else writes to it")
 
 
 def _write(change: Change) -> Path | None:
     target = Path(os.path.realpath(change.path))
     if change.old is None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as file:  # never replaces a file that appeared meanwhile
+        try:
+            file = target.open("xb")  # never replaces a file that appeared meanwhile
+        except FileExistsError as exc:
+            raise _Changed from exc
+        with file:
             file.write(change.new)
         return None
     if not os.access(target, os.W_OK):
@@ -202,16 +226,25 @@ def _write(change: Change) -> Path | None:
     copy.write_bytes(change.old)
     shutil.copymode(target, copy)
     if target.stat().st_nlink > 1:  # a new file would leave the other names with the old text
+        _check_unchanged(change)
         target.write_bytes(change.new)
         return copy
-    scratch = target.with_name(f".{target.name}.ccst-new")
+    descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".ccst-new", dir=target.parent)
+    scratch = Path(name)
     try:
-        scratch.write_bytes(change.new)
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(change.new)
         shutil.copymode(target, scratch)
+        _check_unchanged(change)
         scratch.replace(target)
     finally:
         scratch.unlink(missing_ok=True)
     return copy
+
+
+def _check_unchanged(change: Change) -> None:
+    if _read(change.path) != change.old:
+        raise _Changed
 
 
 # ---------- what it does in projects and repos ----------

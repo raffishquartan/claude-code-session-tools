@@ -750,17 +750,21 @@ def _install_git_ignore(*, apply: bool) -> bool:
                 f"{NOTE} {folder} keeps {global_ignore.DUMPS} in git, and new files there will now be left out. To keep them, add "
                 f"the line !{global_ignore.DUMPS} to {folder / '.gitignore'}"
             )
-        new, edited = change.state is State.MISSING, change.state is State.EDITED
         if not apply:
+            new = change.state is State.MISSING
             print(f"  would {'add' if new else 'update'} the block {'to' if new else 'in'} {change.path}:\n")
             print(global_ignore.block())
-            if edited:
+            if change.state is State.EDITED:
                 print("  It was edited by hand. A copy will keep the edits.")
             return True
-        copy = global_ignore.write(change)
+        change, copy = global_ignore.update()
     except (global_ignore.Problem, OSError) as exc:
         print(f"{NOTE} not written: {exc}")
         return False
+    if change.state is State.CURRENT:  # another ccst was faster
+        print(f"  up to date: {change.path}")
+        return True
+    new, edited = change.state is State.MISSING, change.state is State.EDITED
     print(
         f"{NOTE} {'added a block to' if new else 'updated the block in'} {change.path}, so that git leaves out the files that ccst "
         "makes, such as cc-sessions/"
@@ -795,13 +799,12 @@ def _uninstall_git_ignore(*, apply: bool) -> bool:
     from cc_session_tools.lib import global_ignore
 
     try:
-        change = global_ignore.plan(remove=True)
+        change, copy = global_ignore.update(remove=True) if apply else (global_ignore.plan(remove=True), None)
         if change.state is global_ignore.State.MISSING:
             print(f"no block in {change.path}")
         elif not apply:
             print(f"would remove the block from {change.path}")
         else:
-            copy = global_ignore.write(change)
             print(f"removed the block from {change.path}. The old file is in {copy}")
     except (global_ignore.Problem, OSError) as exc:
         print(f"not removed: {exc}")
