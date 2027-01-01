@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.23.1] - 2027-01-01
+
+### Fixed
+
+- `bash-hard-deny` also allows the verified removal of a merged branch as `git -C <absolute path> push <remote> --delete <branch>`, and runs the merged
+  check in that directory. It used to allow only the plain command, alone or after `cd <absolute path> &&`. Any other git option is still refused.
+
 ## [6.23.0] - 2027-01-01
 
 ### Changed

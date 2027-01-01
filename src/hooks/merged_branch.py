@@ -1,9 +1,10 @@
 """The one remote-branch deletion ``bash-hard-deny`` permits: the branch of a merged PR.
 
 :func:`parse_branch_delete` recognises a single exact command shape, so nothing that
-changes where or what git pushes (another command, ``git -C``, an environment
-assignment, a substitution, an extra flag or ref) is ever considered. The one prefix is a
-``cd`` to a directory the text alone determines, which the check then uses.
+changes where or what git pushes (another command, another git option, an environment
+assignment, a substitution, an extra flag or ref) is ever considered. The one addition is
+the repository's directory, by a leading ``cd`` or by ``git -C``: the text alone must
+determine it, and the check then uses it.
 :func:`refusal_reason` then asks GitHub about the repository that remote pushes to.
 Anything it cannot establish is a refusal.
 """
@@ -28,8 +29,9 @@ _FLAG = r"(?:--delete|-d)"
 _DIRECTORY = r"""(?:/[A-Za-z0-9_./+@,-]*|'/[^'\n]*'|"/[^"$`\\!\n]*")"""
 _COMMAND_RE = re.compile(
     # `&&` only: after `;` or a newline the push would run even if the cd failed.
-    rf"(?:cd[ \t]+(?P<directory>{_DIRECTORY})[ \t]*&&[ \t]*)?"
-    rf"git[ \t]+push[ \t]+"
+    rf"(?:(?:cd[ \t]+(?P<cd>{_DIRECTORY})[ \t]*&&[ \t]*)?git"
+    rf"|git[ \t]+-C[ \t]+(?P<git_c>{_DIRECTORY}))"
+    rf"[ \t]+push[ \t]+"
     rf"(?:{_FLAG}[ \t]+(?P<remote_after>{_REMOTE})|(?P<remote_before>{_REMOTE})[ \t]+{_FLAG})"
     rf"[ \t]+(?P<branch>{_BRANCH})(?:[ \t]+2>&1)?"
 )
@@ -57,7 +59,7 @@ query($owner: String!, $name: String!, $head: String!, $ref: String!) {
 class BranchDelete:
     remote: str
     branch: str
-    directory: str | None  # where a leading `cd` runs the push; None: the session's directory
+    directory: str | None  # where `cd` or `git -C` runs the push; None: the session's directory
 
 
 class _Refused(Exception):
@@ -66,19 +68,19 @@ class _Refused(Exception):
 
 def parse_branch_delete(command: str) -> BranchDelete | None:
     """The deletion if *command* is exactly ``git push <remote> --delete <branch>`` (or
-    ``-d``, flag either side of the remote, optional ``2>&1``), alone or after one
-    ``cd <absolute literal path> &&``."""
+    ``-d``, flag either side of the remote, optional ``2>&1``), alone, after one
+    ``cd <absolute literal path> &&``, or as ``git -C <absolute literal path> push ...``."""
     # Strip only what the shell treats as blank: str.strip() would also drop characters
     # (a no-break space, say) that git would receive as part of the branch name.
     match = _COMMAND_RE.fullmatch(command.strip(" \t\n"))
     if match is None or match["branch"].startswith("refs/"):
         return None
-    directory = match["directory"]
+    directory = match["cd"] or match["git_c"]
     if directory is not None:
         # Only the enclosing pair: a quote inside it is part of the path.
         if directory[0] in "'\"":
             directory = directory[1:-1]
-        # The shell resolves `..` against the path as written, the OS against a link's target.
+        # `cd` resolves `..` against the path as written, the OS against a link's target.
         if ".." in directory.split("/"):
             return None
     return BranchDelete(

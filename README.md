@@ -479,7 +479,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   mutations that delete, `git push --force`, `git worktree remove --force`, `git stash clear`, `curl`, `wget`, `http` and `xh` calls that
   change or send data, `sudo`, and similar. A remote branch may be deleted in one case: the command
   is exactly `git push <remote> --delete <branch>` (or `-d`), run on its own or after one
-  `cd <absolute path> &&`, and `gh` (which
+  `cd <absolute path> &&`, or `git -C <absolute path> push <remote> --delete <branch>`, and `gh` (which
   must be installed and signed in) shows that the branch on that github.com repository has a
   pull request merged into the default branch at its current tip, is not the default branch,
   has no open pull request from or into it, and the repository is not a fork. If any of that

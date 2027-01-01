@@ -125,7 +125,7 @@ heredoc, or a Node delete - is still flagged.
  14. ``git push`` branch deletion: ``--delete``/``-d``, or the ``:<branch>`` empty-refspec
      form (e.g. ``git push origin :old-branch``). Exception: exactly
      ``git push <remote> --delete <branch>`` (or ``-d``), alone or after one
-     ``cd <absolute path> &&``, when GitHub shows the branch's
+     ``cd <absolute path> &&``, or with ``git -C <absolute path>``, when GitHub shows the branch's
      pull request merged and nothing still using the branch (hooks.merged_branch).
      Also (14b) ``git push`` with ``--force``, ``-f`` or a ``+`` refspec (``--force-with-lease``
      alone is allowed), (14c) ``git worktree remove --force`` unless the worktree's absolute path is
@@ -3779,8 +3779,8 @@ def _check_line(command: str, ctx: HookContext, depth: int = 0) -> Denial | None
         elif delete is None:
             reason = (
                 "Only 'git push <remote> --delete <branch>', run on its own or after "
-                "'cd <absolute path> &&', can be allowed, and only for the branch of a merged "
-                "pull request."
+                "'cd <absolute path> &&', or 'git -C <absolute path> push <remote> --delete "
+                "<branch>', can be allowed, and only for the branch of a merged pull request."
             )
         else:
             with _timer_paused():
