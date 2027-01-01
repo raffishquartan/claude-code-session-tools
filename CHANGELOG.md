@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.24.0] - 2027-01-01
+
+### Added
+
+- **Every command with a project argument takes `project:<name>` and `repo:<name>`**, so a project and a repo may have the same name. `ccmsg` and
+  `ccst doctor --repo` still take paths. See "Names of projects and repos" in the README.
+- `ccst projects list [--json]` shows every project and repo with its qualified name, its folder and whether it has records.
+- JSON output of `ccst pm due`, `ccst pm overview`, `ccp run` and `ccp status` has the new fields `ref`, `kind` and `name`.
+- `ccst doctor` reports stores and project folders with `:` in their name (`pdata:store-names`).
+
+### Changed
+
+- A name without its kind works as before, and the command prints one line on stderr with the qualified command. A later major version will refuse such names.
+- `ccmsg send --to-project` refuses a name that is in neither root. It used to store the message where no session would get it.
+  `--to-partition` still sends without a folder.
+
+### Fixed
+
+- `ccst pdata` and `ccst pm` no longer make a store or a folder for a name that only a repo has. They say that repos get records in a later release, and
+  `ccst pm status` answers `not adopted`. `sync-check`, `dump` and `migrate-uuid` make no folder for such a store that an older version left.
+- A store or folder can no longer be called `project:<name>`: `:` is refused in project names.
+- `ccmsg` uses the folder's exact spelling, so a name typed in another case reaches its sessions.
+
 ## [6.23.1] - 2027-01-01
 
 ### Fixed
