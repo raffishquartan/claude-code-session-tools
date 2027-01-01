@@ -224,8 +224,25 @@ def test_long_subjects_hide_neither_the_rules_nor_the_work(
     own = [_send(SISTER, "o" * 9_500, kind="session", value=ME) for _ in range(2)]
     context, notice = _hook(alpha, monkeypatch, capsys, event)
     assert len(context) < 10_000 and len(notice) < 10_000
-    if event == "Stop":
-        assert "not the user's words" in context[:2_000] and all(i in context for i in own)
+    assert "not the user's words" in context[:2_000] and all(i in context for i in own)
+
+
+def test_a_failure_while_marking_repeats_what_was_only_announced(
+    alpha: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(messaging_deliver, "_log_failure", lambda _reason: None)
+
+    def locked(*_args: object) -> set[str]:
+        raise sqlite3.OperationalError("locked")
+
+    for event, kind, value in (("UserPromptSubmit", "description", "whoever"), ("Stop", "project", "project-alpha")):
+        announced = _send(STRANGER, "For information", kind=kind, value=value)
+        _send(SISTER, "Work")
+        with monkeypatch.context() as patch:
+            patch.setattr(service.repository, "mark_read", locked)
+            _hook(alpha, monkeypatch, capsys, event)
+        context, notice = _hook(alpha, monkeypatch, capsys, event)
+        assert announced in context + notice
 
 
 def test_what_does_not_fit_comes_with_the_next_prompt(

@@ -28,7 +28,7 @@ STATUS_HELP = """\
 Message statuses:
   sent      Stored and not yet shown to a recipient. A description-addressed
             message stays sent until a session claims it.
-  read      A session-start or prompt digest showed a session- or
+  read      A session-start, prompt or turn-end digest showed a session- or
             project-addressed message to its recipient (`ccmsg read` does not
             change status). Read messages are listed again at every session
             start under "Read but not yet handled" until claimed or archived.
@@ -75,7 +75,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--to-project", metavar="NAME|PATH",
         help="a project name, or an absolute or ~-prefixed path to a project folder or any "
              "folder inside one; a path resolves to the project folder that contains it, "
-             "and reaches sessions started in that project folder",
+             "and reaches sessions started in that project folder or a folder inside it",
     )
     rcpt.add_argument("--to-description", metavar="TEXT")
     send_p.add_argument("--subject", required=True)

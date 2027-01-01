@@ -33,8 +33,8 @@ is ambiguous**:
 2. `--to-project <name|path>` - any session in a project. Give the project name, or an
    absolute or `~`-prefixed path to the project folder or any folder inside it (for
    example a `cc-sessions/<tag>` folder); a path is resolved to the project folder that
-   contains it, and the message reaches sessions started in that project folder (a
-   session started in a subfolder, such as a worktree, is not one of them). A relative
+   contains it, and the message reaches sessions started in that project folder or
+   in a folder inside it, such as a worktree. A relative
    path (including `.` and `..`), or a path that is not inside any project under a configured session root, exits
    2 and stores nothing.
 3. `--to-description "<text>"` - "whoever is working on X". Surfaced to candidate

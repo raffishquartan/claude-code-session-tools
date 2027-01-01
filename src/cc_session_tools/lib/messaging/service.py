@@ -4,6 +4,7 @@
 This module holds business logic; argparse validation stays in the CLI."""
 from __future__ import annotations
 
+import contextlib
 import shlex
 import sqlite3
 from collections.abc import Callable
@@ -43,8 +44,8 @@ PENDING_LIST_CAP = 5
 # New messages delivered at once; the rest wait for the next prompt. With the lengths below, the digest stays under the
 # 10,000 characters beyond which Claude Code shows a session only the beginning of a hook's text.
 NEW_LIST_CAP = 10
-_MAX_SUBJECT = 150
-_MAX_NAME = 60
+_MAX_SUBJECT = 120
+_MAX_NAME = 40
 
 # Messages handed over or announced at the end of one turn; the rest wait for the next one.
 TURN_END_CAP = 5
@@ -253,16 +254,18 @@ def deliver_at_turn_end(ctx: SessionContext, *, is_own: Callable[[Message], bool
 
     told = repository.load_cursor(ctx.uuid).get(_TOLD_AT_TURN_END, "").split()
     untold = [m for m in others if m.id not in told][:TURN_END_CAP]
+    # When this fails, nothing was recorded and all of it comes again. What it marks read must be shown, so a
+    # later failure is not raised.
+    taken = _mark_read(own[:TURN_END_CAP], ctx, now)
     for_user = ""
     if untold:
         still_told = [m.id for m in others if m.id in told or m in untold]
-        repository.save_cursor(ctx.uuid, {_TOLD_AT_TURN_END: " ".join(still_told)})
+        with contextlib.suppress(sqlite3.Error):  # the notice is then shown once more
+            repository.save_cursor(ctx.uuid, {_TOLD_AT_TURN_END: " ".join(still_told)})
         for_user = "\n".join([
             "[cc-messages] Waiting for your next prompt, from outside this project:",
             *(_digest_line(m, now) for m in untold),
         ])
-    # Last, so that no later failure can lose a message that is marked read.
-    taken = _mark_read(own[:TURN_END_CAP], ctx, now)
     for_session = ""
     if taken:
         for_session = "\n".join([
@@ -327,16 +330,16 @@ def deliver(
     # second as the cursor's with a lower id.
     waiting = [m for m in repository.unread_for_recipient(partitions, ctx.uuid, ctx.project) if in_view(m)]
     receipts = repository.pending_receipts(ctx.uuid)[:PENDING_LIST_CAP]
-    cursor_mod.save(ctx.uuid, cur)
-
     from_own = {m.id for m in waiting if is_own(m)}
+    waiting.sort(key=lambda m: m.id not in from_own)  # work first, then what is only announced
     taken = _mark_read(waiting[:NEW_LIST_CAP], ctx, now)
     try:
+        cursor_mod.save(ctx.uuid, cur)
         repository.mark_receipts_shown([m.id for m in receipts])
         for partition in partitions:
             retention.archive_old(partition, now)
     except sqlite3.Error:
-        # What was just marked read must still be shown. The next delivery repeats these two steps.
+        # What was just marked read must still be shown. The next delivery repeats these steps.
         pass
     return _format_digest(
         inbound=[_digest_line(m, now) for m in taken if m.id not in from_own],
