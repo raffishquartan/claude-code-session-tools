@@ -170,8 +170,8 @@ def _denials(project_dir: Path) -> list[str]:
 
 
 def asks_for_draft(project_dir: Path) -> bool:
-    """Whether a run is to draft a prompt for the user to review."""
-    return is_first_run(project_dir) and not has_draft(project_dir)
+    """Whether a run is to draft a prompt for the user to review. Not where ``prompts`` is a link: a run cannot write there."""
+    return is_first_run(project_dir) and not has_draft(project_dir) and not (project_dir / PROMPT_RELPATH).parent.is_symlink()
 
 
 def permission_settings(project_dir: Path) -> dict[str, Any]:
@@ -242,7 +242,7 @@ def _first_run_text(project_dir: Path) -> str:
 
 
 def prompt_text(run: Run) -> str:
-    """The prompt. It holds ids only: no text of a message or a file."""
+    """The prompt. Of messages it holds the ids only, and of files at most the line of ``CLAUDE.md`` that names a profile."""
     text = skill_reference("unattended-run.md").read_text(encoding="utf-8")
     values = {
         "<first-run>": _first_run_text(run.project_dir), "<project>": run.project_dir.name, "<session>": run.session, "<session-id>": run.run_id,

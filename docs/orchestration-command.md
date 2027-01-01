@@ -139,6 +139,9 @@ there already. Nothing follows the draft. It is for you to review:
 - `ccp run`, `ccp status` and the JSON field `notice` say that it waits, and to start `ccp project-alpha` in a terminal.
 - That session tells you about it and offers to go through it, rule by rule with the source of each: the differences to `prompts/orchestration.md` if there is one, otherwise the whole
   text. It changes `prompts/orchestration.md` and takes the draft away only when you say so.
+- To go on without a prompt of your own, let the session save `prompts/orchestration.md` with the one line `The defaults of the orchestration skill
+  apply.` Without that file the next `ccp run` writes a new draft.
+- Where `prompts` is a link to another folder, a run writes no draft, and nothing in that folder.
 
 Check: `ls project-alpha/prompts/` no longer lists `orchestration.draft.md`, and `notice` is `null`.
 

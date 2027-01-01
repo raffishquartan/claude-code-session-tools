@@ -2,8 +2,8 @@
 
 ## Purpose
 Starts a project's weekly orchestration session with one command (`ccp` or `ccst orch`): picks the
-project, checks and creates its orchestration prompt, and launches `ccd` in the project with a first
-message that points the session at the prompt and the orchestration skill.
+project, checks its orchestration prompt, and launches `ccd` in the project with a first message that
+points the session at the prompt and the orchestration skill.
 
 ## Requirements
 

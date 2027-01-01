@@ -187,6 +187,22 @@ def _check_read(path: Path, run: run_store.Run, *, search: bool) -> None:
         raise NotInARun("an unattended run cannot search a folder that holds such files further down. Search a folder of the project")
 
 
+def _is_protected(below: str) -> bool:
+    return any(_matches(below, p if p.startswith("**/") else f"/{p}") for p in PROTECTED)
+
+
+def _linked_places(project: Path) -> list[Path]:
+    """Where the project's protected names lead that are links: a file there is obeyed under the protected name."""
+    from cc_session_tools.lib.orch import DRAFT_RELPATH, PROMPT_RELPATH
+
+    found = []
+    for entry in [*project.iterdir(), project / PROMPT_RELPATH, project / DRAFT_RELPATH]:
+        below = f"/{entry.relative_to(project)}"
+        if entry.is_symlink() and (_is_protected(below) or _is_protected(f"{below}/x")):
+            found.append(entry.resolve())
+    return [place for place in found if not project.is_relative_to(place)]  # a link to the project would end all writing
+
+
 def _check_write(path: Path, run: run_store.Run) -> None:
     from cc_session_tools.lib.orch import DRAFT_RELPATH
 
@@ -197,8 +213,9 @@ def _check_write(path: Path, run: run_store.Run) -> None:
     below = f"/{real.relative_to(project)}"
     if os.environ.get(DRAFT_ENV_VAR) == "1" and below == f"/{DRAFT_RELPATH}":
         return
-    protected = any(_matches(below, p if p.startswith("**/") else f"/{p}") for p in PROTECTED)
-    if protected or _name(str(real)) in {_name(str(p.resolve())) for p in obeyed_files(project)}:
+    name = _name(str(real))
+    linked = any(name == _name(str(place)) or name.startswith(_name(f"{place}/")) for place in _linked_places(project))
+    if linked or _is_protected(below) or name in {_name(str(p.resolve())) for p in obeyed_files(project)}:
         raise NotInARun(
             "an unattended run cannot write hidden files, or files that later sessions obey or programs start by themselves"
         )

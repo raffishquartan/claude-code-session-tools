@@ -748,6 +748,44 @@ def test_a_run_cannot_write_what_later_sessions_obey_or_outside(world: World, in
         assert done.returncode == 2 and "an unattended run can" in done.stderr
 
 
+@pytest.mark.parametrize(("link", "target", "refused"), [
+    ("prompts", "shared", ["shared/weekly.md", "shared/orchestration.md", "shared/orchestration.draft.md", "shared/new/x.md", "SHARED/weekly.md"]),
+    ("prompts/orchestration.md", "../shared/rules.md", ["shared/rules.md"]),
+    ("prompts/orchestration.draft.md", "../shared/draft.md", ["shared/draft.md"]),
+    (".claude", "shared", ["shared/settings.json"]),
+])
+def test_a_run_cannot_write_where_a_protected_name_leads(
+    world: World, in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch, link: str, target: str, refused: list[str]
+) -> None:
+    monkeypatch.setenv(run_limits.DRAFT_ENV_VAR, "1")
+    (world.alpha / "shared").mkdir()
+    (world.alpha / link).parent.mkdir(exist_ok=True)
+    (world.alpha / link).symlink_to(target)
+    for path in [*refused, link if "/" in link else f"{link}/weekly.md"]:
+        done = _check(world, _call("Write", file_path=path))
+        assert done.returncode == 2 and "an unattended run cannot" in done.stderr
+    assert _check(world, _call("Write", file_path="notes.md")).returncode == 0
+
+
+def test_a_hidden_link_to_the_project_itself_does_not_stop_all_writing(world: World, in_run: run_store.Run) -> None:
+    (world.alpha / ".self").symlink_to(".")
+    assert _check(world, _call("Write", file_path="notes.md")).returncode == 0
+
+
+def test_no_draft_is_asked_for_where_prompts_is_a_link(world: World) -> None:
+    (world.alpha / "shared").mkdir()
+    (world.alpha / "prompts").symlink_to("shared")
+    assert not orch_run.asks_for_draft(world.alpha)
+
+
+def test_the_line_that_keeps_the_defaults_ends_the_first_run(world: World) -> None:
+    line = "The defaults of the orchestration skill apply."
+    assert line in orch.skill_reference("first-orchestration.md").read_text()
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / "prompts" / "orchestration.md").write_text(line + "\n")
+    assert not orch.is_first_run(world.alpha) and not orch_run.asks_for_draft(world.alpha)
+
+
 def test_a_folder_that_instructions_mention_can_be_written_in(world: World, in_run: run_store.Run) -> None:
     (world.alpha / "notes").mkdir()
     (world.alpha / "CLAUDE.md").write_text("File mail in @notes/ please.")

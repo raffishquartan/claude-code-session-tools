@@ -9,7 +9,8 @@ run started by a program works by the default and leaves a draft for the user to
 ### Requirement: The first orchestration reviews the project and agrees a prompt
 `ccp PROJECT` SHALL start the session with a message to follow the skill's `references/first-orchestration.md` when the project has no
 `prompts/orchestration.md` or only the untouched default, and no older profile. The command SHALL write no prompt. The session SHALL review how the project already works,
-propose a prompt, write it only when the user agrees, and then go on with the orchestration.
+propose a prompt, write it only when the user agrees, and then go on with the orchestration. When the user wants no prompt, the session SHALL offer
+to save one line that keeps the defaults, which counts as the project's prompt.
 
 #### Scenario: no prompt
 - **WHEN** `ccp project-alpha` runs in a terminal and the project has no prompt
@@ -25,7 +26,7 @@ propose a prompt, write it only when the user agrees, and then go on with the or
 
 ### Requirement: An unattended first run leaves a draft
 `ccp run` SHALL, in a project without a prompt of its own or an older profile, tell the session to work by the default and, when no draft exists, to write
-`prompts/orchestration.draft.md` before it reads a message. Only a run that was asked for a draft SHALL be able to write that file. In a project with an
+`prompts/orchestration.draft.md` before it reads a message. Where `prompts` is a link, no draft SHALL be asked for. Only a run that was asked for a draft SHALL be able to write that file. In a project with an
 older profile the prompt SHALL name its place.
 
 #### Scenario: started by a program

@@ -52,7 +52,7 @@ the start. `ccp stop` SHALL end a run, also one that is just starting.
 ### Requirement: A run can do only what its rules list
 A run SHALL load no user, project or local settings, hooks, skills or MCP servers of the user. It SHALL be able to read files other than listed secrets
 and what Claude Code keeps of other sessions, write in the project, and start one plain `ccmsg` or `ccst pdata` command at a time. It SHALL NOT write files that later sessions obey (instruction files, the files
-they import, rules and the instruction files above the project included, orchestration profiles, `prompts/`, the folders of other sessions), hidden files, or files that programs start by themselves. Everything else SHALL be
+they import, rules and the instruction files above the project included, orchestration profiles, `prompts/` other than the draft it was asked for, the folders of other sessions), hidden files, or files that programs start by themselves. Everything else SHALL be
 denied. A check in code SHALL decide on the real place of a file, whatever links or letter case are used, and SHALL load no code from the project. The deny and ask rules of the
 user's, the project's and the local settings SHALL hold as deny rules, and a start SHALL fail when they cannot be read or the check cannot be loaded. Files that a
 setting has moved (`CLAUDE_CONFIG_DIR`, `CCST_*_FILE`, `CCST_PROJECT_DB_DIR`) SHALL be covered where they are. A call of a tool, or with an input, that the check does not know SHALL be refused. The run SHALL get only listed environment variables.
@@ -68,6 +68,10 @@ setting has moved (`CLAUDE_CONFIG_DIR`, `CCST_*_FILE`, `CCST_PROJECT_DB_DIR`) SH
 #### Scenario: a planted module
 - **WHEN** a run writes `argparse.py` into the project and then gives a shell command
 - **THEN** the check does not load that file, and refuses what it always refuses
+
+#### Scenario: a protected name that is a link
+- **WHEN** `prompts` links to `shared/` in the project and a run writes `shared/weekly.md`
+- **THEN** the call is refused
 
 #### Scenario: a link or another letter case
 - **WHEN** a run writes `claude.md`, or a file through a link that leads out of the project, or reads a link to `.env`
