@@ -288,7 +288,8 @@ project, prompt state, tag, session folder, launch command and message, creating
 prompt state (`present`, `missing` or `invalid: <reason>`, using the start checks, with the location of
 an older profile when one exists) and the newest `cc-sessions/yyyyMMdd-*` folder whose name contains
 `orchestrat`, or `-`. A folder named by `CLD_SESSION_DIR` and any folder whose session is known to have no user
-messages SHALL NOT count; a folder whose transcript cannot be found SHALL count; same-day numbered folders sort by number. It SHALL be read-only and SHALL exit 2 on extra arguments.
+messages SHALL NOT count; a folder whose transcript cannot be found SHALL count; same-day numbered folders sort by number. It SHALL start and change no session
+and SHALL exit 2 on extra arguments. With a project name it SHALL print that project's waiting messages and last run instead.
 
 #### Scenario: Mixed projects
 - **WHEN** `project-alpha` has a prompt and a used orchestration session folder and `project-bravo` has neither
@@ -311,8 +312,12 @@ messages SHALL NOT count; a folder whose transcript cannot be found SHALL count;
 - **THEN** that folder is skipped
 
 #### Scenario: Extra argument
-- **WHEN** `ccp status project-alpha` runs
+- **WHEN** `ccp status project-alpha project-bravo` runs
 - **THEN** a usage error is printed and the exit code is 2
+
+#### Scenario: One project
+- **WHEN** `ccp status project-alpha` runs
+- **THEN** that project's waiting messages and last run are printed, not the table
 
 ### Requirement: `ccp` is a checked, documented command
 `ccst doctor` SHALL check that `ccp` is on `PATH` like the other installed commands. The README SHALL

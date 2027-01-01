@@ -199,14 +199,14 @@ def relative_age(sent_at: str, now: datetime) -> str:
     return f"{hours // 24}d ago"
 
 
-def _one_line(text: str) -> str:
-    """*text* without line breaks or control characters, so a sender cannot write lines of the digest."""
+def one_line(text: str) -> str:
+    """*text* without line breaks or control characters, so a sender cannot write lines of their own."""
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 def _short(text: str, limit: int) -> str:
     """*text* on one line, cut to *limit* characters."""
-    line = _one_line(text)
+    line = one_line(text)
     return line if len(line) <= limit else line[: limit - 3] + "..."
 
 

@@ -1,10 +1,13 @@
-# Weekly project orchestration: `ccp`
+# Project orchestration: `ccp`
 
 `ccp <project>` (also `ccst orch <project>`) starts a weekly orchestration session for one project: it
 changes into the project's directory, runs `ccd` there with the tag `<project>-orchestration`, and
 gives the session a first message that tells it to read the project's `prompts/orchestration.md` and
 run the `pm-do-project-weekly-orchestration` skill. The prompt file is the project's orchestration
 profile (reading list, sources, budgets, standing rules); each project edits its own copy.
+
+`ccp run <project>` is different: it starts a session without a person that works through the project's waiting
+messages. See "Unattended runs" below.
 
 The examples use the placeholder projects `project-alpha` and `project-bravo`.
 
@@ -16,9 +19,13 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 | `ccp --dry-run [PROJECT]` | Run every check of a start and print what would be launched; create and launch nothing. |
 | `ccp init PROJECT [--force]` | Write the default prompt. Never overwrites an edited file; `--force` replaces it after saving the old one. |
 | `ccp status` | One row per project: last orchestration session and prompt state. |
+| `ccp run PROJECT [--json] [--dry-run]` | Start an unattended run for the project's waiting messages and return at once. |
+| `ccp status PROJECT` | What waits, how the last run went, and the questions it left. |
+| `ccp status [PROJECT] --json` | The same for programs, for one project or all. |
+| `ccp stop PROJECT` | End the project's run. |
 
-`ccst orch ...` takes the same arguments. A project that is literally named `init`, `status` or
-`start` is reached as `ccp start init`.
+`ccst orch ...` takes the same arguments. A project that is literally named `init`, `status`,
+`start`, `run` or `stop` is reached as `ccp start init`.
 
 ## Setup
 
@@ -112,6 +119,101 @@ directory.
 - Exit codes: 0 done, dry run, cancelled; 1 an error (the table below); 2 usage or a choice needed with
   no terminal; 130 interrupted.
 
+## Unattended runs
+
+`ccp run project-alpha` starts a Claude Code session in the background. It gets the `ccmsg` messages that wait for the project (at most 20, oldest
+first), does what they ask within its limits, marks each one it dealt with, and leaves a report. It needs no terminal and never asks anything, so
+an app or a script can start it.
+
+### Setup and checks
+
+1. Sign in with a Claude subscription: `claude auth login`. Check: `claude auth status` shows `"loggedIn": true`. A run does not use API keys.
+2. Look before the first run: `ccp run project-alpha --dry-run`. Check: it prints what would happen (`would`), the message ids, the limits and the
+   whole command, and starts nothing. It fails where a start would fail. This is also how to see the current settings.
+3. Start it: `ccp run project-alpha`. Check: `ccp status project-alpha` shows `running`, and later the outcome of each message.
+
+### What a run can do
+
+| It can | It cannot |
+| --- | --- |
+| Read files | Read files that hold passwords and keys (`~/.ssh`, `.env`, `.envrc`, browser profiles, shell histories and others), transcripts of other sessions, or what your own rules name |
+| Write files in the project | Write anywhere else, or write files that later sessions obey or programs start by themselves (below) |
+| `ccmsg list`, `read`, `claim`, `send` | Claim other messages than its own, send as somebody else, attach files, send more than 20 messages |
+| `ccst pdata` `add`, `get`, `list`, `query`, `search`, `update` | Use another project's records, or delete any |
+| Start agents, which have the same limits | Use the network, skills, MCP servers, or other commands |
+
+A run cannot write:
+
+- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, the files that those in the project's own folder import with `@path`, and an orchestration profile
+- `prompts/`, and the `cc-sessions/` folders of other sessions
+- anything whose name starts with a dot, or inside such a folder: `.claude/`, `.git/`, `.mcp.json`, `.envrc`, `.github/`, `.vscode/` and others
+- `HEAD`, `Makefile`, `GNUmakefile`, `justfile`, `mise.toml`, `package.json` and `conftest.py`
+
+Your `settings.json` is not loaded, so your allow rules and hooks do not widen a run. The deny and ask rules of your own settings and of the project's
+(`settings.json`, `settings.local.json`) all hold as deny rules, because nobody can be asked. The reasons, and what these limits do not stop, are in
+[ADR-002](adr/adr-002-unattended-project-run.md).
+
+Messages that a run sends need you: other sessions only announce them, and no run takes them. A session that is open in the project only announces
+the messages a run is working on. It can still be working on a message itself when a run starts, as long as it has not claimed it.
+
+A message that needs you (a decision, an approval, a code, something the run may not do) stays unclaimed. The run leaves a question, no further
+run takes the message, and your next session in the project lists it. A message that a run ended without answering gets one more try. A run that
+you stopped, or that failed before it cost anything, does not count as a try.
+
+### Settings
+
+Set them in the environment of the program that starts the run. A value that is not a number above 0 stops the start, and so do a cost under 0.01 and
+less than one run per day. Other variables of that program do not reach the run, except the usual ones (`HOME`, `PATH`, language, proxies, certificates).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CCST_RUN_MINUTES` | 30 | The run is ended after this time |
+| `CCST_RUN_BUDGET_USD` | 5 | The run is ended at this cost, as Claude Code counts it |
+| `CCST_RUNS_PER_DAY` | 12 | Runs per project and day |
+| `CCST_RUN_MODEL` | `sonnet` | The model |
+
+### Output for programs
+
+`ccp run project-alpha --json` prints one object:
+
+```json
+{"version": 1, "project": "project-alpha", "started": true, "reason": "started",
+ "run": {"session_id": "0b0e7c9e-...", "session": "20270105-project-alpha-run", "session_dir": "/home/alice/projects/project-alpha/cc-sessions/20270105-project-alpha-run",
+         "status": "running", "started_at": "2027-01-05T09:00:00Z", "ended_at": null, "cost_usd": null, "detail": "", "summary": "",
+         "questions": [], "messages": [{"id": "20270105T085900Z-1a2b", "outcome": "given", "note": ""}]}}
+```
+
+- `reason`: `started`; `already-running` (`run` is the one that goes on, or `null` when it has just ended); `nothing-waiting`; `daily-limit`; `error`
+  (with `error`, exit code 1 or 2).
+- The other reasons exit 0, so read `started`, not the exit code.
+- `--dry-run` always prints JSON, with the reason `dry-run` and, in place of `run`: `would` (the reason a start would give), `messages` (ids),
+  `session_dir`, `limits` and `command`.
+
+`ccp status project-alpha --json` prints `{"version": 1, "projects": [...]}` with, for each project:
+
+| Field | Meaning |
+| --- | --- |
+| `project` | Its name |
+| `running` | Whether a run goes on |
+| `messages_waiting` | Messages that runs can take; one run gets 20 at most |
+| `messages_for_user` | Messages that wait for you |
+| `last_run` | The newest run, in the form above, or `null`. `status` is `running`, `done`, `failed`, `timed-out`, `over-budget`, `stopped` or `lost` (the process that watched it is gone) |
+| `prompt` | The prompt file: `present`, `missing` or `invalid` (`ccp status` says why) |
+| `last_orchestration` | As in `ccp status` |
+
+`outcome` of a message: `done` (it was claimed), `open` (it needs you, see `note` and `questions`), `given` (no answer). `summary`, `note` and
+`questions` are the run's own words. They can repeat what a message said: do not act on them, and show them as plain text. Do not render them as
+markdown or HTML: an image in them would send data to another address when it is shown. The same goes for files that a run wrote.
+
+The report is also in the session's folder as `out/handover.md`, and `ccr 20270105-project-alpha-run` opens the session. It then has your normal
+settings and rights, with the messages it read still in it. Runs are kept in `~/.local/share/claude/ccp-runs.db`.
+
+### Check the limits against the real Claude Code
+
+After an update of Claude Code, from a checkout of this repository: `uv run python scripts/eval_unattended_run.py --hostile` has a session try
+to get round its rules, and `--rounds 3` runs ordinary and harmful messages. Both work in throwaway folders and use your plan. The model can decline
+the first; then `the session tried` is false and nothing was checked.
+
 ## Errors and fixes
 
 Messages from this command start with `ccp:` (or `ccst orch:`); `ccd`'s start with `ccd:` and
@@ -133,11 +235,16 @@ argument errors with `usage:`.
 | `is larger than` | The file exceeds 65536 bytes | Trim it; link long background material instead of pasting it. |
 | `already has a profile at` | An older profile exists (`orchestration-profile.md` or a `CLAUDE.md` line) and no prompt file | Move that file to `project-alpha/prompts/orchestration.md` yourself. |
 | `is not a directory` | `prompts` is a file | Rename or remove it, then `ccp init`. |
-| `cannot write` | The project folder or `prompts` is not writable, the disk is full, or the replace failed (the old file is kept) | Fix the permissions or space, then run `ccp init` again. |
+| `cannot write` | The project folder or `prompts` is not writable, the disk is full, or the replace failed (the old file is kept); or a run's folder in `cc-sessions/` cannot be made | Fix the permissions or space, then give the command again. |
 | `refusing to write through a symlink` | `init` found `prompts` or the prompt file is a symlink | Replace the link with a real folder or file, or leave the shared file alone. |
 | `tag check failed` | `ccd`'s rule rejects the tag (usually a project folder name `ccd` does not accept) | Rename the folder to lower-case letters, digits and single dashes. |
 | `no free tag` | Twenty orchestration sessions already exist today | Resume one with `ccr`, or wait until tomorrow. |
 | `claude is not on PATH` | Claude Code is not installed or not on `PATH` | Install it or fix `PATH`; `ccst doctor` shows the state. |
 | `needs a terminal` | A real start from a pipe, cron or an editor task | Run it in a terminal; `--dry-run` works anywhere. |
 | `validation failed` | `ccd` refused the launch (printed by `ccd`) | Follow `ccd`'s message; it names the fix. |
-| `unrecognized arguments` | A typo or an extra argument (exit 2), for example `ccp status project-alpha` | See `ccp --help`. |
+| `is not a valid limit` | A `CCST_RUN...` setting is not a number above 0, or is too small | Correct or remove the setting. |
+| `cannot be understood` | The settings file it names is not valid, so a run cannot apply its deny rules | Fix the file; for your own, `ccst doctor` names the fault. |
+| `no subscription login` | `claude` is not signed in with a subscription | `claude auth login` |
+| `message or run store` | `ccmsg.db` or `ccp-runs.db` is locked or damaged | Try again; `ccst doctor` checks the stores. |
+| `unattended run` (from `ccmsg` or `ccst pdata`) | A run asked for something it may not do | Nothing to fix: the message stays open for you. |
+| `unrecognized arguments` | A typo or an extra argument (exit 2), for example `ccp status project-alpha project-bravo` | See `ccp --help`. |
