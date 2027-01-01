@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.18.0] - 2027-01-01
+
+### Added
+
+- **Correspondence is mirrored without asking.** In a project with a `correspondence/` folder and an installed mirror skill, a starting session
+  mirrors what has arrived (hook `correspondence-mirror`, one session per project an hour), and so does `/pm-update-central-files`. Both then
+  list every message with what it asks of you and by when. Turn it off with `CCST_CORRESPONDENCE_MIRROR=off`.
+- **Mail labels for mirroring**: mirror skills also look for messages labelled `AI:Project:<project>:MirrorHere`, and mark archived ones
+  `AI:Project:<project>:Mirrored`. A missing label is created; if that is not allowed, the report starts with what you have to do.
+- `render_report.py` takes the status `audio-only` for a recording mirrored without a transcript or summary, and its table of mirrored recordings has
+  a Status column. The `meetings-and-calls` reference lists the fields `mirror_state` and `audio_file`.
+
+### Changed
+
+- **`/pm-update-central-files` applies updates in the same run.** It compares what the session learned with the project's other records and files, then
+  updates stale pdata rows and files on disk and reports each change with the old text, the new text and the source. Contradictions, ended or moved
+  deadlines, new people, the project `CLAUDE.md`, renames, deletions and commits still wait for your approval.
+- The workstream update that closes mirroring, orchestration and close-out runs writes its safe rows at once (next action, summary, new actions, dated
+  deadlines) and asks about the rest.
+
 ## [6.17.0] - 2027-01-01
 
 ### Added

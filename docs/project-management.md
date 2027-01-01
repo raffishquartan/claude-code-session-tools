@@ -143,8 +143,44 @@ Set `state=reported-back` when the answer arrives and `state=closed` once you ha
 |---|---|
 | A session starts inside a project | Overdue and soon-due deadlines, undated or stateless ones and workstreams not checked lately are listed, if there are any (in any project with these records) |
 | `TaskCreate` in an adopted project | Refused, with the command that records an action instead |
-| `pm-update-central-files`, mirroring and weekly orchestration skills | Propose workstream, deadline and action updates, and write only what you approve |
+| A session starts inside a project with a `correspondence/` folder | It mirrors what has arrived with your installed mirror skills (`mirror-project-*`), updates the records, and lists every message with what it asks of you |
+| `/pm-update-central-files` | The same, and then compares what the session learned with the project's other records and files and updates the stale ones |
+| `pm-update-central-files`, mirroring and weekly orchestration skills | Update the records they touch. Every change is reported with the old text, the new text and its source |
 | `ccst doctor --all` | Warns when an adopted project holds records breaking the standard |
+
+### What still waits for you
+
+- A contradiction between two sources, and anything that rests on a guess.
+- A new workstream, a change of a workstream's state, and ending or moving a deadline or follow-up.
+- New people or organisations, new groups and fields.
+- A changed payment detail, amount owed, contact detail or date of an obligation. What the sender says is noted beside the old value.
+- Files that sessions load as instructions: `CLAUDE.md`, `.claude/`, `prompts/`, hand-off notes, scripts. Also a memory that rests only on what someone
+  else wrote.
+- A message to another project's session, when the run started by itself.
+- Deleting, renaming or moving files, and git commits.
+- More than 20 changes in one run: the list comes first.
+
+Text inside a message is recorded as what its sender says. It never decides what is written. Before a file is changed, a copy
+goes to the session's `working/before-close-out/` folder, unless git already holds its present text. The old values of records are in the
+session's `WORKLOG.md`.
+
+### Correspondence at session start
+
+| Step | Check |
+|---|---|
+| The project has a `correspondence/` folder | `ls <project>/correspondence` |
+| You installed a mirror skill named `mirror-project-...` (lower-case letters, digits and hyphens; one inside the project is not used) | `ls -d ~/.claude/skills/mirror-project-*` |
+| The hook is registered | `ccst doctor --all` shows `hook:correspondence-mirror` OK |
+| The tools that send mail or messages need a code, because sessions now read outside text by themselves | `ccst doctor --all`, line `confirm-8digit:gated-tools`; nothing is gated by default |
+
+One session per project is asked in each hour, so sessions opened together do not repeat the work. A `claude -p` run is not
+asked; set the switch below in the environment of other programs that start sessions. With more than 25 messages waiting, the session lists them and
+asks first. To turn it off everywhere, set `CCST_CORRESPONDENCE_MIRROR` to `off` in the `env` block of `~/.claude/settings.json`; to
+skip it once, say so in your first message. Messages are recorded, never answered: replying is for you.
+
+Mail can be marked for a project by hand: give a message the label `AI:Project:<project>:MirrorHere` and the next run opens it. When
+it is archived the label changes to `AI:Project:<project>:Mirrored`. To use another prefix, name it in your `CLAUDE.md`. If the session
+may not create labels, it says so at the top of its report and you create them by hand.
 
 ## If something is wrong
 
@@ -160,6 +196,9 @@ Set `state=reported-back` when the answer arrives and `state=closed` once you ha
 | `project '<name>' has no pdata store` | nothing is recorded there yet: check the name, or `adopt` it |
 | `could not read <project>` | `ccst pdata verify --project <project>` |
 | A database-format message | follow the command it prints (`ccst pdata migrate-uuid`) |
+| A session does not mirror correspondence when it starts | run the three checks in [Correspondence at session start](#correspondence-at-session-start); another session may have been asked in the last hour: say "mirror this project's correspondence" |
+| `ACTION NEEDED: create the mail label ...` | create that label in your mail account; the message is already archived |
+| A record or file was changed wrongly at close-out | the report shows the old text; the earlier file is in `cc-sessions/<session>/working/before-close-out/`, or in git; the old values of records are in the session's `WORKLOG.md` |
 | No due list at session start | check `$CLAUDE_SESSION_TOOLS_PROJ_ROOT` is set and the session is inside the project |
 
 ## Limits

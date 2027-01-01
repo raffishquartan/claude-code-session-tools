@@ -884,6 +884,10 @@ These keep the rest of CCST working without any action from you:
 - `pm-task-redirect` - refuses `TaskCreate` in a project that has adopted the
   [record standard](#project-records-ccst-pm).
 - `pm-due-digest` - shows the project's overdue and due-soon items (see [below](#project-records-ccst-pm)).
+- `correspondence-mirror` - in a project with a `correspondence/` folder, when you have installed a mirror skill
+  (`mirror-project-*`), asks a starting session to mirror what has arrived and to tell you about it, one
+  session per project an hour. Turn it off with `CCST_CORRESPONDENCE_MIRROR=off` in the `env` block of
+  `~/.claude/settings.json`. See [what happens without asking](docs/project-management.md#what-happens-without-asking).
 - `self-improvement-nudge` - asks for a periodic configuration review when one is due (see
   [below](#configuration-self-improvement-loop-ccst-self-improvement)).
 - `last-screenshot` - type `>lss` in a prompt and Claude gets the path of your newest
@@ -1156,7 +1160,7 @@ Each lives in `src/cc_session_tools/skills/<name>/SKILL.md`.
   `pm-create-project-mirror-skill`; includes a report renderer), `pm-create-project-mirror-skill`
   (creates a mirror skill for a new source of records), `pm-do-project-weekly-orchestration`
   (a periodic project orchestration session: catch-up since the previous one, decisions, actions, a
-  handover note), `pm-update-central-files` (end-of-session wrap-up), and the deprecated fallback
+  handover note), `pm-update-central-files` (end-of-session wrap-up: mirrors correspondence, cross-references, updates records and files), and the deprecated fallback
   `pm-pdata-do-manual-migration`
 - **Multi-agent patterns**: `select-agent-model` (Haiku, Sonnet, Opus or Fable for a subagent),
   `do-executor-critic-assessor-loop` (an iterate-and-critique quality loop)

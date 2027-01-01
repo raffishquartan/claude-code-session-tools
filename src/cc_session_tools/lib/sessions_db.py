@@ -103,6 +103,12 @@ CREATE TABLE IF NOT EXISTS context_overrides (
     created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS mirror_requests (
+    project      TEXT PRIMARY KEY,
+    requested_at TEXT NOT NULL,
+    session_id   TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS claude_md_blocks (
     path       TEXT NOT NULL,
     section    TEXT NOT NULL,

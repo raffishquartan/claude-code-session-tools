@@ -38,9 +38,17 @@ SHALL state its pattern as the default for its kind plus deviations, not as a co
 - **THEN** the skill's storage section names the correspondence default from `file-names.md` and lists only its own deviations
 
 ### Requirement: New mirror skills run the workstream update
-The mirror skill template's phase 9 SHALL run the shared workstream update step before the offers,
+The mirror skill template's phase 9 SHALL run the cross-check, the shared workstream update step and the list of what arrived before the offer,
 keeping nine phases.
 
 #### Scenario: A new mirror skill is written
 - **WHEN** a skill is created from the template
-- **THEN** its phase 9 runs the update step and then makes the offers
+- **THEN** its phase 9 runs those three steps and then makes the offer
+
+### Requirement: The mirror labels are the one exception to read only
+The hard stop against changing the source SHALL allow a mail source's two mirror labels and nothing else, and the template's discovery phase SHALL include
+the request label for a mail source.
+
+#### Scenario: A new mail mirror skill
+- **WHEN** a mirror skill is created for a mail source
+- **THEN** it searches the request label and may change only the two labels
