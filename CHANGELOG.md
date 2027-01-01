@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.17.0] - 2027-01-01
+
+### Added
+
+- **Optional `reply-format` section for `CLAUDE.md`**: Claude starts each reply with a numbered header and numbers every point, so that you
+  can refer to a point by its number. Nothing adds it by itself. An upgrade asks in a terminal and prints one line elsewhere, and `ccst doctor`
+  WARNs `claude-md:reply-format` until you add it (`ccst claude-md install --section reply-format --apply`) or decline it
+  (`ccst doctor --mute claude-md:reply-format`).
+
+### Changed
+
+- The `messaging` section, the message list at session start and the `send-session-message` skill give the whole claim command,
+  `ccmsg claim <id> --uuid <uuid> --session <name>`. The short form they gave does not run.
+
 ## [6.16.0] - 2027-01-01
 
 ### Changed

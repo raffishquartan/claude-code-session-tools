@@ -48,7 +48,7 @@ def _hand_edit(md: Path, section: str, marker: str = "HAND EDIT") -> None:
 def test_apply_records_a_hash_per_installed_section(md: Path, db_path: Path) -> None:
     install_claude_md(md, apply=True, db_path=db_path)
     recorded = claude_md_store.read_recorded_hashes(md, db_path=db_path)
-    assert sorted(recorded) == sorted(claude_md_install.SECTION_IDS)
+    assert set(recorded) == set(claude_md_install.SECTION_IDS) - set(claude_md_install.OPTIONAL_SECTIONS)
 
 
 def test_dry_run_records_nothing(md: Path, db_path: Path) -> None:

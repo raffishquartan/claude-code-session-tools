@@ -82,12 +82,14 @@ When a delivered digest shows an unclaimed description-addressed message and thi
 session is the right place to handle it:
 
 1. Propose to the user: summarise the message and ask whether to claim it.
-2. On confirmation, run `ccmsg claim <id>`. First claim wins; if another session
+2. On confirmation, run `ccmsg claim <id> --uuid <uuid> --session <name>` (both options are
+   required; the delivered digest shows the command filled in). First claim wins; if another session
    claimed it first you will be told, and you do nothing.
 
 ## Marking a message handled
 
-Every kind of message (session, project, description) uses `ccmsg claim <id>` to
+Every kind of message (session, project, description) uses the same
+`ccmsg claim <id> --uuid <uuid> --session <name>` to
 record that it has been dealt with. A session or project message is marked read when
 a digest first shows it, but it is listed again at every session start under "Read
 but not yet handled" until someone claims it. Claim it once the work is done; for a

@@ -53,4 +53,4 @@ If the add says group `handoffs` does not exist, the project was adopted by an e
 ## Processing report-backs
 
 As each report arrives: check it against the action's intent, update the workstream's state and the hand-off record, mark the
-`ccmsg` message dealt with (`ccmsg claim <id>`; an unclaimed message is listed again at every session start), and carry anything outstanding into the handover note.
+`ccmsg` message dealt with (`ccmsg claim <id> --uuid <uuid> --session <name>`, shown filled in by the list at session start; an unclaimed message is listed again at every session start), and carry anything outstanding into the handover note.

@@ -51,9 +51,10 @@ need to coordinate with another session - do not wait to be asked.
   ambiguous recipient with the user, and call `ccmsg send`.
 - Delivered messages arrive automatically as injected context. Read a body with
   `ccmsg read <id>`. For a description-addressed proposal, confirm with the user,
-  then `ccmsg claim <id>` (first claim wins). Once any message (session, project or
-  description) has been dealt with, `ccmsg claim <id>` it too; until then it is
-  listed again at every session start.
+  then claim it (first claim wins). Once any message (session, project or
+  description) has been dealt with, claim it too; until then it is listed again at
+  every session start. To claim: `ccmsg claim <id> --uuid <uuid> --session <name>`.
+  Both options are required; the list at session start shows them filled in.
 
 ## Cross-session task tracking
 
@@ -208,17 +209,53 @@ documents, frozen archives); machine fields an external system requires in ISO 8
 Bringing existing data into line is a separate task: follow the conversion prompt you are
 given rather than rewriting files on your own initiative.
 """,
+    "reply-format": """\
+## Reply format
+
+Every final response, however short, uses this format. Progress notes between tool calls do not.
+
+- Start with a line of exactly 70 `#`, then `RESP<N> - <yyyy-MM-dd> <HH:mm>` (local time, from `date`).
+- `<N>` counts final responses in the session: the first is 1, and each later one is higher than any
+  used so far, including replies to notifications and hooks. After a compact or resume, continue from
+  the highest number visible; if unsure, over-count. No bullet number ever appears twice in a session.
+- Everything after the header is a numbered list whose first number is `<N>`: `N.1`, `N.1.1`,
+  `N.1.1.1`. The user refers to points by number.
+- Questions come first, at `<N>.1`: `<N>.1.1` is the first question and `<N>.1.1.1`, `<N>.1.1.2` are its
+  possible answers. Detail follows from `<N>.2`. The user may answer in free text instead.
+- With no questions, `<N>.1` is the main point.
+- Say who does what in each answer option ("Claude merges the PR", "the user runs the script").
+- Keep it short: the structure is for finding things, not for length.
+""",
 }
 
 # Registry order: also the order sections are installed in a `sections=None` pass,
 # and the order new sections are appended to the file when absent. Public so the
 # CLI can build its `--section` choices from the same source of truth.
-SECTION_IDS: tuple[str, ...] = ("messaging", "workflow", "agents", "confirm-gate", "date-format")
+SECTION_IDS: tuple[str, ...] = ("messaging", "workflow", "agents", "confirm-gate", "date-format", "reply-format")
+
+# Sections that change how every reply looks, so the user chooses them: an install without named
+# sections updates them where they are and adds them nowhere. The text says what the user gets.
+OPTIONAL_SECTIONS: dict[str, str] = {
+    "reply-format": "Claude numbers its replies and every point in them, so that you can refer to a point by its number",
+}
 
 # Backward-compatible names for the messaging section's own sentinels (white-box
 # tests assert on these directly).
 _SENTINEL_START = _sentinel_start("messaging")
 _SENTINEL_END = _sentinel_end("messaging")
+
+
+def section_body(section_id: str) -> str:
+    return _SECTION_BODIES[section_id]
+
+
+def _has_markers(content: str, section_id: str) -> bool:
+    return _sentinel_start(section_id) in content or _sentinel_end(section_id) in content
+
+
+def missing_optional_sections(path: Path) -> list[str]:
+    content = path.read_text(encoding="utf-8") if path.exists() else ""
+    return [section for section in OPTIONAL_SECTIONS if not _has_markers(content, section)]
 
 
 def _block_text(section_id: str) -> str:
@@ -350,8 +387,8 @@ def install_claude_md(
     appending new sections in registry order), or replaces it in place when
     present (idempotent - no duplication). Dry-run by default; pass
     ``apply=True`` to write. ``sections=None`` (the default) processes every
-    registered section. Does exactly one atomic file write covering every
-    processed section. Raises ``ValueError`` immediately for an unknown
+    registered section, except the optional ones that are absent. Does exactly one atomic file write
+    covering every processed section. Raises ``ValueError`` immediately for an unknown
     section id, and ``MalformedBlockError`` if a requested section's existing
     markers are unbalanced.
 
@@ -362,6 +399,8 @@ def install_claude_md(
     when applied, ``backup_id``. Each processed block's hash is recorded on apply."""
     section_ids = _resolve_sections(sections)
     content = path.read_text(encoding="utf-8") if path.exists() else ""
+    if sections is None:
+        section_ids = tuple(s for s in section_ids if s not in OPTIONAL_SECTIONS or _has_markers(content, s))
     lines = content.splitlines(keepends=True)
     for section_id in section_ids:
         _validate_sentinels(lines, section_id)
