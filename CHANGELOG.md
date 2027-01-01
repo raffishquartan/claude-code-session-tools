@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.15.0] - 2027-01-01
+
+### Added
+
+- `ccst doctor --mute CHECK` and `--unmute CHECK` take `--repo NAME|PATH` or `--project NAME`, to accept a problem in one repository or
+  project and still hear about the others. `--list-mutes` shows these mutes as `--unmute` takes them.
+
+### Changed
+
+- **`ccst doctor` leaves out what you muted**, says how many problems that is, and does not count them in its exit code. Until now a mute
+  acted only on `ccst doctor --drift`, so mutes you already have start to act here too. `--all` shows them as `[MUTED]`.
+- Muting a check that gives one result per project or file (`pm:records`, `pdata-verify`, `pdata-fixed-limit` and others) by its bare name
+  covers all of them. It had no effect.
+
 ## [6.14.1] - 2026-12-28
 
 ### Fixed

@@ -181,13 +181,17 @@ def test_pdata_marker_mismatch_surfaces(tmp_path: Path, monkeypatch: pytest.Monk
     assert "marker" in context
 
 
-def test_muted_pdata_project_is_quiet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("mute", [
+    "migration-to-4.0.0:pdata-uuid:notes", "migration-to-4.0.0:pdata-uuid",
+    "migration-to-4.0.0:pdata-uuid@project:notes",
+])
+def test_muted_pdata_project_is_quiet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mute: str) -> None:
     from pdata.legacy_fixture import make_format3_db
 
     _wire_tmp_paths(monkeypatch, tmp_path)
     make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "notes.db")
     doctor_mutes.add_mute(
-        tmp_path / "sessions.db", "migration-to-4.0.0:pdata-uuid:notes", today="2026-10-22"
+        tmp_path / "sessions.db", mute, today="2026-10-22"
     )
 
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "u"})

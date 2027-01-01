@@ -650,7 +650,7 @@ Set it up and check each step:
 | Message                                              | Fix                                                                                                   |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `... names <path>, which does not exist`             | restore the folder (rerun whatever set it up), or run the `git config --file ... --unset` it prints   |
-| `... names <path>, which is not a folder`            | point `core.hooksPath` at a folder, or unset it. `/dev/null` disables hooks and is reported too; `ccst doctor --mute git:hooks-path` silences only the weekly doctor run |
+| `... names <path>, which is not a folder`            | point `core.hooksPath` at a folder, or unset it. `/dev/null` disables hooks and is reported too; `ccst doctor --mute git:hooks-path` silences `ccst doctor`, not this warning |
 | `... is set to an empty value`                       | run the `--unset` it prints                                                                           |
 | `ccst hooks-path-warning: could not check ...`       | run `git config --get core.hooksPath` in that repository and fix the error git reports                 |
 
@@ -863,7 +863,7 @@ This prevents mistakes and is not a firm control: git runs no commit hook for a 
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
 | `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits or pushes | reinstall or upgrade `ccst`, or remove the hook |
-| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks` if the hook makes the check some other way |
+| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks --repo NAME` if that repository's hook makes the check some other way |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 
@@ -927,7 +927,7 @@ ccst pdata schema list --project myproject
   (`pdata-fixed-limit:<file>`) about a `--limit` from 2 to 9999 written into your global
   `CLAUDE.md`, installed skills, or a project's `CLAUDE.md` or skills (for `search`, only
   without `--sort`); it does not read scripts or scheduled prompts. Delete the limit, or mute a
-  deliberate one with `ccst doctor --mute <check>`.
+  deliberate one with `ccst doctor --mute <check>` (`--project NAME` for one project's files).
 - **Output shapes** - read commands take `--format`, and each command's `--help` ends with an
   `Output:` section. A record's keys are `id`, `record_group`, `content`, `file_path`,
   `created_at`, `updated_at`, `version`, `deleted_at` and then the group's extension fields.
@@ -1196,7 +1196,7 @@ flag.
 | Noun                 | What it is for                                                            |
 | -------------------- | ------------------------------------------------------------------------- |
 | `install-everything` | run every install step, then a health check (dry run unless `--apply`)    |
-| `doctor`             | health check; `--all`, `--drift`, `--mute NAME`, `--list-mutes`           |
+| `doctor`             | health check; `--all`, `--drift`, `--mute CHECK`, `--unmute CHECK` (both take `--repo` or `--project`), `--list-mutes` |
 | `hooks`              | install/uninstall hooks, manage the review allowlist, `run <name>` a hook |
 | `skills`             | install/uninstall the bundled skills                                      |
 | `claude-md`          | install/uninstall the managed `CLAUDE.md` sections, list/show backups     |
@@ -1292,8 +1292,20 @@ when a new model ships, so the skill records the models it was written for.
 
 - **`ccst doctor`** checks PATH, environment, `settings.json`, hooks, skills, data stores,
   version drift against PyPI, and whether the install is in sync. By default it prints only
-  problems. Mute a known, accepted warning with `ccst doctor --mute <check>`. A bundled job
-  runs `ccst doctor --drift` weekly so problems reach you without you asking.
+  problems. A bundled job runs `ccst doctor --drift` weekly so problems reach you without you asking.
+- **Muting a problem you accept**: `ccst doctor` and the weekly job then leave it out. `ccst doctor`
+  says how many it left out, `--all` shows them as `[MUTED]`, and they do not count in the exit code.
+
+  | Command | Mutes |
+  | --- | --- |
+  | `ccst doctor --mute git:commit-hooks` | the check, for every repository or project |
+  | `ccst doctor --mute git:commit-hooks --repo project-alpha` | that repository only; give its name or its path |
+  | `ccst doctor --mute pm:records --project project-alpha` | that project only |
+  | `ccst doctor --list-mutes` | nothing: lists the mutes, each as `--unmute` takes it |
+  | `ccst doctor --unmute git:commit-hooks --repo project-alpha` | nothing: removes that mute |
+
+  `--repo` works with `git:commit-hooks`. `--project` works with `pdata-fixed-limit`, `pdata-init:pending`,
+  `pdata:projects-root`, `pdata-verify`, `pm:records` and `migration-to-4.0.0:pdata-uuid`.
 - **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run
   `ccst install-everything` (dry run) any time to preview what it would change.
