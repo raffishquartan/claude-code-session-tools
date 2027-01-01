@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .levenshtein import distance
 from .roots import (
     PROJ_ROOT_ENV,
     REPO_ROOT_ENV,
@@ -35,8 +36,10 @@ __all__ = [
     "encode_project_key",
     "is_strict_root",
     "is_valid_session_cwd",
+    "leading_terms",
     "load_session_roots",
     "matched_session_root",
+    "other_project_named",
     "proj_root",
     "repo_root",
     "strict_root_path",
@@ -82,6 +85,39 @@ def validate_strict_tag_suffix(tag_suffix: str, project_name: str) -> str:
             f"(e.g. '{project_name}-config-cleanup')"
         )
     return ""
+
+
+# How far a tag's leading terms may be from another project's name and still count as that name.
+# 2 is too much for short names: "get" and "gcd" are 2 apart and look nothing alike.
+OTHER_PROJECT_DISTANCE_LIMIT = 1
+
+
+def leading_terms(tag: str, n_terms: int) -> str:
+    """The first n_terms dash-separated terms of tag, so a project name with dashes
+    (``photo-archive``) is compared against as many terms of the tag."""
+    return "-".join(tag.split("-", n_terms)[:n_terms])
+
+
+def other_project_named(tag_suffix: str, project_dir: Path) -> str | None:
+    """The project beside *project_dir* whose name the tag starts with, or nearly so: the closest one,
+    the longest name when several are as close."""
+    near = [
+        (distance(leading_terms(tag_suffix, name.count("-") + 1), name), -len(name), name)
+        for name in (p.name for p in project_dir.parent.iterdir() if p.is_dir())
+        if name != project_dir.name and PROJECT_NAME_STRICT_RE.fullmatch(name)
+    ]
+    closest = min(near, default=None)
+    return closest[2] if closest and closest[0] <= OTHER_PROJECT_DISTANCE_LIMIT else None
+
+
+def _other_project_error(tag_suffix: str, project_name: str, other: str) -> str:
+    starts = "starts with" if f"{tag_suffix}-".startswith(f"{other}-") else "looks like it starts with"
+    return (
+        f"tag '{tag_suffix}' {starts} the name of another project ('{other}'), but this is "
+        f"project '{project_name}'.\n"
+        f"If '{tag_suffix}' is the label you want, run: ccd {project_name}-{tag_suffix}\n"
+        f"If you meant to start a session in '{other}', run ccd from that project's folder."
+    )
 
 
 def validate_tag_suffix_no_spaces(tag_suffix: str) -> str:
@@ -141,7 +177,10 @@ def check_session_init(
                 errors.append(err)
             err = validate_strict_tag_suffix(tag_suffix, project_name)
             if err:
-                errors.append(err)
+                # `photo-` in project `photo` lacks a label; it does not name another project.
+                own = tag_suffix.startswith(project_name + "-") or tag_suffix == project_name
+                other = None if own else other_project_named(tag_suffix, cwd_abs)
+                errors.append(_other_project_error(tag_suffix, project_name, other) if other else err)
 
     return (not errors, errors)
 

@@ -204,6 +204,40 @@ class TestCheckSessionInit:
         assert not ok
         assert any("must start with 'photo-archive-'" in e for e in errors)
 
+    @pytest.mark.parametrize(("project", "other", "tag", "says"), [
+        ("sandbox", "home", "home-server", "starts with the name of another project ('home')"),
+        ("sandbox", "home", "home", "starts with the name of another project ('home')"),
+        ("sandbox", "home", "hope-server", "looks like it starts with the name of another project ('home')"),
+        ("sandbox", "photo-archive", "photo-archive-tidy", "starts with the name of another project ('photo-archive')"),
+        ("photo-archive", "home", "home-server", "starts with the name of another project ('home')"),
+        ("photo-archive", "photo", "photo-tidy", "starts with the name of another project ('photo')"),
+    ])
+    def test_a_tag_that_names_another_project_says_so_and_how_to_keep_it(
+        self, tmp_path, monkeypatch, project, other, tag, says,
+    ):
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(tmp_path.resolve()))
+        for name in (project, other, "other_folder"):
+            (tmp_path / name).mkdir()
+        ok, errors = rules.check_session_init((tmp_path / project).resolve(), tag)
+        assert not ok and len(errors) == 1
+        assert f"tag '{tag}' {says}, but this is project '{project}'" in errors[0]
+        assert f"run: ccd {project}-{tag}\n" in errors[0]
+        assert f"in '{other}', run ccd from" in errors[0]
+        assert rules.check_session_init((tmp_path / project).resolve(), f"{project}-{tag}")[0]
+
+    def test_the_closest_then_the_longest_project_name_is_the_one_meant(self, tmp_path):
+        for name in ("sandbox", "photo", "photo-archive", "phot"):
+            (tmp_path / name).mkdir()
+        assert rules.other_project_named("photo-archive-x", tmp_path / "sandbox") == "photo-archive"
+        assert rules.other_project_named("photo-x", tmp_path / "sandbox") == "photo"
+
+    def test_a_tag_without_a_label_is_not_taken_for_another_project(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(tmp_path.resolve()))
+        for name in ("home", "hone"):
+            (tmp_path / name).mkdir()
+        _, errors = rules.check_session_init((tmp_path / "home").resolve(), "home-")
+        assert "must have a descriptive label" in errors[0]
+
     def test_strict_root_rejects_underscore_and_doubled_dash_project_dirs(self, tmp_path, monkeypatch):
         proj_root = tmp_path / "proj-root"
         proj_root.mkdir()

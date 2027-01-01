@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.15.1] - 2027-01-01
+
+### Fixed
+
+- `ccd` says so when a tag starts with the name of another project, or nearly does, and prints the command that starts the session here
+  with that label. It only said what the tag must start with.
+
 ## [6.15.0] - 2027-01-01
 
 ### Added

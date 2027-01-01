@@ -6,19 +6,9 @@ from typing import Callable, TextIO
 
 from .levenshtein import distance
 from .roots import strict_root_path
+from .rules import leading_terms, other_project_named
 
 TYPO_DISTANCE_LIMIT = 2
-# Stricter guard for sibling projects: only suppress the missing-prefix prompt
-# when first_term is an obvious single-char near-miss of another project name.
-# Distance 2 is too permissive for short tags (e.g. "get" vs "gcd" = 2 but
-# shares no visual similarity), causing coincidental suppression.
-OTHER_PROJECT_DISTANCE_LIMIT = 1
-
-
-def _leading_terms(tag: str, n_terms: int) -> str:
-    """The first n_terms dash-separated terms of tag, so a project name with dashes
-    (``photo-archive``) is compared against as many terms of the tag."""
-    return "-".join(tag.split("-", n_terms)[:n_terms])
 
 
 def maybe_correct_tag(
@@ -39,7 +29,7 @@ def maybe_correct_tag(
         return tag
 
     project_name = real_pwd.name
-    first_term = _leading_terms(tag, project_name.count("-") + 1)
+    first_term = leading_terms(tag, project_name.count("-") + 1)
     if first_term == project_name:
         return tag
 
@@ -65,16 +55,9 @@ def maybe_correct_tag(
             return suggested
         raise SystemExit(1)
 
-    # Missing-prefix: first term doesn't match current project (typo gate
-    # already failed) and is far from every other cc-claude-code project too.
-    other_projects = [
-        p.name for p in sr.iterdir()
-        if p.is_dir() and p.name != project_name
-    ]
-    if all(
-        distance(_leading_terms(tag, p.count("-") + 1), p) > OTHER_PROJECT_DISTANCE_LIMIT
-        for p in other_projects
-    ):
+    # Missing-prefix: the tag names neither this project nor another one. A tag that names
+    # another project goes on to the tag check, whose error says so.
+    if other_project_named(tag, real_pwd) is None:
         suggested = f"{project_name}-{tag}"
         print(
             f"ccd: '{first_term}' is not a recognised project under the strict "
