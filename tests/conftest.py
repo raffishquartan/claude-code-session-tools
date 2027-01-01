@@ -42,6 +42,8 @@ def _no_real_security_review(monkeypatch):
     """The hard-deny hook reviews what its rules allow: no test may call a real model."""
     monkeypatch.setenv("CCST_CLAUDE_BIN", "/nonexistent/claude")
     monkeypatch.delenv("CCST_REVIEW_BLOCK", raising=False)
+    # A command the review could not check is asked about. Tests of the rules need their own answer.
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "allow")
 
 
 @pytest.fixture(autouse=True)

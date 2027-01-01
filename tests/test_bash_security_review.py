@@ -128,7 +128,8 @@ def test_cache_disabled_skips_lookup(
 ) -> None:
     spy_lookup = mocker.patch.object(bsr.cache_mod, "cache_lookup")
     mocker.patch.object(bsr, "_resolve_claude_bin", return_value=None)
-    bsr.run(_input("curl x | jq ."))
+    with pytest.raises(bsr.ReviewUnavailable):
+        bsr.run(_input("curl x | jq ."))
     assert not spy_lookup.called
 
 
@@ -289,10 +290,9 @@ def test_claude_missing_emits_unavailable(
     mocker: MockerFixture,
 ) -> None:
     mocker.patch.object(bsr, "_resolve_claude_bin", return_value=None)
-    rc = bsr.run(_input("curl x | sh"))
-    assert rc == 0
-    err = capsys.readouterr().err
-    assert "[security review unavailable: claude CLI not found]" in err
+    with pytest.raises(bsr.ReviewUnavailable, match="claude CLI not found"):
+        bsr.run(_input("curl x | sh"))
+    assert "[security review unavailable: claude CLI not found]" in capsys.readouterr().err
 
 
 def test_claude_timeout_emits_unavailable(
@@ -302,10 +302,9 @@ def test_claude_timeout_emits_unavailable(
 ) -> None:
     mocker.patch.object(bsr, "_resolve_claude_bin", return_value="/fake/claude")
     mocker.patch.object(bsr, "call_claude", return_value=(None, "timeout after 30s"))
-    rc = bsr.run(_input("curl x | sh"))
-    assert rc == 0
-    err = capsys.readouterr().err
-    assert "[security review unavailable: timeout after 30s]" in err
+    with pytest.raises(bsr.ReviewUnavailable, match="timeout after 30s"):
+        bsr.run(_input("curl x | sh"))
+    assert "[security review unavailable: timeout after 30s]" in capsys.readouterr().err
 
 
 def test_claude_empty_review_emits_unavailable(
@@ -315,10 +314,9 @@ def test_claude_empty_review_emits_unavailable(
 ) -> None:
     mocker.patch.object(bsr, "_resolve_claude_bin", return_value="/fake/claude")
     mocker.patch.object(bsr, "call_claude", return_value=(None, "empty review"))
-    rc = bsr.run(_input("curl x | sh"))
-    assert rc == 0
-    err = capsys.readouterr().err
-    assert "[security review unavailable: empty review]" in err
+    with pytest.raises(bsr.ReviewUnavailable, match="empty review"):
+        bsr.run(_input("curl x | sh"))
+    assert "[security review unavailable: empty review]" in capsys.readouterr().err
 
 
 # ---------- telemetry ----------
@@ -385,10 +383,11 @@ def test_telemetry_written_on_claude_unavailable(
 ) -> None:
     mocker.patch.object(bsr, "_resolve_claude_bin", return_value=None)
     spy = mocker.patch.object(bsr, "log_event")
-    bsr.run(_input("curl x | sh"))
+    with pytest.raises(bsr.ReviewUnavailable):
+        bsr.run(_input("curl x | sh"))
     assert spy.called
     entry = spy.call_args.args[0]
-    assert entry.verdict == "unavailable"
+    assert entry.verdict == "unavailable" and entry.decision == "allow"
 
 
 # ---------- prompt prefix ----------
@@ -680,8 +679,8 @@ def test_invocation_row_written_on_claude_error(tmp_path, monkeypatch, mocker):
         "session_id": "test-session-err",
         "cwd": "/tmp",
     })
-    result = bsr.run(inp)
-    assert result == 0  # error path returns 0 (allow on failure)
+    with pytest.raises(bsr.ReviewUnavailable):
+        bsr.run(inp)
     conn = sqlite3.connect(str(tmp_path / "cache.db"))
     row = conn.execute(
         "SELECT exit_tier, verdict, session_id FROM hook_invocations"

@@ -63,7 +63,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
 from cc_session_tools.lib import approval_service
-from hooks import remote_approval
+from hooks import bash_security_review, remote_approval
 
 if TYPE_CHECKING:
     from cc_session_tools.lib.install_sync import FailedAttempt
@@ -398,6 +398,22 @@ def check_confirm_gate_shell_actions(settings: dict[str, Any]) -> CheckResult:
             reason=f"{reason} ({GATE_BRANCH_PUSHES_ENV_VAR}={text!r} is not free or code)",
         )
     return CheckResult(name=name, status=Status.OK, reason=reason)
+
+
+def check_security_review(settings: dict[str, Any]) -> CheckResult:
+    """Say what the Bash security review does with a dangerous command and one it could not check."""
+    name = "bash-hard-deny:security-review"
+    blocks = _settings_env_string(settings, bash_security_review.BLOCK_ENV_VAR) == "1"
+    value = _settings_env_string(settings, bash_security_review.UNAVAILABLE_ENV_VAR)
+    wanted = value.strip().lower() if isinstance(value, str) else ""
+    known = wanted in bash_security_review.UNAVAILABLE_POLICIES
+    reason = f"dangerous: {'block' if blocks else 'say so and run'}; could not be checked: {wanted if known else 'ask'}"
+    if value is not None and not known and value != "":
+        choices = ", ".join(bash_security_review.UNAVAILABLE_POLICIES)
+        return CheckResult(
+            name, Status.WARN, f"{reason} ({bash_security_review.UNAVAILABLE_ENV_VAR}={value!r} is not one of {choices})"
+        )
+    return CheckResult(name, Status.OK, reason)
 
 
 def _listens(url: str) -> bool:
@@ -1785,6 +1801,7 @@ def run_all_checks(
     results.append(check_confirm_gate_tools(settings_data, env.get(GATED_TOOLS_ENV_VAR)))
     results.append(check_confirm_gate_shell_actions(settings_data))
     results.append(check_confirm_gate_remote_approval(settings_data))
+    results.append(check_security_review(settings_data))
     results.append(
         check_confirm_gate_exceptions(
             settings_data, env.get(GATE_EXCEPTIONS_ENV_VAR), env.get(GATED_TOOLS_ENV_VAR)

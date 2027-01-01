@@ -46,7 +46,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from hooks import cache as cache_mod
@@ -83,6 +85,8 @@ _HEURISTIC_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 BLOCK_ENV_VAR = "CCST_REVIEW_BLOCK"
+UNAVAILABLE_ENV_VAR = "CCST_REVIEW_UNAVAILABLE"
+UNAVAILABLE_POLICIES = ("ask", "allow", "block")
 
 REVIEW_SYSTEM_PROMPT = (
     "You are a shell-command security reviewer for a developer's own machine. Follow the requested "
@@ -115,6 +119,9 @@ _VERDICT_RE = re.compile(
 _VERDICTS = ("safe", "suspicious", "dangerous")
 # Under the hook's own 45 s timeout, with room to check a code and print a refusal.
 _MAX_REVIEW_S = 35
+# When the call must be over, counted from the start of the review, and the longest wait for records.
+_DEADLINE_S = 38
+_RECORD_WAIT_S = 1.0
 # Redirections that write nothing, ignored when deciding whether a command is composed.
 _NOOP_REDIRECT_RE = re.compile(r"\d?>&\d|&?\d?>\s*/dev/null")
 
@@ -412,6 +419,27 @@ def _update_allowlist(
 _APPROVAL_NAME = "Bash:dangerous"
 
 
+def unavailable_policy() -> str:
+    """What happens to a command the review could not check. Anything but a known value means ask."""
+    value = os.environ.get(UNAVAILABLE_ENV_VAR, "").strip().lower()
+    return value if value in UNAVAILABLE_POLICIES else "ask"
+
+
+class ReviewUnavailable(Exception):
+    """The review could not give a verdict. The message says why."""
+
+
+_UNAVAILABLE_DECISIONS = {"ask": "ask", "allow": "allow", "block": "deny"}
+
+
+def _bounded(work: Callable[[], None]) -> None:
+    """Do *work*, waiting at most ``_RECORD_WAIT_S``: a locked database must not hold back a verdict
+    until the hook is timed out. What is not written by then is lost."""
+    writer = threading.Thread(target=work, daemon=True)
+    writer.start()
+    writer.join(_RECORD_WAIT_S)
+
+
 def _blocking() -> bool:
     return os.environ.get(BLOCK_ENV_VAR, "") == "1"
 
@@ -445,20 +473,23 @@ def _block_message(hi: HookInput, why: str) -> str | None:
 
 
 def run(stdin_text: str) -> int:
-    """0 to let the command run, 2 to block it, with the reason on stderr."""
+    """0 to let the command run, 2 to block it, with the reason on stderr. Raises ReviewUnavailable."""
     try:
         return _review(stdin_text)
+    except ReviewUnavailable:
+        raise
     except Exception as e:  # noqa: BLE001 - where blocking is on, a broken review needs a code
         sys.stderr.write(f"[security review unavailable: {type(e).__name__}]\n")
         hi = parse_input(stdin_text)
         blocked = _block_message(hi, "the security review broke on this command") if hi else None
         if blocked is None:
-            return 0
+            raise ReviewUnavailable(type(e).__name__) from e
         sys.stderr.write(blocked + "\n")
         return 2
 
 
 def _review(stdin_text: str) -> int:
+    started = time.monotonic()
     hi = parse_input(stdin_text)
     if hi is None:
         return 0
@@ -588,17 +619,19 @@ def _review(stdin_text: str) -> int:
         sys.stderr.write("[security review unavailable: claude CLI not found]\n")
         _emit_telemetry(
             hi=hi,
-            decision="allow",
+            decision=_UNAVAILABLE_DECISIONS[unavailable_policy()],
             cache_state=("miss" if use_cache and not skip_cache else "none"),
             verdict="unavailable",
             sha=sha,
         )
-        return 0
+        raise ReviewUnavailable("claude CLI not found")
 
     try:
         timeout = min(int(os.environ.get("CCST_REVIEW_TIMEOUT", "30")), _MAX_REVIEW_S)
     except ValueError:
         timeout = 30
+    # Reading the cache can wait for a locked database; the call gets what is left.
+    timeout = max(1, min(timeout, int(_DEADLINE_S - (time.monotonic() - started))))
     model = os.environ.get("CCST_REVIEW_MODEL", "sonnet")
 
     prompt = build_prompt(
@@ -613,25 +646,29 @@ def _review(stdin_text: str) -> int:
     _ms_elapsed = int((time.monotonic() - _t0) * 1000)
     if err is not None:
         sys.stderr.write(f"[security review unavailable: {err}]\n")
-        _emit_telemetry(
-            hi=hi,
-            decision="allow",
-            cache_state=("miss" if use_cache and not skip_cache else "none"),
-            verdict="unavailable",
-            sha=sha,
-        )
-        cache_mod.invocations_record(
-            exit_tier=3,
-            verdict="unavailable",
-            session_id=hi.session_id,
-            tool_name=hi.tool_name,
-            heuristic_fired=bool(hits),
-            heuristic_names=list(hits) if hits else None,
-            cache_source=mismatch_source,
-            exact_hash=sha,
-            ms_elapsed=_ms_elapsed,
-        )
-        return 0
+
+        def record_failure() -> None:
+            _emit_telemetry(
+                hi=hi,
+                decision=_UNAVAILABLE_DECISIONS[unavailable_policy()],
+                cache_state=("miss" if use_cache and not skip_cache else "none"),
+                verdict="unavailable",
+                sha=sha,
+            )
+            cache_mod.invocations_record(
+                exit_tier=3,
+                verdict="unavailable",
+                session_id=hi.session_id,
+                tool_name=hi.tool_name,
+                heuristic_fired=bool(hits),
+                heuristic_names=list(hits) if hits else None,
+                cache_source=mismatch_source,
+                exact_hash=sha,
+                ms_elapsed=_ms_elapsed,
+            )
+
+        _bounded(record_failure)
+        raise ReviewUnavailable(err)
 
     assert review_text is not None
     sys.stderr.write(format_review_for_stderr(review_text, hits) + "\n")
@@ -646,34 +683,37 @@ def _review(stdin_text: str) -> int:
     if blocked is not None:
         sys.stderr.write(blocked + "\n")
         sys.stderr.flush()
-    if use_cache and not skip_cache and verdict == "safe":
-        cache_mod.cache_record(
-            sha,
-            verdict,
-            risks_summary=_extract_field(review_text, "RISKS") or "none",
-            command_preview=_command_preview(command),
-            norm_sha=norm_sha,
-        )
 
-    _emit_telemetry(
-        hi=hi,
-        decision="allow" if blocked is None else "deny",
-        cache_state=cache_state,
-        verdict=verdict,
-        sha=sha,
-    )
-    cache_mod.invocations_record(
-        exit_tier=3,
-        verdict=verdict,
-        session_id=hi.session_id or None,
-        tool_name=hi.tool_name,
-        heuristic_fired=bool(hits),
-        heuristic_names=list(hits) if hits else None,
-        cache_source=mismatch_source,
-        exact_hash=sha,
-        ms_elapsed=_ms_elapsed,
-    )
-    _update_allowlist(script_ref, script_content, script_entry, verdict=verdict)
+    def record() -> None:
+        if use_cache and not skip_cache and verdict == "safe":
+            cache_mod.cache_record(
+                sha,
+                verdict,
+                risks_summary=_extract_field(review_text, "RISKS") or "none",
+                command_preview=_command_preview(command),
+                norm_sha=norm_sha,
+            )
+        _emit_telemetry(
+            hi=hi,
+            decision="allow" if blocked is None else "deny",
+            cache_state=cache_state,
+            verdict=verdict,
+            sha=sha,
+        )
+        cache_mod.invocations_record(
+            exit_tier=3,
+            verdict=verdict,
+            session_id=hi.session_id or None,
+            tool_name=hi.tool_name,
+            heuristic_fired=bool(hits),
+            heuristic_names=list(hits) if hits else None,
+            cache_source=mismatch_source,
+            exact_hash=sha,
+            ms_elapsed=_ms_elapsed,
+        )
+        _update_allowlist(script_ref, script_content, script_entry, verdict=verdict)
+
+    _bounded(record)
     return 0 if blocked is None else 2
 
 

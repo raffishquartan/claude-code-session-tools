@@ -166,7 +166,7 @@ def test_a_listing_piped_through_read_only_programs_is_allowed(command: str) -> 
     "stat -A path f; awk '{print}' f; echo rm",
     "stat -LH path f; awk '{print}' f; echo rm",
     # a runner's own words may not mention xargs
-    "ssh host-alpha 'find . | xargs wc -l'",
+    "ssh host-alpha 'find . | xargs cat'",
     # after a pipe from a command held in a variable
     "CMD=ls; $CMD | find . -fprint s.txt",
     # the listing reaches code or a file

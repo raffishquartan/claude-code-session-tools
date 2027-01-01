@@ -195,6 +195,7 @@ from hooks.hard_deny_code import (
     reader_program,
     word_is_line_fed,
 )
+from hooks.known_values import known_values
 from hooks.hard_deny_git import (
     FORCE_DELETE,
     FORCE_DELETE_MESSAGE,
@@ -1334,8 +1335,25 @@ def _scan_simple(
     scan.runner_cid = outer_runner
     _record_text(cmd, cid, scan)
     if cmd.has_heredoc and not scan.runs_code:
-        scan.data_heredoc = True  # e.g. `cat > s.sh <<EOF`, which something may then run
+        document = _document_written(cmd)
+        if document:
+            scan.documents.add(document)
+        else:
+            scan.data_heredoc = True  # e.g. `cat > s.sh <<EOF`, which something may then run
     scan.runs_code = scan.runs_code or ran_code_before
+
+
+_DOCUMENT_RE = re.compile(r"[\w.-]+\.(?:md|txt)")
+
+
+def _document_written(cmd: SimpleCommand) -> str:
+    """The name of the Markdown or text file that `cat > FILE <<EOF` writes, or an empty string."""
+    outputs = [(op, target) for op, target in cmd.redirects if not op.startswith("<<")]
+    if [w.value for w in cmd.words] != ["cat"] or len(outputs) != 1 or cmd.terminator in _PIPES:
+        return ""
+    op, target = outputs[0]
+    name = target.value.rsplit("/", 1)[-1]
+    return name.casefold() if op in (">", ">>", ">|") and _DOCUMENT_RE.fullmatch(name) else ""
 
 
 def _note_nested(cmd: SimpleCommand, cid: int, code_text: _CodeText) -> None:
@@ -1437,10 +1455,18 @@ def _zsh_group_end(words: tuple[Word, ...]) -> int | None:
     return None
 
 
+_SCRIPT_NAME_RE = re.compile(r"[\w.*?-]+\.(?:sh|bash|zsh|bats|py)")
+
+
 def _dynamic_name_patterns(head: Word, scan: _Scan) -> list[str]:
     """Name patterns a computed command word can match: today's pattern, plus `*` for a brace
     word, plus the literal value written out (whole and up to its first blank) or `*` when the
-    value cannot be known (D11)."""
+    value cannot be known (D11). `./$h` in a loop over script names can only be one of them."""
+    if "/" in head.value:
+        values = known_values(head, scan.names, scan.command)
+        scripts = [os.path.basename(v) for v in values or ()]
+        if scripts and all(_SCRIPT_NAME_RE.fullmatch(name) for name in scripts):
+            return scripts
     patterns = [os.path.basename(head.value).replace(DYNAMIC, "*")]
     if head.brace:
         return [*patterns, "*"]
@@ -3147,7 +3173,7 @@ def _spend(scan: _Scan, units: int = 1) -> None:
 
 def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
     """Scan every command in *command*; text that cannot be parsed is opaque."""
-    scan = _Scan(read_only_line=line_is_read_only(command), ctx=ctx)
+    scan = _Scan(read_only_line=line_is_read_only(command), ctx=ctx, command=command)
     scan.deadline = time.monotonic() + _TIME_BUDGET_SECONDS
     try:
         _scan_commands(split_commands(command), scan)
@@ -3159,7 +3185,10 @@ def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
     if _function_runs_pipe(scan):
         scan.unreadable.append(_UNREADABLE_STDIN)
     # A data heredoc next to something that runs code may be a script written and run.
-    if scan.data_heredoc and scan.runs_code:
+    runs_a_document = any(
+        e.kind == "pattern" or os.path.basename(e.path).casefold() in scan.documents for e in scan.executions
+    )
+    if scan.runs_code and (scan.data_heredoc or (scan.documents and runs_a_document)):
         scan.opacity.append(_OPAQUE_DATA_HEREDOC)
     return scan
 
@@ -3767,6 +3796,26 @@ def _log_refusal(data: dict[str, object], command: str, denial: Denial) -> None:
         print(f"[telemetry-warn] bash-hard-deny could not log: {type(exc).__name__}", file=sys.stderr)
 
 
+def _answer_unreviewed(why: str, policy: str) -> int:
+    """Answer for a command the rules allow and the review could not check."""
+    if policy == "allow":
+        print(json.dumps(_ALLOW_PAYLOAD))
+        return 0
+    if policy == "block":
+        print(
+            f"BLOCKED: the security review could not check this command ({why}), and "
+            "CCST_REVIEW_UNAVAILABLE=block is set. Try again, or ask the user to run it.",
+            file=sys.stderr,
+        )
+        return 2
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": f"The security review could not check this command ({why}). No rule stops it.",
+    }}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = sys.stdin.read()
     try:
@@ -3822,10 +3871,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from hooks import bash_security_review
 
-        if bash_security_review.run(raw) == 2:
-            return 2
+        try:
+            if bash_security_review.run(raw) == 2:
+                return 2
+        except bash_security_review.ReviewUnavailable as exc:
+            return _answer_unreviewed(str(exc), bash_security_review.unavailable_policy())
     except Exception as exc:  # noqa: BLE001 - a broken review is an unavailable one
         print(f"[security review unavailable: {type(exc).__name__}]", file=sys.stderr)
+        return _answer_unreviewed(type(exc).__name__, "ask")
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
     # permission prompt for compound/piped commands that do not match individual

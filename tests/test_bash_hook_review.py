@@ -4,6 +4,8 @@ from __future__ import annotations
 import datetime
 import io
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -85,7 +87,51 @@ def test_a_command_the_rules_refuse_is_not_reviewed(
     assert _hook(tmp_path, monkeypatch, "rm -rf /home/alice") == 2 and not reviews
 
 
-def test_a_broken_review_does_not_block(
+def test_an_unavailable_review_asks_unless_set_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reviews: list[str]
+) -> None:
+    monkeypatch.setattr(bash_security_review, "call_claude", lambda *_a, **_k: (None, "timeout after 30s"))
+
+    def decision(value: str) -> tuple[int, str]:
+        monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", value)
+        code = _hook(tmp_path, monkeypatch)
+        out = capsys.readouterr().out
+        return code, json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else ""
+
+    assert decision("") == decision("ask") == decision("sometimes") == (0, "ask")
+    assert decision("allow") == (0, "allow")
+    assert decision("block") == (2, "")
+
+
+def test_a_locked_database_does_not_hold_back_the_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviews: list[str]
+) -> None:
+    locked = threading.Event()
+    _answer(monkeypatch, reviews, "safe")
+    monkeypatch.setattr(bash_security_review, "_RECORD_WAIT_S", 0.05)
+    monkeypatch.setattr(bash_security_review.cache_mod, "invocations_record", lambda *_a, **_k: locked.wait(30))
+    begun = time.monotonic()
+    assert _hook(tmp_path, monkeypatch) == 0 and time.monotonic() - begun < 10
+    locked.set()
+
+
+def test_the_call_gets_only_the_time_that_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviews: list[str]
+) -> None:
+    given: list[int] = []
+
+    def call(_prompt: str, *, timeout: int, **_k: object) -> tuple[None, str]:
+        given.append(timeout)
+        return None, "timeout"
+
+    monkeypatch.setattr(bash_security_review, "call_claude", call)
+    for deadline in (38, 12):
+        monkeypatch.setattr(bash_security_review, "_DEADLINE_S", deadline)
+        assert _hook(tmp_path, monkeypatch) == 0
+    assert given[0] == 30 and 5 <= given[1] <= 12
+
+
+def test_a_broken_review_asks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reviews: list[str]
 ) -> None:
     def broken(_: str) -> int:
@@ -149,10 +195,11 @@ def test_the_code_is_for_the_folder_it_was_offered_in(
     assert f"folder={tmp_path}" in capsys.readouterr().err
 
 
-def test_blocking_makes_a_failed_hook_block() -> None:
+@pytest.mark.parametrize("env", [{"CCST_REVIEW_BLOCK": "1"}, {"CCST_REVIEW_UNAVAILABLE": "Block"}])
+def test_blocking_makes_a_failed_hook_block(env: dict[str, str]) -> None:
     entry = {"type": "command", "command": "ccst hooks run bash-hard-deny"}
     settings = {
-        "env": {"CCST_REVIEW_BLOCK": "1"},
+        "env": env,
         "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [entry]}]},
     }
     merged, changed = set_gate_failure_mode(settings)
