@@ -91,16 +91,16 @@ each, standing rules, time and money budgets, concurrency cap, look-ahead window
 project keeps it: `prompts/orchestration.md` in the project when it is filled in (at least one field
 no longer reads `<fill in>`), otherwise, as before, a file named in the project CLAUDE.md, then
 `orchestration-profile.md` in the project root. A field whose text is still `<fill in>` SHALL count as
-unanswered. When the profile or a field is missing it SHALL ask the user for it once, offer to save the
+unanswered. When a field is missing it SHALL ask the user for it once, offer to save the
 answers (into `prompts/orchestration.md` when the profile lives there), and proceed with stated
-defaults. Rules in the profile add to the skill's standing rules and never override them.
+defaults. When the profile is missing it SHALL follow `references/first-orchestration.md`. Rules in the profile add to the skill's standing rules and never override them.
 Project-specific rules stay in the project; the skill carries none. The skill SHALL ship
 `references/default-prompt.md`, a fill-in default with one section per profile field and no
 project-specific content.
 
 #### Scenario: No profile
 - **WHEN** the project has no profile
-- **THEN** the skill asks once for the fields, offers to save them, and continues
+- **THEN** the skill reviews the project, proposes a prompt, writes it when the user agrees, and continues
 
 #### Scenario: Prompt file is the profile
 - **WHEN** the project has a filled-in `prompts/orchestration.md`

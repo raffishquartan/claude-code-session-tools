@@ -11,7 +11,8 @@ message that points the session at the prompt and the orchestration skill.
 `ccp` (an installed command) and `ccst orch` SHALL accept the same arguments and share one code path.
 `ccp [start] [PROJECT]` SHALL change into the project's directory and launch `ccd` there with the tag
 `<project>-orchestration` and a first message naming `prompts/orchestration.md` and the
-`pm-do-project-weekly-orchestration` skill. The launch SHALL use an argument list, never a shell. The
+`pm-do-project-weekly-orchestration` skill. In a project that says nowhere how it is orchestrated the message SHALL name the skill's
+`references/first-orchestration.md` too, and while a draft exists it SHALL name the draft (see `cli/first-orchestration`). The launch SHALL use an argument list, never a shell. The
 message SHALL contain no file content and no user text.
 
 #### Scenario: Start with a valid project
@@ -90,7 +91,7 @@ stderr, not read stdin, and exit 2.
 - **THEN** the command exits 2
 
 #### Scenario: Ctrl-C
-- **WHEN** the user presses Ctrl-C at the chooser or the create-the-default question
+- **WHEN** the user presses Ctrl-C at the chooser
 - **THEN** the exit code is 130, nothing is created and no traceback is printed
 
 #### Scenario: No valid project
@@ -111,9 +112,9 @@ stderr, not read stdin, and exit 2.
 
 ### Requirement: The prompt file is checked before launch
 The prompt file is `<project>/prompts/orchestration.md`. Start SHALL refuse, with a message naming the
-fix and exit 1, when it is missing, is not a regular file after following symlinks, cannot be opened,
+fix and exit 1, when it is there but is not a regular file after following symlinks, cannot be opened,
 is empty or whitespace only, or is larger than 65536 bytes (the most one read of the session's Read
-tool holds). A symlink to a readable regular file SHALL be accepted.
+tool holds). A symlink to a readable regular file SHALL be accepted. A missing file SHALL be no error, other than beside an older profile.
 
 #### Scenario: Oversized prompt
 - **WHEN** the prompt file is 65537 bytes
@@ -139,25 +140,8 @@ tool holds). A symlink to a readable regular file SHALL be accepted.
 - **WHEN** the path is a directory or a broken symlink
 - **THEN** start exits 1 saying it is not a regular file
 
-### Requirement: A missing prompt is offered, never created silently
-When the prompt file is missing and the project has no profile elsewhere, on a terminal the command
-SHALL ask whether to create the default and start, and SHALL create and continue only on `y`; any
-other answer exits 1. Without a terminal it SHALL exit 1 naming `ccp init <project>`.
-
-#### Scenario: Accepted
-- **WHEN** the prompt is missing, the user is on a terminal and answers `y`
-- **THEN** the default prompt is written and the session is launched
-
-#### Scenario: Another check fails first
-- **WHEN** `claude` is missing, or stdout is not a terminal, and the user would answer `y`
-- **THEN** the question is not asked and nothing is created
-
-#### Scenario: Declined or no terminal
-- **WHEN** the user answers `n`, or stdin is not a terminal
-- **THEN** no file is created, nothing is launched and the exit code is 1
-
 ### Requirement: An existing profile elsewhere is never shadowed
-Before creating a default prompt (by start's offer, `init` or `init --force`) the command SHALL look
+Before a start without a prompt file, `init` and `init --force` the command SHALL look
 for `orchestration-profile.md` in the project root and for an `orchestration profile:` line in the
 project's `CLAUDE.md` that names an existing file other than `prompts/orchestration.md`. When one exists the
 command SHALL create nothing, exit 1, name where the profile is and tell the user to move it to
@@ -211,7 +195,7 @@ with an unknown one (exact name only), it SHALL exit 2 and offer no chooser.
 - **THEN** init exits 1 saying it is not a regular file, with no traceback
 
 #### Scenario: Unwritable project
-- **WHEN** the project folder cannot be written (also through start's offer)
+- **WHEN** the project folder cannot be written
 - **THEN** the command exits 1 with a message that contains `cannot write` and creates nothing
 
 #### Scenario: Failed replace
@@ -271,8 +255,7 @@ alike, before changing directory, and SHALL pass any `ccd` validation failure th
 
 ### Requirement: Dry run runs every check of a real start
 `ccp --dry-run [PROJECT]` SHALL run the same checks in the same order as a real start (project, tag rule and
-collision, prompt, existing profile, `claude` on `PATH`), except the terminal requirement, SHALL
-report a missing prompt as an error without offering to create it, and on success SHALL print the
+collision, prompt, existing profile, `claude` on `PATH`), except the terminal requirement, and on success SHALL print the
 project, prompt state, tag, session folder, launch command and message, creating and launching nothing.
 
 #### Scenario: Dry run succeeds
@@ -283,10 +266,14 @@ project, prompt state, tag, session folder, launch command and message, creating
 - **WHEN** the prompt file is empty
 - **THEN** the dry run exits 1 with the same message as a real start
 
+#### Scenario: Dry run of a first orchestration
+- **WHEN** the project has no prompt
+- **THEN** the report shows the prompt as missing and the first-orchestration message, and nothing is created
+
 ### Requirement: `status` reports every project
 `ccp status` and `ccst orch status` SHALL print the strict root, then for each candidate project its name,
-prompt state (`present`, `missing` or `invalid: <reason>`, using the start checks, with the location of
-an older profile when one exists) and the newest `cc-sessions/yyyyMMdd-*` folder whose name contains
+prompt state (`present`, `default, not filled in`, `missing` or `invalid: <reason>`, using the start checks, with the location of
+an older profile when one exists, and whether a draft waits for review) and the newest `cc-sessions/yyyyMMdd-*` folder whose name contains
 `orchestrat`, or `-`. A folder named by `CLD_SESSION_DIR` and any folder whose session is known to have no user
 messages SHALL NOT count; a folder whose transcript cannot be found SHALL count; same-day numbered folders sort by number. It SHALL start and change no session
 and SHALL exit 2 on extra arguments. With a project name it SHALL print that project's waiting messages and last run instead.
