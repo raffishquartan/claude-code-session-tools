@@ -48,7 +48,7 @@ HOOK_DESCRIPTIONS: dict[str, str] = {
     "worklog-guard": "Blocks manual /compact if the session's WORKLOG.md is stale (PreCompact, matcher: manual)",
     "session-tag": "For ccd/ccr-launched sessions: writes the session tag file so ccusage can map UUIDs to human-readable names, and emits additionalContext telling the assistant the tag/session-dir is already set",
     "last-screenshot": "Resolves the newest screenshot for the >lss token, injects its path and keeps a copy in the session's working/ folder",
-    "messaging-deliver": "Delivers inter-session messages (digest + auto-read + receipts) on session start and each prompt",
+    "messaging-deliver": "Delivers inter-session messages (digest + auto-read + receipts) on session start and each prompt; at the end of a turn hands over what other sessions of the same project sent (off with CCST_PROJECT_MESSAGES=announce)",
     "catchup": "Reconciles+launches missed scheduled jobs (ccsched) detached and surfaces a catch-up digest (SessionStart + UserPromptSubmit)",
     "pending-migration": "Detects legacy pre-1.0.0 flat-file data left unmigrated (ccmsg/ccsched/sessions/telemetry) and surfaces a FAIL digest pointing at `ccst migrate all`, plus pdata project databases still on format 3 (integer ids) pointing at `ccst pdata migrate-uuid` and the runbook; honours `ccst doctor --mute` (SessionStart)",
     "context-window-warning": "Nudges toward /compact when the context window passes 150k/200k tokens; silenced for the session by /context-override (Stop)",

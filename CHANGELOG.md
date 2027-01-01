@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.21.0] - 2027-01-01
+
+### Added
+
+- **A session processes messages from its own project when its turn ends.** A `ccmsg` message from another session of the same project folder, or of a
+  folder inside it, no longer waits for you to type. Permission prompts, blocked actions and 8-digit codes apply as always. Messages from
+  anywhere else are only announced. `CCST_PROJECT_MESSAGES=announce` turns processing off. See "Sessions talking to each other" in the README.
+
+### Fixed
+
+- Of two messages sent in the same second, one could stay hidden until the next session start.
+- Line breaks and control characters in a message's subject no longer reach the digest.
+
 ## [6.20.0] - 2027-01-01
 
 ### Changed

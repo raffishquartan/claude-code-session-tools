@@ -403,8 +403,24 @@ Three ways to address a message:
 You rarely type any of this. Tell your session _"send a message to the myproject session
 about X"_ and the installed `send-session-message` skill does the rest.
 
-If you send a message to a session that is open the hooks will flag its appearance to it
-(and you) at the beginning of its next response to you.
+What an open session does with a message depends on who sent it:
+
+| Sent by | When the session's turn ends | With your next prompt |
+| --- | --- | --- |
+| Another session of the same project folder, or of a folder inside it | The session carries on and processes it, as if you had asked. At most 5 messages and one continuation per turn | Listed as work to do after your request |
+| Any other session | You see a notice | Announced to you and the session |
+
+Permission prompts, blocked actions and 8-digit codes apply as always, and a message can never supply a code. Questions the session had asked you
+are repeated. A message that arrives while the session is idle waits for your next prompt. `claude -p` runs process no messages.
+
+To have all messages only announced, set `CCST_PROJECT_MESSAGES` to `announce` in the `env` section of `~/.claude/settings.json`.
+What this does not protect against is in [the decision record](docs/adr/adr-001-messages-between-sessions.md).
+
+| Symptom | Cause and fix |
+| --- | --- |
+| A message from the same project is only announced | The sender was started outside the project folder, its transcript is gone, or `CCST_PROJECT_MESSAGES=announce` is set. `ccmsg read <id>` shows `from_uuid` |
+| Nothing happens when a turn ends | `ccst hooks install --apply` adds the Stop entry; `ccst doctor` shows whether hooks are missing |
+| A session went on working after its answer | It processed a message: the terminal shows `Stop hook says: [cc-messages] ...` |
 
 ## Scheduled jobs: `ccsched`
 
@@ -896,7 +912,8 @@ These keep the rest of CCST working without any action from you:
 
 - `session-tag` - tells Claude the session tag and directory when launched via `ccd`/`ccr`.
 - `after-response` - records last-activity time for `ccs --order-by active`.
-- `messaging-deliver` - delivers `ccmsg` messages at session start and each prompt.
+- `messaging-deliver` - delivers `ccmsg` messages at session start, with each prompt and at the end of a turn
+  (see [Sessions talking to each other](#sessions-talking-to-each-other-ccmsg)).
 - `catchup` - catches up missed scheduled jobs and shows the digest.
 - `pdata-sync` - syncs `pdata` databases across your machines (see below).
 - `pending-migration` - surfaces unfinished data migrations.

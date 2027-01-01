@@ -156,6 +156,12 @@
             "command": "ccst hooks run after-response",
             "timeout": 10,
             "statusMessage": "Recording session activity..."
+          },
+          {
+            "type": "command",
+            "command": "ccst hooks run messaging-deliver",
+            "timeout": 10,
+            "statusMessage": "Checking for messages that arrived during this turn..."
           }
         ]
       }
