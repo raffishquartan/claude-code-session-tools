@@ -27,9 +27,9 @@ from pathlib import Path
 from typing import Any, Callable, Literal, TextIO
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import rules
+from cc_session_tools.lib import projects, rules
 from cc_session_tools.lib.levenshtein import distance
-from cc_session_tools.lib.roots import RootsConfigError, require_proj_root
+from cc_session_tools.lib.roots import RootsConfigError, proj_root, require_proj_root
 from cc_session_tools.lib.sessions import session_is_empty_safe, session_name_taken
 
 PROMPT_RELPATH = "prompts/orchestration.md"
@@ -187,7 +187,10 @@ class Match:
 def match_project(arg: str, names: list[str]) -> Match:
     """Select a listed project by exact name, else by the one name the argument is a prefix of.
     The argument loses one trailing ``/`` and may hold only ``[a-z0-9-]``; it is never joined into
-    a path."""
+    a path. ``project:<name>`` selects that very name only."""
+    if arg.startswith("project:"):
+        name = arg.removeprefix("project:")
+        return Match(name if name in names else None, ())
     text = arg[:-1] if arg.endswith("/") else arg
     if not _ARG_RE.fullmatch(text):
         return Match(None, ())
@@ -217,11 +220,14 @@ def _complaint(arg: str, names: list[str], root: Path, prog: str) -> str:
             f"{prog}: {arg!r} {ERROR_FRAGMENTS['ambiguous']}: " + ", ".join(match.candidates)
         )
     lines = [f"{prog}: {arg!r} {ERROR_FRAGMENTS['not_a_project']} under {root}"]
-    plain = arg[:-1] if arg.endswith("/") else arg
+    plain = (arg[:-1] if arg.endswith("/") else arg).removeprefix("project:")
     why = explain_unlisted(root, plain) if _ARG_RE.fullmatch(plain) else None
     if why:
         lines.append(f"{prog}: {why}")
-    close = suggest(arg, names)
+    repo = arg if arg.startswith("repo:") else projects.repo_named(plain)
+    if repo:
+        lines.append(f"{prog}: {repo} names a repo, and {prog} takes repos in a later release")
+    close = suggest(plain, names)
     if close:
         lines.append(f"{prog}: did you mean: " + ", ".join(close) + "?")
     return "\n".join(lines)
@@ -598,13 +604,14 @@ def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
         raise OrchError(f"{prog}: {ERROR_FRAGMENTS['init_needs_project']}: {prog} init PROJECT [--force]", EXIT_USAGE)
     root = projects_root(prog)
     names = list_projects(root)
-    if arg not in names:
+    name = match_project(arg, names).name if projects.is_qualified(arg) else arg
+    if name not in names:
         text = _complaint(arg, names, root, prog) if names else f"{prog}: {root} {ERROR_FRAGMENTS['no_projects']}"
         raise OrchError(text + ("\n" + _list_text(names) if names else ""), EXIT_USAGE)
-    result = init_prompt(root / arg, force=force, now=io.now(), prog=prog)
-    shown = f"{arg}/{PROMPT_RELPATH}"
+    result = init_prompt(root / name, force=force, now=io.now(), prog=prog)
+    shown = f"{name}/{PROMPT_RELPATH}"
     if result.action == "created":
-        print(f"{prog}: wrote {shown}; edit it, then run: ccp {arg}", file=io.out)
+        print(f"{prog}: wrote {shown}; edit it, then run: ccp {name}", file=io.out)
     elif result.action == "replaced":
         print(f"{prog}: replaced {shown} with the default; the old file is saved as {result.backup}", file=io.out)
     elif result.action == "unchanged":
@@ -631,10 +638,10 @@ def _store_error(err: Exception, prog: str) -> OrchError:
 def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str) -> int:
     from cc_session_tools.lib import orch_run, run_store
 
-    answer: dict[str, Any] = {"version": JSON_VERSION, "project": arg, "started": False, "notice": None}
+    answer: dict[str, Any] = {"version": JSON_VERSION, "project": arg, "ref": None, "kind": None, "name": None, "started": False, "notice": None}
     try:
         project_dir = _named_project(arg, prog)
-        answer |= {"project": project_dir.name, "notice": draft_notice(project_dir)}
+        answer |= {"project": project_dir.name, **projects.fields("project", project_dir.name), "notice": draft_notice(project_dir)}
         claude = io.which("claude")
         if claude is None:
             raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
@@ -698,7 +705,8 @@ def _project_status(project_dir: Path, now: datetime) -> dict[str, Any]:
     last = run_store.latest(project_dir)
     waiting = orch_run.waiting(project_dir)
     return {
-        "project": project_dir.name, "prompt": prompt_kind(project_dir), "last_orchestration": last_orchestration(project_dir),
+        "project": project_dir.name, **projects.fields("project", project_dir.name),
+        "prompt": prompt_kind(project_dir), "last_orchestration": last_orchestration(project_dir),
         "running": running is not None, "messages_waiting": len(waiting.for_run), "messages_for_user": len(waiting.for_user),
         "last_run": run_store.as_json(last) if last else None, "notice": draft_notice(project_dir),
     }
@@ -772,7 +780,7 @@ def _parser(verb: str, prog: str) -> argparse.ArgumentParser:
         p = argparse.ArgumentParser(
             prog=f"{prog} init", description=f"Write the default {PROMPT_RELPATH} for a project; never overwrites an edit."
         )
-        p.add_argument("project", nargs="?", help="exact project name")
+        p.add_argument("project", nargs="?", help="project:NAME, or the exact name")
         p.add_argument("--force", action="store_true", help="replace an existing file after saving it as a .bak")
         return p
     if verb == "status":
@@ -780,7 +788,7 @@ def _parser(verb: str, prog: str) -> argparse.ArgumentParser:
             prog=f"{prog} status",
             description="Per project: prompt state and the last orchestration session. For one project: its waiting messages and last run.",
         )
-        p.add_argument("project", nargs="?", help="project name or a unique prefix")
+        p.add_argument("project", nargs="?", help="project:NAME, or a name or unique prefix")
         p.add_argument("--json", action="store_true", help="everything, for programs")
         return p
     if verb == "run":
@@ -789,13 +797,13 @@ def _parser(verb: str, prog: str) -> argparse.ArgumentParser:
             description="Start an unattended session that works through the project's waiting messages, and return at once. "
             "At most one per project. Anything that needs the user is left as a question; see 'ccp status PROJECT'.",
         )
-        p.add_argument("project", help="project name or a unique prefix")
+        p.add_argument("project", help="project:NAME, or a name or unique prefix")
         p.add_argument("--json", action="store_true", help="answer for programs")
         p.add_argument("--dry-run", action="store_true", help="print the messages, limits and command; start nothing")
         return p
     if verb == "stop":
         p = argparse.ArgumentParser(prog=f"{prog} stop", description="End the project's unattended run.")
-        p.add_argument("project", help="project name or a unique prefix")
+        p.add_argument("project", help="project:NAME, or a name or unique prefix")
         return p
     p = argparse.ArgumentParser(
         prog=prog,
@@ -806,8 +814,21 @@ def _parser(verb: str, prog: str) -> argparse.ArgumentParser:
     )
     p.add_argument("--version", action="version", version=f"{prog} {__version__}")
     p.add_argument("--dry-run", action="store_true", help="run every check and print what would be launched")
-    p.add_argument("project", nargs="?", help="project name or a unique prefix; omit to pick from a list")
+    p.add_argument("project", nargs="?", help="project:NAME, or a name or unique prefix; omit to pick from a list")
     return p
+
+
+def _print_bare_note(arg: str | None, verb: str, argv: list[str], *, prog: str, io: IO) -> None:
+    """Say on stderr how to write a project argument that names a project without its kind."""
+    root = proj_root()
+    if arg is None or root is None or projects.is_qualified(arg):
+        return
+    names = list_projects(root)
+    name = match_project(arg, names).name
+    if name is None or (verb == "init" and arg not in names):
+        return
+    named = projects.Named(name, projects.Ref("project", name), projects.repo_named(name))
+    print(f"{prog}: {projects.bare_note(prog, argv, None, arg, named)}", file=io.err)
 
 
 def cli(argv: list[str], *, prog: str, io: IO) -> int:
@@ -822,6 +843,7 @@ def cli(argv: list[str], *, prog: str, io: IO) -> int:
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else (0 if stop.code is None else EXIT_USAGE)
     try:
+        _print_bare_note(parsed.project, verb, args, prog=prog, io=io)
         if verb == "init":
             return run_init(parsed.project, force=parsed.force, io=io, prog=prog)
         if verb == "status":

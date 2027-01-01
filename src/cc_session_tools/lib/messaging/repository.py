@@ -249,8 +249,8 @@ def pending_proposals(partitions: list[str]) -> list[Message]:
     return [_row_to_message(r) for r in rows]
 
 
-def unhandled_read(partitions: list[str], uuid: str, project: str) -> list[Message]:
-    """Messages addressed to this session (``uuid``) or its ``project`` that were
+def unhandled_read(partitions: list[str], uuid: str, labels: tuple[str, ...]) -> list[Message]:
+    """Messages addressed to this session (``uuid``) or its project (any of ``labels``) that were
     auto-read but never claimed or archived, oldest first. ``ccmsg claim`` (handled)
     or ``ccmsg archive`` (discarded) removes one from this set."""
     if not partitions:
@@ -261,17 +261,17 @@ def unhandled_read(partitions: list[str], uuid: str, project: str) -> list[Messa
         rows = conn.execute(
             f"SELECT * FROM messages WHERE to_location IN ({placeholders}) "
             "AND status='read' AND ((to_kind='session' AND to_value=?) "
-            "OR (to_kind='project' AND to_value=?)) ORDER BY id",
-            [*partitions, uuid, project],
+            f"OR (to_kind='project' AND to_value IN ({', '.join('?' for _ in labels)}))) ORDER BY id",
+            [*partitions, uuid, *labels],
         ).fetchall()
     finally:
         conn.close()
     return [_row_to_message(r) for r in rows]
 
 
-def unread_for_recipient(partitions: list[str], uuid: str, project: str) -> list[Message]:
-    """Messages still ``sent`` that are addressed to this session (``uuid``) or its
-    ``project``, oldest first, regardless of any delivery cursor. A message gets here
+def unread_for_recipient(partitions: list[str], uuid: str, labels: tuple[str, ...]) -> list[Message]:
+    """Messages still ``sent`` that are addressed to this session (``uuid``) or its project
+    (any of ``labels``), oldest first, regardless of any delivery cursor. A message gets here
     when it was restored by ``unarchive`` after the recipient's cursor had passed it."""
     if not partitions:
         return []
@@ -281,8 +281,8 @@ def unread_for_recipient(partitions: list[str], uuid: str, project: str) -> list
         rows = conn.execute(
             f"SELECT * FROM messages WHERE to_location IN ({placeholders}) "
             "AND status='sent' AND ((to_kind='session' AND to_value=?) "
-            "OR (to_kind='project' AND to_value=?)) ORDER BY id",
-            [*partitions, uuid, project],
+            f"OR (to_kind='project' AND to_value IN ({', '.join('?' for _ in labels)}))) ORDER BY id",
+            [*partitions, uuid, *labels],
         ).fetchall()
     finally:
         conn.close()

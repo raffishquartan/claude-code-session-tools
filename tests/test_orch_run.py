@@ -184,7 +184,7 @@ def test_the_handover_shows_the_words_of_the_run_as_text(world: World) -> None:
 def test_the_command_line_start_returns_at_once_and_the_run_goes_on(world: World) -> None:
     message = world.send()
     world.plan(messages=[{"id": message, "outcome": "open", "note": "later"}], sleep=0.3)
-    code, text = world.ccp("run", "project-alpha", "--json", now=datetime.now())
+    code, text = world.ccp("run", "project:project-alpha", "--json", now=datetime.now())
     answer = json.loads(text)
     assert code == 0 and answer["started"] is True and answer["reason"] == "started" and answer["version"] == 1
     run_id = answer["run"]["session_id"]
@@ -199,7 +199,7 @@ def test_the_command_line_start_returns_at_once_and_the_run_goes_on(world: World
 
 def test_nothing_is_started_without_a_message_a_run_can_take(world: World) -> None:
     world.send(project="project-bravo")
-    code, text = world.ccp("run", "project-alpha", "--json")
+    code, text = world.ccp("run", "project:project-alpha", "--json")
     assert code == 0 and json.loads(text)["reason"] == "nothing-waiting" and run_store.latest(world.alpha) is None
     assert not (world.alpha / "cc-sessions").exists()
 
@@ -209,7 +209,7 @@ def test_a_message_with_an_open_question_is_not_given_to_a_further_run(world: Wo
     world.plan(messages=[{"id": message, "outcome": "open", "note": "ask"}])
     world.run()
     assert world.start().reason == "nothing-waiting"
-    found = json.loads(world.ccp("status", "--json", "project-alpha")[1])["projects"][0]
+    found = json.loads(world.ccp("status", "--json", "project:project-alpha")[1])["projects"][0]
     assert (found["messages_waiting"], found["messages_for_user"]) == (0, 1)
 
 
@@ -361,7 +361,7 @@ def test_a_run_that_did_not_finish_leaves_a_handover(world: World, monkeypatch: 
 def test_a_session_folder_that_cannot_be_made_is_an_error(world: World) -> None:
     (world.alpha / "cc-sessions").write_text("a file")
     world.send()
-    code, text = world.ccp("run", "project-alpha", "--json")
+    code, text = world.ccp("run", "project:project-alpha", "--json")
     assert code == 1 and "cannot write" in json.loads(text)["error"]
     found = run_store.latest(world.alpha)
     assert found is not None and found.status == "failed"
@@ -438,7 +438,7 @@ def test_a_limit_too_small_to_mean_anything_stops_the_start(monkeypatch: pytest.
 def test_a_limit_that_is_not_understood_stops_the_start(world: World, monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
     world.send()
     monkeypatch.setenv(name, value)
-    code, text = world.ccp("run", "project-alpha", "--json")
+    code, text = world.ccp("run", "project:project-alpha", "--json")
     answer = json.loads(text)
     assert code == 1 and answer["reason"] == "error" and name in answer["error"] and not answer["started"]
 
@@ -461,16 +461,16 @@ def test_the_time_limit_ends_the_run_and_what_it_started(world: World, monkeypat
 def test_stop_ends_a_run(world: World) -> None:
     world.send()
     world.plan(sleep=60)
-    run_id = json.loads(world.ccp("run", "project-alpha", "--json", now=datetime.now())[1])["run"]["session_id"]
+    run_id = json.loads(world.ccp("run", "project:project-alpha", "--json", now=datetime.now())[1])["run"]["session_id"]
     deadline = time.monotonic() + 30
     while not (world.bin / "child.pid").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert "stopping" in world.ccp("stop", "project-alpha", now=datetime.now())[1]
+    assert "stopping" in world.ccp("stop", "project:project-alpha", now=datetime.now())[1]
     while (run := run_store.get(run_id)) is not None and run.status == "running" and time.monotonic() < deadline:
         time.sleep(0.05)
     assert run is not None and run.status == "stopped"
     assert not _process_runs(int((world.bin / "child.pid").read_text()))
-    assert "has no run" in world.ccp("stop", "project-alpha")[1]
+    assert "has no run" in world.ccp("stop", "project:project-alpha")[1]
 
 
 def test_the_money_limit_is_passed_on_and_reported(world: World) -> None:
@@ -549,7 +549,7 @@ def test_a_moved_claude_folder_is_covered_too(world: World, monkeypatch: pytest.
 def test_a_check_that_cannot_be_loaded_stops_the_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.send()
     monkeypatch.setattr(orch_run.run_limits, "__name__", "cc_session_tools.lib.gone")
-    for argv in (("run", "project-alpha", "--json"), ("run", "project-alpha", "--dry-run", "--json")):
+    for argv in (("run", "project:project-alpha", "--json"), ("run", "project:project-alpha", "--dry-run", "--json")):
         code, text = world.ccp(*argv)
         assert code == 1 and "check of its tool calls cannot be loaded" in json.loads(text)["error"]
     assert run_store.latest(world.alpha) is None
@@ -562,7 +562,7 @@ def test_deny_rules_that_cannot_be_read_stop_the_start(world: World, text: str, 
     folder.mkdir(exist_ok=True)
     (folder / "settings.json").write_text(text)
     world.send()
-    code, answer = world.ccp("run", "project-alpha", "--json")
+    code, answer = world.ccp("run", "project:project-alpha", "--json")
     assert code == 1 and "cannot be understood" in json.loads(answer)["error"] and run_store.latest(world.alpha) is None
 
 
@@ -586,7 +586,7 @@ def test_the_run_inherits_no_key_and_nothing_of_the_session_that_started_it(worl
 def test_no_login_no_run(world: World) -> None:
     (world.bin / "logged-out").touch()
     world.send()
-    code, text = world.ccp("run", "project-alpha")
+    code, text = world.ccp("run", "project:project-alpha")
     assert code == 1 and "no subscription login" in text and run_store.latest(world.alpha) is None
 
 
@@ -646,22 +646,22 @@ def test_an_untouched_default_counts_as_no_prompt(world: World) -> None:
     (world.alpha / "prompts").mkdir()
     (world.alpha / "prompts" / "orchestration.md").write_text(orch.default_prompt_text("project-alpha"))
     assert f"Write `{DRAFT}`" in _prompt(world)
-    assert json.loads(world.ccp("status", "project-alpha", "--json")[1])["projects"][0]["prompt"] == "default"
+    assert json.loads(world.ccp("status", "project:project-alpha", "--json")[1])["projects"][0]["prompt"] == "default"
 
 
 def test_programs_are_told_of_a_draft(world: World) -> None:
     world.send()
-    _code, text = world.ccp("status", "project-alpha", "--json")
+    _code, text = world.ccp("status", "project:project-alpha", "--json")
     assert json.loads(text)["projects"][0]["notice"] is None
     (world.alpha / "prompts").mkdir()
     (world.alpha / DRAFT).write_text("x")
-    for argv in (("run", "project-alpha", "--dry-run"), ("run", "project-alpha", "--json")):
+    for argv in (("run", "project:project-alpha", "--dry-run"), ("run", "project:project-alpha", "--json")):
         _code, text = world.ccp(*argv)
         assert "ccp project-alpha" in json.loads(text)["notice"] and DRAFT in json.loads(text)["notice"]
-    _code, text = world.ccp("status", "project-alpha", "--json")
+    _code, text = world.ccp("status", "project:project-alpha", "--json")
     assert DRAFT in json.loads(text)["projects"][0]["notice"]
     for verb in ("run", "status"):
-        _code, text = world.ccp(verb, "project-alpha")
+        _code, text = world.ccp(verb, "project:project-alpha")
         assert DRAFT in text and "ccp project-alpha" in text
 
 
@@ -1066,20 +1066,20 @@ def test_status_for_programs_and_for_people(world: World) -> None:
     alpha, bravo = everything["projects"]
     assert alpha["running"] is False and alpha["last_run"]["status"] == "done" and alpha["last_run"]["questions"] == ["Pay it?"]
     assert bravo["last_run"] is None and bravo["prompt"] == "missing"
-    text = world.ccp("status", "project-alpha")[1]
+    text = world.ccp("status", "project:project-alpha")[1]
     assert "Pay it?" in text and f"ccr {run.session}" in text and "0 message(s) for a run, 1 for the user" in text
 
 
 def test_status_while_a_run_goes_on(world: World) -> None:
     world.send()
     world.start()
-    found = json.loads(world.ccp("status", "--json", "project-alpha")[1])["projects"][0]
+    found = json.loads(world.ccp("status", "--json", "project:project-alpha")[1])["projects"][0]
     assert found["running"] is True and found["last_run"]["status"] == "running"
 
 
 def test_dry_run_shows_the_limits_and_starts_nothing(world: World) -> None:
     message = world.send()
-    code, text = world.ccp("run", "project-alpha", "--dry-run")
+    code, text = world.ccp("run", "project:project-alpha", "--dry-run")
     answer = json.loads(text)
     assert code == 0 and answer["messages"] == [message] and answer["would"] == "started"
     assert answer["limits"] == {"budget_usd": 5, "minutes": 30, "per_day": 12, "model": "sonnet"}
@@ -1087,10 +1087,10 @@ def test_dry_run_shows_the_limits_and_starts_nothing(world: World) -> None:
 
 
 def test_dry_run_says_why_nothing_would_start(world: World) -> None:
-    assert json.loads(world.ccp("run", "project-alpha", "--dry-run")[1])["would"] == "nothing-waiting"
+    assert json.loads(world.ccp("run", "project:project-alpha", "--dry-run")[1])["would"] == "nothing-waiting"
     world.send()
     (world.bin / "logged-out").touch()
-    code, text = world.ccp("run", "project-alpha", "--dry-run", "--json")
+    code, text = world.ccp("run", "project:project-alpha", "--dry-run", "--json")
     assert code == 1 and "no subscription login" in json.loads(text)["error"]
 
 

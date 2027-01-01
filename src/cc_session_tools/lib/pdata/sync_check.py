@@ -26,7 +26,7 @@ import enum
 from dataclasses import dataclass
 from pathlib import Path
 
-from cc_session_tools.lib import db, machine_identity, occupancy
+from cc_session_tools.lib import db, machine_identity, occupancy, projects
 from cc_session_tools.lib.pdata import (
     dump,
     formats,
@@ -49,6 +49,7 @@ class SyncOutcome(enum.Enum):
     # The database or the published dump is not the current format; status only, nothing
     # loaded or published, not a conflict.
     MIGRATION_PENDING = "migration_pending"
+    NAME_OF_A_REPO = "name_of_a_repo"  # no project folder, and a repo has the name; no folder is made
 
 
 class Format3Status(enum.Enum):
@@ -95,6 +96,9 @@ def check_project(project: str) -> SyncCheckResult:
         decided = _rehydrate_half(project, project_root=project_root, existing=existing)
         if decided is not None:
             return decided
+    if projects.is_only_a_repo(project):
+        # Publishing would make a project folder that takes the repo's name, and its messages with it.
+        return SyncCheckResult(outcome=SyncOutcome.NAME_OF_A_REPO, detail=projects.no_folder_reason(project))
     # Either nothing has ever been published for this project (its first dump is exactly what
     # should happen now), or the rehydrate-check found local already at or ahead of the dump.
     return _dump_half(project, project_root=project_root, existing=existing)

@@ -149,6 +149,25 @@ def test_write_refuses_a_database_whose_format3_dump_was_never_published(tmp_pat
     assert _everything(tmp_path) == before
 
 
+@pytest.mark.parametrize("already_format_4", [False, True])
+def test_write_makes_no_folder_for_the_name_of_a_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_format_4: bool,
+) -> None:
+    repos = tmp_path / "repos"
+    (repos / PROJECT).mkdir(parents=True)
+    path = _converged_project()
+    project_root = store.project_root(PROJECT)
+    if already_format_4:
+        assert migrate_uuid.migrate_project(PROJECT, write=True).outcome is migrate_uuid.Outcome.MIGRATED
+    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", str(repos))
+    project_root.rename(tmp_path / "moved")
+    before = path.read_bytes()
+    result = migrate_uuid.migrate_project(PROJECT, write=True)
+    assert result.outcome is migrate_uuid.Outcome.REFUSED
+    assert f"repo:{PROJECT} has the name" in "\n".join(migrate_uuid.render(result))
+    assert path.read_bytes() == before and not project_root.exists()
+
+
 def test_write_refuses_a_format3_dump_that_fails_its_checksum(tmp_path: Path) -> None:
     _converged_project()
     sha = dump.dump_dir(

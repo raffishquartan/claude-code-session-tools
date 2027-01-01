@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import run_limits, sessions_db
+from cc_session_tools.lib import projects, run_limits, sessions_db
 from cc_session_tools.lib.messaging import service, store
 from cc_session_tools.lib.messaging.addressing import SessionContext
 from cc_session_tools.lib.messaging.lock import AlreadyClaimedError
@@ -72,8 +72,8 @@ def _build_parser() -> argparse.ArgumentParser:
              "characters; names and prefixes are resolved in the sessions store",
     )
     rcpt.add_argument(
-        "--to-project", metavar="NAME|PATH",
-        help="a project name, or an absolute or ~-prefixed path to a project folder or any "
+        "--to-project", metavar="project:NAME|repo:NAME|PATH",
+        help="a project or repo by its qualified name, or an absolute or ~-prefixed path to a project folder or any "
              "folder inside one; a path resolves to the project folder that contains it, "
              "and reaches sessions started in that project folder or a folder inside it",
     )
@@ -90,7 +90,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # from $CLAUDE_CODE_SESSION_ID, the display tag from $CLD_SESSION_TAG, and
     # project/partition are derived from the cwd. The flags are overrides (tests
     # and non-Claude-Code callers supply them explicitly).
-    send_p.add_argument("--from-project", default=None)
+    send_p.add_argument("--from-project", default=None, metavar="project:NAME|repo:NAME")
     send_p.add_argument("--from-session", default=None)
     send_p.add_argument("--from-uuid", default=None,
                         help="Sender session uuid (default: $CLAUDE_CODE_SESSION_ID).")
@@ -113,7 +113,7 @@ def _build_parser() -> argparse.ArgumentParser:
     deliver_p = sub.add_parser("deliver", help="Sweep + digest (hook entry).")
     deliver_p.add_argument("--mode", choices=("full", "incremental"), default="full")
     deliver_p.add_argument("--uuid", default=None)
-    deliver_p.add_argument("--project", default=None)
+    deliver_p.add_argument("--project", default=None, metavar="project:NAME|repo:NAME")
     deliver_p.add_argument("--partition", default=None)
     deliver_p.add_argument(
         "--stdin", action="store_true",
@@ -141,9 +141,12 @@ def _build_parser() -> argparse.ArgumentParser:
 class _Recipient:
     kind: ToKind
     value: str
-    # Set when --to-project was given as a path: the resolved project folder, whose
-    # partition is the one a session started there sweeps.
-    project_dir: Path | None = None
+    # Where the message is stored so that the recipient's sweep finds it: for a project or repo the partition of its folder.
+    # The sender cannot know the partition of a session or of whoever claims a description, but every session sweeps
+    # ``_global``, and ``addressing.targets`` decides there.
+    partition: str = store.GLOBAL_PARTITION
+    # How --to-project was read when it is a bare name.
+    bare: projects.Named | None = None
 
 
 def _project_from_path(raw: str) -> _Recipient:
@@ -158,7 +161,19 @@ def _project_from_path(raw: str) -> _Recipient:
             f"--to-project path matches no known project: {raw} (a project is a folder "
             "directly under a configured session root, or any folder inside one)"
         )
-    return _Recipient("project", project_dir.name, project_dir)
+    return _Recipient("project", project_dir.name, store.partition_for_cwd(project_dir))
+
+
+def _project_from_name(text: str, *, override: str | None) -> _Recipient:
+    if override is None:
+        try:
+            found = projects.recipient(text)
+        except (OSError, RootsConfigError) as exc:
+            raise ValueError(f"cannot resolve --to-project {text}: {exc}") from exc
+        return _Recipient("project", found.named.name, found.partition, found.named)
+    # The sender says where the message goes, so this machine need not have the folder.
+    name = projects.parse(text).name if projects.is_qualified(text) else text
+    return _Recipient("project", name, bare=None if name != text else projects.known_name(text))
 
 
 def _resolve_recipient(args: argparse.Namespace) -> _Recipient:
@@ -186,6 +201,8 @@ def _resolve_recipient(args: argparse.Namespace) -> _Recipient:
             f"--to-project takes a project name or an absolute or ~-prefixed path, "
             f"not a relative path: {val}"
         )
+    if kind == "project":
+        return _project_from_name(val, override=args.to_partition)
     return _Recipient(kind, val)
 
 
@@ -209,6 +226,16 @@ def _validate_attachments(attachments: list[str]) -> None:
             raise ValueError(f"attachment path must be absolute: {a}")
 
 
+def _plain_project(text: str | None) -> str | None:
+    """The plain name of an option that names a project only to show or compare it."""
+    return projects.parse(text).name if text is not None and projects.is_qualified(text) else text
+
+
+def _print_bare_note(argv: list[str], option: str, text: str | None, named: projects.Named | None) -> None:
+    if text is not None and named is not None and named.ref is not None:
+        print(f"ccmsg: {projects.bare_note('ccmsg', argv, option, text, named)}", file=sys.stderr)
+
+
 def _resolve_sender(args: argparse.Namespace) -> tuple[str, str, str, str]:
     """Return (from_uuid, from_session, from_project, from_partition).
 
@@ -223,29 +250,12 @@ def _resolve_sender(args: argparse.Namespace) -> tuple[str, str, str, str]:
             "Claude Code (which sets CLAUDE_CODE_SESSION_ID)"
         )
     from_partition = args.from_partition or store.partition_for_cwd(Path.cwd())
-    from_project = args.from_project or from_partition.split("/", 1)[-1]
+    from_project = _plain_project(args.from_project) or from_partition.split("/", 1)[-1]
     from_session = args.from_session or os.environ.get("CLD_SESSION_TAG") or from_uuid
     return from_uuid, from_session, from_project, from_partition
 
 
-def _resolve_to_partition(recipient: _Recipient, override: str | None) -> str:
-    """Where the message file is written so the recipient's sweep finds it.
-
-    Project-addressed messages go to that project's partition (sessions there
-    sweep it); for a path recipient that is the partition of the resolved
-    folder. Session- and description-addressed messages go to ``_global``: the
-    sender cannot know a target session's partition, but every session sweeps
-    ``_global`` and ``addressing.targets`` matches by uuid / candidate."""
-    if override is not None:
-        return override
-    if recipient.project_dir is not None:
-        return store.partition_for_cwd(recipient.project_dir)
-    if recipient.kind == "project":
-        return store.partition_for_project(recipient.value)
-    return store.GLOBAL_PARTITION
-
-
-def _cmd_send(args: argparse.Namespace) -> int:
+def _cmd_send(args: argparse.Namespace, argv: list[str]) -> int:
     try:
         if not args.subject.strip():
             raise ValueError("subject must not be empty")
@@ -253,18 +263,20 @@ def _cmd_send(args: argparse.Namespace) -> int:
         body = _resolve_body(args)
         _validate_attachments(args.attach)
         from_uuid, from_session, from_project, from_partition = _resolve_sender(args)
-        to_partition = _resolve_to_partition(recipient, args.to_partition)
         run_limits.count_message()
     except ValueError as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2
+    _print_bare_note(argv, "--to-project", args.to_project, recipient.bare)
+    if args.from_project:
+        _print_bare_note(argv, "--from-project", args.from_project, projects.known_name(args.from_project))
     message_id = service.send(service.SendRequest(
         from_project=from_project,
         from_session=from_session,
         from_uuid=from_uuid,
         to_kind=recipient.kind,
         to_value=recipient.value,
-        to_partition=to_partition,
+        to_partition=args.to_partition if args.to_partition is not None else recipient.partition,
         subject=args.subject,
         body=body,
         attachments=list(args.attach),
@@ -310,7 +322,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_deliver(args: argparse.Namespace) -> int:
+def _cmd_deliver(args: argparse.Namespace, argv: list[str]) -> int:
     if args.stdin:
         data = json.loads(sys.stdin.read())
         uuid = str(data.get("session_id", ""))
@@ -321,6 +333,16 @@ def _cmd_deliver(args: argparse.Namespace) -> int:
         uuid = args.uuid or ""
         partition = args.partition or ""
         project = args.project or ""
+        if projects.is_qualified(project):
+            try:
+                ref = projects.parse(project)
+            except projects.BadName as exc:
+                print(f"ccmsg: {exc}", file=sys.stderr)
+                return 2
+            project = ref.name
+            partition = partition or projects.partition(ref.kind, ref.name)
+        elif project:
+            _print_bare_note(argv, "--project", project, projects.known_name(project))
     ctx = SessionContext(uuid=uuid, project=project, partition=partition)
     digest = service.deliver(ctx, mode=args.mode)
     if digest:
@@ -377,20 +399,21 @@ def _cmd_unarchive(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    given = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(given)
     try:
         run_limits.check_message_command(args)
     except run_limits.NotInARun as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2
     if args.command == "send":
-        return _cmd_send(args)
+        return _cmd_send(args, given)
     if args.command == "read":
         return _cmd_read(args)
     if args.command == "list":
         return _cmd_list(args)
     if args.command == "deliver":
-        return _cmd_deliver(args)
+        return _cmd_deliver(args, given)
     if args.command == "claim":
         return _cmd_claim(args)
     if args.command == "archive":

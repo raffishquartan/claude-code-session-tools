@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Collection, Iterable, Mapping
 
 import pandas as pd
 
@@ -33,6 +33,7 @@ def run_query(
     since: str | None = None,
     until: str | None = None,
     project: str | None = None,
+    project_folders: Collection[str] | None = None,
     session: str | None = None,
     model: str | None = None,
     mcp: str | None = None,
@@ -55,6 +56,8 @@ def run_query(
         work = work[work["ts"] < pd.Timestamp(until, tz="UTC")]
     if project is not None:
         work = work[work["project_name"] == project]
+    if project_folders is not None:
+        work = work[work["project_cwd"].isin(project_folders)]
     if session is not None:
         if session_name_map:
             wanted = list(_session_names.resolve_filter(session, dict(session_name_map)))

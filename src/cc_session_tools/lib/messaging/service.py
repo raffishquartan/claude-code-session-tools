@@ -226,7 +226,7 @@ def _swept_partitions(ctx: SessionContext) -> list[str]:
 
 def _unread(ctx: SessionContext) -> list[Message]:
     """Messages waiting for this session, oldest first. What it sent to its own project is for the others there."""
-    found = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.project)
+    found = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.labels)
     return [m for m in found if m.to_kind == "session" or m.from_uuid != ctx.uuid]
 
 
@@ -331,7 +331,7 @@ def deliver(
         # session/project messages stay until claimed (handled) or archived (discarded). Both
         # lists are oldest first, so the cap never hides the longest-waiting items.
         proposals = [m for m in repository.pending_proposals(partitions) if in_view(m)]
-        unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.project) if in_view(m)]
+        unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.labels) if in_view(m)]
     # By status, not by cursor: that also finds a message restored by `ccmsg unarchive`, and one sent in the same
     # second as the cursor's with a lower id.
     waiting = [m for m in _unread(ctx) if in_view(m)]

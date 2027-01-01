@@ -396,8 +396,8 @@ def last_run(project: str) -> VerifySummary | None:
 def discover_projects() -> list[str]:
     """Every project with a .db under project_db_dir(), sorted — used by both
     `ccst pdata verify --all-projects` and the doctor check, so a project need not have an
-    on-disk folder yet to be found."""
+    on-disk folder yet to be found. A file whose name no command accepts is left to `ccst doctor`."""
     db_dir = store.project_db_dir()
     if not db_dir.is_dir():
         return []
-    return sorted(p.stem for p in db_dir.glob("*.db"))
+    return sorted(p.stem for p in db_dir.glob("*.db") if store.is_project_name(p.stem))

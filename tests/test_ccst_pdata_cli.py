@@ -338,7 +338,7 @@ def test_pdata_add_warns_on_non_iso_date_but_still_writes(base_env):
 
 def test_pdata_add_iso_date_prints_no_warning(base_env):
     _date_field(base_env)
-    r = _run(base_env, "pdata", "add", "--project", "testproj", "--group", "key-events",
+    r = _run(base_env, "pdata", "add", "--project", "project:testproj", "--group", "key-events",
              "--content", "an event", "--field", "event_date=2026-10-05")
     assert r.returncode == 0, r.stderr
     assert r.stderr == ""

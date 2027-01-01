@@ -37,7 +37,7 @@ def three_notes(env) -> dict[str, str]:
 def _run(env: dict[str, str], verb: str, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "cc_session_tools.cli.ccst", "pdata", verb,
-         "--project", _PROJECT, *args],
+         "--project", f"project:{_PROJECT}", *args],
         capture_output=True, text=True, cwd=str(Path(__file__).parent), env=env,
     )
 

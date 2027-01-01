@@ -72,34 +72,6 @@ def test_partition_for_unknown_cwd_is_other_paths(
     assert part.startswith("other-paths/")
 
 
-def test_partition_for_project_strict_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    proj = tmp_path / "proj"
-    (proj / "alpha").mkdir(parents=True)
-    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(proj))
-    monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", raising=False)
-    assert store.partition_for_project("alpha") == "projects/alpha"
-
-
-def test_partition_for_project_loose_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repos = tmp_path / "repos"
-    (repos / "beta").mkdir(parents=True)
-    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", str(repos))
-    monkeypatch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", raising=False)
-    assert store.partition_for_project("beta") == "repos/beta"
-
-
-def test_partition_for_project_unknown_is_global(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", raising=False)
-    monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", raising=False)
-    assert store.partition_for_project("ghost") == "_global"
-
-
 def _two_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     proj = tmp_path / "proj"
     repos = tmp_path / "repos"

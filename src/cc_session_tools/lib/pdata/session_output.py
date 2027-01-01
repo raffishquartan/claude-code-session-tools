@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cc_session_tools.lib import roots
-from cc_session_tools.lib.pdata import ids
+from cc_session_tools.lib.pdata import ids, store
 
 if TYPE_CHECKING:
     # Type-only import: every runtime use of `service` in this module is a local import inside
@@ -58,7 +58,7 @@ def discover_projects_with_sessions() -> list[tuple[str, Path]]:
     """
     found: dict[str, Path] = {}
     for entry in sorted(roots.require_proj_root().iterdir()):
-        if entry.is_dir() and (entry / "cc-sessions").is_dir():
+        if store.is_project_name(entry.name) and entry.is_dir() and (entry / "cc-sessions").is_dir():
             found[entry.name] = entry
     return sorted(found.items())
 
@@ -159,7 +159,7 @@ def _get_watermark_record(project: str, *, include_deleted: bool = False) -> Rec
     soft-deleted one chosen the same way. A watermark row can have another id because
     `ccst pdata migrate-uuid` gives every row of a format 3 database the id it maps that row's
     integer id to; reusing that row keeps a migrated project at one watermark."""
-    from cc_session_tools.lib.pdata import service, store
+    from cc_session_tools.lib.pdata import service
 
     if not store.db_path(project).exists():
         # A project with no .db file yet has no watermark row, by definition. Short-circuits
@@ -240,7 +240,7 @@ def _is_already_registered(project: str, rel_path: str) -> bool:
     output_record_id (a migrated project's records carry the ids the migration mapped their
     integer ids to); the id check makes re-registering a file a no-op even after its record's
     file_path was edited, and never re-inserts an id that already exists."""
-    from cc_session_tools.lib.pdata import service, store
+    from cc_session_tools.lib.pdata import service
 
     if not store.db_path(project).exists():
         # A project with no .db file yet has no registered rows, by definition. Short-circuits

@@ -120,6 +120,7 @@ GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
 PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
+PDATA_STORE_NAMES_CHECK = "pdata:store-names"
 PDATA_VERIFY_CHECK = "pdata-verify"
 PDATA_UUID_MIGRATION_CHECK = f"migration-to-{FORMAT4_RELEASE}:pdata-uuid"
 PM_RECORDS_CHECK = "pm:records"
@@ -1356,6 +1357,22 @@ def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
     return results or [CheckResult(name=name, status=Status.OK, reason=f"projects live in {roots[0]}")]
 
 
+def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
+    """FAIL for each store and project folder whose name holds ``:``. No command opens one: releases before 6.24.0 made them
+    from a qualified name (``project:<name>``), and records written there are missing from the real store."""
+    from cc_session_tools.lib.pdata import store
+
+    db_dir = store.project_db_dir()
+    found = [*(sorted(db_dir.glob("*:*.db")) if db_dir.is_dir() else []), *(p for p in _project_folders(roots) if ":" in p.name)]
+    return [
+        CheckResult(
+            name=PDATA_STORE_NAMES_CHECK, status=Status.FAIL,
+            reason=f"{path} cannot be used: a name cannot hold ':'. Move what it holds to the real project, or rename it",
+        )
+        for path in found
+    ] or [CheckResult(name=PDATA_STORE_NAMES_CHECK, status=Status.OK, reason="every store and project folder has a usable name")]
+
+
 def _fmt_epoch(epoch: int) -> str:
     return format_utc_epoch(epoch)
 
@@ -1860,6 +1877,7 @@ def run_all_checks(
     if projects_roots is not None:
         results.extend(check_pending_pdata_migration(projects_roots))
         results.extend(check_pdata_projects_root(projects_roots))
+        results.extend(check_pdata_store_names(projects_roots))
 
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
     # (spec §8.2) - the migration check first, since record verbs refuse until it is OK.

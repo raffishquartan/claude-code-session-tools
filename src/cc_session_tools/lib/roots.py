@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,29 @@ def matched_session_root(cwd_abs: Path, roots: list[Path]) -> Path | None:
         if parent == r:
             return r
     return None
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether two file names are spelled the same, in whatever Unicode form an accented letter is written."""
+    return unicodedata.normalize("NFC", one) == unicodedata.normalize("NFC", other)
+
+
+def child_folders(root: Path) -> list[str]:
+    """The names of the folders directly under *root*, as they are spelled. None when there is no such root."""
+    return [entry.name for entry in root.iterdir() if entry.is_dir()] if root.is_dir() else []
+
+
+def exact_child(root: Path, name: str) -> Path | None:
+    """The folder directly under *root* that is spelled *name*. ``is_dir()`` alone ignores case on some file systems."""
+    return next((root / found for found in child_folders(root) if same_name(found, name)), None)
+
+
+def spelled_child(root: Path, name: str) -> Path | None:
+    """The folder that the file system finds under *root* for *name*, in its real spelling."""
+    exact = exact_child(root, name)
+    if exact is not None or not (root / name).is_dir():
+        return exact
+    return next((root / found for found in child_folders(root) if (root / found).samefile(root / name)), None)
 
 
 def is_valid_session_cwd(cwd_abs: Path, roots: list[Path]) -> bool:
