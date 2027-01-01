@@ -930,7 +930,7 @@ def check_optional_claude_md_sections(claude_md_path: Path) -> list[CheckResult]
             ),
         )
         if section in missing else
-        CheckResult(name=claude_md_offer.check_name(section), status=Status.OK, reason="installed")
+        CheckResult(name=claude_md_offer.check_name(section), status=Status.OK, reason="its markers are in the file")
         for section, description in OPTIONAL_SECTIONS.items()
     ]
 

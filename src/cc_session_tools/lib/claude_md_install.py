@@ -250,7 +250,9 @@ def section_body(section_id: str) -> str:
 
 
 def _has_markers(content: str, section_id: str) -> bool:
-    return _sentinel_start(section_id) in content or _sentinel_end(section_id) in content
+    """Whether either marker stands on a line of its own, as `_find_block` needs: text that mentions one is not a block."""
+    return not {_sentinel_start(section_id), _sentinel_end(section_id)}.isdisjoint(
+        line.rstrip() for line in content.splitlines())
 
 
 def missing_optional_sections(path: Path) -> list[str]:

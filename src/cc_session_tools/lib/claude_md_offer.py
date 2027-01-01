@@ -40,7 +40,7 @@ def _ask_in_terminal(question: str) -> str:
     print(question, end="", file=sys.stderr, flush=True)
     try:
         return input()
-    except (EOFError, KeyboardInterrupt):
+    except (EOFError, KeyboardInterrupt, UnicodeDecodeError):
         print(file=sys.stderr)
         return ""
 
@@ -53,7 +53,8 @@ def offer_optional_sections(
     *ask* is for tests; by default the question goes to the terminal, and without one a line says how to
     add or decline the section. Any answer but yes, no and show leaves it for the next upgrade.
     """
-    if ask is None and sys.stdin.isatty() and sys.stderr.isatty():
+    # A command started with a closed stdin or stderr has None here.
+    if ask is None and all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stderr)):
         ask = _ask_in_terminal
     try:
         missing = missing_optional_sections(path)

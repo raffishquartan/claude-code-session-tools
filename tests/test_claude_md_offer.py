@@ -95,9 +95,43 @@ def test_without_a_terminal_it_prints_one_line_and_changes_nothing(
     assert START not in md.read_text() and doctor_mutes.load_mutes(mutes) == {}
 
 
-@pytest.mark.parametrize("error", [EOFError, KeyboardInterrupt])
+@pytest.mark.parametrize("mention", [f"Look for {START} in the file.\n", f"    {START}\n"])
+def test_a_mention_of_the_marker_is_not_the_section(md: Path, mention: str) -> None:
+    md.write_text(mention)
+    install_claude_md(md, apply=True)
+    assert "## Reply format" not in md.read_text()
+    assert [r.status for r in check_optional_claude_md_sections(md)] == [Status.WARN]
+
+
+class _Stream(io.StringIO):
+    def __init__(self, terminal: bool) -> None:
+        super().__init__()
+        self._terminal = terminal
+
+    def isatty(self) -> bool:
+        return self._terminal
+
+
+@pytest.mark.parametrize(("stdin", "stderr", "asks"), [
+    (True, True, True), (True, False, False), (False, True, False), (False, False, False), (None, True, False),
+])
+def test_it_asks_only_in_a_terminal_and_never_on_stdout(
+    md: Path, mutes: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    stdin: bool | None, stderr: bool, asks: bool,
+) -> None:
+    err = _Stream(stderr)
+    monkeypatch.setattr(sys, "stdin", None if stdin is None else _Stream(stdin))
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.setattr("builtins.input", lambda: "")
+    claude_md_offer.offer_optional_sections(md, mutes_path=mutes)
+    assert ("[y]es" in err.getvalue()) is asks
+    assert ("stop this notice" in err.getvalue()) is not asks
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("error", [EOFError(), KeyboardInterrupt(), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")])
 def test_an_interrupted_question_is_no_answer(
-    monkeypatch: pytest.MonkeyPatch, error: type[BaseException],
+    monkeypatch: pytest.MonkeyPatch, error: BaseException,
 ) -> None:
     def interrupted() -> str:
         raise error
