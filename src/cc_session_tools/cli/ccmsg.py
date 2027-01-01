@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import sessions_db
+from cc_session_tools.lib import run_limits, sessions_db
 from cc_session_tools.lib.messaging import service, store
 from cc_session_tools.lib.messaging.addressing import SessionContext
 from cc_session_tools.lib.messaging.lock import AlreadyClaimedError
@@ -254,6 +254,7 @@ def _cmd_send(args: argparse.Namespace) -> int:
         _validate_attachments(args.attach)
         from_uuid, from_session, from_project, from_partition = _resolve_sender(args)
         to_partition = _resolve_to_partition(recipient, args.to_partition)
+        run_limits.count_message()
     except ValueError as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2
@@ -283,10 +284,10 @@ def _cmd_read(args: argparse.Namespace) -> int:
         print(f"ccmsg: message not found: {args.id}", file=sys.stderr)
         return 1
     print(f"id:       {message.id}")
-    print(f"from:     {message.from_session} ({message.from_project})")
+    print(f"from:     {service.one_line(message.from_session)} ({service.one_line(message.from_project)})")
     print(f"from_uuid: {message.from_uuid}")
-    print(f"to:       {message.to_kind}={message.to_value}")
-    print(f"subject:  {message.subject}")
+    print(f"to:       {message.to_kind}={service.one_line(message.to_value)}")
+    print(f"subject:  {service.one_line(message.subject)}")
     print(f"status:   {message.status}")
     print(f"sent_at:  {service.format_sent_at(message.sent_at)}")
     if message.attachments:
@@ -305,7 +306,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
     for r in rows:
         age = service.relative_age(r.sent_at, now)
-        print(f"[{r.id}] {r.status:8} {r.to_kind}={r.to_value} · {r.subject} · {age}")
+        print(f"[{r.id}] {r.status:8} {r.to_kind}={service.one_line(r.to_value)} · {service.one_line(r.subject)} · {age}")
     return 0
 
 
@@ -377,6 +378,11 @@ def _cmd_unarchive(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    try:
+        run_limits.check_message_command(args)
+    except run_limits.NotInARun as exc:
+        print(f"ccmsg: {exc}", file=sys.stderr)
+        return 2
     if args.command == "send":
         return _cmd_send(args)
     if args.command == "read":

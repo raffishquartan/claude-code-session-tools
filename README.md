@@ -360,9 +360,16 @@ file is the project's orchestration profile; each project edits its own copy.
 ```sh
 ccp init project-alpha     # write the default prompt (never overwrites an edited one)
 ccp status                 # per project: last orchestration session, prompt state
+ccp run project-alpha      # unattended: work through the project's waiting messages
+ccp status project-alpha   # what waits, and how the last run went (--json for programs)
+ccp stop project-alpha     # end the run
 ccp --dry-run project-alpha
 ccp project-alpha          # start; omit the name to pick from a list
 ```
+
+`ccp run` starts a session in the background that handles the `ccmsg` messages waiting for the project. Nobody watches it, so it has closed rules: it
+writes only in the project, and has no network, no sending tool and no MCP server. What needs you stays open as a question. One run per project at a
+time, with limits on time, cost and runs per day.
 
 A missing or unknown project name shows a numbered list to pick from (a unique prefix also works). A
 real start needs a terminal; `--dry-run` works anywhere. Setup with a check for each step, how a
@@ -1272,7 +1279,7 @@ flag.
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |
 | `context-override`   | toggle the context-window warning for the current session                 |
-| `orch`               | start a project's weekly orchestration session (same as `ccp`); `init`, `status` |
+| `orch`               | start a project's weekly orchestration session (same as `ccp`); `init`, `status`, `run`, `stop` |
 | `self-improvement`   | init, signal snapshot, headless review, nudge preview, status (see above) |
 
 Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccp`, `ccmsg`, `ccsched`,

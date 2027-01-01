@@ -78,6 +78,7 @@ def test_skill_files_exist() -> None:
     assert set(_texts()) == {
         "SKILL.md", "references/profile.md", "references/spin-off-prompts.md",
         "references/handover.md", "references/default-prompt.md",
+        "references/unattended-run.md",
     }
 
 

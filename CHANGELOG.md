@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.22.0] - 2027-01-01
+
+### Added
+
+- **`ccp run PROJECT` works through a project's waiting messages without a person.** It returns at once with the session id, needs no terminal and has
+  `--json`, so programs can start it. The session may write only in the project, has no network, sending tool, skill or MCP server, and does not load
+  your settings, other than deny and ask rules, which all deny. What needs you stays open as a question. `CCST_RUN_MINUTES`, `CCST_RUN_BUDGET_USD`,
+  `CCST_RUNS_PER_DAY` and `CCST_RUN_MODEL` set its limits. See "Unattended runs" in `docs/orchestration-command.md`.
+- `ccp status PROJECT` shows what waits and how the last run went, and `--json` gives it to programs. `ccp stop PROJECT` ends a run.
+
+### Changed
+
+- `run` and `stop` are now commands of `ccp`. A project with that name is started with `ccp start run`.
+- `ccst doctor` also checks the new store of runs, `ccp-runs.db`.
+
+### Fixed
+
+- `ccmsg list` and `ccmsg read` print subjects and names on one line, without control characters.
+
 ## [6.21.0] - 2027-01-01
 
 ### Added

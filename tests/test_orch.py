@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.cli import ccd, ccp
-from cc_session_tools.lib import orch, sessions_db
+from cc_session_tools.lib import orch, orch_run, sessions_db
 from cc_session_tools.lib.sessions import transcript_dir_for_project
 
 NOW = datetime(2026, 12, 22, 10, 30)
@@ -889,7 +889,7 @@ def test_status_with_no_orchestration_folder_shows_a_dash(env: Path) -> None:
 def test_status_rejects_extra_arguments(env: Path) -> None:
     make_project(env, "project-alpha")
     fake = Fake()
-    assert run(fake, "status", "project-alpha") == 2
+    assert run(fake, "status", "project-alpha", "project-bravo") == 2
 
 
 def test_status_with_no_projects(env: Path) -> None:
@@ -920,9 +920,9 @@ def test_unknown_option_is_a_usage_error() -> None:
 
 
 def test_every_error_fragment_is_used_by_the_module() -> None:
-    source = Path(orch.__file__).read_text()
+    source = Path(orch.__file__).read_text() + Path(orch_run.__file__).read_text()
     for key in orch.ERROR_FRAGMENTS:
-        assert f"ERROR_FRAGMENTS['{key}']" in source or key in ("roots", "ccd_refused"), key
+        assert f"ERROR_FRAGMENTS['{key}']" in source or f'ERROR_FRAGMENTS["{key}"]' in source or key in ("roots", "ccd_refused"), key
 
 
 # ---------- code review 9 ----------

@@ -1225,6 +1225,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from hooks.gate_ledger import ledger_path as gate_ledger_path
     from hooks.cache import _db_path as command_cache_db_path      # Phase 6 (replaces deleted _DEFAULT_DB)
     from cc_session_tools.lib.claude_flags import _cache_file as claude_flags_file  # Phase 6 (full .json path)
+    from cc_session_tools.lib import run_store
 
     store_paths = {
         "ccmsg": store_root() / "ccmsg.db",
@@ -1234,6 +1235,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "command-cache": command_cache_db_path(),
         "claude-flags": claude_flags_file(),
         "gate": gate_ledger_path(),
+        "ccp-runs": run_store.db_path(),
     }
 
     from cc_session_tools.lib.paths import data_home
@@ -1711,6 +1713,13 @@ def _cmd_pdata(args: argparse.Namespace) -> int:
     """Run one `ccst pdata` verb behind the format gate. A single-project run on a gated project
     refuses with exit 1. An --all-projects run skips the gated projects (naming each), runs the
     verb on the rest, and exits 1 at the end when it skipped any and the verb itself succeeded."""
+    from cc_session_tools.lib import run_limits
+
+    try:
+        run_limits.check_record_command(args)
+    except run_limits.NotInARun as err:
+        print(f"ccst pdata: {err}", file=sys.stderr)
+        return 2
     gate = _pdata_format_gate(args)
     if gate.refused:
         if not getattr(args, "all_projects", False):
@@ -5453,8 +5462,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         ORCH_NOUN,
         add_help=False,
-        help="Start a project's weekly orchestration session (same as `ccp`; "
-        "`ccst orch --help` for init and status)",
+        help="Start a project's weekly orchestration session or an unattended run (same as `ccp`; "
+        "`ccst orch --help` for its commands)",
     )
 
     return parser

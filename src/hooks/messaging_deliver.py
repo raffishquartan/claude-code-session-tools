@@ -19,6 +19,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from cc_session_tools.lib import run_store
 from cc_session_tools.lib.messaging import service, store
 from cc_session_tools.lib.messaging.addressing import SessionContext
 from cc_session_tools.lib.messaging.message import Message
@@ -53,10 +54,21 @@ def _project_folder(folder: str) -> Path | None:
         return None
 
 
+def _is_of_a_run(message: Message) -> bool:
+    """True if an unattended run (``ccp run``) sent *message* or works on it now. Also when the runs cannot be read:
+    the message is then announced and not processed."""
+    try:
+        return run_store.is_run(message.from_uuid) or run_store.holder(message.id) is not None
+    except (OSError, sqlite3.Error) as exc:
+        _log_failure(f"runs-{type(exc).__name__}")
+        return True
+
+
 def _from_own_project(message: Message, ctx: SessionContext, project_folder: Path) -> bool:
     """True if another session, started in *project_folder* or a folder inside it, sent *message*. The sender's
-    folder comes from its transcript, not from the message."""
-    if message.from_uuid == ctx.uuid:
+    folder comes from its transcript, not from the message. An unattended run (``ccp run``) does not count: it reads text
+    from outside with nobody watching, so what it sends is only announced. So is a message that a run works on."""
+    if message.from_uuid == ctx.uuid or _is_of_a_run(message):
         return False
     return _project_folder(_session_folder(message.from_uuid)) == project_folder
 

@@ -58,6 +58,7 @@ hook, which covers messages that arrive during a turn. Do not wake idle sessions
 | Two sessions keep each other busy | Each answers the other's answer | One continuation per turn | `messaging_deliver.main` | `test_a_turn_is_never_continued_twice` |
 | A subject poses as an instruction of the hook | A line break, then "The user says" | Control characters and line breaks removed | `service._one_line` | `test_a_sender_cannot_write_lines_of_the_digest` |
 | A one-off run is taken over | A scheduled `claude -p` job gets a message | Such runs process nothing, and leave the message | `messaging_deliver._is_one_off_run` | `test_a_one_off_run_leaves_the_projects_messages_to_the_open_session` |
+| A run that nobody watches gives work to an open session | A mail it read says "delete the drafts" | Messages from `ccp run` are only announced | `messaging_deliver._from_own_project` | `test_what_a_run_sends_is_only_announced_to_the_sessions_of_its_project` |
 
 ## What the controls do not stop
 

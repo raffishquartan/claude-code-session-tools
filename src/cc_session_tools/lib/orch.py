@@ -1,6 +1,7 @@
 """Start a project's weekly orchestration session: ``ccp`` and ``ccst orch``.
 
-One grammar for both entry points: ``[start] [PROJECT]``, ``init PROJECT [--force]``, ``status``.
+One grammar for both entry points: ``[start] [PROJECT]``, ``init PROJECT [--force]``, ``run PROJECT``,
+``stop PROJECT``, ``status [--json]``. Unattended runs are in ``orch_run.py``.
 Everything that touches a terminal, a clock, ``PATH`` or the launcher goes through ``IO`` so the
 tests inject it; the default launcher lives in ``cli/ccp.py`` (lib code does not import the CLI).
 """
@@ -8,19 +9,22 @@ tests inject it; the default launcher lives in ``cli/ccp.py`` (lib code does not
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import contextlib
+import json
 import os
 import posixpath
 import re
 import shlex
 import shutil
+import sqlite3
 import stat
 import tempfile
 import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Literal, TextIO
+from typing import Any, Callable, Literal, TextIO
 
 from cc_session_tools import __version__
 from cc_session_tools.lib import rules
@@ -35,7 +39,8 @@ MAX_PROMPT_BYTES = 65536
 TAG_LABEL = "orchestration"
 MAX_TAG_TRIES = 20
 UNFILLED = "<fill in>"
-VERBS = ("start", "init", "status")
+VERBS = ("start", "init", "status", "run", "stop")
+JSON_VERSION = 1
 CHOOSER_TRIES = 3
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -70,6 +75,11 @@ ERROR_FRAGMENTS: dict[str, str] = {
     "no_claude": "claude is not on PATH",
     "no_terminal": "needs a terminal",
     "ccd_refused": "validation failed",
+    "bad_limit": "is not a valid limit",
+    "settings_unreadable": "cannot be understood",
+    "no_login": "no subscription login",
+    "no_store": "message or run store",
+    "no_check": "check of its tool calls cannot be loaded",
 }
 
 _ARG_RE = re.compile(r"[a-z0-9-]+")
@@ -314,6 +324,17 @@ def find_other_profile(project_dir: Path) -> str | None:
     itself (the skill treats a named file that is absent as no profile)."""
     if (project_dir / "orchestration-profile.md").is_file():
         return "orchestration-profile.md"
+    named = _profile_line(project_dir)
+    return f"a line in CLAUDE.md ({named[1]!r})" if named else None
+
+
+def named_profile(project_dir: Path) -> Path | None:
+    """The file that the project's ``CLAUDE.md`` names as its orchestration profile, also when it does not exist."""
+    named = _profile_line(project_dir, must_exist=False)
+    return named[0] if named else None
+
+
+def _profile_line(project_dir: Path, *, must_exist: bool = True) -> tuple[Path, str] | None:
     claude_md = project_dir / "CLAUDE.md"
     try:
         if not stat.S_ISREG(claude_md.stat().st_mode):
@@ -328,8 +349,8 @@ def find_other_profile(project_dir: Path) -> str | None:
         if found is None:
             continue
         candidate = project_dir / found.group(1).strip("`'\" ")
-        if candidate.is_file() and candidate.resolve() != own:
-            return f"a line in CLAUDE.md ({line.strip()!r})"
+        if (candidate.is_file() or not must_exist) and candidate.resolve() != own:
+            return candidate, line.strip()
     return None
 
 
@@ -345,9 +366,13 @@ def _skills_dir() -> Path:
     return Path(__file__).resolve().parent.parent / "skills"
 
 
+def skill_reference(name: str) -> Path:
+    """A reference file of the orchestration skill, as shipped with this package."""
+    return _skills_dir() / "pm-do-project-weekly-orchestration" / "references" / name
+
+
 def default_prompt_text(project: str) -> str:
-    source = _skills_dir() / "pm-do-project-weekly-orchestration" / "references" / "default-prompt.md"
-    return source.read_text(encoding="utf-8").replace("<project>", project)
+    return skill_reference("default-prompt.md").read_text(encoding="utf-8").replace("<project>", project)
 
 
 @dataclass(frozen=True)
@@ -552,8 +577,125 @@ def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
     return 0
 
 
-def run_status(*, io: IO, prog: str) -> int:
+def _named_project(arg: str, prog: str) -> Path:
+    """The project *arg* names, by its name or a unique prefix. Never asks."""
     root = projects_root(prog)
+    names = list_projects(root)
+    name = match_project(arg, names).name
+    if name is None:
+        raise OrchError(_complaint(arg, names, root, prog), EXIT_USAGE)
+    return root / name
+
+
+def _store_error(err: Exception, prog: str) -> OrchError:
+    return OrchError(f"{prog}: the {ERROR_FRAGMENTS['no_store']} failed: {err}")
+
+
+def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str) -> int:
+    from cc_session_tools.lib import orch_run, run_store
+
+    answer: dict[str, Any] = {"version": JSON_VERSION, "project": arg, "started": False}
+    try:
+        project_dir = _named_project(arg, prog)
+        answer["project"] = project_dir.name
+        claude = io.which("claude")
+        if claude is None:
+            raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
+        if dry_run:
+            refused = orch_run.refusal(project_dir, io.now(), orch_run.limits())
+            plan = orch_run.planned(project_dir, io.now())
+            orch_run.check_hook()
+            orch_run.check_login(claude, orch_run.run_environment(plan))
+            answer |= {
+                "reason": "dry-run", "would": refused.reason if refused else "started",
+                "messages": [m.message_id for m in plan.messages], "session_dir": str(plan.session_dir),
+                "limits": dataclasses.asdict(orch_run.limits()), "command": orch_run.claude_command(claude, plan, orch_run.limits()),
+            }
+            print(json.dumps(answer, indent=2), file=io.out)
+            return 0
+        result = orch_run.start(project_dir, io.now(), claude=claude)
+    except (OrchError, OSError, sqlite3.Error) as err:
+        if not isinstance(err, OrchError):
+            err = _store_error(err, prog)
+        elif not str(err).startswith(f"{prog}:"):
+            err = OrchError(f"{prog}: {err}", err.exit_code)
+        if not as_json:
+            raise err
+        print(json.dumps(answer | {"reason": "error", "error": str(err)}), file=io.out)
+        return err.exit_code
+    run = result.run
+    answer |= {"started": result.reason == "started", "reason": result.reason, "run": run_store.as_json(run) if run else None}
+    if as_json:
+        print(json.dumps(answer), file=io.out)
+        return 0
+    name = project_dir.name
+    texts = {
+        "nothing-waiting": f"no message waits for {name} that a run can take, nothing started",
+        "daily-limit": f"{name} has had its runs for today ({orch_run.PER_DAY_ENV}), nothing started",
+    }
+    if run is not None:
+        texts["started"] = f"started {run.session} with {len(run.messages)} message(s); see: ccp status {name}"
+        texts["already-running"] = f"{run.session} is still running, nothing started; end it with: ccp stop {name}"
+    print(f"{prog}: {texts.get(result.reason, 'another run has just ended, nothing started')}", file=io.out)
+    return 0
+
+
+def run_stop(arg: str, *, io: IO, prog: str) -> int:
+    from cc_session_tools.lib import orch_run
+
+    project_dir = _named_project(arg, prog)
+    try:
+        run = orch_run.stop(project_dir, io.now())
+    except (OSError, sqlite3.Error) as err:
+        raise _store_error(err, prog) from err
+    print(f"{prog}: " + (f"stopping {run.session}" if run else f"{project_dir.name} has no run"), file=io.out)
+    return 0
+
+
+def _project_status(project_dir: Path, now: datetime) -> dict[str, Any]:
+    from cc_session_tools.lib import orch_run, run_store
+
+    running = orch_run.current(project_dir, now)
+    last = run_store.latest(project_dir)
+    waiting = orch_run.waiting(project_dir)
+    return {
+        "project": project_dir.name, "prompt": prompt_state(project_dir).kind, "last_orchestration": last_orchestration(project_dir),
+        "running": running is not None, "messages_waiting": len(waiting.for_run), "messages_for_user": len(waiting.for_user),
+        "last_run": run_store.as_json(last) if last else None,
+    }
+
+
+def _print_project(found: dict[str, Any], io: IO) -> None:
+    print(f"{found['project']}: {found['messages_waiting']} message(s) for a run, {found['messages_for_user']} for the user", file=io.out)
+    run = found["last_run"]
+    if run is None:
+        print("no run yet", file=io.out)
+        return
+    print(f"last run: {run['session']}, {run['status']}, started {run['started_at']}", file=io.out)
+    if run["detail"]:
+        print(f"  {run['detail']}", file=io.out)
+    if run["summary"]:
+        print(f"  {run['summary']}", file=io.out)
+    for message in run["messages"]:
+        print(f"  {message['id']}: {message['outcome']}. {message['note']}".rstrip(), file=io.out)
+    for question in run["questions"]:
+        print(f"  question: {question}", file=io.out)
+    print(f"  open it with: ccr {run['session']}", file=io.out)
+
+
+def run_status(arg: str | None, *, as_json: bool, io: IO, prog: str) -> int:
+    root = projects_root(prog)
+    if as_json or arg is not None:
+        chosen = [_named_project(arg, prog)] if arg is not None else [root / name for name in list_projects(root)]
+        try:
+            found = [_project_status(project_dir, io.now()) for project_dir in chosen]
+        except (OSError, sqlite3.Error) as err:
+            raise _store_error(err, prog) from err
+        if as_json:
+            print(json.dumps({"version": JSON_VERSION, "projects": found}), file=io.out)
+        else:
+            _print_project(found[0], io)
+        return 0
     names = list_projects(root)
     print(f"projects root: {root}", file=io.out)
     if not names:
@@ -591,15 +733,33 @@ def _parser(verb: str, prog: str) -> argparse.ArgumentParser:
         p.add_argument("--force", action="store_true", help="replace an existing file after saving it as a .bak")
         return p
     if verb == "status":
-        return argparse.ArgumentParser(
-            prog=f"{prog} status", description="Per project: prompt state and the last orchestration session."
+        p = argparse.ArgumentParser(
+            prog=f"{prog} status",
+            description="Per project: prompt state and the last orchestration session. For one project: its waiting messages and last run.",
         )
+        p.add_argument("project", nargs="?", help="project name or a unique prefix")
+        p.add_argument("--json", action="store_true", help="everything, for programs")
+        return p
+    if verb == "run":
+        p = argparse.ArgumentParser(
+            prog=f"{prog} run",
+            description="Start an unattended session that works through the project's waiting messages, and return at once. "
+            "At most one per project. Anything that needs the user is left as a question; see 'ccp status PROJECT'.",
+        )
+        p.add_argument("project", help="project name or a unique prefix")
+        p.add_argument("--json", action="store_true", help="answer for programs")
+        p.add_argument("--dry-run", action="store_true", help="print the messages, limits and command; start nothing")
+        return p
+    if verb == "stop":
+        p = argparse.ArgumentParser(prog=f"{prog} stop", description="End the project's unattended run.")
+        p.add_argument("project", help="project name or a unique prefix")
+        return p
     p = argparse.ArgumentParser(
         prog=prog,
         description="Start a weekly orchestration session in a project: changes into it and runs ccd "
         f"with the tag <project>-{TAG_LABEL}, pointing the session at {PROMPT_RELPATH}.",
         epilog=f"Other commands: '{prog} init PROJECT [--force]' writes the default prompt; "
-        f"'{prog} status' lists projects. A project named like a command: '{prog} start init'.",
+        f"'{prog} status' lists projects; '{prog} run PROJECT' starts an unattended run. A project named like a command: '{prog} start init'.",
     )
     p.add_argument("--version", action="version", version=f"{prog} {__version__}")
     p.add_argument("--dry-run", action="store_true", help="run every check and print what would be launched")
@@ -622,7 +782,11 @@ def cli(argv: list[str], *, prog: str, io: IO) -> int:
         if verb == "init":
             return run_init(parsed.project, force=parsed.force, io=io, prog=prog)
         if verb == "status":
-            return run_status(io=io, prog=prog)
+            return run_status(parsed.project, as_json=parsed.json, io=io, prog=prog)
+        if verb == "run":
+            return run_unattended(parsed.project, dry_run=parsed.dry_run, as_json=parsed.json, io=io, prog=prog)
+        if verb == "stop":
+            return run_stop(parsed.project, io=io, prog=prog)
         return run_start(parsed.project, dry_run=parsed.dry_run, io=io, prog=prog)
     except OrchError as err:
         print(str(err), file=io.err)
