@@ -114,13 +114,20 @@ def _find() -> Path:
         config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
         path, source = Path(config) / "git" / "ignore", "XDG_CONFIG_HOME"
     elif answer.returncode != 0:
-        raise Problem(f"git cannot read core.excludesFile ({answer.stderr.strip()})")
+        if "show-scope" in answer.stderr:  # git prints its whole help for an option that it does not know
+            raise Problem("git is too old to say where core.excludesFile is set: update git to 2.26 or later")
+        raise Problem(f"git cannot read core.excludesFile ({' '.join(answer.stderr.split())})")
     else:
         scope, _, value = answer.stdout.removesuffix("\n").partition("\t")
         if scope == "system":
             raise Problem(
                 f"core.excludesFile is set for the whole machine, to {value}. Name a file of your own with "
                 "`git config --global core.excludesFile <file>`"
+            )
+        if scope != "global":
+            raise Problem(
+                f"core.excludesFile does not come from your global settings here but has the scope {scope} (`command` is `git -c` or "
+                "GIT_CONFIG_COUNT). Run this again without that setting"
             )
         if not value:
             raise Problem("core.excludesFile is empty, so git reads no global ignore file")

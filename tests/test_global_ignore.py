@@ -210,6 +210,41 @@ def test_a_setting_for_the_whole_machine_is_reported(
     assert shared.read_text() == "*.o\n" and not default.exists()
 
 
+@pytest.mark.parametrize("value", ["one-off", ""])
+def test_a_setting_for_one_command_is_reported(
+    home: Path, default: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str,
+) -> None:
+    """`git -c` hands its settings to a git alias in the environment, as GIT_CONFIG_COUNT does."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.excludesFile")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", value and str(home / value))
+    assert _ccst(monkeypatch, "git-ignore", "install", "--apply") == 1
+    out = capsys.readouterr().out
+    assert "GIT_CONFIG_COUNT" in out and "git -c" in out
+    assert not (home / "one-off").exists() and not default.exists()
+    assert check_global_ignore()[0].status is Status.FAIL
+
+
+def _stand_in_for_git(home: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    (home / "bin").mkdir()
+    (home / "bin" / "git").write_text(f"#!/bin/sh\n{script}\n")
+    (home / "bin" / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_a_git_that_is_too_old_is_reported_in_one_line(home: Path, default: Path, steps: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in_for_git(home, monkeypatch, "echo \"error: unknown option \\`show-scope'\" >&2; echo 'usage: git config [<options>]' >&2; exit 129")
+    [line] = [line for line in _install_everything().splitlines() if global_ignore.NOTE in line]
+    assert "update git to 2.26 or later" in line and "usage" not in line and not default.exists()
+
+
+def test_another_error_of_git_is_reported_in_one_line(home: Path, default: Path, steps: None) -> None:
+    (home / ".gitconfig").write_text("[core\n")
+    out = _install_everything()
+    [line] = [line for line in out.splitlines() if global_ignore.NOTE in line]
+    assert "bad config" in line and line.endswith(")") and not default.exists()
+
+
 # ---------- only the block changes ----------
 
 
