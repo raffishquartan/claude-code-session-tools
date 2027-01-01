@@ -30,8 +30,12 @@ def maybe_correct_tag(
 
     project_name = real_pwd.name
     first_term = leading_terms(tag, project_name.count("-") + 1)
-    # Another project's exact name is that project, not a typo of this one (`hope` beside `home`).
-    if first_term == project_name or other_project_named(tag, real_pwd, limit=0):
+    if first_term == project_name:
+        return tag
+    # Another project's exact name is that project, not a typo of this one (`hope` beside `home`). A name with
+    # fewer terms says less: `photo-archve-x` in `photo-archive` is a typo, also with a project `photo`.
+    exact = other_project_named(tag, real_pwd, limit=0)
+    if exact and exact.count("-") >= project_name.count("-"):
         return tag
 
     d = distance(first_term, project_name)

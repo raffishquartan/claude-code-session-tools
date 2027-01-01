@@ -60,8 +60,13 @@ only looks like it, and gives the tag with the current project's name in front. 
 - **THEN** the error names `photo` and gives `photo-archive-photo-tidy`
 
 ### Requirement: Another project's exact name is not a typo
-`ccd` SHALL NOT offer to correct a tag that starts with another project's exact name to the current project's name.
+`ccd` SHALL NOT offer to correct a tag that starts with another project's exact name to the current project's name, unless that other
+name has fewer dash-separated terms than the current one.
 
 #### Scenario: Two project names that differ by one letter
 - **WHEN** projects `home` and `hope` exist, the project is `home` and the tag is `hope-server`
 - **THEN** there is no typo prompt, and the error names `hope`
+
+#### Scenario: A typo of a dashed name
+- **WHEN** projects `photo` and `photo-archive` exist, the project is `photo-archive` and the tag is `photo-archve-tidy`
+- **THEN** `ccd` offers `photo-archive-tidy`
