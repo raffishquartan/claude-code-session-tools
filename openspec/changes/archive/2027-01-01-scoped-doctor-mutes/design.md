@@ -22,7 +22,8 @@ Checks that report on more than one repository or project:
 - **`git:commit-hooks` splits only what is muted.** `check_commit_hooks` gets the muted repositories. It judges the others together, as
   now, and adds one result of the same name with a scope for each muted repository that has a problem. `--all` can then show what is muted, and the
   result for the others is OK when nothing else is wrong. One result per repository was rejected: it turns one line into dozens.
-- **The shared hooks folder belongs to no repository**, so `--repo` never hides a problem in it.
+- **The shared hooks folder belongs to no repository**, so `--repo` never hides a problem in it, and is refused for a repository that uses it.
+- **Hooks that several repositories use are muted when all of them are.** Crediting them to one would hide the problem of the others.
 - **A repository is stored by its resolved path.** A name is looked up directly under `CLAUDE_SESSION_TOOLS_REPO_ROOT`; an argument that
   holds a `/` or is exactly `.`, `..` or `~` is a path, so `.github` is a name. Each surveyed hook carries its repository's resolved path,
   and the two are compared as such, also for a repository that is a link. `--mute` refuses a repository that the check does not read, because such a mute would do

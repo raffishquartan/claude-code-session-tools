@@ -42,7 +42,7 @@ class State(enum.Enum):
 class HookFile:
     path: Path
     state: State
-    repo: Path | None = None  # resolved; None for the shared folder, which belongs to no repository
+    repos: frozenset[Path] = frozenset()  # those that use it, resolved; empty for the shared folder, which new ones use too
 
 
 def switched_off() -> bool:
@@ -259,15 +259,16 @@ def survey(repo_root: Path | None) -> list[HookFile]:
     for repo in repositories(repo_root):
         folder = _hooks_folder(repo)
         if folder is None:
-            found[repo] = HookFile(repo, State.UNKNOWN, repo.resolve())
+            found[repo] = HookFile(repo, State.UNKNOWN, frozenset({repo.resolve()}))
             continue
         if shared and folder.resolve() == shared.resolve():
             continue
         own = folder.resolve() == _own_folder(repo)
         for hook in HOOKS:
             path = folder / hook
-            if own or path not in found:  # a folder that several repositories use counts for the one it is in
-                found[path] = HookFile(path, _state(path, may_add=own), repo.resolve())
+            before = found.get(path)
+            state = _state(path, may_add=True) if own else before.state if before else _state(path, may_add=False)
+            found[path] = HookFile(path, state, (before.repos if before else frozenset()) | {repo.resolve()})
     return list(found.values())
 
 

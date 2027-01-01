@@ -616,14 +616,27 @@ def test_muting_a_repository_does_not_hide_the_shared_folder(env: dict[str, str]
 
 
 @pytest.mark.parametrize(("owner", "user"), [("project-alpha", "project-bravo"), ("project-bravo", "project-alpha")])
-def test_a_hooks_folder_two_repositories_use_counts_for_the_one_it_is_in(
+def test_hooks_that_two_repositories_use_are_muted_when_both_are(
     env: dict[str, str], sync_env: dict[str, str], owner: str, user: str,
 ) -> None:
     root = env["CLAUDE_SESSION_TOOLS_REPO_ROOT"]
     owning, using = _repo(env, owner).resolve(), _repo(env, user).resolve()
     _run(env, using, "git", "config", "core.hooksPath", str(owning / ".git" / "hooks"))
-    assert [r.status for r in check_commit_hooks(root, muted_repos=frozenset({using}))] == [Status.WARN]
-    assert [r.status for r in check_commit_hooks(root, muted_repos=frozenset({owning}))] == [Status.OK, Status.WARN]
+    for one in (owning, using):
+        [result] = check_commit_hooks(root, muted_repos=frozenset({one}))
+        assert result.status is Status.WARN and "missing" in result.reason
+    others, muted = check_commit_hooks(root, muted_repos=frozenset({owning, using}))
+    assert (others.status, muted.status) == (Status.OK, Status.WARN)
+    out = _run(env | {"CCST_NO_AUTO_SYNC": "1"}, using, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", user).stdout
+    assert f"also used by {owner}" in out
+
+
+def test_a_repository_on_the_shared_folder_is_not_muted_alone(env: dict[str, str]) -> None:
+    repo = _repo(env)
+    _own_hook(_shared(env))
+    result = _run(
+        env | {"CCST_NO_AUTO_SYNC": "1"}, repo, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project-alpha")
+    assert result.returncode == 2 and "without --repo" in result.stderr
 
 
 def test_a_repository_that_is_a_link_is_muted_by_where_it_leads(env: dict[str, str], sync_env: dict[str, str]) -> None:

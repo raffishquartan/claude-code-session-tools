@@ -20,7 +20,7 @@ Lets a user accept a `ccst doctor` problem everywhere, or for one repository or 
 ### Requirement: Mute a check for one repository or project
 `--mute` and `--unmute` SHALL accept `--repo NAME|PATH` for a check that reports on repositories and `--project NAME` for one that reports on
 projects, and SHALL then act on that repository or project only. Both options together, either without `--mute` or `--unmute`, a check
-that does not take the option, and, for `--mute`, a repository the check does not read or a project that does not exist SHALL be refused with
+that does not take the option, and, for `--mute`, a repository the check does not read or that takes its hooks from the folder all repositories share, or a project that does not exist SHALL be refused with
 exit code 2, nothing stored, and a message that says what is accepted.
 
 #### Scenario: One repository

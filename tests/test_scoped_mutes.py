@@ -168,6 +168,15 @@ def test_a_repository_that_is_gone_can_be_unmuted_by_name(home: Path, capsys: py
     assert len(_stored()) == 2
 
 
+def test_unmute_takes_the_listed_path_when_it_has_become_a_link(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = (home / "repos" / "project-alpha").resolve()
+    _doctor(capsys, "--mute", HOOKS, "--repo", "project-alpha")
+    repo.rename(home / "moved")
+    repo.symlink_to(home / "moved")
+    assert _doctor(capsys, "--unmute", HOOKS, "--repo", str(repo))[0] == 0
+    assert _stored() == set()
+
+
 def test_unmuting_at_the_other_level_removes_nothing_and_names_what_is_muted(
     home: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

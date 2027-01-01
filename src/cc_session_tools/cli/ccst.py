@@ -1030,6 +1030,14 @@ def _repo_to_mute(text: str, check: str) -> Scope:
     if path is None or path not in {repo.resolve() for repo in git_hooks.repositories(root)}:
         where = str(root) if root else "CLAUDE_SESSION_TOOLS_REPO_ROOT, which is not set or cannot be read"
         _doctor_usage_error(f"{text!r} is not a repository directly under {where}; {check} reads only those")
+    used = [hook for hook in git_hooks.survey(root) if path in hook.repos]
+    if not used:
+        _doctor_usage_error(
+            f"{text!r} takes its hooks from {git_hooks.shared_folder()}, which your other repositories use too. "
+            f"Mute {check} without --repo, or add the check to that hook"
+        )
+    if others := sorted({repo.name for hook in used for repo in hook.repos} - {path.name}):
+        print(f"Its hooks are also used by {', '.join(others)}: a problem in them is left out once those are muted too.")
     return Scope("repo", str(path))
 
 
@@ -1037,8 +1045,10 @@ def _muted_repo(text: str, check: str, stored: list[str]) -> Scope:
     """The muted repository that *text* names, also when it no longer exists."""
     from cc_session_tools.lib.doctor_mutes import Scope, split_key
 
-    wanted = Scope("repo", str(_repo_path(text) or text))
+    path = _repo_path(text)
     scopes = [scope for name, scope in map(split_key, stored) if name == check and scope and scope.kind == "repo"]
+    as_listed = Scope("repo", text)  # first: the folder can have become a link to another since
+    wanted = as_listed if as_listed in scopes or path is None else Scope("repo", str(path))
     same_name = [scope for scope in scopes if Path(scope.value).name == text]
     if wanted in scopes or not same_name:
         return wanted

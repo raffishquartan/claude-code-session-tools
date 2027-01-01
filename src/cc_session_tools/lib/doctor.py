@@ -520,7 +520,8 @@ def check_hooks_path(directory: Path) -> CheckResult:
 def check_commit_hooks(repo_root: str | None, *, muted_repos: frozenset[Path] = frozenset()) -> list[CheckResult]:
     """WARN when a commit hook does not call ``ccst gate pre-commit``, or is missing, where that check would act.
 
-    One result for everything except *muted_repos* (resolved paths), then one for each of those that has a problem."""
+    One result for everything except *muted_repos* (resolved paths), then one for each of those that has a problem.
+    A hook that several repositories use is muted when all of them are, and then counts for the first."""
     name = GIT_COMMIT_HOOKS_CHECK
     root = git_hooks.usable_root(repo_root)
     if git_hooks.switched_off():
@@ -530,9 +531,10 @@ def check_commit_hooks(repo_root: str | None, *, muted_repos: frozenset[Path] = 
             reason += f", but {left} installed hook(s) stay active until `ccst gate uninstall-hooks --apply`"
         return [CheckResult(name=name, status=Status.OK, reason=reason)]
     surveyed = git_hooks.survey(root)
-    results = [_commit_hooks_result([hook for hook in surveyed if hook.repo not in muted_repos])]
+    muted = [hook for hook in surveyed if hook.repos and hook.repos <= muted_repos]
+    results = [_commit_hooks_result([hook for hook in surveyed if hook not in muted])]
     for repo in sorted(muted_repos):
-        result = _commit_hooks_result([hook for hook in surveyed if hook.repo == repo])
+        result = _commit_hooks_result([hook for hook in muted if min(hook.repos) == repo])
         if result.status is not Status.OK:
             results.append(dataclasses.replace(result, scope=Scope("repo", str(repo))))
     return results
