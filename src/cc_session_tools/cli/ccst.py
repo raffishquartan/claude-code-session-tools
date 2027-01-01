@@ -154,6 +154,7 @@ from cc_session_tools.hooks_install import (
     write_json_atomic,
 )
 from cc_session_tools.lib import command_recovery, machine_identity
+from cc_session_tools.lib.claude_md_install import OPTIONAL_SECTIONS as CLAUDE_MD_OPTIONAL_SECTIONS
 from cc_session_tools.lib.claude_md_install import SECTION_IDS as CLAUDE_MD_SECTION_IDS
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER, MarkdownAction, MarkdownResult
 from cc_session_tools.lib.hook_registry import HOOK_DESCRIPTIONS, HOOK_VERBS
@@ -3616,6 +3617,14 @@ def run_install_everything(
 def _cmd_install_everything(args: argparse.Namespace) -> int:
     """argparse adapter for run_install_everything: the interactive CLI path,
     which streams to stdout and always ends with the health check."""
+    from cc_session_tools.lib.claude_md_offer import offer_optional_sections
+    from cc_session_tools.lib.doctor_mutes import default_mutes_path
+
+    # A run with a target of its own is a trial, as in run_install_everything.
+    targets = (getattr(args, name, None) for name in ("skills_target", "hooks_target", "fragments_dir", "claude_md_target"))
+    if args.apply and not any(targets):
+        # Before the steps, so that the health check at the end sees the answer.
+        offer_optional_sections(Path.home() / ".claude" / "CLAUDE.md", mutes_path=default_mutes_path())
     return run_install_everything(
         apply=args.apply,
         stream=sys.stdout,
@@ -5180,7 +5189,8 @@ def _build_parser() -> argparse.ArgumentParser:
                              help="CLAUDE.md path (default: ~/.claude/CLAUDE.md)")
     cmd_install.add_argument(
         "--section", action="append", choices=CLAUDE_MD_SECTION_IDS, metavar="ID",
-        help=f"Section to install, repeatable (default: all — {', '.join(CLAUDE_MD_SECTION_IDS)})",
+        help=f"Section to install, repeatable: {', '.join(CLAUDE_MD_SECTION_IDS)} "
+             f"(default: all; {', '.join(CLAUDE_MD_OPTIONAL_SECTIONS)} only where it is already installed)",
     )
     cmd_install.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")
     cmd_uninstall = cmd_sub.add_parser("uninstall", help="Remove managed section(s) (dry run by default)")

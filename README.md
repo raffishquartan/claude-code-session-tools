@@ -384,7 +384,7 @@ ccmsg send --to-project myproject \
 ccmsg deliver
 ccmsg list
 ccmsg read <id>
-ccmsg claim <id>      # mark a message handled; for a description-addressed one, first claim wins
+ccmsg claim <id> --uuid <uuid> --session <name>   # mark it handled; a description-addressed one goes to the first claim
 ccmsg archive <id>    # discard a message from the live set
 ccmsg unarchive <id>  # restore archived messages that were never claimed
 ```
@@ -1176,7 +1176,8 @@ small, sentinel-delimited sections into your global `~/.claude/CLAUDE.md`, each
 independently installable:
 
 ```sh
-ccst claude-md install --apply                      # every section
+ccst claude-md install --apply                      # every section but the optional one
+ccst claude-md install --section reply-format --apply   # the optional one
 ccst claude-md install --section workflow --apply   # just one
 ccst claude-md uninstall --section agents --apply   # remove one
 ccst claude-md backups list                         # saved copies of hand-edited sections
@@ -1189,6 +1190,17 @@ ccst claude-md backups list                         # saved copies of hand-edite
 | `agents`       | when to use subagents, their folders, and at most 3 long ones    |
 | `confirm-gate` | when to use an 8-digit code, and when to check and then act      |
 | `date-format`  | `yyyy.MM.dd` in filenames, `yyyy-MM-dd` everywhere else          |
+| `reply-format` | optional: a numbered header and numbered points in every reply   |
+
+`reply-format` changes how every reply looks, so no install or upgrade adds it by itself. An upgrade asks once in a
+terminal whether you want it; elsewhere it prints one line. Until you choose, `ccst doctor` WARNs `claude-md:reply-format`.
+
+| To | Run | Check |
+|---|---|---|
+| Add it | `ccst claude-md install --section reply-format --apply` | `ccst doctor --all` shows `claude-md:reply-format` as OK |
+| Decline it, and stop the question and the WARN | answer `n`, or `ccst doctor --mute claude-md:reply-format` | `ccst doctor --list-mutes` lists it |
+| Be asked again | `ccst doctor --unmute claude-md:reply-format` | `ccst doctor` WARNs again |
+| Remove it | `ccst claude-md uninstall --section reply-format --apply` | the WARN returns; mute it to decline |
 
 Each is a plain block you can read, edit or override. If you hand-edit a managed block, the
 next install saves your version first (`ccst claude-md backups show <id>`), and

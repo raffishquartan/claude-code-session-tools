@@ -22,7 +22,13 @@ from typing import TYPE_CHECKING, Any
 
 from cc_session_tools import DISTRIBUTION_NAME
 from cc_session_tools.lib import bun_tools, git_hooks, hooks_path, update_check
-from cc_session_tools.lib.claude_md_install import MalformedBlockError, find_hand_edited_sections
+from cc_session_tools.lib import claude_md_offer
+from cc_session_tools.lib.claude_md_install import (
+    OPTIONAL_SECTIONS,
+    MalformedBlockError,
+    find_hand_edited_sections,
+    missing_optional_sections,
+)
 from cc_session_tools.hooks_install import set_gate_failure_mode
 from cc_session_tools.lib.confirm_gate_exceptions import SHELL_ACTIONS_ENV_VAR as GATE_SHELL_ACTIONS_ENV_VAR
 from cc_session_tools.lib.confirm_gate_exceptions import (
@@ -906,6 +912,27 @@ def check_claude_md_drift(claude_md_path: Path, sessions_db_path: Path | None) -
             "and overwrites it with the template"
         ),
     )
+
+
+def check_optional_claude_md_sections(claude_md_path: Path) -> list[CheckResult]:
+    """WARN for each optional section that is not installed, so that the user can choose. Muting the check
+    is how they say no."""
+    try:
+        missing = missing_optional_sections(claude_md_path)
+    except (OSError, UnicodeDecodeError):
+        return []  # check_claude_md_drift says that it cannot read the file
+    return [
+        CheckResult(
+            name=claude_md_offer.check_name(section), status=Status.WARN,
+            reason=(
+                f"optional CLAUDE.md section, not installed: {description}. Ask the user whether they want it. To add it: "
+                f"`{claude_md_offer.install_command(section)}`. To decline it: `{claude_md_offer.decline_command(section)}`"
+            ),
+        )
+        if section in missing else
+        CheckResult(name=claude_md_offer.check_name(section), status=Status.OK, reason="its markers are in the file")
+        for section, description in OPTIONAL_SECTIONS.items()
+    ]
 
 
 # ---------- data-store health check ----------
@@ -1804,6 +1831,7 @@ def run_all_checks(
     )
     if claude_md_path is not None:
         results.append(check_claude_md_drift(claude_md_path, sessions_db_path))
+        results.extend(check_optional_claude_md_sections(claude_md_path))
 
     return results
 

@@ -292,9 +292,9 @@ def _collect_receipts(ctx: SessionContext, now: datetime) -> list[str]:
 
 
 def _claim_hint(ctx: SessionContext) -> str:
-    """The claim command for this session; bare when the session uuid is unknown."""
+    """The claim command for this session, with placeholders when the session uuid is unknown."""
     if not ctx.uuid:
-        return "ccmsg claim <id>"
+        return "ccmsg claim <id> --uuid <uuid> --session <name>"
     return (
         f"ccmsg claim <id> --uuid {shlex.quote(ctx.uuid)} "
         f"--session {shlex.quote(ctx.project)}"
@@ -334,6 +334,6 @@ def _format_digest(
         out.extend(receipts)
     out.append(
         "Read a body with `ccmsg read <id>`. To take a description-addressed "
-        "message, confirm with the user then `ccmsg claim <id>`."
+        f"message, confirm with the user then `{claim_hint}`."
     )
     return "\n".join(out)

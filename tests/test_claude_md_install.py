@@ -11,6 +11,7 @@ import pytest
 from cc_session_tools.lib.claude_md_install import (
     MalformedBlockError,
     MarkdownAction,
+    OPTIONAL_SECTIONS,
     SECTION_IDS,
     install_claude_md,
     uninstall_claude_md,
@@ -29,6 +30,9 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+DEFAULT_IDS = [s for s in SECTION_IDS if s not in OPTIONAL_SECTIONS]
+
+
 def test_install_adds_block(tmp_path: Path) -> None:
     md = tmp_path / "CLAUDE.md"
     md.write_text("# My instructions\n")
@@ -43,9 +47,9 @@ def test_install_installs_every_registered_section_by_default(tmp_path: Path) ->
     md = tmp_path / "CLAUDE.md"
     md.write_text("# x\n")
     results = install_claude_md(md, apply=True)
-    assert [r.section for r in results] == list(SECTION_IDS)
+    assert [r.section for r in results] == DEFAULT_IDS
     text = md.read_text()
-    for section_id in SECTION_IDS:
+    for section_id in DEFAULT_IDS:
         assert f"<!-- CCST:{section_id} START -->" in text
         assert f"<!-- CCST:{section_id} END -->" in text
 
@@ -95,7 +99,7 @@ def test_uninstall_removes_block(tmp_path: Path) -> None:
     md.write_text("# x\n")
     install_claude_md(md, apply=True)
     results = uninstall_claude_md(md, apply=True)
-    assert all(r.action is MarkdownAction.REMOVED for r in results)
+    assert all(r.action is MarkdownAction.REMOVED for r in results if r.section in DEFAULT_IDS)
     assert _SENTINEL_START not in md.read_text()
 
 
@@ -108,7 +112,7 @@ def test_uninstall_one_section_leaves_others_installed(tmp_path: Path) -> None:
     assert results[0].action is MarkdownAction.REMOVED
     text = md.read_text()
     assert "<!-- CCST:agents START -->" not in text
-    for section_id in SECTION_IDS:
+    for section_id in DEFAULT_IDS:
         if section_id != "agents":
             assert f"<!-- CCST:{section_id} START -->" in text
 
@@ -133,7 +137,7 @@ def test_uninstall_dry_run_does_not_write(tmp_path: Path) -> None:
     install_claude_md(md, apply=True)
     before = md.read_text()
     results = uninstall_claude_md(md, apply=False)
-    assert all(r.action is MarkdownAction.REMOVED for r in results)  # would-remove (dry run)
+    assert all(r.action is MarkdownAction.REMOVED for r in results if r.section in DEFAULT_IDS)  # would-remove (dry run)
     assert md.read_text() == before  # nothing written
 
 
@@ -182,9 +186,10 @@ need to coordinate with another session - do not wait to be asked.
   ambiguous recipient with the user, and call `ccmsg send`.
 - Delivered messages arrive automatically as injected context. Read a body with
   `ccmsg read <id>`. For a description-addressed proposal, confirm with the user,
-  then `ccmsg claim <id>` (first claim wins). Once any message (session, project or
-  description) has been dealt with, `ccmsg claim <id>` it too; until then it is
-  listed again at every session start.
+  then claim it (first claim wins). Once any message (session, project or
+  description) has been dealt with, claim it too; until then it is listed again at
+  every session start. To claim: `ccmsg claim <id> --uuid <uuid> --session <name>`.
+  Both options are required; the list at session start shows them filled in.
 
 ## Cross-session task tracking
 
@@ -361,7 +366,7 @@ def test_cli_install_dry_run_reports_all_sections(tmp_path: Path) -> None:
     result = _run("claude-md", "install", "--target", str(md))
     assert result.returncode == 0
     assert "Dry run" in result.stdout
-    for section_id in SECTION_IDS:
+    for section_id in DEFAULT_IDS:
         assert f"[{section_id}]" in result.stdout
     assert _SENTINEL_START not in md.read_text()
 
@@ -372,7 +377,7 @@ def test_cli_install_apply_writes_all_sections(tmp_path: Path) -> None:
     result = _run("claude-md", "install", "--target", str(md), "--apply")
     assert result.returncode == 0
     text = md.read_text()
-    for section_id in SECTION_IDS:
+    for section_id in DEFAULT_IDS:
         assert f"<!-- CCST:{section_id} START -->" in text
 
 

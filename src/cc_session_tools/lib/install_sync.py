@@ -318,6 +318,8 @@ def ensure_synced(*, noun: str | None, verb: str | None, installed_version: str)
     # _cmd_install_everything, _cmd_ccsched_jobs_install all import their
     # dependencies inside the function body).
     from cc_session_tools.cli.ccst import run_install_everything
+    from cc_session_tools.lib.claude_md_offer import offer_optional_sections
+    from cc_session_tools.lib.doctor_mutes import default_mutes_path
     from cc_session_tools.lib.paths import data_home
     from cc_session_tools.lib.proc_lock import LockHeld, exclusive_lock
 
@@ -341,6 +343,8 @@ def ensure_synced(*, noun: str | None, verb: str | None, installed_version: str)
             for line in buffer.getvalue().splitlines():
                 if DRIFT_WARNING_MARKER in line or line.startswith(GIT_HOOKS_NOTE):
                     print(f"ccst: {line.strip()}", file=sys.stderr)
+            # After the lock: another ccst must not wait for an answer.
+            offer_optional_sections(Path.home() / ".claude" / "CLAUDE.md", mutes_path=default_mutes_path())
             return
 
         # Failure: the buffered per-step detail is the only place the reason

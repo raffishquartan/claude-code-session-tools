@@ -38,7 +38,7 @@ COVERAGE = [
     ("references/spin-off-prompts.md", "registered as a deadline"),
     ("references/handover.md", "cc-sessions/<tag>/out/handover.md"),
     ("references/handover.md", "Awaiting replies"),
-    ("references/spin-off-prompts.md", "`ccmsg claim <id>`"),
+    ("references/spin-off-prompts.md", "`ccmsg claim <id> --uuid <uuid> --session <name>`"),
     ("SKILL.md", "or the profile's handover location"),
     ("references/handover.md", "carries each into its first report"),
     ("SKILL.md", "excluding this session's own folder"),
