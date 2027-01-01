@@ -407,7 +407,11 @@ def check_security_review(settings: dict[str, Any]) -> CheckResult:
     value = _settings_env_string(settings, review_policy.UNAVAILABLE_ENV_VAR)
     wanted = value.strip().lower() if isinstance(value, str) else ""
     known = wanted in review_policy.UNAVAILABLE_POLICIES
-    reason = f"dangerous: {'block' if blocks else 'say so and run'}; could not be checked: {wanted if known else 'ask'}"
+    answer = wanted if known else "ask"
+    enforce = _settings_env_string(settings, "CCST_ENFORCE_8DIGIT")
+    if isinstance(enforce, str) and enforce.strip().lower() == "warn":
+        answer, blocks = "allow (CCST_ENFORCE_8DIGIT=warn)", False
+    reason = f"dangerous: {'block' if blocks else 'say so and run'}; could not be checked: {answer}"
     if value is not None and not known and value != "":
         choices = ", ".join(review_policy.UNAVAILABLE_POLICIES)
         return CheckResult(

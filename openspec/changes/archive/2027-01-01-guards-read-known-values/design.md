@@ -43,4 +43,5 @@ model call is over 38 seconds after the review began, which leaves room to check
 
 - A document could be run by a script the line also starts, without being named. That script was already able to read any file on disk.
 - The files that a loop matches are looked up before the line runs. A script that an earlier script of the loop writes is not read.
+- An unknown `rm` or `mv` in a line that gives a whole gate folder to a variable needs a code, which can be one too many.
 - More commands prompt while the model is unreachable. That is the purpose, and `allow` turns it off.

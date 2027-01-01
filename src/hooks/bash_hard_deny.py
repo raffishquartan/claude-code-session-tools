@@ -197,7 +197,7 @@ from hooks.hard_deny_code import (
     reader_program,
     word_is_line_fed,
 )
-from hooks.known_values import looped_scripts
+from hooks.known_values import looped_scripts, writes_a_file
 from hooks.hard_deny_git import (
     FORCE_DELETE,
     FORCE_DELETE_MESSAGE,
@@ -1355,8 +1355,10 @@ _COMPUTED_ARGUMENT_RE = re.compile(r"[*?\[{$`]")
 
 def _written_as_text(cmd: SimpleCommand) -> bool:
     """True for `cat <<EOF`, with its output shown or written to `.md` and `.txt` files only."""
-    outputs = [target.value for op, target in cmd.redirects if not op.startswith("<<")]
-    return [w.value for w in cmd.words] == ["cat"] and all(re.search(r"\.(?:md|txt)$", o, re.IGNORECASE) for o in outputs)
+    outputs = [target.value.casefold() for op, target in cmd.redirects if not op.startswith("<<")]
+    return [w.value for w in cmd.words] == ["cat"] and cmd.terminator not in _PIPES and all(
+        o.endswith((".md", ".txt")) and not o.endswith("cmakelists.txt") for o in outputs
+    )
 
 
 def _document_written(cmd: SimpleCommand) -> str:
@@ -1372,28 +1374,39 @@ def _document_written(cmd: SimpleCommand) -> str:
 
 def _only_writes_documents(command: str, scan: _Scan, cwd: str | None) -> bool:
     """True if nothing in the line can run a document it writes: apart from commands that only print, no other
-    command holds its name, `.md` or a pattern or expansion that could stand for it, none makes a link or changes
-    folder, and no document is a link already."""
+    command holds its name, its folder, `.md` or a pattern or expansion that could stand for it, none makes a link or
+    changes folder, and no document is a link already."""
     if any(e.kind == "pattern" for e in scan.executions) or scan.command_names & {"ln", "cd", "pushd", "popd", "chdir"}:
         return False
     marks = {".md", *(name.removesuffix(".md") for name in scan.documents)}
-    for cmd in split_commands(command):
+
+    def absolute(path: str) -> str:
+        return os.path.normpath(os.path.join(cwd or "/", os.path.expanduser(path)))
+
+    commands = split_commands(command)
+    written = [
+        absolute(next(w.value for op, w in cmd.redirects if not op.startswith("<<")))
+        for cmd in commands if _document_written(cmd)
+    ]
+    if any(os.path.islink(path) for path in written):
+        return False
+    for cmd in commands:
         if _document_written(cmd):
-            target = next(w for op, w in cmd.redirects if not op.startswith("<<"))
-            if os.path.islink(os.path.join(cwd or "", os.path.expanduser(target.value))):
-                return False
             continue
         words = [*cmd.words, *cmd.herestrings, *(w for op, w in cmd.redirects if not op.startswith("<<"))]
         only_prints = (
             bool(cmd.words) and cmd.words[0].value in _DOCUMENT_READERS and cmd.terminator not in _PIPES
             and not cmd.subshell
-            and all(op in (">&", "<&", "<") or w.value == "/dev/null" for op, w in cmd.redirects)
+            and not writes_a_file(cmd)
             and not any(e.kind not in ("param", "special") or e.ops for w in words for e in w.expansions)
         )
         if only_prints:
             continue
         texts = [*(w.value for w in words), *(w.raw for w in words), *(d.body for d in cmd.heredocs)]
         if any(_COMPUTED_ARGUMENT_RE.search(text) or any(m in text.casefold() for m in marks) for text in texts):
+            return False
+        # A folder that holds the document, such as `.`, hands it over too.
+        if any(not w.dynamic and path.startswith(absolute(w.value).rstrip("/") + "/") for w in words for path in written):
             return False
     return True
 

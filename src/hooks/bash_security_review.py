@@ -455,11 +455,10 @@ def _record(
     ms_elapsed: int | None = None,
     also: Callable[[], None] = lambda: None,
 ) -> None:
-    """Write what the review records about one command: *also* first, then telemetry and, with a *tier*, the count of
-    invocations (under *counted_as*, or the verdict)."""
+    """Write what the review records about one command: telemetry and, with a *tier*, the count of invocations (under
+    *counted_as*, or the verdict), then *also*."""
 
     def write() -> None:
-        also()
         _emit_telemetry(hi=hi, decision=decision, cache_state=cache_state, verdict=verdict, sha=sha)
         if tier is not None:
             cache_mod.invocations_record(
@@ -473,6 +472,7 @@ def _record(
                 exact_hash=sha,
                 ms_elapsed=ms_elapsed,
             )
+        also()
 
     _bounded(write)
 

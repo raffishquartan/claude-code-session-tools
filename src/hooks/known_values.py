@@ -22,18 +22,25 @@ _ASSIGNMENT_RE = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)
 # No blanks, colons, globs or braces, so the shell uses such a value as it stands, and no option.
 _VALUE_RE = re.compile(rf"(?!-)(?:~/)?[\w@%+=,./{DYNAMIC}-]*")
 _WORD_RE = re.compile(rf"(?:~/)?[\w@%+=,./{DYNAMIC}-]+")
-_TEMPORARY_RE = re.compile(r'"?\$\(mktemp -d\)"?')
-_TEMPORARY_FOLDER = "/tmp/new-temporary-folder"
+_TEMPORARY_RE = re.compile(r'"?\$\(mktemp(?: -d)?\)"?')
+_TEMPORARY_PATH = "/tmp/new-temporary-path"
 # Words that only give a line its structure. A `for` header is looked at on its own.
 _STRUCTURE = frozenset({"do", "done", "if", "then", "elif", "else", "fi", "while", "until", "!"})
 # Programs and builtins that change no variable and no link, and do not change folder for another command.
 _PLAIN_COMMANDS = frozenset({
-    "[", "cat", "cp", "curl", "cut", "date", "diff", "echo", "false", "file", "grep", "head", "jq", "ls", "mkdir",
-    "mktemp", "printf", "rm", "sort", "sqlite3", "stat", "tail", "tee", "test", "touch", "tr", "true", "uniq", "wc",
+    "[", "awk", "basename", "cat", "column", "cp", "curl", "cut", "date", "diff", "dirname", "echo", "false", "file",
+    "grep", "head", "jq", "ls", "mkdir", "mktemp", "printf", "rm", "sed", "sort", "sqlite3", "stat", "tail", "tee",
+    "test", "touch", "tr", "true", "uniq", "wc",
 })
+# The scripts of `sed` and `awk` that only print, and the text of `sqlite3` that starts a program or writes a file.
+_SED_PRINTS_RE = re.compile(r"s([/|#,])(?:(?!\1)[^\n])*\1(?:(?!\1)[^\n])*\1[gIp\d]*|[\d,$]+[pdq]|/[^/\n]*/[pd]")
+_AWK_RUNS_RE = re.compile(r"system|getline|[|>@]")
+_SQLITE_RUNS_RE = re.compile(r"\s*\.(?!(?:tables|schema|indexes)\b)|.*\b(?:edit|writefile|load_extension)\s*\(", re.I | re.S)
 # What may stand beside `./$h` in a loop over scripts: commands that only print.
 _PRINTING_COMMANDS = frozenset({"[", "echo", "false", "printf", "test", "true"})
-_SPECIAL_NAMES = IMPLICIT_NAMES | {"HOME", "IFS", "PATH", "CDPATH", "PWD", "OLDPWD", "TMPDIR"}
+_SPECIAL_NAMES = IMPLICIT_NAMES | {
+    "HOME", "IFS", "PATH", "CDPATH", "PWD", "OLDPWD", "TMPDIR", "DIRSTACK", "path", "cdpath", "fpath", "module_path", "_",
+}
 _ENDED = frozenset({";", "\n", "&&"})
 _SCRIPT_PATTERN_RE = re.compile(r"[\w.*?-]+\.(?:sh|bash|zsh|bats|py)")
 _SCRIPT_NAME_RE = re.compile(r"\w[\w.-]*")
@@ -88,7 +95,26 @@ def _is_plain(cmd: SimpleCommand, allowed: Collection[str]) -> bool:
         return False
     if name == "cp" and any(a.startswith("-") for a in arguments):
         return False  # `-R`, `-s` and others can make a link
+    if name in ("sed", "awk", "sqlite3") and not _only_reads(name, arguments, cmd):
+        return False
     return name in allowed
+
+
+def _only_reads(name: str, arguments: list[str], cmd: SimpleCommand) -> bool:
+    """True if this `sed`, `awk` or `sqlite3` starts no program and is given its whole script in the line."""
+    plain = [a for a in arguments if not a.startswith("-")]
+    options = [a for a in arguments if a.startswith("-")]
+    if not plain or any(a.startswith(DYNAMIC) for a in plain[:1]):
+        return False
+    if name == "sed":
+        return set(options) <= {"-n", "-E", "-r"} and _SED_PRINTS_RE.fullmatch(plain[0]) is not None
+    if name == "awk":
+        return all(re.fullmatch(r"-F.*", o) for o in options) and DYNAMIC not in plain[0] and not _AWK_RUNS_RE.search(plain[0])
+    return (
+        set(options) <= {"-readonly", "-json", "-csv", "-header", "-noheader", "-line", "-list", "-column", "-bail"}
+        and len(plain) > 1 and not cmd.heredocs and not cmd.herestrings
+        and not any(a.startswith(DYNAMIC) or _SQLITE_RUNS_RE.match(a) for a in plain[1:])
+    )
 
 
 def _filled(word: Word, text: str, values: dict[str, list[str]]) -> list[str] | None:
@@ -117,6 +143,15 @@ def _loop_over(cmd: SimpleCommand) -> tuple[str, tuple[Word, ...]] | None:
     return (values[1], cmd.words[3:]) if re.fullmatch(r"[A-Za-z_]\w*", cmd.words[1].raw) else None
 
 
+def _may_hold_option(cmd: SimpleCommand, values: dict[str, list[str]]) -> bool:
+    """True if *cmd* is a `cp` with an argument that begins with an expansion and may be an option."""
+    words = [w for w in cmd.words if w.value not in _STRUCTURE]
+    if not words or words[0].value != "cp":
+        return False
+    found = [_filled(w, w.value, values) for w in words[1:] if w.value.startswith(DYNAMIC)]
+    return any(value is None or any(v.startswith("-") for v in value) for value in found)
+
+
 @lru_cache(maxsize=64)
 def _line_values(command: str) -> dict[str, list[str]]:
     """The variables whose value is known throughout *command*, each with the values it takes."""
@@ -126,15 +161,15 @@ def _line_values(command: str) -> dict[str, list[str]]:
         return {}
     values: dict[str, list[str]] = {}
     while rest:
-        # `S=$(mktemp -d)` is two commands: what runs inside, then the assignment.
-        inner = len(rest) > 1 and bool(rest[0].subshell) and [w.value for w in rest[0].words] == ["mktemp", "-d"]
+        # `S=$(mktemp)` is two commands: what runs inside, then the assignment.
+        inner = len(rest) > 1 and bool(rest[0].subshell) and [w.value for w in rest[0].words] in (["mktemp"], ["mktemp", "-d"])
         assignments = _plain_assignments(rest[1] if inner else rest[0])
         if not assignments:
             break
         for name, word, text in assignments:
             value = None
             if _TEMPORARY_RE.fullmatch(word.raw.partition("=")[2]):
-                value = [_TEMPORARY_FOLDER]
+                value = [_TEMPORARY_PATH]
             elif _VALUE_RE.fullmatch(text):
                 value = _filled(word, text, values)
             if value is None or name in values or name in _SPECIAL_NAMES:
@@ -149,7 +184,7 @@ def _line_values(command: str) -> dict[str, list[str]]:
             return {}
         values[name] = [w.value for w in words]
         rest = rest[1:]
-    if not all(_is_plain(cmd, _PLAIN_COMMANDS) for cmd in rest):
+    if not all(_is_plain(cmd, _PLAIN_COMMANDS) for cmd in rest) or any(_may_hold_option(cmd, values) for cmd in rest):
         return {}
     return {name: value for name, value in values.items() if _only_used(name, rest)}
 
@@ -159,6 +194,15 @@ def known_values(word: Word, command: str) -> list[str] | None:
     if not word.expansions:
         return None if word.brace or word.has_glob else [word.value]
     return _filled(word, word.value, _line_values(command)) if _WORD_RE.fullmatch(word.value) else None
+
+
+def writes_a_file(cmd: SimpleCommand) -> bool:
+    """True if a redirection of *cmd* writes to anything but `/dev/null` or a descriptor."""
+    return any(
+        op != "<" and not op.startswith("<<") and w.value != "/dev/null"
+        and not (op in (">&", "<&") and re.fullmatch(r"\d+|-", w.raw))
+        for op, w in cmd.redirects
+    )
 
 
 def looped_scripts(word: Word, command: str, folder: str | None) -> list[str]:
@@ -176,7 +220,7 @@ def looped_scripts(word: Word, command: str, folder: str | None) -> list[str]:
         return []
     for cmd in rest:
         runs = [w.raw for w in cmd.words if w.value not in _STRUCTURE][:1] == [word.raw]
-        if any(op not in ("<", ">&", "<&") and w.value != "/dev/null" for op, w in cmd.redirects):
+        if writes_a_file(cmd):
             return []
         if not runs and not _is_plain(cmd, _PRINTING_COMMANDS):
             return []

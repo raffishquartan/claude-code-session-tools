@@ -470,7 +470,8 @@ variable as unknown, and every variable when the line holds a command that is no
 
 ### Requirement: An unknown written path that could be a gate file needs a code
 The gate SHALL ask for a code when a written path is not known and the line names a gate file, when it names a folder that holds one and the path
-ends as that file does, or when the path begins with such a folder and could end as the name of a gate file. It SHALL compare paths without regard to case and through links.
+ends as that file does, or when the path begins with such a folder and could end as the name of a gate file. It SHALL also ask when something
+unknown is removed, moved or given a gate file in a line that gives a whole gate folder to a variable. It SHALL compare paths without regard to case and through links.
 
 #### Scenario: set twice
 - **WHEN** the line is `D=notes; D=~/.claude; echo {} > $D/settings.json`
