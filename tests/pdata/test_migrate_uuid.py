@@ -150,11 +150,13 @@ def test_write_refuses_a_database_whose_format3_dump_was_never_published(tmp_pat
 
 
 @pytest.mark.parametrize("already_format_4", [False, True])
+@pytest.mark.parametrize("repos_root_is_there", [True, False])
 def test_write_makes_no_folder_for_the_name_of_a_repo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_format_4: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_format_4: bool, repos_root_is_there: bool,
 ) -> None:
     repos = tmp_path / "repos"
-    (repos / PROJECT).mkdir(parents=True)
+    if repos_root_is_there:
+        (repos / PROJECT).mkdir(parents=True)
     path = _converged_project()
     project_root = store.project_root(PROJECT)
     if already_format_4:
@@ -164,7 +166,8 @@ def test_write_makes_no_folder_for_the_name_of_a_repo(
     before = path.read_bytes()
     result = migrate_uuid.migrate_project(PROJECT, write=True)
     assert result.outcome is migrate_uuid.Outcome.REFUSED
-    assert f"repo:{PROJECT} has the name" in "\n".join(migrate_uuid.render(result))
+    reason = f"repo:{PROJECT} has the name" if repos_root_is_there else f"{repos.resolve()} cannot be read"
+    assert reason in "\n".join(migrate_uuid.render(result))
     assert path.read_bytes() == before and not project_root.exists()
 
 

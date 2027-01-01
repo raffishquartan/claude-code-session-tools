@@ -290,7 +290,10 @@ def _ids_missing_from_dump(project: str, *, project_root: Path, old_ids: list[in
 
 def _folder_precondition(project: str, *, project_root: Path) -> Precondition:
     """Publishing makes the project's folder, which must not happen for a store that an older version made for a repo."""
-    if projects.is_only_a_repo(project):
+    no_folder = projects.no_folder(project)
+    if no_folder is not None and no_folder.closed:
+        return Precondition("the project has a folder", False, f"{no_folder.reason}; make the root readable, then re-run")
+    if no_folder is not None:
         return Precondition(
             "the project has a folder", False,
             f"there is no folder {project_root}, and repo:{project} has the name; if it is a project, make that folder first",

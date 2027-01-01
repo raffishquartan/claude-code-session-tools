@@ -52,6 +52,10 @@ session root has SHALL be refused.
 a folder of the same name directly in a session root. With unset or
 misconfigured session roots the error SHALL be the `[CST-ROOTS-CONFIG-ERROR]` message. `--to-partition` SHALL override the partition and skip the check.
 
+#### Scenario: The projects root cannot be read
+- **WHEN** the projects root cannot be read, a repo `project-alpha` exists, and `--to-project project-alpha` is sent
+- **THEN** the exit code is 2, the message names the projects root and `repo:project-alpha`, and nothing is stored
+
 #### Scenario: Mistyped name
 - **WHEN** `--to-project project-alhpa` is sent and only `project-alpha` exists
 - **THEN** the exit code is 2, the message names `project:project-alpha`, and nothing is stored
@@ -75,3 +79,7 @@ partition and from `_global`. This SHALL hold at session start, with a prompt, a
 #### Scenario: Sent with a qualified name by an older version
 - **WHEN** `_global` holds a message to `project:project-alpha` and sessions start in the repo and then in the project `project-alpha`
 - **THEN** only the session in the project gets it
+
+#### Scenario: Delivered by hand
+- **WHEN** `_global` holds a message to `project:project-alpha` and `ccmsg deliver --project project:project-alpha` runs without `--partition`
+- **THEN** it is printed, and it is not for `--project project-alpha`, as in 6.23.0

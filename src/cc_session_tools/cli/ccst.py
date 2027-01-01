@@ -1615,9 +1615,9 @@ def _cmd_projects_list(args: argparse.Namespace) -> int:
         {**projects.fields(place.ref.kind, place.ref.name), "folder": str(place.folder) if place.folder else None, "has_store": place.has_store}
         for place in projects.places()
     ]
-    unreadable = projects.unreadable_roots()
+    unreadable = projects.closed_roots(*projects.KINDS)
     for root in unreadable:
-        print(f"ccst projects list: cannot read {root.resolve()}, so its folders are missing here", file=sys.stderr)
+        print(f"ccst projects list: cannot read {root}, so its folders are missing here", file=sys.stderr)
     status = 1 if unreadable else 0
     if args.json:
         print(json.dumps(rows, indent=2))
@@ -1644,6 +1644,8 @@ def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
         named = projects.record_name(
             text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
             may_be_new=args.verb in ("add", "init"),
+            # ccst pm never starts a store, and these verbs of ccst pdata only report that there is none.
+            makes_store=args.noun == "pdata" and args.verb not in ("migrate-uuid", "verify", "readiness-scan"),
         )
     except (projects.BadName, OSError) as exc:
         print(f"{program}: {exc}", file=sys.stderr)
@@ -2522,8 +2524,8 @@ def _cmd_pdata_dump(args: argparse.Namespace) -> int:
     for project in projects:
         try:
             project_root = store.project_root(project)
-            if projects_lib.is_only_a_repo(project):
-                raise ValueError(projects_lib.no_folder_reason(project))
+            if (no_folder := projects_lib.no_folder(project)) is not None:
+                raise ValueError(f"not published: {no_folder.reason}")
             conn = repository.connect(project)
         except ValueError as exc:
             # Matches the sibling _cmd_pdata_rehydrate/_cmd_pdata_resolve handlers: record and
@@ -2906,11 +2908,14 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
                     f"ccst pdata sync-check: {project}: migration pending{status} - "
                     f"{result.detail}"
                 )
-        elif not compact or result.outcome is sync_check.SyncOutcome.NAME_OF_A_REPO:
+        elif not compact or result.outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE):
             print(f"ccst pdata sync-check: {project}: {_sync_check_line(result)}")
 
     if compact:
-        left_out = counts[sync_check.SyncOutcome.NAME_OF_A_REPO.value]
+        left_out = "".join(
+            f"{outcome.value.replace('_', '-')} {counts[outcome.value]}, "
+            for outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE) if counts[outcome.value]
+        )
         print(
             "ccst pdata sync-check --all-projects: "
             f"fast-forwarded {counts[sync_check.SyncOutcome.FAST_FORWARDED.value]}, "
@@ -2920,8 +2925,8 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
             f"deferred {counts[sync_check.SyncOutcome.DEFERRED.value]}, "
             f"occupied {counts[sync_check.SyncOutcome.OCCUPIED.value]}, "
             f"migration-pending {counts[sync_check.SyncOutcome.MIGRATION_PENDING.value]}, "
-            + (f"name-of-a-repo {left_out}, " if left_out else "")
-            + f"errors {errors} of {len(projects)} project(s)"
+            f"{left_out}"
+            f"errors {errors} of {len(projects)} project(s)"
         )
 
     # Same convention as _cmd_pdata_rehydrate's `worst`: 2 for a hard error, 1 for an unresolved
@@ -3003,7 +3008,7 @@ def _sync_check_line(result: SyncCheckResult) -> str:
         return "unchanged - nothing new to publish"
     if result.outcome is sync_check.SyncOutcome.DEFERRED:
         return "another writer holds the lock - retry later"
-    if result.outcome is sync_check.SyncOutcome.NAME_OF_A_REPO:
+    if result.outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE):
         return result.detail or ""
     return "a live session is working in this project - skipped"
 
@@ -3936,7 +3941,7 @@ def _repo_without_records(text: str) -> str | None:
     from cc_session_tools.lib import projects
 
     try:
-        projects.record_name(text)
+        projects.record_name(text, makes_store=False)
     except projects.RepoHasNoRecords as exc:
         print(f"ccst pm status: {exc}", file=sys.stderr)
         return exc.ref.name

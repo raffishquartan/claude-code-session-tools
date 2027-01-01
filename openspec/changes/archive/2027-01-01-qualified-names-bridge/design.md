@@ -30,7 +30,8 @@ seeds of record ids, mutes and messages use the bare name. This release must not
 
 - **Printed advice keeps bare names for now.** Commands shown by hooks, `ccst doctor`, messages, the bundled `CLAUDE.md` section and the `pm-*` skills
   work with the extra line in 6.24.0. They move to qualified names in 6.26.0, before 7.0.0 refuses bare ones.
-- **What the review after the build changed.** A link to the repo of the same name is a recipient again; a root that cannot be read stops nothing else;
+- **What the review after the build changed.** A link to the repo of the same name is a recipient again; a root that cannot be
+  read stops no command on a project that exists, and is never taken for an empty one where a store, a folder or a recipient depends on it;
   the line of `claude-code-usage` says that a bare name counts every folder of that name; `ccmsg deliver` reads the same messages for both forms, so
   `--partition` alone says where else to look. The main specs hold these rules.
 

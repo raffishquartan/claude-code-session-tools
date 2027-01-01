@@ -30,10 +30,12 @@ class SessionContext:
     uuid: str
     project: str
     partition: str
+    ref: str = ""  # the qualified name that the caller gave, which says the kind when there is no partition
 
     @property
     def labels(self) -> tuple[str, ...]:
-        return project_labels(self.project, self.partition)
+        found = project_labels(self.project, self.partition)
+        return (*found, self.ref) if self.ref and self.ref not in found else found
 
 
 def targets(message: Message, ctx: SessionContext) -> MatchKind:

@@ -146,9 +146,20 @@ def places() -> list[Place]:
     return sorted(found, key=lambda place: str(place.ref))
 
 
-def unreadable_roots() -> list[Path]:
-    """The roots whose folders are missing from every list because they cannot be read."""
-    return [root for kind in KINDS for root in _bases(kind) if root.is_dir() and not roots.can_list(root)]
+def closed_roots(*kinds: Kind) -> list[Path]:
+    """The roots of *kinds* whose folders are unknown because they cannot be read: no folder there is not the same as none. The
+    repos root counts when it is set and missing too, as on a drive that is not mounted."""
+    found: list[Path] = []
+    for kind in kinds:
+        bases = [base for base in _bases(kind) if os.path.isdir(base)]
+        if kind == "repo" and roots.repo_root() is None and (value := os.environ.get(roots.REPO_ROOT_ENV)):
+            bases = [Path(value).expanduser()]
+        found += [base.resolve() for base in bases if not roots.can_list(base)]
+    return list(dict.fromkeys(found))
+
+
+def _closed_text(closed: list[Path]) -> str:
+    return f"{' and '.join(str(root) for root in closed)} cannot be read"
 
 
 def all_refs(bases_of: Callable[[Kind], list[Path]] = _bases) -> dict[Ref, Path]:
@@ -171,17 +182,24 @@ def _suggestions(name: str, listed: Iterable[Ref]) -> str:
     return f". Did you mean {' or '.join(found[:3])}?" if found else ""
 
 
-def not_found(ref: Ref, bases_of: Callable[[Kind], list[Path]] = _bases) -> str:
-    """Why *ref* cannot be used, with the refs that may have been meant."""
-    closed = [str(root) for root in bases_of(ref.kind) if not roots.can_list(root)]
-    also = f" that can be seen: {' and '.join(closed)} cannot be read" if closed else ""
-    return f"there is no {ref}{also}" + _suggestions(ref.name, (other for other in all_refs(bases_of) if other != ref))
+def not_found(ref: Ref, *, for_message: bool = False) -> str:
+    """Why *ref* cannot be used, with the refs that may have been meant. A project with only a store gets no message."""
+    listed = list(all_refs(_message_bases)) if for_message else [place.ref for place in places()]
+    closed = closed_roots(ref.kind)
+    what = f"cannot find {ref}: {_closed_text(closed)}" if closed else f"there is no {ref}"
+    return what + _suggestions(ref.name, (other for other in listed if other != ref))
+
+
+def exists(ref: Ref) -> bool:
+    """Whether *ref* has a folder or, for a project, a store: what ``ccst projects list`` shows."""
+    place = resolve(ref)
+    return place.folder is not None or place.has_store
 
 
 def existing(text: str) -> Ref:
-    """The ref that the qualified *text* writes. Raises BadName unless a folder has the name."""
+    """The ref that the qualified *text* writes. Raises BadName when there is none."""
     ref = parse(text)
-    if _exact(ref.kind, ref.name) is None:
+    if not exists(ref):
         raise BadName(not_found(ref))
     return ref
 
@@ -198,20 +216,39 @@ class Named:
     other: Ref | None = None  # the folder of the same name in the other root
 
 
-def record_name(text: str, *, starts_project: bool = False, makes_folder: bool = False, may_be_new: bool = True) -> Named:
+def _unseen(repo: object | None) -> list[Path]:
+    """The closed roots that leave open whether a name without a project folder is a project's or a repo's. *repo* is the repo
+    that has the name, when one was found."""
+    return closed_roots("project") if repo else closed_roots(*KINDS)
+
+
+def _not_certain(name: str, closed: list[Path]) -> BadName:
+    hint = "" if closed_roots("project") else f". A new project of that name starts with: ccst pdata init --project project:{name}"
+    return BadName(f"cannot tell whether {name!r} is a project or a repo: {_closed_text(closed)}. Nothing was made{hint}")
+
+
+def record_name(
+    text: str, *, starts_project: bool = False, makes_folder: bool = False, makes_store: bool = True, may_be_new: bool = True,
+) -> Named:
     """The project whose records *text* names. Raises BadName when there is none to use, or it would be made for a repo.
 
     An invalid bare name comes back as it is: the command refuses it in its own words. *starts_project* is for the command that
-    starts a new project, *makes_folder* for every one that makes the project's folder when it is missing. Without *may_be_new* a
-    bare name that nothing has comes back without a ref."""
+    starts a new project, *makes_folder* for every one that makes the project's folder when it is missing, and
+    *makes_store* for every one that makes the store. Those two are refused when a root that cannot be read leaves open whose name it
+    is. Without *may_be_new* a bare name that nothing has comes back without a ref."""
     if is_qualified(text):
-        return Named(_qualified_record_name(parse(text), starts_project=starts_project, makes_folder=makes_folder))
+        ref = parse(text)
+        return Named(_qualified_record_name(ref, starts_project=starts_project, makes_folder=makes_folder, makes_store=makes_store))
     if _name_problem(text):
         return Named(text)
     folder = next((f for root in _bases("project") if (f := roots.spelled_child(root, text))), None)
     repo = repo_named(text)
-    if repo is not None and folder is None and (makes_folder or not store.db_path(text).exists()):
-        raise RepoHasNoRecords(repo)
+    if folder is None and (makes_folder or not store.db_path(text).exists()):
+        if closed := _unseen(repo):
+            if makes_folder or makes_store:
+                raise _not_certain(text, closed)
+        elif repo is not None:
+            raise RepoHasNoRecords(repo)
     if folder is None and not store.db_path(text).exists() and not may_be_new:
         return Named(text)  # the command will say that there is no such project: nothing to recommend
     return Named(text, Ref("project", folder.name if folder else text), repo)
@@ -222,22 +259,31 @@ def _opens(name: str) -> bool:
     return any(os.path.isdir(root / name) for root in _bases("project")) or store.db_path(name).exists()
 
 
-def _qualified_record_name(ref: Ref, *, starts_project: bool, makes_folder: bool) -> str:
+def _qualified_record_name(ref: Ref, *, starts_project: bool, makes_folder: bool, makes_store: bool) -> str:
     if ref.kind == "repo":
         raise RepoHasNoRecords(existing(str(ref)))
     folder = _exact("project", ref.name)
     stores = _stores()
     spelled = folder.name if folder else next((name for name in stores if roots.same_name(name, ref.name)), None)
+    repo = _exact("repo", ref.name)
     if spelled is not None:
-        if folder is None and makes_folder and not starts_project and _exact("repo", ref.name) is not None:
-            raise BadName(_no_folder(ref.name))
+        if folder is None and makes_folder and not starts_project:
+            if closed := _unseen(repo):
+                raise _not_certain(ref.name, closed)
+            if repo is not None:
+                raise BadName(_no_folder(ref.name))
         # As typed where that opens it, like the bare name; else as it is spelled, so that no second one is made.
         return ref.name if _opens(ref.name) else spelled
     names = [*(r.name for r in all_refs() if r.kind == "project"), *stores]
     other_case = [Ref("project", name) for name in names if _name_problem(name) is None and name.casefold() == ref.name.casefold()]
     if other_case and (not starts_project or _opens(ref.name)):
         raise BadName(f"there is no {ref}" + _suggestions(ref.name, other_case))
-    if not starts_project and _exact("repo", ref.name) is not None:
+    if starts_project:
+        return ref.name
+    if closed := _unseen(repo):
+        if makes_folder or makes_store:
+            raise _not_certain(ref.name, closed)
+    elif repo is not None:
         raise BadName(
             f"there is no {ref}, only repo:{ref.name}. Nothing was read or changed. "
             f"A new project of that name starts with: ccst pdata init --project {ref}"
@@ -252,14 +298,28 @@ def repo_named(name: str) -> Ref | None:
     return next((Ref("repo", f.name) for root in _repos_root() if (f := roots.spelled_child(root, name))), None)
 
 
-def is_only_a_repo(name: str) -> bool:
-    """Whether no project has a folder *name* and a repo does."""
-    return not any(os.path.isdir(root / name) for root in _bases("project")) and repo_named(name) is not None
+@dataclass(frozen=True, slots=True)
+class NoFolder:
+    """Why publishing must not make a folder for a store that has none."""
+
+    reason: str
+    closed: bool  # a root could not be read; else a repo has the name
+
+
+def no_folder(name: str) -> NoFolder | None:
+    """Why the project folder *name* must not be made: a repo has the name, or may have it. None when the folder is there or the
+    name is free. A folder that takes a repo's name takes the repo's messages too."""
+    if any(os.path.isdir(root / name) for root in _bases("project")):
+        return None
+    repo = repo_named(name)
+    if closed := _unseen(repo):
+        return NoFolder(f"{_closed_text(closed)}, so it is not certain whether {name!r} is a project or a repo", True)
+    return NoFolder(_no_folder(name), False) if repo else None
 
 
 def known_name(text: str) -> Named:
-    """A plain name that is only shown or compared, with what it can be written as when a folder has it."""
-    refs = [ref for ref in all_refs() if ref.name == text]
+    """A plain name that is only shown or compared, with what it can be written as when something has it."""
+    refs = [place.ref for place in places() if place.ref.name == text]
     return Named(text, *refs[:2])
 
 
@@ -280,10 +340,6 @@ def _no_folder(name: str) -> str:
         f"project:{name} has records but no folder, and repo:{name} has the name. If it is a project, make its "
         f"folder with: ccst pdata init --project project:{name}"
     )
-
-
-def no_folder_reason(name: str) -> str:
-    return f"not published: {_no_folder(name)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,11 +363,17 @@ def recipient(text: str) -> Recipient:
     if not name:
         raise BadName("the name is empty: write project:<name> or repo:<name>")
     found = {kind: folder for kind in kinds for base in _message_bases(kind) if (folder := find(base, name))}
+    # The projects root wins, so a repo is meant only when that root was looked at.
+    closed = [root.resolve() for kind in kinds if kind not in found for root in _message_bases(kind) if not roots.can_list(root)]
+    if ref is None and "repo" in found and "project" not in found and closed:
+        how = "its path" if _name_problem(found["repo"].name) else Ref("repo", found["repo"].name)
+        raise BadName(f"cannot tell whether {text!r} is a project: {_closed_text(closed)}. To send to the repo, write {how}")
     if not found:
         if ref:
-            raise BadName(not_found(ref, _message_bases))
+            raise BadName(not_found(ref, for_message=True))
         raise BadName(
-            f"no project and no repo is called {text!r}" + _suggestions(name, all_refs(_message_bases))
+            (f"cannot find {text!r}: {_closed_text(closed)}" if closed else f"no project and no repo is called {text!r}")
+            + _suggestions(name, all_refs(_message_bases))
             + ("" if ":" not in text else ". A name is written project:<name> or repo:<name>")
         )
     kind, folder = next(iter(found.items()))

@@ -210,7 +210,7 @@ def _cmd_query(args) -> int:
         print(f"claude-code-usage: {note}", file=sys.stderr)
     df, name_map = _load_df_with_parents(args)
     counted = folders is None or (not df.empty and df["project_cwd"].isin(folders).any())
-    if not counted and _projects.resolve(ref).folder is None:
+    if not counted and not _projects.exists(ref):
         print(f"claude-code-usage: {_projects.not_found(ref)}", file=sys.stderr)
         return 2
     if getattr(args, "exclude_hooks", False) and "initiation_type" in df.columns:

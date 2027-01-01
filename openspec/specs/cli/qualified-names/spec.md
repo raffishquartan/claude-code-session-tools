@@ -8,8 +8,7 @@ for the repos root. Bare names still work in this major version, and no store or
 
 ### Requirement: Every command with a project argument accepts a qualified name
 Every `ccst`, `ccmsg`, `ccp` and `claude-code-usage` command with a project argument SHALL accept `project:<name>` for a folder of the projects root and
-`repo:<name>` for a folder of the repos root. The kind SHALL come from the root, never from a `.git` folder. `project:<name>` SHALL give the same
-stdout, exit code and stored data as the bare name of a project gives, except for `claude-code-usage` (see "Usage of a bare name").
+`repo:<name>` for a folder of the repos root. The kind SHALL come from the root, never from a `.git` folder.
 
 #### Scenario: Qualified name of a project
 - **WHEN** `ccst pdata add --project project:project-alpha --group notes --content text` runs
@@ -18,6 +17,14 @@ stdout, exit code and stored data as the bare name of a project gives, except fo
 #### Scenario: The same name in both roots
 - **WHEN** `project-alpha` is a folder of both roots and `repo:project-alpha` is given to `ccmsg send --to-project`
 - **THEN** only sessions in the repo get the message, also when the project's folder was made later
+
+### Requirement: The qualified name of a project does what its bare name does
+`project:<name>` SHALL give the same stdout, exit code and stored data as the bare name of a project gives, except for `claude-code-usage` (see "Usage of
+a bare name") and for old messages that `ccmsg deliver` finds by their qualified name only.
+
+#### Scenario: Both forms of one project
+- **WHEN** `ccst pdata list --group notes` runs with `--project project-alpha` and with `--project project:project-alpha`
+- **THEN** stdout and the exit code are the same
 
 ### Requirement: Characters of a qualified name
 A name with `/`, `\`, `:`, a control character or a leading dot SHALL be refused after `project:` or `repo:` with exit 2.
@@ -48,13 +55,34 @@ link leads to.
 - **WHEN** there are sessions in `project-alpha` of both roots and in `/old/place/project-alpha`
 - **THEN** `--project project-alpha` counts all three, and `--project project:project-alpha` only the one in the projects root
 
-### Requirement: A root that cannot be read stops no other command
-When the repos root cannot be read, a command on a project SHALL work as if no repo had its name. `ccst projects list` SHALL print the folders it can read,
-name the root it cannot on stderr, and exit 1; with `--json` stdout SHALL stay JSON.
+### Requirement: A root that cannot be read stops no command on a project that exists
+When the repos root cannot be read, a command that only reads, or works on a project that has its folder, SHALL give the same stdout and exit code as
+with a readable root.
 
 #### Scenario: Repos root without permission
 - **WHEN** the repos root cannot be read and `ccp run project-alpha --json` runs
 - **THEN** stdout and the exit code are those of a readable root
+
+### Requirement: A root that cannot be read is never taken for an empty one
+When a root that cannot be read, or a repos root that is set and missing, leaves open whether a name without a project folder belongs to a repo, a command
+that would make a store or a folder for it SHALL exit 2, name the root and make nothing. `ccst pdata init --project project:<name>` SHALL still start a
+project.
+
+#### Scenario: First record while the repos root is closed
+- **WHEN** the repos root cannot be read, nothing of `project-bravo` is found, and `ccst pdata add` runs for it in either form
+- **THEN** the exit code is 2, stderr names the repos root, and there is no new store
+
+#### Scenario: Old store while the repos root is closed
+- **WHEN** a store without a folder exists, the repos root cannot be read, and `ccst pdata list` runs for it
+- **THEN** its records are printed as before
+
+### Requirement: The list of projects says what it lacks
+`ccst projects list` SHALL print the folders it can read, name each root it cannot read once on stderr, and then exit 1; with `--json` stdout SHALL stay
+JSON.
+
+#### Scenario: Repos root without permission
+- **WHEN** the repos root cannot be read and `ccst projects list --json` runs
+- **THEN** stdout is a JSON array of the projects, stderr names the repos root, and the exit code is 1
 
 ### Requirement: A project in the session root only
 When `CCST_PROJECTS_ROOT` names another folder than the session root, `project:<name>` and the bare name SHALL both find a project that is only in the
@@ -93,16 +121,21 @@ only a repo has the name, commands that would make a folder for it SHALL refuse 
 - **THEN** the project's bare and qualified name give the same records as before
 
 ### Requirement: Sync makes no folder for a repo's name
-None of `ccst pdata sync-check`, `dump` and `migrate-uuid` SHALL make a project folder for a store whose name is only a repo.
+None of `ccst pdata sync-check`, `dump` and `migrate-uuid` SHALL make a project folder for a store whose name is only a repo, or may be one
+because a root cannot be read. They SHALL skip that store and say why.
 
 #### Scenario: A store that an older version made for a repo's name
 - **WHEN** the hourly `ccst pdata sync-check --all-projects` finds it
 - **THEN** it makes no folder, says so, counts it as `name-of-a-repo` in the summary, and exits 0
 
+#### Scenario: The repos root cannot be read
+- **WHEN** a store has no project folder and the hourly `ccst pdata sync-check --all-projects` cannot read the repos root
+- **THEN** it makes no folder, names the root, counts the store as `root-unreadable` in the summary, syncs the other projects, and exits 0
+
 ### Requirement: The spelling must be that of the folder
 A qualified name SHALL match the folder's spelling exactly, apart from the Unicode form of accented letters. Otherwise the command SHALL exit 2 and
-name the folders that differ only in case or by a typing error. This holds for a project that has only a store too, and for `ccmsg deliver` without
-`--partition`. A name that differs in the Unicode form SHALL use the existing folder and store, never make second ones.
+name the folders that differ only in case or by a typing error. This holds for `ccmsg deliver` without `--partition` too. A
+project that has only a store SHALL count as a project. A name that differs in the Unicode form SHALL use the existing folder and store, never make second ones.
 
 #### Scenario: Wrong case
 - **WHEN** the folder is `project-alpha` and `project:Project-Alpha` is given

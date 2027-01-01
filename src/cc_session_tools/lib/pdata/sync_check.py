@@ -49,7 +49,9 @@ class SyncOutcome(enum.Enum):
     # The database or the published dump is not the current format; status only, nothing
     # loaded or published, not a conflict.
     MIGRATION_PENDING = "migration_pending"
-    NAME_OF_A_REPO = "name_of_a_repo"  # no project folder, and a repo has the name; no folder is made
+    # No project folder, and no folder is made: a repo has the name, or may have it since a root cannot be read.
+    NAME_OF_A_REPO = "name_of_a_repo"
+    ROOT_UNREADABLE = "root_unreadable"
 
 
 class Format3Status(enum.Enum):
@@ -96,9 +98,9 @@ def check_project(project: str) -> SyncCheckResult:
         decided = _rehydrate_half(project, project_root=project_root, existing=existing)
         if decided is not None:
             return decided
-    if projects.is_only_a_repo(project):
-        # Publishing would make a project folder that takes the repo's name, and its messages with it.
-        return SyncCheckResult(outcome=SyncOutcome.NAME_OF_A_REPO, detail=projects.no_folder_reason(project))
+    if (no_folder := projects.no_folder(project)) is not None:
+        outcome = SyncOutcome.ROOT_UNREADABLE if no_folder.closed else SyncOutcome.NAME_OF_A_REPO
+        return SyncCheckResult(outcome=outcome, detail=f"not published: {no_folder.reason}")
     # Either nothing has ever been published for this project (its first dump is exactly what
     # should happen now), or the rehydrate-check found local already at or ahead of the dump.
     return _dump_half(project, project_root=project_root, existing=existing)

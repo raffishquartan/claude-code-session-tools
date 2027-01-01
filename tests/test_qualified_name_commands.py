@@ -610,3 +610,148 @@ def test_a_projects_root_that_opens_but_cannot_be_listed_is_used(
     closed(world.home / "cc")
     assert world.run(["ccst", "pdata", "list", "--project", name, "--group", "notes"], "")[0] == 0
     assert _send(world, name)[0] == 0
+
+
+# ---------- could not look is not "there is none" ----------
+
+
+@pytest.fixture
+def hidden() -> Iterator[Callable[[Path], None]]:
+    """Takes every right to a folder away, so that not even a name below it can be tried."""
+    if os.geteuid() == 0:
+        pytest.skip("root may read everything")
+    folders: list[Path] = []
+
+    def hide(folder: Path) -> None:
+        folders.append(folder)
+        folder.chmod(0)
+
+    yield hide
+    for folder in folders:
+        folder.chmod(0o755)
+
+
+def test_a_message_does_not_go_to_the_repo_when_the_projects_cannot_be_read(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None],
+) -> None:
+    world = make_world("world")
+    hidden(world.home / "cc")
+    for name in ("project-alpha", "project-bravo", "project:project-alpha", "nosuch"):
+        code, out, err = _send(world, name)
+        assert (code, out) == (2, "") and f"{(world.home / 'cc').resolve()} cannot be read" in err, err
+    assert "repo:project-alpha" in _send(world, "project-alpha")[2]  # what to write for the repo
+    assert _stored() == []
+    assert _send(world, "repo:project-alpha")[0] == 0
+
+
+def test_a_message_to_a_project_needs_no_repos_root(make_world: Callable[[str], World], hidden: Callable[[Path], None]) -> None:
+    world = make_world("world")
+    hidden(world.home / "repos")
+    assert _send(world, "project-alpha")[0] == _send(world, "project:project-alpha")[0] == 0
+    code, _out, err = _send(world, "project-bravo")
+    assert code == 2 and f"{(world.home / 'repos').resolve()} cannot be read" in err
+
+
+MAKES_NOTHING = {"migrate-uuid", "verify", "readiness-scan"}
+
+
+@pytest.mark.parametrize("command", [c for c in COMMANDS if c.reads_records], ids=str)
+@pytest.mark.parametrize("name", ["project-bravo", "project:project-bravo"])
+@pytest.mark.parametrize("gone", [False, True])
+def test_an_unreadable_repos_root_lets_nothing_be_made_for_a_repo(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], monkeypatch: pytest.MonkeyPatch, command: Command, name: str, gone: bool,
+) -> None:
+    world = make_world("world")
+    root = world.home / "repos"
+    if gone:  # a drive that is not there
+        monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", str(world.home / "drive"))
+        root = world.home / "drive"
+    else:
+        hidden(root)
+    made = {"cc": sorted((world.home / "cc").iterdir()), "db": sorted((world.home / "db").glob("*.db"))}
+    code, _out, err = world.run(command, name)
+    if name.startswith("project:") and command.verbs == ("pdata", "init"):
+        assert code == 0 and (world.home / "cc" / "project-bravo").is_dir()  # on purpose: a new project
+        return
+    assert {"cc": sorted((world.home / "cc").iterdir()), "db": sorted((world.home / "db").glob("*.db"))} == made
+    if command.verbs == ("pm", "status"):
+        assert code == 0
+    elif command.verbs[0] == "pdata" and command.verbs[1] not in MAKES_NOTHING:
+        assert code == 2 and f"{root.resolve()} cannot be read" in err, err
+
+
+@pytest.mark.parametrize("name", ["project-alpha", "project:project-alpha"])
+def test_an_unreadable_projects_root_lets_no_store_be_made(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], name: str,
+) -> None:
+    world = make_world("world")
+    (world.home / "db" / "project-alpha.db").rename(world.home / "moved.db")
+    hidden(world.home / "cc")
+    code, _out, err = world.run(["ccst", "pdata", "add", "--project", name, "--group", "n", "--content", "x"], "")
+    assert code == 2 and f"{(world.home / 'cc').resolve()} cannot be read" in err and "is a repo" not in err
+    assert list((world.home / "db").glob("*.db")) == []
+    assert world.run(["ccst", "pm", "status", "--project", name], "")[0] == 0
+
+
+@pytest.mark.parametrize("closed_root", ["repos", "cc"])
+def test_an_old_store_waits_until_the_roots_can_be_read(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], closed_root: str,
+) -> None:
+    world = make_world("world")
+    repository.connect("project-bravo").close()
+    hidden(world.home / closed_root)
+    where = f"{(world.home / closed_root).resolve()} cannot be read"
+    both = ["ccst", "pdata", "sync-check", "--all-projects"]
+    code, out, err = world.run(both, "")
+    assert code == 0, err
+    assert where in out and ("root-unreadable 1" if closed_root == "repos" else "root-unreadable 2") in out
+    code, _out, err = world.run(["ccst", "pdata", "dump", "--all-projects"], "")
+    assert code == 2 and where in err
+    for name in ("project-bravo", "project:project-bravo"):
+        assert world.run(["ccst", "pdata", "list", "--project", name, "--group", "notes"], "")[0] == 0  # only reads
+        code, _out, err = world.run(["ccst", "pdata", "rename-group", "--project", name, "--from", "a", "--to", "b"], "")
+        assert code == 2 and where in err
+    (world.home / closed_root).chmod(0o755)
+    assert not (world.home / "cc" / "project-bravo").exists()
+    assert (world.home / "cc" / "project-alpha" / ".pdata-db-dump").is_dir() == (closed_root == "repos")
+    assert "name-of-a-repo 1" in world.run(both, "")[1]
+
+
+def test_deliver_finds_old_messages_by_the_qualified_name(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    old = service.send(service.SendRequest(
+        from_project="x", from_session="x", from_uuid="sender", to_kind="project", to_value="project:project-alpha",
+        to_partition="_global", subject="s", body="b",
+    ))
+    for name in ("project-alpha", "repo:project-alpha"):
+        assert old not in world.run(["ccmsg", "deliver", "--uuid", "u1", "--project", name], "")[1]
+    for uuid in ("u2", "u3"):  # unread, then read and not handled
+        assert old in world.run(["ccmsg", "deliver", "--uuid", uuid, "--project", "project:project-alpha"], "")[1]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read everything")
+def test_an_unreadable_root_is_named_once_and_a_missing_default_never(
+    make_world: Callable[[str], World], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = make_world("world")
+    (world.home / "cc").chmod(0)
+    listed = world.run(["ccst", "projects", "list"], "")[2]
+    (world.home / "cc").chmod(0o755)
+    assert listed.count("cannot read") == 1
+    # From here there is no ~/cc.
+    (world.home / "cc").rename(world.home / "projects")
+    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(world.home / "projects"))
+    for argv in (["ccmsg", "deliver", "--uuid", "u"], ["claude-code-usage", "query"]):
+        code, _out, err = world.run([*argv, "--project", "project:project-alhpa"], "")
+        assert code == 2 and "cannot be read" not in err and "there is no project:project-alhpa. Did you mean project:project-alpha" in err
+
+
+def test_a_project_that_has_only_a_store_is_there(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    repository.connect("project-charlie").close()
+    for argv in (["ccmsg", "deliver", "--uuid", "u"], ["claude-code-usage", "query"]):
+        code, _out, err = world.run([*argv, "--project", "project:project-charlie"], "")
+        assert (code, err) == (0, "")
+        assert "Write: " in world.run([*argv, "--project", "project-charlie"], "")[2]
+        code, _out, err = world.run([*argv, "--project", "project:Project-Charlie"], "")
+        assert code == 2 and "Did you mean project:project-charlie" in err

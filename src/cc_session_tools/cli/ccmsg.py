@@ -325,6 +325,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_deliver(args: argparse.Namespace, argv: list[str]) -> int:
+    qualified = ""
     if args.stdin:
         data = json.loads(sys.stdin.read())
         uuid = str(data.get("session_id", ""))
@@ -342,10 +343,10 @@ def _cmd_deliver(args: argparse.Namespace, argv: list[str]) -> int:
             except projects.BadName as exc:
                 print(f"ccmsg: {exc}", file=sys.stderr)
                 return 2
-            project = ref.name
+            project, qualified = ref.name, str(ref)
         elif project:
             _print_bare_note(argv, "--project", project, projects.known_name(project))
-    ctx = SessionContext(uuid=uuid, project=project, partition=partition)
+    ctx = SessionContext(uuid=uuid, project=project, partition=partition, ref=qualified)
     digest = service.deliver(ctx, mode=args.mode)
     if digest:
         print(digest)
