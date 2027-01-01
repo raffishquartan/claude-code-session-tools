@@ -33,6 +33,7 @@ from cc_session_tools.lib.roots import RootsConfigError, require_proj_root
 from cc_session_tools.lib.sessions import session_is_empty_safe, session_name_taken
 
 PROMPT_RELPATH = "prompts/orchestration.md"
+DRAFT_RELPATH = "prompts/orchestration.draft.md"
 # One read of the session's Read tool returns about 25,000 tokens (roughly 100 KiB); 64 KiB is what
 # it reliably holds in one call.
 MAX_PROMPT_BYTES = 65536
@@ -51,6 +52,16 @@ FIRST_MESSAGE = (
     "pm-do-project-weekly-orchestration skill (/pm-do-project-weekly-orchestration) for this project."
 )
 
+FIRST_RUN_MESSAGE = (
+    "Run the pm-do-project-weekly-orchestration skill (/pm-do-project-weekly-orchestration) for this project. It has no "
+    f"{PROMPT_RELPATH} of its own yet, so begin with the skill's references/first-orchestration.md: review how the project "
+    "already works, agree the prompt with the user, write it, then go on with the orchestration."
+)
+DRAFT_MESSAGE = (
+    f" {DRAFT_RELPATH} exists too. An unattended run wrote it and nobody has reviewed it: do what the section on a draft in the "
+    "skill's references/first-orchestration.md says."
+)
+
 # Stable fragments of every error message, so docs/orchestration-command.md can carry a row for
 # each and a test can check that it does.
 ERROR_FRAGMENTS: dict[str, str] = {
@@ -61,7 +72,6 @@ ERROR_FRAGMENTS: dict[str, str] = {
     "no_terminal_choice": "pick a project by name",
     "no_valid_answer": "no valid answer",
     "init_needs_project": "init needs a project name",
-    "no_prompt": "has no prompt file",
     "prompt_not_file": "is not a regular file",
     "prompt_unreadable": "cannot be read",
     "prompt_empty": "is empty",
@@ -318,6 +328,30 @@ def prompt_state(project_dir: Path) -> PromptState:
     return PromptState("present")
 
 
+def has_own_prompt(project_dir: Path) -> bool:
+    """Whether the project has an orchestration prompt that is more than the untouched default."""
+    if prompt_state(project_dir).kind == "missing":
+        return False
+    try:
+        return prompt_path(project_dir).read_bytes() != default_prompt_text(project_dir.name).encode()
+    except OSError:
+        return True
+
+
+def has_draft(project_dir: Path) -> bool:
+    return os.path.lexists(project_dir / DRAFT_RELPATH)
+
+
+def draft_notice(project_dir: Path) -> str | None:
+    """What to tell the user about a draft that waits for review."""
+    if not has_draft(project_dir):
+        return None
+    return (
+        f"{project_dir.name} has {DRAFT_RELPATH}, written by an unattended run and not reviewed. Start ccp {project_dir.name} in a "
+        "terminal to go through it"
+    )
+
+
 def find_other_profile(project_dir: Path) -> str | None:
     """Where the project keeps a profile in an older place the skill still reads, or None. A
     ``CLAUDE.md`` line counts only when it names a file that exists and is not the prompt file
@@ -515,45 +549,36 @@ def run_start(arg: str | None, *, dry_run: bool, io: IO, prog: str) -> int:
     state = prompt_state(project_dir)
     if state.kind == "invalid":
         raise OrchError(f"{prog}: {state.detail}")
-    offer = False
+    first_run = not has_own_prompt(project_dir)
     if state.kind == "missing":
         other = find_other_profile(project_dir)
         if other:
             raise _other_profile_error(name, other, prog)
-        missing = f"{prog}: {name} {ERROR_FRAGMENTS['no_prompt']} ({PROMPT_RELPATH})"
-        if dry_run or not (io.stdin_tty and io.stderr_tty):
-            raise OrchError(f"{missing}; run: ccp init {name}")
-        offer = True
+    message = (FIRST_RUN_MESSAGE if first_run else FIRST_MESSAGE) + (DRAFT_MESSAGE if has_draft(project_dir) else "")
 
     if io.which("claude") is None:
         raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
     if not dry_run and not (io.stdin_tty and io.stdout_tty):
         raise OrchError(f"{prog}: an interactive session {ERROR_FRAGMENTS['no_terminal']}; run it in a terminal")
-    if offer:
-        print(f"{missing}. Create the default and start? [y/N] ", end="", file=io.err, flush=True)
-        try:
-            answer = io.read_line().strip().lower()
-        except EOFError:
-            answer = ""
-        if answer not in ("y", "yes"):
-            raise OrchError(f"{missing}; nothing created. Run ccp init {name} when ready")
-        result = init_prompt(project_dir, force=False, now=now, prog=prog)
-        print(f"{prog}: wrote {result.path}", file=io.err)
 
     session_dir = project_dir / "cc-sessions" / f"{now:%Y%m%d}-{tag}"
     if dry_run:
         print("ccp dry-run:", file=io.out)
         print(f"  project: {name}", file=io.out)
         print(f"  directory: {project_dir}", file=io.out)
-        print(f"  prompt: {PROMPT_RELPATH} (present)", file=io.out)
+        print(f"  prompt: {PROMPT_RELPATH} ({state.kind})", file=io.out)
         print(f"  tag: {tag}", file=io.out)
         print(f"  session_dir: {session_dir}", file=io.out)
-        print(f"  launch_command: {shlex.join(['ccd', tag, FIRST_MESSAGE])}", file=io.out)
+        print(f"  launch_command: {shlex.join(['ccd', tag, message])}", file=io.out)
         return 0
     if tag != f"{name}-{TAG_LABEL}":
         first = f"{name}-{TAG_LABEL}"
         print(f"{prog}: today's {first} session already exists; starting {tag} (resume the first with: ccr {first})", file=io.err)
-    return io.launch(project_dir, tag, FIRST_MESSAGE, now)
+    if first_run:
+        print(f"{prog}: first orchestration of {name}: the session reviews the project and agrees {PROMPT_RELPATH} with you", file=io.err)
+    if has_draft(project_dir):
+        print(f"{prog}: {DRAFT_RELPATH} waits for review; the session will offer to go through it", file=io.err)
+    return io.launch(project_dir, tag, message, now)
 
 
 def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
@@ -594,10 +619,10 @@ def _store_error(err: Exception, prog: str) -> OrchError:
 def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str) -> int:
     from cc_session_tools.lib import orch_run, run_store
 
-    answer: dict[str, Any] = {"version": JSON_VERSION, "project": arg, "started": False}
+    answer: dict[str, Any] = {"version": JSON_VERSION, "project": arg, "started": False, "notice": None}
     try:
         project_dir = _named_project(arg, prog)
-        answer["project"] = project_dir.name
+        answer |= {"project": project_dir.name, "notice": draft_notice(project_dir)}
         claude = io.which("claude")
         if claude is None:
             raise OrchError(f"{prog}: {ERROR_FRAGMENTS['no_claude']}; install Claude Code or fix PATH")
@@ -637,6 +662,8 @@ def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str)
         texts["started"] = f"started {run.session} with {len(run.messages)} message(s); see: ccp status {name}"
         texts["already-running"] = f"{run.session} is still running, nothing started; end it with: ccp stop {name}"
     print(f"{prog}: {texts.get(result.reason, 'another run has just ended, nothing started')}", file=io.out)
+    if answer["notice"]:
+        print(f"{prog}: {answer['notice']}", file=io.out)
     return 0
 
 
@@ -661,12 +688,14 @@ def _project_status(project_dir: Path, now: datetime) -> dict[str, Any]:
     return {
         "project": project_dir.name, "prompt": prompt_state(project_dir).kind, "last_orchestration": last_orchestration(project_dir),
         "running": running is not None, "messages_waiting": len(waiting.for_run), "messages_for_user": len(waiting.for_user),
-        "last_run": run_store.as_json(last) if last else None,
+        "last_run": run_store.as_json(last) if last else None, "notice": draft_notice(project_dir),
     }
 
 
 def _print_project(found: dict[str, Any], io: IO) -> None:
     print(f"{found['project']}: {found['messages_waiting']} message(s) for a run, {found['messages_for_user']} for the user", file=io.out)
+    if found["notice"]:
+        print(found["notice"], file=io.out)
     run = found["last_run"]
     if run is None:
         print("no run yet", file=io.out)
@@ -712,6 +741,8 @@ def run_status(arg: str | None, *, as_json: bool, io: IO, prog: str) -> int:
         else:
             other = find_other_profile(project_dir)
             text = f"missing (profile at {other})" if other else "missing"
+        if has_draft(project_dir):
+            text += ", a draft waits for review"
         rows.append((name, last_orchestration(project_dir) or "-", text))
     width = max(len(r[0]) for r in rows + [("project", "", "")])
     lwidth = max(len(r[1]) for r in rows + [("", "last orchestration", "")])

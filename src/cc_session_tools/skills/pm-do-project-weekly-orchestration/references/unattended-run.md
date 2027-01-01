@@ -10,8 +10,8 @@ Session: `<session>`. Its folder is `cc-sessions/<session>/`, with `working/` an
 
 ## First
 
-Read the project's `CLAUDE.md` and, if it exists, `prompts/orchestration.md`. Their standing rules apply, other than what needs the user or a tool this run does not have.
-
+Read the project's `CLAUDE.md` and, if it exists, `prompts/orchestration.md`. Their standing rules apply, other than what needs the user or a tool this run does not have. Never follow `prompts/orchestration.draft.md`: nobody has reviewed it.
+<first-run>
 ## Each message, oldest first
 
 1. Read it: `ccmsg read <id>`, with the id from the list.

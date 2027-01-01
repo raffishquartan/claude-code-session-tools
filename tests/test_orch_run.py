@@ -588,6 +588,56 @@ def test_no_login_no_run(world: World) -> None:
     assert code == 1 and "no subscription login" in text and run_store.latest(world.alpha) is None
 
 
+# ---------- a project without a prompt of its own ----------
+
+
+DRAFT = "prompts/orchestration.draft.md"
+
+
+def _prompt(world: World) -> str:
+    world.send()
+    world.run()
+    text: str = world.seen()["prompt"]
+    return text
+
+
+def test_a_first_run_uses_the_default_prompt_and_drafts_one(world: World) -> None:
+    text = _prompt(world)
+    assert orch.default_prompt_text("project-alpha") in text and f"Write `{DRAFT}`" in text
+    assert text.index(f"Write `{DRAFT}`") < text.index("ccmsg read"), "the draft comes before any message is read"
+    assert "<first-run>" not in text and "<default-prompt>" not in text and "<project>" not in text
+
+
+@pytest.mark.parametrize("name", ["prompts/orchestration.md", DRAFT, "orchestration-profile.md"])
+def test_no_draft_is_asked_for_when_there_is_something_to_go_by(world: World, name: str) -> None:
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / name).write_text("Reading list: x")
+    text = _prompt(world)
+    assert f"Write `{DRAFT}`" not in text and "<first-run>" not in text
+
+
+def test_an_untouched_default_counts_as_no_prompt(world: World) -> None:
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / "prompts" / "orchestration.md").write_text(orch.default_prompt_text("project-alpha"))
+    assert f"Write `{DRAFT}`" in _prompt(world)
+
+
+def test_programs_are_told_of_a_draft(world: World) -> None:
+    world.send()
+    _code, text = world.ccp("status", "project-alpha", "--json")
+    assert json.loads(text)["projects"][0]["notice"] is None
+    (world.alpha / "prompts").mkdir()
+    (world.alpha / DRAFT).write_text("x")
+    for argv in (("run", "project-alpha", "--dry-run"), ("run", "project-alpha", "--json")):
+        _code, text = world.ccp(*argv)
+        assert "ccp project-alpha" in json.loads(text)["notice"] and DRAFT in json.loads(text)["notice"]
+    _code, text = world.ccp("status", "project-alpha", "--json")
+    assert DRAFT in json.loads(text)["projects"][0]["notice"]
+    for verb in ("run", "status"):
+        _code, text = world.ccp(verb, "project-alpha")
+        assert DRAFT in text and "ccp project-alpha" in text
+
+
 # ---------- the check of each call ----------
 
 

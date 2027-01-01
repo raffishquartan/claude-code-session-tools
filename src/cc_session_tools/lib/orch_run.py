@@ -35,7 +35,10 @@ from typing import Any
 from cc_session_tools.lib import run_limits, run_store, sessions_db
 from cc_session_tools.lib.messaging import repository, store
 from cc_session_tools.lib.messaging.message import Message
-from cc_session_tools.lib.orch import ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, skill_reference
+from cc_session_tools.lib.orch import (
+    ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, default_prompt_text, find_other_profile, has_draft, has_own_prompt,
+    skill_reference,
+)
 from cc_session_tools.lib.run_store import RUN_ENV_VAR, Run, RunMessage
 
 BUDGET_ENV = "CCST_RUN_BUDGET_USD"
@@ -215,11 +218,19 @@ def run_environment(run: Run) -> dict[str, str]:
     return env
 
 
+def _first_run_text(project_dir: Path) -> str:
+    """For a project that says nowhere how it is orchestrated: use the default, and draft a prompt for the user to review."""
+    if has_own_prompt(project_dir) or has_draft(project_dir) or find_other_profile(project_dir):
+        return ""
+    text = skill_reference("unattended-first-run.md").read_text(encoding="utf-8")
+    return text.replace("<default-prompt>", default_prompt_text(project_dir.name).strip())
+
+
 def prompt_text(run: Run) -> str:
     """The prompt. It holds ids only: no text of a message or a file."""
     text = skill_reference("unattended-run.md").read_text(encoding="utf-8")
     values = {
-        "<project>": run.project_dir.name, "<session>": run.session, "<session-id>": run.run_id,
+        "<first-run>": _first_run_text(run.project_dir), "<project>": run.project_dir.name, "<session>": run.session, "<session-id>": run.run_id,
         "<message-ids>": "\n".join(f"- {m.message_id}" for m in run.messages),
     }
     for name, value in values.items():

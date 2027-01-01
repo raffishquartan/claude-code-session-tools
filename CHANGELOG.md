@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.23.0] - 2027-01-01
+
+### Changed
+
+- **The first `ccp PROJECT` in a project writes its orchestration prompt with you.** The session reviews how the project already works (its `CLAUDE.md`, recent
+  sessions, mirror skills, scheduled jobs), proposes a prompt, writes `prompts/orchestration.md` when you agree, and goes straight on with the
+  orchestration. `ccp` used to offer an empty default. This also applies to a project whose prompt is the untouched default.
+
+### Added
+
+- `ccp run` in a project without a prompt works by the default and leaves a proposal in `prompts/orchestration.draft.md`. Nothing follows it until you have
+  reviewed it: `ccp`, `ccp run`, `ccp status` and the JSON field `notice` say that it waits. See "The first orchestration" in
+  `docs/orchestration-command.md`.
+
 ## [6.22.0] - 2027-01-01
 
 ### Added
