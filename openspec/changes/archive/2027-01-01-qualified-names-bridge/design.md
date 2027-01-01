@@ -28,6 +28,12 @@ seeds of record ids, mutes and messages use the bare name. This release must not
   shown, so that it stays one line.
 - **Tests read the commands from the parsers.** Each argument whose name contains `project`, other than a path option, is run in all forms.
 
+- **Printed advice keeps bare names for now.** Commands shown by hooks, `ccst doctor`, messages, the bundled `CLAUDE.md` section and the `pm-*` skills
+  work with the extra line in 6.24.0. They move to qualified names in 6.26.0, before 7.0.0 refuses bare ones.
+- **What the review after the build changed.** A link to the repo of the same name is a recipient again; a root that cannot be read stops nothing else;
+  the line of `claude-code-usage` says that a bare name counts every folder of that name; `ccmsg deliver` reads the same messages for both forms, so
+  `--partition` alone says where else to look. The main specs hold these rules.
+
 ## Risks / Trade-offs
 
 - A program that reads stderr together with stdout sees one more line → only for bare names; the qualified form is silent.

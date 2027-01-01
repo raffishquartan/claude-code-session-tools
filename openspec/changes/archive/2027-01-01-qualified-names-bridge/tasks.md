@@ -14,5 +14,6 @@
 
 ## 3. Documentation and release
 
-- [x] 3.1 README, orchestration guide, project records guide, `send-session-message`, bundled `CLAUDE.md` section
+- [x] 3.1 README, orchestration guide, project records guide, `send-session-message`, `analyse-cc-usage`. The bundled
+      `CLAUDE.md` section, the `pm-*` skills and the commands that hooks, doctor and messages print follow in 6.26.0
 - [x] 3.2 CHANGELOG, version 6.24.0 and `uv.lock`

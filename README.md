@@ -1293,13 +1293,15 @@ flag.
 name. `ccst projects list` shows them all.
 
 - A name without its kind works as before, and the command prints one line on stderr with the qualified command to use instead.
-  A later major version will refuse it.
+  A later major version will refuse it. In `claude-code-usage` a bare name counts every folder of that name, wherever it is.
 - Only projects have records (`ccst pdata`, `ccst pm`) and weekly orchestration (`ccp`) at present; repos follow in a later release.
 
 | Message | Cause and fix |
 | --- | --- |
 | `... does not say whether it is a project or a repo` | The name has no kind. It was read as the line says; use the command it prints |
 | `... is a repo, and repos get records in a later release` | Record commands take projects only. Nothing was made |
+| `cannot read ...` (`ccst projects list`, exit 1) | The list lacks the folders of that root. Give your terminal access to it |
+| `... is a link to ..., so no session gets messages for it` | Send to the folder that the message names |
 | `there is no project:...` | Spell the name as the folder is, also in upper and lower case: `ccst projects list` |
 | `there is no project:..., only repo:...` | To start a new project of that name: `ccst pdata init --project project:<name>` |
 | `no project and no repo is called ...` (`ccmsg`) | No folder has the name, so nobody would get the message. Check it with `ccst projects list` |
