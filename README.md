@@ -236,7 +236,7 @@ Name the folder (`rg <text> cc-sessions`), or search session notes with `ccs --c
 | --- | --- |
 | `git:ignore` FAIL: the block is `missing`, `old` or `edited by hand` | `ccst install-everything --apply` |
 | `git:ignore` WARN: `git reads another ignore file in ...` | copy the block into the file that `git -C <folder> config --show-origin core.excludesFile` names, or add `cc-sessions/` to that folder's `.gitignore` |
-| `git:ignored-but-tracked` WARN, or install: a folder was `not checked` | `git -C <folder> status` says why. For `dubious ownership`, follow git's advice if you trust the folder |
+| `git:ignored-but-tracked` WARN, or install: a folder was `not checked` | `git -C <folder> status` says why. For `dubious ownership`, follow git's advice if you trust the folder. For a root that is not there, connect its drive or correct `CLAUDE_SESSION_TOOLS_REPO_ROOT` |
 | `another ccst is changing the file (<lock file> held by live pid <pid>)` | run it again. If the message stays, look at that process with `ps -p <pid>`: when it is not a `ccst`, a crash left the lock file behind and its number now belongs to another program. You may then delete the lock file that the message names |
 | `... keeps changing while ccst updates it` | wait until the other program has finished, then run `ccst git-ignore install --apply` |
 | `git is too old ...` | update git to 2.26 or later |

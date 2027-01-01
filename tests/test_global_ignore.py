@@ -654,6 +654,15 @@ def test_a_root_that_cannot_be_listed_is_named_and_the_other_is_still_checked(ho
     assert str(locked_root) in result.reason and str(repo) in result.reason
 
 
+def test_a_repos_root_that_is_not_there_is_named(home: Path, default: Path, steps: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on a drive that is not mounted: its repositories are unknown, not none."""
+    gone = home / "drive" / "repos"
+    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_REPO_ROOT", str(gone))
+    assert any("not checked" in line and str(gone) in line for line in _install_everything().splitlines())
+    result = _check("git:ignored-but-tracked")
+    assert result.status is Status.WARN and str(gone) in result.reason
+
+
 @pytest.mark.parametrize("apply", [True, False])
 def test_a_repository_that_git_refuses_is_named_as_not_checked(
     home: Path, default: Path, steps: None, monkeypatch: pytest.MonkeyPatch, apply: bool,
