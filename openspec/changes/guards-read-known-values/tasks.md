@@ -1,8 +1,8 @@
 ## 1. Known values
 
-- [x] 1.1 `hooks/known_values.py`; tests for values set once, chained, looped, set twice, read, evaluated and sourced
+- [x] 1.1 `hooks/known_values.py`; tests for every way found to make a value uncertain
 - [x] 1.2 The gate uses them for written paths; tests for both sides, including the gap with the folder in a variable
-- [x] 1.3 `bash-hard-deny` uses them for `./$h` over script names
+- [x] 1.3 `bash-hard-deny` reads each script of a loop that runs `./$h`
 
 ## 2. What is not a mention of a delete
 

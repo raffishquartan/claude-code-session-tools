@@ -195,7 +195,7 @@ from hooks.hard_deny_code import (
     reader_program,
     word_is_line_fed,
 )
-from hooks.known_values import known_values
+from hooks.known_values import looped_scripts
 from hooks.hard_deny_git import (
     FORCE_DELETE,
     FORCE_DELETE_MESSAGE,
@@ -284,6 +284,7 @@ from hooks.hard_deny_scan_types import (
     _NON_WRITERS,
     _NO_FOLLOW_VERBS,
     _NestedCommand,
+    _HEREDOC_DELETE_MENTION_RE,
     _OPAQUE_DELETE_MENTION_RE,
     _OPAQUE_RUNNERS,
     _PLAIN_OPS_RE,
@@ -1343,17 +1344,39 @@ def _scan_simple(
     scan.runs_code = scan.runs_code or ran_code_before
 
 
-_DOCUMENT_RE = re.compile(r"[\w.-]+\.(?:md|txt)")
+_DOCUMENT_RE = re.compile(r"[\w.-]+\.md", re.IGNORECASE)
+_DOCUMENT_READERS = frozenset({"cat", "grep", "head", "tail", "wc", "ls"})
 
 
 def _document_written(cmd: SimpleCommand) -> str:
-    """The name of the Markdown or text file that `cat > FILE <<EOF` writes, or an empty string."""
+    """The name of the Markdown file that `cat > FILE <<EOF` writes, or an empty string."""
     outputs = [(op, target) for op, target in cmd.redirects if not op.startswith("<<")]
     if [w.value for w in cmd.words] != ["cat"] or len(outputs) != 1 or cmd.terminator in _PIPES:
         return ""
     op, target = outputs[0]
     name = target.value.rsplit("/", 1)[-1]
     return name.casefold() if op in (">", ">>", ">|") and _DOCUMENT_RE.fullmatch(name) else ""
+
+
+def _only_writes_documents(command: str, scan: _Scan, cwd: str | None) -> bool:
+    """True if nothing in the line can run a document it writes: apart from commands that print a file, no
+    other command holds its name or `.md`, none makes a link, and no document is a link already."""
+    if any(e.kind == "pattern" for e in scan.executions) or "ln" in scan.command_names:
+        return False
+    marks = {".md", *(name.removesuffix(".md") for name in scan.documents)}
+    for cmd in split_commands(command):
+        if _document_written(cmd):
+            target = next(w for op, w in cmd.redirects if not op.startswith("<<"))
+            if os.path.islink(os.path.join(cwd or "", os.path.expanduser(target.value))):
+                return False
+            continue
+        if cmd.words and cmd.words[0].value in _DOCUMENT_READERS and cmd.terminator not in _PIPES:
+            continue
+        words = [*cmd.words, *cmd.herestrings, *(w for _, w in cmd.redirects)]
+        texts = [*(w.value for w in words), *(w.raw for w in words), *(d.body for d in cmd.heredocs)]
+        if any(mark in text.casefold() for mark in marks for text in texts):
+            return False
+    return True
 
 
 def _note_nested(cmd: SimpleCommand, cid: int, code_text: _CodeText) -> None:
@@ -1455,18 +1478,10 @@ def _zsh_group_end(words: tuple[Word, ...]) -> int | None:
     return None
 
 
-_SCRIPT_NAME_RE = re.compile(r"[\w.*?-]+\.(?:sh|bash|zsh|bats|py)")
-
-
 def _dynamic_name_patterns(head: Word, scan: _Scan) -> list[str]:
     """Name patterns a computed command word can match: today's pattern, plus `*` for a brace
     word, plus the literal value written out (whole and up to its first blank) or `*` when the
-    value cannot be known (D11). `./$h` in a loop over script names can only be one of them."""
-    if "/" in head.value:
-        values = known_values(head, scan.names, scan.command)
-        scripts = [os.path.basename(v) for v in values or ()]
-        if scripts and all(_SCRIPT_NAME_RE.fullmatch(name) for name in scripts):
-            return scripts
+    value cannot be known (D11)."""
     patterns = [os.path.basename(head.value).replace(DYNAMIC, "*")]
     if head.brace:
         return [*patterns, "*"]
@@ -2059,6 +2074,11 @@ def _scan_command(
             # `$C dir`, `rm${IFS}x`, `/bin/r[m]`, `{rm,-rf,x}`: the shell decides
             # the command name at run time.
             scan.opacity.append(_DYNAMIC_COMMAND_WORD)
+            scripts = looped_scripts(head, scan.command, scan.ctx.cwd if scan.ctx else None)
+            if scripts:
+                # Each is read like a script named in full.
+                scan.executions += [_Exec(path, cid, "exact", "path", feed) for path in scripts]
+                return
             patterns = _dynamic_name_patterns(head, scan)
             if any(fnmatch.fnmatchcase(verb, p) for p in patterns for verb in _DELETE_VERBS):
                 scan.unresolvable.append(_DYNAMIC_COMMAND_WORD)
@@ -3185,10 +3205,10 @@ def _scan_whole(command: str, ctx: HookContext | None = None) -> _Scan:
     if _function_runs_pipe(scan):
         scan.unreadable.append(_UNREADABLE_STDIN)
     # A data heredoc next to something that runs code may be a script written and run.
-    runs_a_document = any(
-        e.kind == "pattern" or os.path.basename(e.path).casefold() in scan.documents for e in scan.executions
-    )
-    if scan.runs_code and (scan.data_heredoc or (scan.documents and runs_a_document)):
+    if scan.runs_code and (
+        scan.data_heredoc
+        or (scan.documents and not _only_writes_documents(command, scan, ctx.cwd if ctx else None))
+    ):
         scan.opacity.append(_OPAQUE_DATA_HEREDOC)
     return scan
 
@@ -3253,7 +3273,10 @@ def _check_parsed_deletes(command: str, ctx: HookContext, scan: _Scan) -> Denial
         own_words = runner_own_words(command)
         if own_words is not None:
             mention_text = "\n".join(own_words)
-    mention = _OPAQUE_DELETE_MENTION_RE.search(mention_text) if scan.opaque else None
+    mention_re = (
+        _HEREDOC_DELETE_MENTION_RE if set(scan.opacity) == {_OPAQUE_DATA_HEREDOC} else _OPAQUE_DELETE_MENTION_RE
+    )
+    mention = mention_re.search(mention_text) if scan.opaque else None
     if mention is None and any(
         f"{_OPAQUE_RUNNER_PREFIX}{name}" in scan.opacity for name in LANGUAGE_RUNNERS
     ):
@@ -3878,7 +3901,9 @@ def main(argv: list[str] | None = None) -> int:
             return _answer_unreviewed(str(exc), bash_security_review.unavailable_policy())
     except Exception as exc:  # noqa: BLE001 - a broken review is an unavailable one
         print(f"[security review unavailable: {type(exc).__name__}]", file=sys.stderr)
-        return _answer_unreviewed(type(exc).__name__, "ask")
+        # The module that reads the setting may be what is broken.
+        policy = os.environ.get("CCST_REVIEW_UNAVAILABLE", "").strip().lower()
+        return _answer_unreviewed(type(exc).__name__, policy)
 
     # ALLOW: everything else. Return JSON with permissionDecision to skip the
     # permission prompt for compound/piped commands that do not match individual

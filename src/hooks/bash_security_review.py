@@ -483,6 +483,8 @@ def run(stdin_text: str) -> int:
         hi = parse_input(stdin_text)
         blocked = _block_message(hi, "the security review broke on this command") if hi else None
         if blocked is None:
+            if _blocking():
+                return 0  # a code approved it
             raise ReviewUnavailable(type(e).__name__) from e
         sys.stderr.write(blocked + "\n")
         return 2
@@ -714,6 +716,8 @@ def _review(stdin_text: str) -> int:
         _update_allowlist(script_ref, script_content, script_entry, verdict=verdict)
 
     _bounded(record)
+    if verdict not in _VERDICTS and not _blocking():
+        raise ReviewUnavailable("the answer holds no verdict")
     return 0 if blocked is None else 2
 
 

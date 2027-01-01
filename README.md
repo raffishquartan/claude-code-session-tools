@@ -519,7 +519,7 @@ CCST installs hooks that sit in front of what Claude does. They are on by defaul
   and `ccst telemetry recover <hash>` finds a refused command in its session transcript.
   **Security review.** What the rules allow, the same hook then reviews in tiers: a fast
   allowlist and command cache, read-only pre-filters and heuristics, and a model call only for
-  anything unusual. When the review gives no verdict (no model, a timeout, an error), Claude Code asks you
+  anything unusual. When the review gives no verdict (no model, a timeout, an error, an unclear answer), Claude Code asks you
   whether the command may run. Set `CCST_REVIEW_UNAVAILABLE` to `allow` to let it run or to `block` to
   refuse it; a run with nobody to ask (`claude -p`) treats the question as a refusal. To let a `dangerous`
   verdict (or an unreadable one, or a broken review) block, set `CCST_REVIEW_BLOCK=1` in the `env` section of `~/.claude/settings.json`; the refusal

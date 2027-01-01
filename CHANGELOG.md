@@ -11,17 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **A command the security review could not check is put to you.** It ran without a word before. `CCST_REVIEW_UNAVAILABLE=allow` restores
+- **A command the security review could not check, or gave no verdict on, is put to you.** It ran without a word before. `CCST_REVIEW_UNAVAILABLE=allow` restores
   that, and `block` refuses the command. A run with nobody to ask (`claude -p`) treats the question as a refusal.
 - `ccst doctor` shows what the security review does, as `bash-hard-deny:security-review`.
 
 ### Fixed
 
-- `bash-hard-deny` no longer refuses a line because a file's name holds a delete word (`calendar-delete-list.sh`), because `xargs` feeds a program
-  that only prints, because it writes a Markdown or text file that names a delete, or because it loops over scripts (`./$h`).
-- The gate reads a path through a variable the line sets itself, so `$D/notes.md` no longer needs a code because the line mentions a settings
-  file.
-- **`D=~/.claude; echo {} > $D/settings.json` needs a code.** The gate did not see it.
+- `bash-hard-deny` no longer refuses a line that writes a heredoc and runs code because a file's name holds a delete word
+  (`calendar-delete-list.sh`), because `xargs` feeds a program that only prints, or because a Markdown file it writes names a delete. A loop
+  over the scripts of the current folder (`./$h`) is allowed when none of them deletes.
+- The gate reads a path through a variable that the line sets at its start, so `$D/notes.md` no longer needs a code because the line mentions a
+  settings file.
+- **`D=~/.claude; echo {} > $D/settings.json` needs a code**, as do a link to that folder and `~/.CLAUDE`. The gate did not see them.
 - The security review no longer runs into the hook's time limit when a database is locked.
 
 ## [6.19.0] - 2027-01-01

@@ -204,3 +204,26 @@ def test_blocking_makes_a_failed_hook_block(env: dict[str, str]) -> None:
     }
     merged, changed = set_gate_failure_mode(settings)
     assert changed and merged["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
+
+
+@pytest.mark.parametrize(("policy", "code", "decision"), [("ask", 0, "ask"), ("allow", 0, "allow"), ("block", 2, "")])
+def test_an_answer_without_a_verdict_is_an_unavailable_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], reviews: list[str],
+    policy: str, code: int, decision: str,
+) -> None:
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", policy)
+    monkeypatch.setattr(bash_security_review, "call_claude", lambda *_a, **_k: ("SUMMARY: cut off", None))
+    assert _hook(tmp_path, monkeypatch) == code
+    out = capsys.readouterr().out
+    assert (json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "") == decision
+
+
+def test_a_review_that_cannot_start_follows_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reviews: list[str]
+) -> None:
+    def broken(_: str) -> int:
+        raise ImportError("half an upgrade")
+
+    monkeypatch.setattr(bash_security_review, "run", broken)
+    monkeypatch.setenv("CCST_REVIEW_UNAVAILABLE", "block")
+    assert _hook(tmp_path, monkeypatch) == 2

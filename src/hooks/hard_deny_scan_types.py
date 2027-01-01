@@ -347,7 +347,7 @@ class _Scan:
     functions: set[str] = field(default_factory=set)
     piped_names: set[str] = field(default_factory=set)
     reads_inherited_stdin: bool = False
-    # Names of the Markdown and text files the line writes from a heredoc.
+    # Names of the Markdown files the line writes from a heredoc.
     documents: set[str] = field(default_factory=set)
     # The whole command line, for hooks.known_values.
     command: str = ""
@@ -368,20 +368,28 @@ class _Scan:
         return bool(self.unresolvable)
 
 
-# A verb that only begins a file's name (`rm-old.md`, `unlink.py`) is not a mention.
 _DELETE_VERB_MENTION_RE = re.compile(
-    r"\b(" + "|".join(sorted(_DELETE_VERBS, key=len, reverse=True))
-    + r")\b(?!(?:-[\w-]+)?\.(?:md|txt|sh|bash|zsh|bats|py|json|ya?ml|toml|html)\b)", re.IGNORECASE
+    r"\b(" + "|".join(sorted(_DELETE_VERBS, key=len, reverse=True)) + r")\b", re.IGNORECASE
 )
-# `xargs` handing words to a program that only prints them or facts about them.
-_XARGS_PRINTS = r"(?:\s+-(?:0|r|t|[nPL]\s*\d+))*\s+(?:basename|dirname|wc|stat|file|readlink|realpath)\b(?![/.-])"
 # What an opaque or unparseable command must not mention: a delete verb, a find
 # delete action, xargs, or an inline-script delete call.
 _OPAQUE_DELETE_MENTION_RE = re.compile(
     _DELETE_VERB_MENTION_RE.pattern
-    # Not inside a file's name, as in `calendar-delete-list.sh`; `--delete` counts.
-    + r"|(?<![\w./])-{1,2}delete\b(?!-)|-exec(dir)?\b|-ok(dir)?\b|\bxargs\b(?!" + _XARGS_PRINTS + ")"
+    + r"|-delete\b|-exec(dir)?\b|-ok(dir)?\b|\bxargs\b"
     + r"|os\.remove|os\.unlink|os\.rmdir|shutil\.rmtree|unlinkSync|rmdirSync|rmSync"
     + r"|\.unlink\(|\.rmdir\(|\bunlink\(|\bsystem\(|\bDeno\.remove",
+    re.IGNORECASE,
+)
+# The same, for a line that is opaque only because it writes a heredoc and runs code. There a verb that begins a
+# file's name (`rm-old.md`), `-delete` inside one, and `xargs` with a program that only prints are no mentions.
+_XARGS_PRINTS = r"(?:\s+-(?:0|r|t|[nPL]\s*\d+))*\s+(?:basename|dirname|wc|stat|file|readlink|realpath)(?=[\s|;&)]|$)"
+_HEREDOC_DELETE_MENTION_RE = re.compile(
+    _OPAQUE_DELETE_MENTION_RE.pattern
+    .replace(
+        _DELETE_VERB_MENTION_RE.pattern,
+        _DELETE_VERB_MENTION_RE.pattern + r"(?!(?:-[\w-]+)?\.(?:md|txt|sh|bash|zsh|bats|py|json|ya?ml|toml|html)\b)",
+    )
+    .replace(r"|-delete\b", r"|(?<![\w./])-{1,2}delete\b(?!-)")
+    .replace(r"\bxargs\b", r"\bxargs\b(?!" + _XARGS_PRINTS + ")"),
     re.IGNORECASE,
 )

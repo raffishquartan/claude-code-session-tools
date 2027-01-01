@@ -25,7 +25,7 @@ from hooks.hard_deny_arguments import GIT_VALUE_OPTS
 from hooks.hard_deny_git import _spelled
 from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
-from hooks.known_values import known_values
+from hooks.known_values import known_value
 from hooks.shell_parse import DYNAMIC, Word
 
 PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
@@ -701,11 +701,14 @@ _CONFIG_FILE_RE = re.compile(
     r"/\.claude/(settings(\.local)?\.json$|hooks(/|$))"
     r"|/\.config/git/hooks(/|$)"
     r"|/\.config/ccst/(gate-required\.json$|git-hooks(/|$))"
-    r"|/\.local/share/claude/gate\.db"
+    r"|/\.local/share/claude/gate\.db",
+    re.IGNORECASE,  # as the usual file systems of macOS and Windows do
 )
 # Folders that hold those files: removing, moving or copying over one takes them with it.
-_CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/share/claude)/?$")
-_CONFIG_FOLDER_MENTION_RE = re.compile(r"\.claude\b|\.config/git\b|\.config/ccst\b|\.local/share/claude\b")
+_CONFIG_FOLDER_RE = re.compile(r"/(\.claude|\.config/git|\.config/ccst|\.local/share/claude)/?$", re.IGNORECASE)
+_CONFIG_FOLDER_MENTION_RE = re.compile(
+    r"\.claude\b|\.config/git\b|\.config/ccst\b|\.local/share/claude\b", re.IGNORECASE
+)
 # The files named in code, where the path may be put together from parts.
 _CONFIG_MENTION_RE = re.compile(
     r"""\.claude['"]?\s*[/,)]+\s*['"]?(settings|hooks)|gate-required\.json|gate\.db|ccst/git-hooks|config/git/hooks"""
@@ -745,7 +748,11 @@ def _starts_claude_without_gate(name: str, values: list[str], command: str) -> b
 
 
 def is_gate_config(path: str, folder: str | None) -> bool:
-    return _CONFIG_FILE_RE.search(_join(folder, path)) is not None
+    """True if *path* is one of the gate's files, by name or through a link."""
+    joined = _join(folder, path)
+    if _CONFIG_FILE_RE.search(joined):
+        return True
+    return DYNAMIC not in joined and _CONFIG_FILE_RE.search(os.path.realpath(joined)) is not None
 
 
 def _written_words(name: str, args: tuple[Word, ...]) -> list[Word]:
@@ -774,15 +781,18 @@ def _written_words(name: str, args: tuple[Word, ...]) -> list[Word]:
 def _writes_gate_config(written: Sequence[Word], folder: str | None, scan: _Scan) -> bool:
     """True if a written path is one of the gate's files, or cannot be known in a line that names one."""
     for word in written:
-        values = None if word.has_glob else known_values(word, scan.names, scan.command)
-        if any(is_gate_config(value, folder) for value in values or (word.value,)):
+        if is_gate_config(word.value, folder):
             return True
-        unknown = values is None or any(c in value for value in values for c in "*?[")
-        if unknown and _CONFIG_MENTION_RE.search(scan.command):
+        value = known_value(word, scan.command)
+        if value is not None:
+            if is_gate_config(value, folder):
+                return True
+            continue
+        if _CONFIG_MENTION_RE.search(scan.command):
             return True
-        # `$D/settings.json`, where the line names a folder that $D could be.
+        # `$D/settings.json`, where the line names a folder that $D could be, and `~/.claude/$F`.
         ending = word.value.rpartition(DYNAMIC)[2]
-        if unknown and any(
+        if (DYNAMIC in word.value and _CONFIG_FOLDER_RE.search(word.value.partition(DYNAMIC)[0])) or any(
             _CONFIG_FILE_RE.search(f"/{found}{ending}") for found in _CONFIG_FOLDER_MENTION_RE.findall(scan.command)
         ):
             return True
@@ -793,11 +803,14 @@ def _file_actions(name: str, args: tuple[Word, ...], folder: str | None, scan: _
     """True if program *name* changes one of the gate's files."""
     if _writes_gate_config(_written_words(name, args), folder, scan):
         return True
-    args = tuple(
-        replace(w, value=values[0])
-        if w.expansions and (values := known_values(w, scan.names, scan.command)) and len(values) == 1 else w
-        for w in args
+    known = tuple(
+        w if (value := known_value(w, scan.command)) is None else replace(w, value=value) for w in args
     )
+    return _moves_gate_config(name, args, folder) or _moves_gate_config(name, known, folder)
+
+
+def _moves_gate_config(name: str, args: tuple[Word, ...], folder: str | None) -> bool:
+    """True if program *name* copies over, moves or removes one of the gate's files or folders."""
     words = [w for w in args if not w.value.startswith("-")]
     if name in _COPIERS and len(words) > 1:
         destination = _join(folder, words[-1].value)

@@ -9,6 +9,10 @@ retry with a heavier invocation.
 - **WHEN** the review child exits non-zero
 - **THEN** stderr shows `[security review unavailable: ...]`, the hook exits 0 with the decision `ask`, and telemetry records verdict `unavailable`
 
+#### Scenario: no verdict
+- **WHEN** the review's answer holds no verdict and `CCST_REVIEW_BLOCK` is not set
+- **THEN** it counts as unavailable
+
 #### Scenario: set to allow
 - **WHEN** the review times out and `CCST_REVIEW_UNAVAILABLE=allow`
 - **THEN** the command is allowed

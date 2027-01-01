@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from hooks.shell_names import ASSIGNMENT_RE, PREFIX_KEYWORDS
 from hooks.shell_parse import DYNAMIC, Expansion, SimpleCommand, Word
@@ -53,20 +53,17 @@ class NameInfo:
     ifs_assigned: bool = False
     # Loop variables over literal words (globs kept as patterns): name -> the words.
     loop_values: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # Names given a value built from other variables: name -> the value (see hooks.known_values).
-    built: dict[str, Word] = field(default_factory=dict)
 
     def copy(self) -> NameInfo:
         return NameInfo(
             set(self.fed), set(self.assigned), dict(self.literal), self.ifs_assigned,
-            dict(self.loop_values), dict(self.built),
+            dict(self.loop_values),
         )
 
     def merge(self, other: NameInfo) -> None:
         self.fed |= other.fed
         self.assigned |= other.assigned
         self.loop_values.update(other.loop_values)
-        self.built.update(other.built)
         for name, value in other.literal.items():
             if name in self.literal and self.literal[name] != value:
                 del self.literal[name]
@@ -128,8 +125,6 @@ def analyse_names(commands: list[SimpleCommand]) -> NameInfo:
                 info.ifs_assigned = info.ifs_assigned or var == "IFS"
                 if word.dynamic or word.has_glob or word.brace:
                     nonliteral.add(var)
-                    if not word.has_glob:
-                        info.built[var] = replace(word, value=word.value[match.end():])
                     if _MKTEMP_RE.match(word.raw):
                         continue  # a fresh temporary path, never a name the line chose
                     if any(

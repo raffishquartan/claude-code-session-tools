@@ -5,21 +5,27 @@ gate file needed a code. `bash-hard-deny` searches the whole text of a line it c
 
 ## Decisions
 
-**D1. A value is known only when nothing can change it.** The variable is set exactly once in the whole text of the line (nested code
-included), is not already in the environment, is not filled by `read` or similar, and the line has no `eval`, `source` or `.`. A value may be built
-from other known values. Loop variables have every value of the loop, at most 50. Anything else is unknown, and treated as before.
+**D1. A value is known only in the plainest shape.** The line begins with `NAME=value` statements, and after them the name appears only as
+`$NAME` or `${NAME}`. The value has no blanks, globs, colons or braces, and the line holds no command that can change a variable without
+naming it (`eval`, `source`, `read`, `unset`, `typeset`, `ln`, ...). Everything else is unknown, and treated as before. The first version listed what
+makes a value unknown. A security review found more than thirty lines that this list missed, so the rule now lists what is allowed.
 
-**D2. An unknown written path is a gate file when its ending fits.** `$D/settings.json` counts when the line names a folder that `$D`
-could be, such as `~/.claude`. Before, only a line with the whole path written in one piece counted.
+**D2. The path as written is always checked too.** `~/.claude/hooks/$D` is a gate file whatever `D` is. An unknown path is a gate file when
+the line names one, or when its ending fits a folder that the line names. Paths are compared without regard to case, and through links.
 
-**D3. File names, not words.** The exceptions are tied to the shape of a file name: the verb begins the name and a known ending follows, or
-`-delete` stands inside a word. `rm x.md` and `--delete` still count. So does every call in code, such as `os.unlink(...)`.
+**D3. File names are only forgiven next to a heredoc.** When a line is suspect only because it writes a heredoc and runs code, a verb that
+begins a file's name, `-delete` inside a name, and `xargs` with a program that prints are no mentions. In any other line that cannot be read,
+the ending can be cut off again (`$X:r` in zsh), so the search stays as it was.
 
-**D4. Only `cat > NAME.md <<E` is a document.** Other heredocs stay suspect, because their text may be a script. A document that the line
-runs, by name or by a pattern that could match it, is suspect too.
+**D4. Only `cat > NAME.md <<E` is a document**, and only if no other command in the line holds its name or `.md`, apart from commands that print
+files. `.txt` files are out: `CMakeLists.txt` is code. A name that is already a link is out.
+
+**D4a. `./$h` is read script by script.** In a line that is one loop over script names in the current folder, the names and patterns are
+looked up, and each script is read like one named in full. Any other loop is refused as before.
 
 **D5. Unavailable means ask.** Blocking would stop all work when the model is down. Allowing hides that a check was skipped. An unknown
-value of the setting means ask. With `CCST_REVIEW_BLOCK=1`, a review that breaks still needs a code, as before.
+value of the setting means ask. An answer without a verdict counts as unavailable. With `CCST_REVIEW_BLOCK=1`, a review that breaks or gives no
+verdict still needs a code, as before.
 
 **D6. Records are written in a thread that is waited for one second.** A record lost to a locked database is worth less than the verdict. The
 model call is over 38 seconds after the review began, which leaves room to check a code and answer within 45 seconds.
@@ -33,4 +39,5 @@ model call is over 38 seconds after the review began, which leaves room to check
 ## Risks
 
 - A document could be run by a script the line also starts, without being named. That script was already able to read any file on disk.
+- The files that a loop matches are looked up before the line runs. A script that an earlier script of the loop writes is not read.
 - More commands prompt while the model is unreachable. That is the purpose, and `allow` turns it off.
