@@ -170,3 +170,18 @@ def test_typo_prompt_never_suggests_a_tag_without_a_label(fake_strict_root, caps
         prompts.maybe_correct_tag(cwd, "web-ux", input_fn=lambda: "n")
     err = capsys.readouterr().err
     assert "looks like a typo" not in err
+
+
+def test_no_typo_prompt_for_the_exact_name_of_another_project(fake_strict_root):
+    for name in ("home", "hope"):
+        (fake_strict_root / name).mkdir()
+    # Any prompt would call input_fn and fail here.
+    assert prompts.maybe_correct_tag(fake_strict_root / "home", "hope-server", input_fn=lambda: 1 / 0) == "hope-server"
+
+
+def test_a_typo_of_a_dashed_project_is_offered_beside_a_project_named_by_its_first_term(fake_strict_root):
+    for name in ("photo", "photo-archive"):
+        (fake_strict_root / name).mkdir()
+    cwd = fake_strict_root / "photo-archive"
+    assert prompts.maybe_correct_tag(cwd, "photo-archve-tidy", input_fn=lambda: "y") == "photo-archive-tidy"
+    assert prompts.maybe_correct_tag(cwd, "photo-tidy", input_fn=lambda: 1 / 0) == "photo-tidy"

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.15.1] - 2027-01-01
+
+### Fixed
+
+- `ccd` says so when a tag starts with the name of another project, or nearly does, and gives the tag to use if you do want that
+  label here. It only said what the tag must start with.
+- `ccd` no longer offers to correct a tag that starts with another project's exact name when that name is close to this project's.
+
 ## [6.15.0] - 2027-01-01
 
 ### Added

@@ -218,6 +218,10 @@ inside a project directory under one of your configured roots.
 empty `working/` and `out/` subdirectories. Tags use letters, digits and dashes. `--dry-run`
 shows what it would do; extra arguments are passed through to `claude`.
 
+In a project under your projects folder (`CLAUDE_SESSION_TOOLS_PROJ_ROOT`) the tag starts with the project's name, as in
+`garden-plant-list` in `garden`. `ccd` offers to add a missing name. A tag that starts with the name of another project is refused, with the
+tag to use if you do want that label here.
+
 ```sh
 ccd fix-login-bug
 # -> Claude Code, session 20261015-fix-login-bug (if today is 2026-10-15)
