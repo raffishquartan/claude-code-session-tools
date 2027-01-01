@@ -1301,6 +1301,8 @@ name. `ccst projects list` shows them all.
 | `... does not say whether it is a project or a repo` | The name has no kind. It was read as the line says; use the command it prints |
 | `... is a repo, and repos get records in a later release` | Record commands take projects only. Nothing was made |
 | `cannot read ...` (`ccst projects list`, exit 1) | The list lacks the folders of that root. Give your terminal access to it |
+| `cannot tell whether ...: ... cannot be read`, `cannot find ...` | A root cannot be read, so the name may be a repo's or a project's. Give access to the root, mount its drive or correct the variable; or write the kind, as the message says |
+| `not published: ... cannot be read` | The same for a store without a folder. It is published once the root can be read and no repo has the name |
 | `... is a link to ..., so no session gets messages for it` | Send to the folder that the message names |
 | `there is no project:...` | Spell the name as the folder is, also in upper and lower case: `ccst projects list` |
 | `there is no project:..., only repo:...` | To start a new project of that name: `ccst pdata init --project project:<name>` |
