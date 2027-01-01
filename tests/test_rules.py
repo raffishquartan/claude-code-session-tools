@@ -221,15 +221,16 @@ class TestCheckSessionInit:
         ok, errors = rules.check_session_init((tmp_path / project).resolve(), tag)
         assert not ok and len(errors) == 1
         assert f"tag '{tag}' {says}, but this is project '{project}'" in errors[0]
-        assert f"run: ccd {project}-{tag}\n" in errors[0]
-        assert f"in '{other}', run ccd from" in errors[0]
+        assert f"use the tag '{project}-{tag}'" in errors[0]
+        assert f"in '{other}', start it from" in errors[0]
         assert rules.check_session_init((tmp_path / project).resolve(), f"{project}-{tag}")[0]
 
     def test_the_closest_then_the_longest_project_name_is_the_one_meant(self, tmp_path):
-        for name in ("sandbox", "photo", "photo-archive", "phot"):
+        for name in ("sandbox", "photo", "photo-archive", "phot", "not_a_project"):
             (tmp_path / name).mkdir()
         assert rules.other_project_named("photo-archive-x", tmp_path / "sandbox") == "photo-archive"
         assert rules.other_project_named("photo-x", tmp_path / "sandbox") == "photo"
+        assert rules.other_project_named("not_a_project-x", tmp_path / "sandbox") is None
 
     def test_a_tag_without_a_label_is_not_taken_for_another_project(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(tmp_path.resolve()))

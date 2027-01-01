@@ -220,7 +220,7 @@ shows what it would do; extra arguments are passed through to `claude`.
 
 In a project under your projects folder (`CLAUDE_SESSION_TOOLS_PROJ_ROOT`) the tag starts with the project's name, as in
 `garden-plant-list` in `garden`. `ccd` offers to add a missing name. A tag that starts with the name of another project is refused, with the
-command to run if you do want that label here.
+tag to use if you do want that label here.
 
 ```sh
 ccd fix-login-bug

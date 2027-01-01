@@ -108,7 +108,7 @@ def _print_dry_run_report(
     else:
         print("  validation:")
         for e in validation_errors:
-            print(f"    - {e}")
+            print("    - " + e.replace("\n", "\n      "))
     if api_key_mode:
         print(f"  api_key_label: {key_label or '(chosen at launch)'}")
     print(f"  launch_command: {shlex.join(cmd)}")

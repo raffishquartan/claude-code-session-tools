@@ -98,16 +98,18 @@ def leading_terms(tag: str, n_terms: int) -> str:
     return "-".join(tag.split("-", n_terms)[:n_terms])
 
 
-def other_project_named(tag_suffix: str, project_dir: Path) -> str | None:
-    """The project beside *project_dir* whose name the tag starts with, or nearly so: the closest one,
-    the longest name when several are as close."""
+def other_project_named(
+    tag_suffix: str, project_dir: Path, *, limit: int = OTHER_PROJECT_DISTANCE_LIMIT,
+) -> str | None:
+    """The project beside *project_dir* whose name the tag starts with, give or take *limit* letters: the
+    closest one, the longest name when several are as close."""
     near = [
         (distance(leading_terms(tag_suffix, name.count("-") + 1), name), -len(name), name)
         for name in (p.name for p in project_dir.parent.iterdir() if p.is_dir())
         if name != project_dir.name and PROJECT_NAME_STRICT_RE.fullmatch(name)
     ]
     closest = min(near, default=None)
-    return closest[2] if closest and closest[0] <= OTHER_PROJECT_DISTANCE_LIMIT else None
+    return closest[2] if closest and closest[0] <= limit else None
 
 
 def _other_project_error(tag_suffix: str, project_name: str, other: str) -> str:
@@ -115,8 +117,8 @@ def _other_project_error(tag_suffix: str, project_name: str, other: str) -> str:
     return (
         f"tag '{tag_suffix}' {starts} the name of another project ('{other}'), but this is "
         f"project '{project_name}'.\n"
-        f"If '{tag_suffix}' is the label you want, run: ccd {project_name}-{tag_suffix}\n"
-        f"If you meant to start a session in '{other}', run ccd from that project's folder."
+        f"If '{tag_suffix}' is the label you want, use the tag '{project_name}-{tag_suffix}'.\n"
+        f"If you meant to start a session in '{other}', start it from that project's folder."
     )
 
 

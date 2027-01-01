@@ -5,9 +5,11 @@ offer to add the project's name because the tag names another project, but the e
 
 ## What Changes
 
-- The refusal names the other project, says whether the tag starts with its name or only looks like it, and prints the command that starts
+- The refusal names the other project, says whether the tag starts with its name or only looks like it, and gives the tag that starts
   the session here with that label.
-- Dashed project names were tried in `ccd`, `ccmsg`, `ccst pdata`, `ccst pm` and `ccst orch`: all accept them. Nothing changes there. The new error
+- Another project's exact name is no longer offered as a typo of this project's name (`hope` in project `home`).
+- Dashed project names were tried in `ccd`, `ccmsg`, `ccst pdata`, `ccst pm` and `ccst orch`: all accept them, and nothing in
+  the code of `ccr`, `ccs`, `ccsched` or the `move-session` skill splits a name at a dash. Nothing changes there. The new error
   handles them on both sides.
 
 ## Capabilities
