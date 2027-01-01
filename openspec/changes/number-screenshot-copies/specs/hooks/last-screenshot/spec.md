@@ -25,7 +25,7 @@ The hook SHALL NOT replace or change any existing file. It SHALL reuse an existi
 name with identical content, and otherwise SHALL add the first free numeric suffix, starting at 2,
 before the file extension.
 
-#### Scenario: Same screenshot again in one message's number
+#### Scenario: Same screenshot again
 - **WHEN** `>lss` resolves a screenshot that was already copied under the same name
 - **THEN** no file is added and the context names the existing copy
 
