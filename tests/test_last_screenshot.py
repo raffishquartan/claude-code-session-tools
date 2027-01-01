@@ -304,7 +304,8 @@ _LINE = "#" * 70
 
 
 def _reply(text: str, **fields: object) -> dict[str, object]:
-    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}, **fields}
+    message = {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"}
+    return {"type": "assistant", "message": message, **fields}
 
 
 def _header(number: int) -> str:
@@ -326,6 +327,15 @@ def _transcript(folder: Path, *records: dict[str, object]) -> Path:
     ([_reply(_header(2)), _reply(f"As in:\n```\n{_header(9)}\n```\nand RESP40 - so")], 3),
     ([_reply(_header(2)), _reply(_header(9), isSidechain=True)], 3),
     ([_reply("Hello."), _reply("RESP is not a header")], None),
+    ([_reply(_header(2)), _reply(f"1. So:\n   ```text\n{_header(9)}\n   ```")], 3),
+    ([_reply(_header(2)), _reply(f"```\n```python\n{_header(9)}\n```")], 3),
+    ([_reply(_header(2)), _reply(f"````\n```\n{_header(9)}\n````\n{_header(3)}")], 4),
+    ([_reply(_header(2)), _reply(f"~~~\n{_header(9)}")], 3),
+    ([{"type": "assistant", "message": {"content": [{"type": "tool_use"}], "stop_reason": "tool_use"}}], 1),
+    ([_reply("A subagent's answer.", isSidechain=True)], 1),
+    ([{"type": "assistant", "message": {"content": _header(4)}}], 5),
+    ([_reply(_header(4)), {"type": "assistant", "note": "RESP"}, {"type": "assistant", "message": "RESP"},
+      {"type": "assistant", "message": {"content": None, "x": "RESP"}}, _reply(_header(5)) | {"message": {"content": ["RESP", {}]}}], 5),
 ])
 def test_the_number_is_the_one_the_reply_will_have(
     tmp_path: Path, records: list[dict[str, object]], number: int | None,

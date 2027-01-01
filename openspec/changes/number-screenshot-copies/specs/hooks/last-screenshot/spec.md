@@ -41,8 +41,8 @@ before the file extension.
 
 ### Requirement: Name the copy after the message
 The prefix SHALL be `lss-MESG<N>`, where N is one more than the highest number in a reply header in the session's transcript, or 1 when
-there is no reply yet. A reply header is a line of 70 `#` followed by a line that starts with `RESP<number> - `, in the text of an assistant
-reply, outside a code block and not from a subagent. When there are replies but no header, or the transcript cannot be read within 1 second, the
+there is no finished reply yet. A reply header is a line of 70 `#` followed by a line that starts with `RESP<number> - `, in the text of an assistant
+reply, outside a code block and not from a subagent. When there are finished replies but no header, or the transcript cannot be read within 1 second, the
 prefix SHALL be `lss`.
 
 #### Scenario: After numbered replies
@@ -52,6 +52,14 @@ prefix SHALL be `lss`.
 #### Scenario: A quoted header
 - **WHEN** a reply shows `RESP9` in a code block and the highest real header is `RESP2`
 - **THEN** the copy's name starts with `lss-MESG3-`
+
+#### Scenario: The first reply is still being written
+- **WHEN** a message is sent while the session's first reply is unfinished and has no header yet
+- **THEN** the copy's name starts with `lss-MESG1-`
+
+#### Scenario: A record of an unknown shape
+- **WHEN** the transcript holds an assistant record without the expected fields
+- **THEN** it is skipped, the hook exits 0 and the context gives the path
 
 #### Scenario: The same screenshot in two messages
 - **WHEN** one screenshot is used in messages 2 and 3

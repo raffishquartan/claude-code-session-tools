@@ -40,7 +40,7 @@ _STALE_SECONDS = 10 * 60
 _READ_LIMIT_SECONDS = 1.0
 _COPY_LIMIT_SECONDS = 3.0
 _REPLY_HEADER = re.compile(r"^#{70}\nRESP(\d{1,6}) - ", re.MULTILINE)
-_CODE_BLOCK = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.MULTILINE | re.DOTALL)
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 
 
 def find_token(text: str) -> bool:
@@ -113,10 +113,42 @@ def _same_content(shot: Path, existing: Path) -> bool:
         return False
 
 
+def _outside_code(text: str) -> str:
+    """*text* without its fenced code blocks; one that is never closed runs to the end."""
+    kept: list[str] = []
+    fence = ""
+    for line in text.split("\n"):
+        found = _FENCE.match(line)
+        if fence:
+            if found and found[1].startswith(fence) and not found[2].strip():
+                fence = ""
+        elif found:
+            fence = found[1]
+        else:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _reply_text(line: bytes) -> tuple[str, bool]:
+    """The text of an assistant record in the session's own conversation, and whether it ends a reply."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return "", False  # a line that is still being written
+    if not isinstance(record, dict) or record.get("type") != "assistant" or record.get("isSidechain"):
+        return "", False
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return "", False
+    content = message.get("content")
+    texts = [block.get("text") for block in content if isinstance(block, dict)] if isinstance(content, list) else [content]
+    return "\n".join(text for text in texts if isinstance(text, str)), message.get("stop_reason") == "end_turn"
+
+
 def message_number(transcript: Path) -> int | None:
     """The number the reply to the current message will have: one above the highest so far.
 
-    1 when there is no reply yet, and None when the replies so far have no numbered header.
+    1 when no reply is finished yet, and None when the replies so far have no numbered header.
     """
     highest, replied = 0, False
     try:
@@ -125,22 +157,11 @@ def message_number(transcript: Path) -> int | None:
         return 1  # Claude Code creates it with the first message
     with lines:
         for line in lines:
-            if b'"assistant"' not in line:
-                continue
-            if b"RESP" not in line:
-                replied = True
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue  # a line that is still being written
-            if record.get("type") != "assistant" or record.get("isSidechain"):
-                continue
-            replied = True
-            for block in record["message"]["content"]:
-                if block["type"] == "text":
-                    numbers = _REPLY_HEADER.findall(_CODE_BLOCK.sub("", block["text"]))
-                    highest = max([highest, *map(int, numbers)])
+            # Parsing every line of a long session would take too long.
+            if b'"assistant"' in line and (b"RESP" in line or b"end_turn" in line):
+                text, finished = _reply_text(line)
+                replied |= finished
+                highest = max([highest, *map(int, _REPLY_HEADER.findall(_outside_code(text)))])
     return highest + 1 if highest or not replied else None
 
 
