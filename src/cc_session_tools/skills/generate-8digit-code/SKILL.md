@@ -55,7 +55,7 @@ message that says in plain words what will happen, holds every approval line unc
 For example:
 
 ```
-APPROVE mcp__example__send_message | recipient=alice | message=hello [#0123456789ab]
+APPROVE mcp__example__send_message | recipient=alice | message=hello [#0123456789abcdef01234567]
 ```
 
 - Put all the lines and the code in the same text block, with no other code anywhere in the message.

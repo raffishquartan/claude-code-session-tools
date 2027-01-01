@@ -67,7 +67,11 @@ def in_time(offered: datetime.datetime, answer: Answer) -> bool:
 
 
 def parse_settings(env: Mapping[str, str]) -> Settings:
-    typed = env.get(TYPED_ENV_VAR, "").strip().lower() != "off"
+    wanted = env.get(TYPED_ENV_VAR, "").strip().lower()
+    if wanted not in ("", "on", "off"):
+        # Whoever set it meant to change something, so the strict reading is the safe one.
+        return Settings(None, f"{TYPED_ENV_VAR} must be on or off", False)
+    typed = wanted != "off"
     values = {name: env.get(name, "").strip() for name in ENV_VARS}
     if not any(values.values()):
         problem = "" if typed else f"{TYPED_ENV_VAR} is off but no approval service is set"

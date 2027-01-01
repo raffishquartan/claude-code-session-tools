@@ -20,12 +20,13 @@ from collections.abc import Callable
 from hooks import gate_ledger, remote_approval
 from hooks.approval import block_lines, line_id
 from hooks.confirm_8digit import sole_offer
-from hooks.transcript import TranscriptNotFound, load_session, offered_codes
+from hooks.transcript import TranscriptNotFound, in_another_session, load_session, offered_codes
 
 APPROVED, NOT_APPROVED, COULD_NOT_ASK = 0, 1, 2
 _POLL_S = 25  # how long the service may hold one status request
 _TIMEOUT_S = _POLL_S + 10
 _RETRY_S = 3.0
+_ASK_ATTEMPTS = 3
 _FLUSH_WAIT_S = 5.0  # the transcript can lag behind the message that made the offer
 _FLUSH_POLL_S = 0.25
 _MAX_REPLY_BYTES = 64 * 1024
@@ -60,15 +61,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_call(service: remote_approval.Service) -> Call:
-    """Call an action of *service*. The address was checked to be this machine; no proxy and no
-    redirect can send the token elsewhere."""
+def read_token(service: remote_approval.Service) -> str:
     try:
         token = service.token_file.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeDecodeError) as exc:
         raise ServiceError(f"cannot read {service.token_file}: {type(exc).__name__}", lasting=True) from exc
     if not token or not token.isascii() or not token.isprintable():
         raise ServiceError(f"{service.token_file} holds no usable token", lasting=True)
+    return token
+
+
+def http_call(service: remote_approval.Service) -> Call:
+    """Call an action of *service*. The address was checked to be this machine; no proxy and no
+    redirect can send the token elsewhere."""
+    token = read_token(service)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
     def call(action: str, args: dict[str, object], key: str | None) -> dict[str, object]:
@@ -129,6 +135,8 @@ def _find_request(session_id: str, code: str) -> Request:
     offered_at = datetime.datetime.fromisoformat(offer.timestamp.replace("Z", "+00:00"))
     if _now() > offered_at + remote_approval.LIMIT:
         raise ValueError("the offer is more than 30 minutes old: make a new one")
+    if in_another_session(session_id, code):
+        raise ValueError(f"code {code} also appears in another session: make a new offer")
     return Request(
         code, remote_approval.offer_ref(session_id, code, offer.content),
         tuple(dict.fromkeys(tool for tool, _ in calls)), tuple(dict.fromkeys(action for _, action in calls)),
@@ -152,11 +160,18 @@ def wait(
         "actions": list(request.actions), "code": request.code, "project": project, "ref": request.ref,
         "tools": list(request.tools),
     }
-    try:
-        result = call("request_approval", args, request.ref)
-    except ServiceError as exc:
-        say(f"Could not ask for approval: {exc}.")
-        return COULD_NOT_ASK
+    for attempt in range(1, _ASK_ATTEMPTS + 1):
+        try:
+            result = call("request_approval", args, request.ref)
+            break
+        except ServiceError as exc:
+            # The message may have gone out although the reply was lost, and asking again sends no second one.
+            if exc.lasting or attempt == _ASK_ATTEMPTS:
+                say(f"Could not ask for approval: {exc}.")
+                return COULD_NOT_ASK
+            sleep(_RETRY_S)
+    if not (result.get("payload") and result.get("signature")):
+        result = {}  # asked before: the signed answer comes from the status
     say(f"Asked for approval of code {request.code}. Waiting for the answer.")
     problem = ""
     while result.get("state") not in remote_approval.STATES:

@@ -722,15 +722,21 @@ _COPIERS = frozenset({"cp", "ln", "install", "rsync", "mv"})
 
 # Options and variables that start Claude Code without the user's own settings, so without this gate
 # or with another key in it.
-_CLAUDE_COMMANDS = frozenset({"claude", "ccd", "ccr", "ccdapi", "ccrapi", "ccp"})
+_CLAUDE_COMMANDS = frozenset({"claude", "claude-code", "ccd", "ccr", "ccdapi", "ccrapi", "ccp"})
+_CLAUDE_VERSION_RE = re.compile(r"\d+\.\d+\.\d+")  # an installed copy is named by its version
 _OWN_SETTINGS_OPTIONS = ("--settings", "--setting-sources", "--bare", "--safe-mode")
+# Where a command can start or a variable be set, so that a prompt or a search naming one is left alone.
 _GATE_VARIABLE_RE = re.compile(
-    r"(?<!\w)(?:CCST_(?:CONFIRM_8DIGIT|ENFORCE_8DIGIT|GATE_|MARKERS_DIR|DATA_HOME)\w*|CLAUDE_CONFIG_DIR|HOME)\+?="
+    r"""(?:^|[;&|(\n]|-c\s*['"]|\b(?:export|declare|typeset)\s|\benv\s(?:\s*-\S+\s)*)\s*"""
+    r"""(?:\w+\+?=(?:"[^"]*"|'[^']*'|[^\s"';&|])*\s+)*"""
+    r"""(?:CCST_(?:CONFIRM_8DIGIT|ENFORCE_8DIGIT|GATE_|MARKERS_DIR|DATA_HOME)\w*"""
+    r"""|CLAUDE_CONFIG_DIR|CLAUDE_CODE_SIMPLE|CLAUDE_CODE_SAFE_MODE|HOME|PATH)\+?="""
 )
 
 
 def _starts_claude_without_gate(name: str, values: list[str], command: str) -> bool:
-    return name in _CLAUDE_COMMANDS and (
+    program = name.split("@")[0]
+    return (program in _CLAUDE_COMMANDS or _CLAUDE_VERSION_RE.fullmatch(program) is not None) and (
         any(v.split("=", 1)[0] in _OWN_SETTINGS_OPTIONS for v in values)
         or _GATE_VARIABLE_RE.search(command) is not None
     )

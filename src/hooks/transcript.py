@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import mmap
 import re
 import sys
 import time
@@ -39,6 +40,7 @@ _ASSISTANT_OFFER_PATTERN = re.compile(
 )
 _FLUSH_RACE_TIMEOUT_S = 1.0
 _FLUSH_RACE_INTERVAL_S = 0.05
+_RECENT_S = 24 * 60 * 60
 
 
 PROMPT_ROLES = ("user", "unverified")
@@ -194,6 +196,21 @@ def _session_path(session_id: str) -> Path:
 
 def load_session(session_id: str) -> list[Turn]:
     return _read_turns_once(_session_path(session_id))
+
+
+def in_another_session(session_id: str, text: str) -> bool:
+    """True if the transcript of another session written in the last day holds *text*."""
+    since = time.time() - _RECENT_S
+    for path in claude_projects_dir().glob("*/*.jsonl"):
+        if path.stem == session_id:
+            continue
+        status = path.stat()
+        if status.st_mtime < since or not status.st_size:
+            continue
+        with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held:
+            if held.find(text.encode()) >= 0:
+                return True
+    return False
 
 
 def session_folder(session_id: str) -> str:

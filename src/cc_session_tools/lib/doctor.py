@@ -62,6 +62,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 )
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
+from cc_session_tools.lib import approval_service
 from hooks import remote_approval
 
 if TYPE_CHECKING:
@@ -423,8 +424,10 @@ def check_confirm_gate_remote_approval(
     if parsed.service is None:
         return CheckResult(name, Status.OK, "off: only a code typed in the conversation approves (see docs/approve-from-your-phone.md)")
     typed = "typed codes also approve" if parsed.typed_codes else "typed codes are off"
-    if not parsed.service.token_file.is_file():
-        return CheckResult(name, Status.FAIL, f"the token file {parsed.service.token_file} does not exist")
+    try:
+        approval_service.read_token(parsed.service)
+    except approval_service.ServiceError as exc:
+        return CheckResult(name, Status.FAIL, str(exc))
     if not listens(parsed.service.url):
         return CheckResult(name, Status.WARN, f"nothing answers at {parsed.service.url}; {typed}")
     kinds = _settings_env_string(settings, GATE_SHELL_ACTIONS_ENV_VAR)

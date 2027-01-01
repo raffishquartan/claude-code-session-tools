@@ -792,7 +792,7 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 | `sharing` | making a repository public, creating any gist (a secret one is readable by whoever has its address); collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares, IAM, key and security group grants |
 | `terraform` | refused outright: `terraform`/`tofu`/`terragrunt` `apply`, `destroy` and `test` (see below). A code for: state and workspace removal, `import`, `taint`, `refresh`, `force-unlock`, `ccst tf apply`, `cdktf deploy`, `pulumi up`, `make`/`npm` targets and workflows named for apply or destroy |
 | `overwrite` | replacing or discarding content git cannot restore (see below) |
-| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify`; starting Claude Code with other settings (`--settings`, `--setting-sources`, `--bare`, `--safe-mode`, or a gate variable set on the line) |
+| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify`; starting Claude Code with other settings (`--settings`, `--setting-sources`, `--bare`, `--safe-mode`, or a gate variable or `PATH` set on the line) |
 
 Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`.
 

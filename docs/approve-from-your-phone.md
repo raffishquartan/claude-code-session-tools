@@ -18,7 +18,7 @@ below.
 1. Claude sends you a message in the conversation that shows exactly what will run, and a code.
 2. Claude runs `ccst gate wait CODE` in the background. It asks the service, which sends the code, the tool names, the project folder's
    name and each action's identifier to your phone. Recipients, message text and commands are never sent.
-3. **Read the action in the conversation.** Its line ends with an identifier such as `[#0123456789ab]`. Check that the phone shows the same
+3. **Read the action in the conversation.** Its line ends with an identifier such as `[#0123456789abcdef01234567]`. Check that the phone shows the same
    code **and the same identifier**, then answer on the phone. If they differ, decline.
 4. Claude makes the call. The approval fits that one message, in that session, and each listed call once. It lasts 30 minutes.
 
@@ -52,10 +52,11 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 
 ## What it does not protect against
 
-- **Approving without comparing.** The phone shows the tool, project and identifier, not the action. Two sessions can use one code, and
-  only the identifier tells their actions apart. The project name is what the session says it is.
-- **A session that sets out to deceive.** It can edit its own transcript, or delete a stored refusal. It cannot make the phone show one
-  action's identifier and have the answer approve another.
+- **Approving without comparing.** The phone shows the tool, project and identifier, not the action. The tool and project names are what
+  the session says they are.
+- **A session that sets out to deceive.** It can print a false line, edit a transcript or delete a stored refusal. The gate refuses a code
+  that also appears in another session's transcript of the last day, so a false line there does not help, unless that transcript is edited
+  too.
 - **A private key that a session can read.** A service that runs as your own user, with the key in a file you own, gives less protection
   than one with its own user.
 - **Anything the gate does not see.** See [What a code approves](../README.md#what-a-code-approves).
@@ -72,6 +73,7 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 | `the service did not answer` | start the service |
 | `the service answered HTTP 401` | the token file does not hold the token the service expects |
 | `The answer is not signed by the key in CCST_GATE_BROKER_KEY` | the public key and the service's private key are not a pair |
+| `also appears in another session` | ask again with a new offer, and do not quote the code to another session |
 | `did not show the user the calls in this offer` | the service does not sign the `actions` it showed: correct the service |
 | doctor: `a session can replace the service's key` | add `gate-config` to `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS` |
 | `No answer to code ... within 30 minutes` | ask again with a new offer |
@@ -85,7 +87,7 @@ HTTP on a loopback address, `POST /v1/actions/<action>`, `Authorization: Bearer 
 
 | Action | Arguments | Result |
 |---|---|---|
-| `request_approval` | `actions` (list of identifiers, 12 hexadecimal digits each), `code`, `project`, `ref` (64 hexadecimal digits), `tools` (list of names) | `state` |
+| `request_approval` | `actions` (list of identifiers, 24 hexadecimal digits each), `code`, `project`, `ref` (64 hexadecimal digits), `tools` (list of names) | `state` |
 | `approval_status` | `ref`, `wait_seconds` (hold the request up to this long while pending) | `state`; once not `pending`, also `payload` and `signature` |
 
 A request is `{"args": {...}}`, with `"idempotency_key"` (the `ref`) on `request_approval`, so that asking twice sends one message. A
@@ -94,7 +96,7 @@ reply is `{"status": "done", "result": {...}}`. Any other `status` is an error, 
 `state` is `pending`, `approved`, `declined` or `expired`. `payload` is the exact text that was signed, a JSON object:
 
 ```json
-{"actions": ["0123456789ab"], "code": "12345678", "decided_at": "2026-05-10T12:00:30+00:00", "ref": "<the ref asked about>", "state": "approved"}
+{"actions": ["0123456789abcdef01234567"], "code": "12345678", "decided_at": "2026-05-10T12:00:30+00:00", "ref": "<the ref asked about>", "state": "approved"}
 ```
 
 `signature` is what `ssh-keygen -Y sign -f approval-key -n ccst-approval` prints for that text. The service must:

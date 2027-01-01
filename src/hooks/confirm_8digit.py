@@ -77,6 +77,7 @@ from hooks.transcript import (
     Turn,
     find_offers,
     find_recent_8digit,
+    in_another_session,
     load_transcript,
     offered_codes,
     typed_code,
@@ -252,6 +253,9 @@ def _find_signed_approval(
         return None, [f"code {code} was not approved within 30 minutes after the offer"]
     if not _within_gap(answer.decided_at, _now()):
         return None, [f"code {code} was approved more than 30 minutes ago"]
+    # Another session could have shown the user this code beside a made-up line with this identifier.
+    if in_another_session(session_id, code):
+        return None, [f"code {code} also appears in another session"]
     return code, []
 
 

@@ -29,7 +29,9 @@ _PROSE_KEYS = frozenset(
     {"body", "body_html", "html", "html_body", "message", "text", "content", "description", "notes"}
 )
 _FENCE_RE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")
-_LINE_ID_RE = re.compile(r"\[#([0-9a-f]{12})\]$")
+# Long enough that nobody can find two calls that share one.
+_ID_DIGITS = 24
+_LINE_ID_RE = re.compile(rf"\[#([0-9a-f]{{{_ID_DIGITS}}})\]$")
 _CODE_LIKE_RE = re.compile(r"(?<!\d)\d{8}(?!\d)")
 
 
@@ -46,7 +48,7 @@ def _one_line(value: object, *, full: bool) -> str:
 
 def action_id(tool_name: str, tool_input: dict[str, object]) -> str:
     canonical = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
-    return hashlib.sha256(f"{tool_name}\0{canonical}".encode("utf-8", "surrogatepass")).hexdigest()[:12]
+    return hashlib.sha256(f"{tool_name}\0{canonical}".encode("utf-8", "surrogatepass")).hexdigest()[:_ID_DIGITS]
 
 
 def _rank(key: str) -> tuple[int, str]:

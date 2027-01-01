@@ -398,6 +398,10 @@ latest offer SHALL block its calls even when the code is also typed.
 - **WHEN** the signed answer lists another call's identifier
 - **THEN** the call is blocked
 
+#### Scenario: Code shown in another session
+- **WHEN** the code also appears in another session's transcript written in the last day
+- **THEN** a signed answer for it does not approve
+
 #### Scenario: Declined, then typed
 - **WHEN** the user declined the offer outside the conversation and its code is then typed
 - **THEN** the call is blocked
@@ -423,7 +427,8 @@ approval was stored, 1 when the user declined or did not answer in time, and 2 w
 ### Requirement: Starting Claude Code with other gate settings needs a code
 
 With the `gate-config` kind on, a command that starts Claude Code with `--settings`, `--setting-sources`, `--bare` or `--safe-mode`, or
-on a line that sets a variable of the gate, `CLAUDE_CONFIG_DIR` or `HOME`, SHALL need a code.
+on a line that sets a variable of the gate, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_SIMPLE`, `CLAUDE_CODE_SAFE_MODE`, `HOME` or `PATH`, SHALL
+need a code.
 
 #### Scenario: Own key
 - **WHEN** the command is `claude --settings '{"env": {"CCST_GATE_BROKER_KEY": "ssh-ed25519 AAAA"}}' -p hello`
@@ -437,6 +442,10 @@ on a line that sets a variable of the gate, `CLAUDE_CONFIG_DIR` or `HOME`, SHALL
 
 With `CCST_GATE_TYPED_CODES=off` no typed code SHALL approve. If the service is not correctly set as well, every gated call SHALL be
 blocked and `ccst doctor` SHALL FAIL.
+
+#### Scenario: Unknown value
+- **WHEN** `CCST_GATE_TYPED_CODES` is neither `on` nor `off`
+- **THEN** nothing approves and doctor fails, naming the variable
 
 #### Scenario: Typed while off
 - **WHEN** the user types the offered code and no signed answer exists

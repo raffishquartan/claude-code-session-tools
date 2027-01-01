@@ -47,6 +47,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", _TOOL)
     monkeypatch.setattr("hooks.confirm_8digit._now", lambda: _NOW)
     monkeypatch.setattr("cc_session_tools.lib.approval_service._now", lambda: _NOW)
+    monkeypatch.setattr("cc_session_tools.lib.approval_service._RETRY_S", 0.0)
     monkeypatch.setattr("hooks.confirm_8digit._FLUSH_WAIT_S", 0.0)
     monkeypatch.setattr("cc_session_tools.lib.approval_service._FLUSH_WAIT_S", 0.0)
     monkeypatch.setattr("hooks.confirm_8digit.send_telegram", lambda message, **kw: True)
@@ -277,7 +278,7 @@ def test_it_does_not_approve_another_call(offer: str, key: Path) -> None:
     {"state": "declined"}, {"state": "expired"}, {"state": "yes"}, {"ref": "0" * 64}, {"code": "87654321"},
     {"decided_at": "2026-05-10T11:59:00+00:00"}, {"decided_at": "2026-05-10T12:40:00+00:00"},
     {"decided_at": "2026-05-10T12:00:30"}, {"decided_at": "soon"}, {"decided_at": None},
-    {"actions": []}, {"actions": ["0" * 12]}, {"actions": None},
+    {"actions": []}, {"actions": ["0" * 24]}, {"actions": None},
 ])
 def test_a_signed_answer_that_does_not_fit_is_refused(change: Record, offer: str, key: Path) -> None:
     payload = _payload(offer, **change)
@@ -393,6 +394,20 @@ def test_the_same_code_for_another_call_does_not_borrow_its_approval(offer: str,
     assert result.exit_code == 2 and "was not shown this call" in result.message
 
 
+def test_a_code_shown_in_another_session_is_refused(
+    offer: str, key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Another session can print a made-up line that ends in this call's identifier."""
+    payload = _payload(offer)
+    _store(offer, payload, _sign(key, payload))
+    _write_transcript(tmp_path, "/project-alpha", "s2", [_assistant_text(offer.replace("a@example.com", "b@example.com"))])
+    assert "also appears in another session" in _verify().message
+    assert _ccst(monkeypatch, "gate", "wait", _CODE) == 2 and "nothing was asked" in capsys.readouterr().err
+    other = next(tmp_path.glob(".claude/projects/*/s2.jsonl"))
+    os.utime(other, (0, 0))
+    assert _verify().exit_code == 0
+
+
 def test_the_key_is_not_in_a_file_others_can_change(
     offer: str, key: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -439,6 +454,19 @@ def test_a_wrong_setting_turns_the_service_off_and_is_named(
     assert result.status is Status.FAIL and name in result.reason
 
 
+@pytest.mark.parametrize("value", ["false", "0", "no"])
+def test_an_unknown_value_for_typed_codes_approves_nothing(
+    value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _transcript(tmp_path)
+    offer = _offer_text()
+    _transcript(tmp_path, _assistant_text(offer), _user(_CODE))
+    monkeypatch.setenv(remote_approval.TYPED_ENV_VAR, value)
+    assert _verify().exit_code == 2
+    result = check_confirm_gate_remote_approval({"env": {remote_approval.TYPED_ENV_VAR: value}})
+    assert result.status is Status.FAIL and "must be on or off" in result.reason
+
+
 def test_doctor_reports_each_state(key: Path, tmp_path: Path) -> None:
     env: Record = {var: os.environ[var] for var in remote_approval.ENV_VARS}
     env["CCST_CONFIRM_8DIGIT_SHELL_ACTIONS"] = "publish,gate-config"
@@ -455,6 +483,8 @@ def test_doctor_reports_each_state(key: Path, tmp_path: Path) -> None:
     assert "typed codes are off" in check({**env, "CCST_GATE_TYPED_CODES": "off"})[1]
     assert check({"CCST_GATE_TYPED_CODES": "off"})[0] is Status.FAIL
     assert check({**env, "CCST_GATE_BROKER_URL": 1})[0] is Status.FAIL
+    (tmp_path / "token").write_text("")
+    assert check(env)[0] is Status.FAIL
     (tmp_path / "token").unlink()
     assert check(env)[0] is Status.FAIL
 
@@ -473,7 +503,6 @@ def test_doctor_looks_for_a_listener() -> None:
 def serve(key: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Serve]:
     """Start a fake service that answers with the given function; returns what it was sent."""
     servers: list[http.server.HTTPServer] = []
-    monkeypatch.setattr(approval_service, "_RETRY_S", 0.0)
 
     def start(reply: Reply) -> list[Record]:
         seen: list[Record] = []
@@ -555,7 +584,7 @@ def test_wait_does_not_keep_an_answer_of_another_key(
 def test_wait_does_not_keep_an_approval_of_other_calls(
     offer: str, key: Path, serve: Serve, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    payload = _payload(offer, actions=["0" * 12])
+    payload = _payload(offer, actions=["0" * 24])
     result = {"state": "approved", "payload": payload, "signature": _sign(key, payload)}
     serve(lambda _action, _args: (200, {"status": "done", "result": result}))
     assert _ccst(monkeypatch, "gate", "wait", _CODE) == 2
@@ -632,6 +661,24 @@ def test_wait_when_nothing_listens(
     assert "did not answer" in capsys.readouterr().out
 
 
+def test_wait_asks_again_after_a_passing_fault_and_fetches_an_earlier_answer(
+    offer: str, key: Path, serve: Serve, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    final = _answers(offer, key, "approved")
+    asked: list[str] = []
+
+    def reply(action: str, args: Record) -> tuple[int, object]:
+        asked.append(action)
+        if action == "request_approval":
+            # The state alone, as the interface says: the user answered before this command was run again.
+            return (502, {}) if len(asked) == 1 else (200, {"status": "done", "result": {"state": "approved"}})
+        return final(action, args)
+
+    serve(reply)
+    assert _ccst(monkeypatch, "gate", "wait", _CODE) == 0
+    assert asked == ["request_approval", "request_approval", "approval_status"]
+
+
 def test_wait_outlasts_an_outage_and_gives_up_in_the_end(offer: str) -> None:
     service = remote_approval.parse_settings(os.environ).service
     assert service is not None
@@ -661,7 +708,7 @@ def test_wait_stops_at_a_lasting_error_while_waiting(
 @pytest.mark.parametrize("text", [
     "Nothing offered.", f"Respond with {_CODE} to confirm.",
     f"```\nAPPROVE x [#0]\n```\n<b>Respond with {_CODE}</b>", f"```\nAPPROVE x [#0]\n```\nRespond with {_CODE}",
-    f"```\nAPPROVE x [#0123456789ab]\nand APPROVE y [#0123456789ac]\n```\nRespond with {_CODE}",
+    f"```\nAPPROVE x [#0123456789abcdef01234567]\nand APPROVE y [#0123456789abcdef01234568]\n```\nRespond with {_CODE}",
 ])
 def test_wait_asks_nothing_for_an_offer_the_gate_would_refuse(
     text: str, tmp_path: Path, serve: Serve, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],

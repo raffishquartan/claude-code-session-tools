@@ -39,7 +39,9 @@ review showed that a background process could swap a temporary file before it wa
 
 **4. What is signed.** `{"actions", "code", "decided_at", "ref", "state"}`. `actions` are the identifiers the phone showed, which are
 the ones at the end of the approval lines. The gate wants this call's among them. Without that, two sessions could offer the same code
-for different calls, and the user would approve the one they were not reading. `ref` is a SHA-256 of the session id, the code and the full text of the
+for different calls, and the user would approve the one they were not reading. An identifier is 24 digits, since a pair of calls sharing
+12 was found in seconds. A session can still print a false line with another call's identifier, so a code that appears in another recent
+transcript is refused. `ref` is a SHA-256 of the session id, the code and the full text of the
 message that offered it. An approval therefore fits one message in one session: editing the transcript afterwards, or using the code
 elsewhere, changes `ref`.
 
