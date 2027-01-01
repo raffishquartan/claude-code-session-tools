@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import mmap
 import re
 import sys
 import time
@@ -31,13 +32,18 @@ from pathlib import Path
 
 from cc_session_tools.lib.paths import claude_projects_dir
 from cc_session_tools.lib.rules import encode_cwd
+from hooks.approval import split_blocks
 
 _ASSISTANT_OFFER_PATTERN = re.compile(
-    r"respond with[^0-9]*(\d{8})",
+    r"respond with[^0-9]*(\d{8})(?!\d)",
     re.IGNORECASE,
 )
 _FLUSH_RACE_TIMEOUT_S = 1.0
 _FLUSH_RACE_INTERVAL_S = 0.05
+_RECENT_S = 24 * 60 * 60
+
+
+PROMPT_ROLES = ("user", "unverified")
 
 
 class TranscriptNotFound(Exception):
@@ -46,7 +52,9 @@ class TranscriptNotFound(Exception):
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Turn:
-    role: str  # "user" (typed or queued by the human), "assistant" or "interrupt"
+    # "user" (typed or queued by the human), "unverified" (a prompt nothing shows a person typed),
+    # "assistant" or "interrupt"
+    role: str
     content: str
     timestamp: str
 
@@ -77,16 +85,25 @@ def _extract_text(content: object) -> str:
     return ""
 
 
-def _is_human(origin: object) -> bool:
-    return isinstance(origin, dict) and origin.get("kind") == "human"
+def _prompt_role(record: dict[str, object], origin: object, *, sdk_prompt: bool) -> str | None:
+    """The role of a prompt, or None for text that is not one.
+
+    The prompt given to a background session on a command line is recorded as human. A prompt sent by
+    a program through the SDK has no origin.
+    """
+    if isinstance(origin, dict) and origin.get("kind") == "human":
+        return "unverified" if record.get("sessionKind") == "bg" else "user"
+    if origin is None and sdk_prompt:
+        return "unverified"
+    return None
 
 
 def _parse_turn(record: dict[str, object]) -> Turn | None:
     """Convert a raw JSONL record into a Turn, or None if not a turn we track.
 
     A user turn is only what the transcript marks as coming from the human: a typed prompt, or one
-    queued while the assistant worked. Tool results, hook feedback, task and agent notifications
-    and prompts fed in by another process carry no such mark.
+    queued while the assistant worked. Tool results, hook feedback, and task and agent notifications
+    carry no such mark.
     """
     rtype = record.get("type")
     timestamp = record.get("timestamp")
@@ -94,13 +111,12 @@ def _parse_turn(record: dict[str, object]) -> Turn | None:
         return None
     if rtype == "attachment":
         attachment = record.get("attachment")
-        if (
-            isinstance(attachment, dict)
-            and attachment.get("type") == "queued_command"
-            and _is_human(attachment.get("origin"))
-        ):
-            return Turn("user", _extract_text(attachment.get("prompt")), timestamp)
-        return None
+        if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+            return None
+        role = _prompt_role(
+            record, attachment.get("origin"), sdk_prompt=attachment.get("commandMode") == "prompt"
+        )
+        return Turn(role, _extract_text(attachment.get("prompt")), timestamp) if role else None
     if rtype not in ("user", "assistant"):
         return None
     msg = record.get("message")
@@ -114,9 +130,10 @@ def _parse_turn(record: dict[str, object]) -> Turn | None:
         return Turn("interrupt", text, timestamp)
     if record.get("isMeta") is True:
         return None
-    if rtype == "user" and not _is_human(record.get("origin")):
-        return None
-    return Turn(str(rtype), text, timestamp)
+    if rtype == "assistant":
+        return Turn("assistant", text, timestamp)
+    role = _prompt_role(record, record.get("origin"), sdk_prompt=record.get("promptSource") == "sdk")
+    return Turn(role, text, timestamp) if role else None
 
 
 def _read_turns_once(path: Path) -> list[Turn]:
@@ -160,33 +177,94 @@ def load_transcript(session_id: str, cwd: str) -> list[Turn]:
 
     deadline = time.monotonic() + _FLUSH_RACE_TIMEOUT_S
     turns = _read_turns_once(path)
-    while not any(t.role == "user" for t in turns) and time.monotonic() < deadline:
+    while not any(t.role in PROMPT_ROLES for t in turns) and time.monotonic() < deadline:
         time.sleep(_FLUSH_RACE_INTERVAL_S)
         turns = _read_turns_once(path)
     return turns
 
 
+def _session_path(session_id: str) -> Path:
+    """The transcript of *session_id*, for a caller that does not know its folder. A session that was
+    moved has one in each folder; the one written last is the live one."""
+    if not re.fullmatch(r"[A-Za-z0-9-]+", session_id):
+        raise TranscriptNotFound("no session id")
+    found = list(claude_projects_dir().glob(f"*/{session_id}.jsonl"))
+    if not found:
+        raise TranscriptNotFound(f"no transcript for session {session_id}")
+    return max(found, key=lambda path: path.stat().st_mtime)
+
+
+def load_session(session_id: str) -> list[Turn]:
+    return _read_turns_once(_session_path(session_id))
+
+
+def in_another_session(session_id: str, text: str) -> bool:
+    """True if the transcript of another session written in the last day holds *text*."""
+    since = time.time() - _RECENT_S
+    for path in claude_projects_dir().glob("*/*.jsonl"):
+        if path.stem == session_id:
+            continue
+        status = path.stat()
+        if status.st_mtime < since or not status.st_size:
+            continue
+        with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as held:
+            if held.find(text.encode()) >= 0:
+                return True
+    return False
+
+
+def session_folder(session_id: str) -> str:
+    """The folder *session_id* was started in, or an empty string when its transcript names none."""
+    with _session_path(session_id).open(encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and isinstance(record.get("cwd"), str):
+                return str(record["cwd"])
+    return ""
+
+
 # ---------- 8-digit code helpers ----------
 
 
-_EIGHT_DIGITS = re.compile(r"^\d{8}$")
+_EIGHT_DIGITS = re.compile(r"[0-9]{8}")
+# A program that drives Claude Code puts these before what the user wrote.
+_CONTEXT_BLOCKS = re.compile(r"(?:\s*<twicc:context>(?:(?!</?twicc:context>).)*</twicc:context>)*", re.DOTALL)
+
+
+def typed_code(prompt: str) -> str | None:
+    """The code, if *prompt* is exactly eight digits once white space and leading context blocks are
+    removed."""
+    blocks = _CONTEXT_BLOCKS.match(prompt)
+    text = prompt[blocks.end() if blocks else 0 :].strip()
+    return text if _EIGHT_DIGITS.fullmatch(text) else None
 
 
 def find_recent_8digit(turns: list[Turn]) -> tuple[str, int] | None:
-    """Return ``(code, index)`` if the human's latest message is exactly eight digits (whitespace
-    stripped) and nothing interrupted the work after it. Otherwise None."""
+    """Return ``(code, index)`` if the human's latest message is exactly a code and nothing
+    interrupted the work after it. Otherwise None."""
     for idx in range(len(turns) - 1, -1, -1):
-        if turns[idx].role == "interrupt":
+        if turns[idx].role in ("interrupt", "unverified"):
             return None
         if turns[idx].role == "user":
-            text = turns[idx].content.strip()
-            return (text, idx) if _EIGHT_DIGITS.match(text) else None
+            code = typed_code(turns[idx].content)
+            return (code, idx) if code else None
     return None
 
 
+def unverified_code(turns: list[Turn]) -> str | None:
+    """The code in the latest prompt, if nothing shows that a person typed it."""
+    latest = next((t for t in reversed(turns) if t.role != "assistant"), None)
+    return typed_code(latest.content) if latest and latest.role == "unverified" else None
+
+
 def offered_codes(offer: str) -> set[str]:
-    """Every code the message asks the user to respond with."""
-    return set(_ASSISTANT_OFFER_PATTERN.findall(offer))
+    """Every code the message asks the user to respond with. What a code block holds is the call's own
+    text, which may say anything."""
+    parts = split_blocks(offer)
+    return set(_ASSISTANT_OFFER_PATTERN.findall("\n".join(parts[1]) if parts else offer))
 
 
 def find_offers(turns: list[Turn], code: str) -> list[Turn]:

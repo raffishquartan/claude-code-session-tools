@@ -5,13 +5,15 @@ tool is listed, or when it is a shell command or file write whose action is of a
 (``CCST_CONFIRM_8DIGIT_SHELL_ACTIONS``, :mod:`hooks.shell_actions`). Configured exceptions
 short-circuit listed tools only; otherwise all of these must hold:
 
-  1. The human's latest message is *exactly* 8 digits, typed less than 30 minutes ago.
+  1. The human's latest message is *exactly* 8 digits, typed less than 30 minutes ago, or the
+     approval service signed an answer for the offer (:mod:`hooks.remote_approval`). A signed
+     refusal also stops a typed code.
   2. Exactly one assistant message asked for that code, asked for no other, and was sent within
      30 minutes before the reply. A code offered once proves which message the user read.
   3. That message holds this call's approval line (:mod:`hooks.approval`) in a code block.
   4. That code has not already run this exact call (:mod:`hooks.gate_ledger`).
 
-Otherwise the call is blocked with exit 2 and the message says what to show the user. Only
+Otherwise the call is blocked with exit 2 and the message holds an offer to send the user. Only
 ``CCST_ENFORCE_8DIGIT=warn`` lets it through with a warning. Either way a short Telegram
 notification is sent (best-effort, tool name only).
 
@@ -66,8 +68,8 @@ from cc_session_tools.lib.confirm_gate_exceptions import (
 )
 from cc_session_tools.lib.scheduler.notify import post_json, send_telegram
 from hooks import gate_ledger
-from hooks.approval import action_id, approval_line, offer_holds
-from hooks import overwrite
+from hooks.approval import action_id, approval_line, line_id, new_offer, offer_holds
+from hooks import overwrite, remote_approval
 from hooks.git_repo import repository_of
 from hooks.markers import markers_dir
 from hooks.transcript import (
@@ -75,8 +77,11 @@ from hooks.transcript import (
     Turn,
     find_offers,
     find_recent_8digit,
+    in_another_session,
     load_transcript,
     offered_codes,
+    typed_code,
+    unverified_code,
 )
 
 _MARKER_TTL_S = 60 * 60  # 1 hour
@@ -95,6 +100,15 @@ def _gated_tools_from_env() -> list[str]:
     configuration, not something this public package hardcodes.
     """
     return parse_gated_tools(os.environ.get(GATED_TOOLS_ENV_VAR))
+
+
+def settings_from_env() -> tuple[list[str], tuple[ExceptionRule, ...], frozenset[str]]:
+    """The gated tools, exceptions and kinds of shell action, as ``classify`` takes them."""
+    return (
+        _gated_tools_from_env(),
+        parse_exceptions(os.environ.get(EXCEPTIONS_ENV_VAR)).rules,
+        parse_shell_kinds(os.environ.get(SHELL_ACTIONS_ENV_VAR)).kinds,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -196,24 +210,92 @@ def _within_gap(earlier: datetime.datetime, later: datetime.datetime) -> bool:
     return (later - earlier).total_seconds() <= _GAP_LIMIT_S
 
 
-def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]:
+def sole_offer(turns: list[Turn], code: str) -> tuple[Turn | None, str]:
+    """The one message that offers *code* and still stands at the end of *turns*, or why there is none."""
+    offers = find_offers(turns, code)
+    if not offers:
+        return None, f"no preceding assistant 'Respond with {code}' offer"
+    if len(offers) > 1:
+        return None, f"code {code} was offered in more than one message"
+    # Anything the user said or refused after the offer withdraws it. The code itself does not.
+    since = (turn for turn in turns[turns.index(offers[0]) + 1 :] if turn.role != "assistant")
+    if any(turn.role == "interrupt" or typed_code(turn.content) != code for turn in since):
+        return None, "the user replied or refused something after the offer"
+    if sum(code in turn.content for turn in turns if turn.role == "assistant") > 1:
+        return None, f"code {code} appears in more than one message"
+    return offers[0], ""
+
+
+def _find_signed_approval(
+    turns: list[Turn], line: str, service: remote_approval.Service, session_id: str
+) -> tuple[str | None, list[str]]:
+    """As :func:`_find_typed_approval`, from the service's answer to the latest offer of *line*."""
+    code = next(
+        (code for turn in reversed(turns) if turn.role == "assistant" and len(codes := offered_codes(turn.content)) == 1
+         for code in codes if offer_holds(turn.content, line, code)),
+        None,
+    )
+    if code is None:
+        return None, ["no message offers this call in the accepted shape"]
+    offer, problem = sole_offer(turns, code)
+    if offer is None:
+        return None, [problem]
+    ref = remote_approval.offer_ref(session_id, code, offer.content)
+    answer = remote_approval.stored_answer(service, ref=ref, code=code)
+    if answer is None:
+        return None, [f"no signed answer for code {code}"]
+    if answer.state != "approved":
+        return None, [f"the answer for code {code} is {answer.state}"]
+    if line_id(line) not in answer.actions:
+        return None, [f"the user was not shown this call when approving code {code}"]
+    offered = _parse_iso(offer.timestamp)
+    if offered is None or not remote_approval.in_time(offered, answer):
+        return None, [f"code {code} was not approved within 30 minutes after the offer"]
+    if not _within_gap(answer.decided_at, _now()):
+        return None, [f"code {code} was approved more than 30 minutes ago"]
+    # Another session could have shown the user this code beside a made-up line with this identifier.
+    if in_another_session(session_id, code):
+        return None, [f"code {code} also appears in another session"]
+    return code, []
+
+
+def _find_approval(turns: list[Turn], line: str, session_id: str) -> tuple[str | None, list[str]]:
     """The code that approves *line*, or the reasons there is none."""
+    settings = remote_approval.parse_settings(os.environ)
+    signed_failures: list[str] = []
+    if settings.service is not None:
+        code, signed_failures = _find_signed_approval(turns, line, settings.service, session_id)
+        if code is not None:
+            return code, []
+    elif settings.problem:
+        signed_failures = [f"approval from outside the conversation is wrongly set: {settings.problem}"]
+    if not settings.typed_codes:
+        return None, [f"typed codes are off ({remote_approval.TYPED_ENV_VAR})", *signed_failures]
+    code, failures = _find_typed_approval(turns, line)
+    if code is None:
+        return None, [*failures, *signed_failures]
+    if settings.service is not None:
+        ref = remote_approval.offer_ref(session_id, code, find_offers(turns, code)[0].content)
+        answer = remote_approval.stored_answer(settings.service, ref=ref, code=code)
+        if answer is not None and answer.state == "declined":
+            return None, [f"the user declined code {code} outside the conversation"]
+    return code, []
+
+
+def _find_typed_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]:
+    """The code the user typed that approves *line*, or the reasons there is none."""
     found = find_recent_8digit(turns)
     if found is None:
+        if unverified_code(turns):
+            return None, [
+                "nothing shows that a person typed the code: it came through the SDK or in a background session"
+            ]
         return None, ["the user's latest message is not exactly 8 digits"]
     code, user_idx = found
-    offers = find_offers(turns[:user_idx], code)
-    if not offers:
-        return None, [f"no preceding assistant 'Respond with {code}' offer"]
-    if len(offers) > 1:
-        return None, [f"code {code} was offered in more than one message"]
-    offer = offers[0].content
-    # Anything the user said or refused after the offer withdraws it.
-    since = turns[turns.index(offers[0]) + 1 : user_idx]
-    if any(turn.role != "assistant" for turn in since):
-        return None, ["the user replied or refused something after the offer"]
-    if sum(code in turn.content for turn in turns[:user_idx] if turn.role == "assistant") > 1:
-        return None, [f"code {code} appears in more than one message"]
+    offered, problem = sole_offer(turns[:user_idx], code)
+    if offered is None:
+        return None, [problem]
+    offer = offered.content
     failures: list[str] = []
     if offered_codes(offer) != {code}:
         failures.append("the offer asks for more than one code")
@@ -223,7 +305,7 @@ def _find_approval(turns: list[Turn], line: str) -> tuple[str | None, list[str]]
             "outside it that is not allowed (<, ]:, an indented fence, another eight-digit number)"
         )
     user_ts = _parse_iso(turns[user_idx].timestamp)
-    offer_ts = _parse_iso(offers[0].timestamp)
+    offer_ts = _parse_iso(offered.timestamp)
     if user_ts is None or offer_ts is None or not _within_gap(offer_ts, user_ts):
         failures.append("assistant-to-user reply gap exceeds 30 minutes (or timestamps unparseable)")
     elif not _within_gap(user_ts, _now()):
@@ -419,12 +501,39 @@ def _shell_request(
     )
 
 
-def verify(
+@dataclasses.dataclass(frozen=True, slots=True)
+class Free:
+    """A call that runs without a code."""
+
+    message: str = ""
+    writes: tuple[tuple[str, str], ...] = ()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Refused:
+    """A call no code unlocks."""
+
+    name: str
+    detail: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class NeedsCode:
+    name: str
+    tool_input: dict[str, object]
+    line: str
+    push_folders: tuple[str, ...] = ()
+    tf_digests: tuple[str, ...] = ()
+    writes: tuple[tuple[str, str], ...] = ()
+
+
+def classify(
     hook_input: dict[str, object],
     gated_tools: list[str],
     exceptions: Sequence[ExceptionRule] = (),
     shell_kinds: frozenset[str] = frozenset(),
-) -> VerificationResult:
+) -> Free | Refused | NeedsCode:
+    """What the call needs. Reads only: nothing is recorded and no approval is looked for."""
     tool_name = str(hook_input.get("tool_name", ""))
 
     # 0. Only listed tools, and shell or file tools while some kind of shell action is on, are
@@ -433,16 +542,12 @@ def verify(
     listed = tool_name in gated_tools
     shell = bool(shell_kinds) and (tool_name in _SHELL_TOOLS or tool_name in _FILE_TOOLS)
     if not listed and not shell:
-        return VerificationResult(exit_code=0, message="")
+        return Free()
 
     tool_input = hook_input.get("tool_input")
     if not isinstance(tool_input, dict):
-        return _refuse(tool_name, "the tool input is not an object")
+        return Refused(tool_name, "the tool input is not an object")
     session_id = str(hook_input.get("session_id", ""))
-    # Prefer CLAUDE_PROJECT_DIR (always the project root) over hook_input["cwd"],
-    # which for Bash tool calls reflects the bash working directory and changes
-    # with `cd` — it is NOT reliable for locating the session transcript.
-    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
 
     # A shell action comes first, so that no exception for a listed tool covers it. The folder
     # the command runs in matters here, not the project's.
@@ -453,41 +558,56 @@ def verify(
         )
     writes: tuple[tuple[str, str], ...] = ()
     if request is not None and not request.name:
-        # Nothing here needs a code; remember what the session writes, unless the tool is listed.
+        # Nothing here needs a code, unless the tool is listed; what the session writes is kept.
         writes, request = request.writes, None
-        if not listed:
-            gate_ledger.record_writes(session_id, writes)
-    push_folders: tuple[str, ...] = ()
-    tf_digests: tuple[str, ...] = ()
-    show_all = False
     if request is not None and request.refusal:
-        return _refuse(request.name, request.refusal)
+        return Refused(request.name, request.refusal)
     if request is not None:
-        tool_name, tool_input = request.name, request.tool_input
-        push_folders, show_all = request.push_folders, request.show_all
-        tf_digests = request.tf_digests
-        writes = request.writes
-    elif not listed:
-        return VerificationResult(exit_code=0, message="")
-    else:
-        # 1. Configured exceptions short-circuit before any transcript lookup.
-        exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
-        if exception_reason is not None:
-            gate_ledger.record_writes(session_id, writes)
-            return VerificationResult(
-                exit_code=0,
-                message=f"[8digit-allow] {tool_name}: {exception_reason}",
-            )
+        return NeedsCode(
+            request.name,
+            request.tool_input,
+            approval_line(request.name, request.tool_input, show_all=request.show_all),
+            request.push_folders,
+            request.tf_digests,
+            request.writes,
+        )
+    if not listed:
+        return Free(writes=writes)
+    # 1. Configured exceptions short-circuit before any transcript lookup.
+    exception_reason = _check_exceptions(tool_name, tool_input, exceptions)
+    if exception_reason is not None:
+        return Free(f"[8digit-allow] {tool_name}: {exception_reason}", writes)
+    return NeedsCode(tool_name, tool_input, approval_line(tool_name, tool_input), writes=writes)
+
+
+def verify(
+    hook_input: dict[str, object],
+    gated_tools: list[str],
+    exceptions: Sequence[ExceptionRule] = (),
+    shell_kinds: frozenset[str] = frozenset(),
+) -> VerificationResult:
+    session_id = str(hook_input.get("session_id", ""))
+    need = classify(hook_input, gated_tools, exceptions, shell_kinds)
+    if isinstance(need, Free):
+        if need.writes:
+            gate_ledger.record_writes(session_id, need.writes)
+        return VerificationResult(exit_code=0, message=need.message)
+    if isinstance(need, Refused):
+        return _refuse(need.name, need.detail)
+    tool_name, line = need.name, need.line
+    # Prefer CLAUDE_PROJECT_DIR (always the project root) over hook_input["cwd"],
+    # which for Bash tool calls reflects the bash working directory and changes
+    # with `cd` — it is NOT reliable for locating the session transcript.
+    cwd = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd", ""))
 
     # 2. Read the approval from the transcript. A missing transcript ALWAYS
     #    blocks - we cannot verify the confirmation without it.
-    line = approval_line(tool_name, tool_input, show_all=show_all)
     deadline = time.monotonic() + _FLUSH_WAIT_S
     try:
-        code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line)
+        code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line, session_id)
         while code is None and time.monotonic() < deadline:
             time.sleep(_FLUSH_POLL_S)
-            code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line)
+            code, failures = _find_approval(load_transcript(session_id=session_id, cwd=cwd), line, session_id)
     except TranscriptNotFound as e:
         _notify(tool_name, "block")
         return VerificationResult(
@@ -500,21 +620,39 @@ def verify(
     # 3. Spend the approval.
     if code is not None:
         if gate_ledger.record_use(
-            code, action_id(tool_name, tool_input), session_id, line, _now().isoformat()
+            code, action_id(tool_name, need.tool_input), session_id, line, _now().isoformat()
         ):
-            _record_publishes(push_folders, session_id)
-            gate_ledger.record_writes(session_id, writes)
-            for digest in tf_digests:
+            _record_publishes(need.push_folders, session_id)
+            gate_ledger.record_writes(session_id, need.writes)
+            for digest in need.tf_digests:
                 gate_ledger.record_tf_approval(session_id, digest, _now().isoformat())
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 
-    return _refuse(
-        tool_name,
-        "; ".join(failures) + ". To ask for approval, send one message holding this line, "
-        "unchanged, in a code block, then 'Respond with NNNNNNNN' with a new code from the "
-        f"generate-8digit-code skill. Proceed only if the user replies with those digits.\n{line}",
-    )
+    settings = remote_approval.parse_settings(os.environ)
+    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_text([line], settings)}")
+
+
+def offer_text(lines: Sequence[str], settings: remote_approval.Settings) -> str:
+    """What the agent sends the user to ask for approval of *lines*, and what to do after it."""
+    if not settings.typed_codes and settings.service is None:
+        return "Nothing can approve this until the user corrects the gate's settings by hand."
+    code, offer = new_offer(lines)
+    steps = [
+        "To ask for approval, send the user one message: a plain sentence saying what this does, then the "
+        "text between the rules, unchanged. For several calls, put every APPROVE line in the one code "
+        "block and keep one code. Use no other code in the message and do not repeat this one later.",
+        f"---\n{offer}\n---",
+    ]
+    if settings.service is not None:
+        steps.append(
+            f"Then run `ccst gate wait {code}` in the background: it asks the user on their phone. "
+            "Make the call again when it reports the approval."
+        )
+    if settings.typed_codes:
+        steps.append("Proceed only if the user's next message is those digits."
+                     if settings.service is None else "A reply here with those digits also approves it.")
+    return "\n".join(steps)
 
 
 def _record_publishes(folders: tuple[str, ...], session_id: str) -> None:
@@ -526,10 +664,10 @@ def _record_publishes(folders: tuple[str, ...], session_id: str) -> None:
 
 
 def _refuse(tool_name: str, detail: str) -> VerificationResult:
-    if _enforcing():
-        _notify(tool_name, "block")
+    enforcing = _enforcing()
+    _notify(tool_name, "block" if enforcing else "warn")
+    if enforcing:
         return VerificationResult(exit_code=2, message=f"[8digit-block] {tool_name}: {detail}")
-    _notify(tool_name, "warn")
     return VerificationResult(
         exit_code=0,
         message=f"[8digit-warn] {tool_name}: {detail}\n(CCST_ENFORCE_8DIGIT=warn: not enforced.)",
@@ -560,7 +698,7 @@ def _run() -> int:
     if not isinstance(data, dict):
         print("[8digit-block] hook input is not a JSON object", file=sys.stderr)
         return 2 if _enforcing() else 0
-    gated_tools = _gated_tools_from_env()
+    gated_tools, rules, kinds = settings_from_env()
     parsed = parse_exceptions(os.environ.get(EXCEPTIONS_ENV_VAR))
     shell = parse_shell_kinds(os.environ.get(SHELL_ACTIONS_ENV_VAR))
     if shell.unknown:
@@ -575,7 +713,7 @@ def _run() -> int:
             f"no exceptions applied",
             file=sys.stderr,
         )
-    result = verify(data, gated_tools=gated_tools, exceptions=parsed.rules, shell_kinds=shell.kinds)
+    result = verify(data, gated_tools=gated_tools, exceptions=rules, shell_kinds=kinds)
     if result.message:
         print(result.message, file=sys.stderr)
     return result.exit_code

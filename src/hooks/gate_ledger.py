@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS tf_approvals (
     digest TEXT NOT NULL,
     used_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS answers (
+    ref TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
@@ -117,6 +124,45 @@ def take_tf_approval(session_id: str, digest: str, since: str) -> bool:
     finally:
         conn.close()
     return taken > 0
+
+
+def record_answer(ref: str, code: str, payload: str, signature: str, received_at: str) -> None:
+    """Keep the approval service's answer for the offer *ref*. Anyone can write this row, so the gate
+    believes only the signature."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO answers (ref, code, payload, signature, received_at) VALUES (?, ?, ?, ?, ?)",
+                (ref, code, payload, signature, received_at),
+            )
+    finally:
+        conn.close()
+
+
+def answer_for(ref: str) -> tuple[str, str] | None:
+    """The payload and signature stored for the offer *ref*."""
+    if not ledger_path().exists():
+        return None
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        row = conn.execute("SELECT payload, signature FROM answers WHERE ref = ?", (ref,)).fetchone()
+    finally:
+        conn.close()
+    return (str(row[0]), str(row[1])) if row else None
+
+
+def recent_answers(limit: int) -> list[sqlite3.Row]:
+    """The latest answers, newest first. Empty when none was ever received."""
+    if not ledger_path().exists():
+        return []
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT received_at, code, payload FROM answers ORDER BY received_at DESC, rowid DESC LIMIT ?", (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
 
 
 # In place of a hash: the session no longer owns the file.

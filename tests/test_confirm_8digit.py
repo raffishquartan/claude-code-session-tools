@@ -122,6 +122,11 @@ def _offer(code: str, hook_input: dict[str, object]) -> dict[str, object]:
     return _assistant_text(f"```\n{line}\n```\nRespond with {code} to confirm.")
 
 
+def line_in(message: str) -> str:
+    """The approval line in a refusal."""
+    return next(line for line in message.splitlines() if line.startswith("APPROVE "))
+
+
 def _assistant_tool_use(name: str, ts: str) -> dict[str, object]:
     block = {"type": "tool_use", "name": name, "input": {}, "id": "x"}
     return {"type": "assistant", "timestamp": ts, "message": {"role": "assistant", "content": [block]}}

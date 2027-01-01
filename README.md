@@ -728,7 +728,9 @@ doctor.
 
 When the gate blocks a call it prints an approval line naming the tool, every input value and an
 identifier of the exact input. Only prose (a message body, content or description) is shortened, showing its start, length and end. Claude shows that line in a code block with a new code; you type the code. The call then runs
-once. A code is refused when:
+once. The refusal holds the whole message for Claude to send, with a fresh code. To ask before the first attempt, Claude prints the
+same with `ccst gate offer --command '<the command>'`, or `--call-file` for a tool call (also for `Bash` when it is itself on the gated list, since
+the line then covers every input). A code is refused when:
 
 - the line is missing, edited or not in a code block that starts at the left margin
 - outside code blocks the message holds `<`, `]:`, an indented fence or another eight-digit number, or it holds control or invisible characters
@@ -738,7 +740,17 @@ once. A code is refused when:
 - more than 30 minutes passed between the offer and your reply, or between your reply and the call
 - the code has already run that exact call, in any session or subagent (`ccst gate log` lists uses)
 
-Only messages the transcript marks as yours count, so a prompt fed in by another process does not.
+Only messages the transcript marks as yours count. Three kinds of prompt look different from what you may expect:
+
+| Prompt | Does a code in it approve? |
+|---|---|
+| typed in a terminal session, also after a `<twicc:context>` block | yes |
+| sent by a program that drives Claude Code through the SDK | no: nothing in the transcript shows that a person typed it |
+| in a background session (`claude --bg`), typed or given on the command line | no: the two are recorded alike |
+| given on the command line of an ordinary session (`claude "<text>"`), or typed into its terminal by a program | **yes**: Claude Code records it as typed |
+
+The last row means a session could approve its own calls through another session. To close that, and to approve calls made in the
+second and third rows, have codes approved outside the conversation: [docs/approve-from-your-phone.md](docs/approve-from-your-phone.md).
 
 **Checking it stays that way.** List the actions that must need a code in `~/.config/ccst/gate-required.json`
 (or the file named by `CCST_GATE_REQUIRED_FILE`), then run `ccst gate verify`:
@@ -762,6 +774,8 @@ out or cannot start stops the call. Run that command after changing the gated li
 | `has already run this exact call` | Ask for a new code |
 | `the code was typed more than 30 minutes ago` | Ask for a new code |
 | `transcript not found` | Run from a real Claude Code session |
+| `nothing shows that a person typed the code` | Type it in a terminal session, or [approve from your phone](docs/approve-from-your-phone.md) |
+| `typed codes are off` | Approve from your phone, or remove `CCST_GATE_TYPED_CODES` from `~/.claude/settings.json` |
 | Every tool call is blocked | `ccst` cannot run: from a terminal, remove `onFailure` from the `confirm-8digit` entry in `~/.claude/settings.json`, then reinstall |
 | WARN `rule(s) for a tool not in CCST_CONFIRM_8DIGIT_GATED_TOOLS`   | correct the tool name in the rule, or add the tool to the gated list                    |
 | a call you expected to be exempt still asks for a code             | `ccst doctor --all` to see the rules; check the marker is under 1 hour old and the tool name matches exactly |
@@ -778,7 +792,7 @@ comma-separated, then run `ccst hooks install --apply`. None is on by default. A
 | `sharing` | making a repository public, creating any gist (a secret one is readable by whoever has its address); collaborators, branch protection, rulesets and keys through the GitHub API; bucket policies and ACLs, presigned links, resource shares, IAM, key and security group grants |
 | `terraform` | refused outright: `terraform`/`tofu`/`terragrunt` `apply`, `destroy` and `test` (see below). A code for: state and workspace removal, `import`, `taint`, `refresh`, `force-unlock`, `ccst tf apply`, `cdktf deploy`, `pulumi up`, `make`/`npm` targets and workflows named for apply or destroy |
 | `overwrite` | replacing or discarding content git cannot restore (see below) |
-| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify` |
+| `gate-config` | writing, moving or removing Claude Code settings (user or project) or hooks, `~/.config/git/hooks`, the required list or the ledger; writing the ledger with `sqlite3`; replacing or removing this package; changing `core.hooksPath` or pushing with `--no-verify`; starting Claude Code with other settings (`--settings`, `--setting-sources`, `--bare`, `--safe-mode`, or a gate variable or `PATH` set on the line) |
 
 Protected branches are `main` and `master`, or the comma-separated `CCST_GATE_PROTECTED_BRANCHES`.
 
@@ -1257,6 +1271,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |
+| `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_TOKEN_FILE`, `CCST_GATE_BROKER_KEY` | the service that lets you [approve codes from your phone](docs/approve-from-your-phone.md) (off unless all are set) |
+| `CCST_GATE_TYPED_CODES`                  | `off`: only that service approves; a code typed in the conversation does not (default: typed codes approve) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by `>lss` ([`last-screenshot`](#other-hooks)) |
 | `CCST_API_KEYS_FILE`                     | alternative path for the `ccdapi`/`ccrapi` key file                          |

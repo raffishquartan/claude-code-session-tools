@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.19.0] - 2027-01-01
+
+### Added
+
+- **Approve 8-digit codes from your phone.** With an approval service on your machine, `ccst gate wait CODE` asks it and the gate accepts
+  its signed answer. Off until `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_TOKEN_FILE` and `CCST_GATE_BROKER_KEY` are set. CCST ships the gate's
+  side; the service is separate. See `docs/approve-from-your-phone.md`.
+- `CCST_GATE_TYPED_CODES=off`: only that service approves. This closes the gap that a prompt given on the command line of an ordinary
+  session counts as typed.
+- `ccst gate offer` prints the message that asks for approval before a call is tried. `ccst gate log --answers` lists the service's answers.
+  `ccst doctor` shows `confirm-8digit:remote-approval`.
+
+### Changed
+
+- The gate's refusal holds the whole message to send the user, with a fresh code, instead of one line and instructions.
+- **A code in a background session no longer approves.** The prompt given to `claude --bg` on a command line was recorded as typed by a
+  person, so a session could approve its own calls.
+- With the `gate-config` kind on, starting Claude Code with `--settings`, `--setting-sources`, `--bare` or `--safe-mode`, or with a gate
+  variable set on the line, needs a code: the new session could otherwise run without the gate or with another key.
+- A prompt sent through the SDK withdraws an offer, as a typed message does. It still never approves.
+
+### Fixed
+
+- A code typed after a `<twicc:context>` block is read.
+- A call whose own text says "respond with" and a number can be approved.
+
 ## [6.18.0] - 2027-01-01
 
 ### Added

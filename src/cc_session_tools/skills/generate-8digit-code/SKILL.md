@@ -11,7 +11,7 @@ LLMs are not random number generators. A model-generated "random" number is pred
 
 ## When to use
 
-- Any gated action blocked by the `confirm-8digit` PreToolUse hook.
+- Not for a call the `confirm-8digit` hook gates: its refusal, and `ccst gate offer`, already hold a fresh code (see below).
 - The `delete-sessions` skill's `--execute` confirmation gate (the script already calls `secrets.randbelow` internally — this skill is for cases where you are constructing the gate yourself in plain text, e.g. "Respond with NNNNNNNN").
 - Any other situation where you intend to offer the user an 8-digit code and ask them to type it back before proceeding.
 
@@ -30,9 +30,24 @@ python3 ~/.claude/skills/generate-8digit-code/scripts/generate_8digit_code.py
 
 The script prints exactly one 8-digit zero-padded decimal string followed by a newline. Use that string verbatim as the code.
 
+## Ask before the first attempt
+
+When you know a call needs a code, do not try it first. Print the offer:
+
+```bash
+ccst gate offer --command 'git push origin v1.2.0'
+```
+
+Give the command exactly as you will run it, from the folder you will run it in (or `--folder DIR`). For another tool, save
+`{"tool_name": "...", "tool_input": {...}}` to a file and use `--call-file FILE`. It runs nothing, and says so when no code is needed.
+Send what it prints between the `---` rules, unchanged. If you tried the call and it was refused, the refusal holds the same text.
+
+If it tells you to run `ccst gate wait CODE`, do that in the background after sending the message. Make the call when it reports the
+approval.
+
 ## How to present the code to the user
 
-The `confirm-8digit` gate approves named actions only. When it blocks a call it prints an approval line beginning `APPROVE`. Send one
+The `confirm-8digit` gate approves named actions only. Each has an approval line beginning `APPROVE`. Send one
 message that says in plain words what will happen, holds every approval line unchanged on its own line in a code block, and then:
 
 > Respond with `NNNNNNNN` to confirm.
@@ -40,12 +55,13 @@ message that says in plain words what will happen, holds every approval line unc
 For example:
 
 ```
-APPROVE mcp__example__send_message | recipient=alice | message=hello [#0123456789ab]
+APPROVE mcp__example__send_message | recipient=alice | message=hello [#0123456789abcdef01234567]
 ```
 
 - Put all the lines and the code in the same text block, with no other code anywhere in the message.
 - One code runs each listed call once. A changed input has a different line and needs a new approval.
-- Do not proceed until the user has replied with exactly the eight digits and nothing else.
+- Do not write the code again in a later message: a code that appears twice approves nothing.
+- Do not proceed until the user has replied with exactly the eight digits and nothing else, or `ccst gate wait` has reported the approval.
 - For a confirmation the gate does not check, state the exact action beside the code in the same way.
 
 ## Why the script path works

@@ -16,7 +16,7 @@ from hooks import gate_ledger
 from hooks.confirm_8digit import VerificationResult, verify
 from hooks.pre_push import check_push
 
-from test_confirm_8digit import _assistant_text, _user, _write_transcript
+from test_confirm_8digit import _assistant_text, _user, _write_transcript, line_in
 
 _ALL = frozenset({"publish", "cloud-delete", "sharing", "gate-config", "terraform", "overwrite"})
 _NOW = datetime.datetime(2026, 5, 10, 12, 1, tzinfo=datetime.timezone.utc)
@@ -49,7 +49,7 @@ def _verify(call: dict[str, object], kinds: frozenset[str] = _ALL, **kw: object)
 
 def _approve(tmp_path: Path, call: dict[str, object], code: str = "12345678") -> None:
     """Write a transcript in which the line the gate printed was offered and the code typed."""
-    line = _verify(call).message.rsplit("\n", 1)[1]
+    line = line_in(_verify(call).message)
     _write_transcript(tmp_path, str(tmp_path), "s1", [
         _assistant_text(f"```\n{line}\n```\nRespond with {code} to confirm."),
         _user(code),
@@ -59,7 +59,7 @@ def _approve(tmp_path: Path, call: dict[str, object], code: str = "12345678") ->
 def test_blocked_without_a_code_and_the_line_says_what_runs(tmp_path: Path) -> None:
     result = _verify(_bash(tmp_path, "gh pr merge 5 --squash"))
     assert result.exit_code == 2
-    line = result.message.rsplit("\n", 1)[1]
+    line = line_in(result.message)
     assert line.startswith("APPROVE Bash:publish | command=gh pr merge 5 --squash")
     assert "pull request merge" in line and str(tmp_path) in line
 
@@ -103,6 +103,36 @@ def test_file_tools_on_gate_config(tmp_path: Path, tool: str) -> None:
     assert result.exit_code == 2 and f"APPROVE {tool}:gate-config" in result.message
     other = _call(tmp_path, tool, {key: str(tmp_path / "notes.md"), "content": "x"})
     assert _verify(other).exit_code == 0
+
+
+@pytest.mark.parametrize(("command", "code"), [
+    ("""claude --settings '{"env": {"CCST_GATE_BROKER_KEY": "ssh-ed25519 AAAA"}}' -p hello""", 2),
+    ("claude --settings=own.json", 2),
+    ("claude --setting-sources project -p hello", 2),
+    ("claude --bare -p hello", 2),
+    ("CCST_ENFORCE_8DIGIT=warn claude -p hello", 2),
+    ("export CCST_GATE_BROKER_KEY=x; nohup claude --bg hello", 2),
+    ("env CLAUDE_CONFIG_DIR=other claude -p hello", 2),
+    ("bash -c 'HOME=/home/alice claude -p hello'", 2),
+    ("CLAUDE_CODE_SIMPLE=1 claude -p hi", 2),
+    ("CLAUDE_CODE_SAFE_MODE=1 claude -p hi", 2),
+    ("A='x y' PATH=/tmp/x:$PATH claude -p hi", 2),
+    ("npx @anthropic-ai/claude-code --bare -p hi", 2),
+    ("npx @anthropic-ai/claude-code@latest --settings x.json", 2),
+    ("/home/alice/.local/share/claude/versions/2.1.345 --settings x.json", 2),
+    ("claude -p hello", 0),
+    ("claude -p 'what does HOME= do'", 0),
+    ("claude -p 'explain CCST_GATE_TYPED_CODES=off'", 0),
+    ("claude mcp add x -e HOME=/home/alice -- srv", 0),
+    ("claude -p hi && grep -n 'HOME=' run.sh", 0),
+    ("claude --model opus --resume abc", 0),
+    ("CCST_GATE_BROKER_KEY=x pytest -q", 0),
+    ("jq --settings x claude.json", 0),
+])
+def test_starting_claude_without_the_gate_needs_a_code(tmp_path: Path, command: str, code: int) -> None:
+    result = _verify(_bash(tmp_path, command), frozenset({"gate-config"}))
+    assert result.exit_code == code, result.message
+    assert _verify(_bash(tmp_path, command), frozenset({"publish"})).exit_code == 0
 
 
 def test_a_failing_detector_can_still_be_approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
