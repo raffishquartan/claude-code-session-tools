@@ -46,6 +46,7 @@ import functools
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import time
 from collections.abc import Sequence
@@ -247,7 +248,7 @@ def _find_signed_approval(
     if answer.state != "approved":
         return None, [f"the answer for code {code} is {answer.state}"]
     if line_id(line) not in answer.actions:
-        return None, [f"the user was not shown this call when approving code {code}"]
+        return None, [f"the user was not asked about this call when approving code {code}"]
     offered = _parse_iso(offer.timestamp)
     if offered is None or not remote_approval.in_time(offered, answer):
         return None, [f"code {code} was not approved within 30 minutes after the offer"]
@@ -626,11 +627,37 @@ def verify(
             gate_ledger.record_writes(session_id, need.writes)
             for digest in need.tf_digests:
                 gate_ledger.record_tf_approval(session_id, digest, _now().isoformat())
+            _close_phone_request(session_id, code)
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 
+    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_for(need)}")
+
+
+def _close_phone_request(session_id: str, code: str) -> None:
+    """Take back what the user was asked on the phone about *code*, now that it was typed. The call is
+    approved by then, so no failure here may stop it: the request then stays open until it expires."""
+    if remote_approval.parse_settings(os.environ).service is None:
+        return
+    try:
+        # None when nothing was asked, or the phone's answer is what approved the call.
+        ref = gate_ledger.close_request(session_id, code, _now().isoformat())
+        if ref is not None:
+            remote_approval.report_typed(ref, code)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"[8digit-warn] the request on the phone was not closed ({type(exc).__name__})", file=sys.stderr)
+
+
+def offer_for(need: NeedsCode) -> str:
+    """The offer for a call, after keeping its line for ``ccst gate wait`` to tell the phone about."""
     settings = remote_approval.parse_settings(os.environ)
-    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_text([line], settings)}")
+    if settings.service is not None:
+        try:
+            gate_ledger.record_line(line_id(need.line), need.line, _now())
+        except sqlite3.Error as exc:
+            # The offer still serves for a typed code, and `ccst gate wait` says what is missing.
+            print(f"[8digit-warn] the approval line was not kept ({type(exc).__name__})", file=sys.stderr)
+    return offer_text([need.line], settings)
 
 
 def offer_text(lines: Sequence[str], settings: remote_approval.Settings) -> str:
@@ -646,8 +673,10 @@ def offer_text(lines: Sequence[str], settings: remote_approval.Settings) -> str:
     ]
     if settings.service is not None:
         steps.append(
-            f"Then run `ccst gate wait {code}` in the background: it asks the user on their phone. "
-            "Make the call again when it reports the approval."
+            f"Then run `ccst gate wait {code} --context 'why this is needed'` in the background: it asks the user on "
+            "their phone, where they see the session's name, what the gate says the calls do, and that reason. Put "
+            f"nothing secret in it. One message can ask for at most {remote_approval.MAX_CALLS} calls this way. Make "
+            "the call again when it reports the approval."
         )
     if settings.typed_codes:
         steps.append("Proceed only if the user's next message is those digits."

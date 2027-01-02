@@ -213,6 +213,23 @@ def in_another_session(session_id: str, text: str) -> bool:
     return False
 
 
+def session_name(session_id: str) -> str:
+    """What the user knows *session_id* by: the title last given to it, else the name of the folder it
+    was started in, else the start of its id."""
+    title = ""
+    with _session_path(session_id).open(encoding="utf-8") as lines:
+        for line in lines:
+            if '"custom-title"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and record.get("type") == "custom-title":
+                title = str(record.get("customTitle") or "").strip()
+    return title or Path(session_folder(session_id)).name or f"session {session_id[:8]}"
+
+
 def session_folder(session_id: str) -> str:
     """The folder *session_id* was started in, or an empty string when its transcript names none."""
     with _session_path(session_id).open(encoding="utf-8") as lines:

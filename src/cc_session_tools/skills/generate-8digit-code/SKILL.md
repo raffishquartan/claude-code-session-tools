@@ -43,8 +43,9 @@ Give the command exactly as you will run it, from the folder you will run it in 
 `{"tool_name": "...", "tool_input": {...}}` to a file and use `--call-file FILE`. It runs nothing, and says so when no code is needed.
 Send what it prints between the `---` rules, unchanged. If you tried the call and it was refused, the refusal holds the same text.
 
-If it tells you to run `ccst gate wait CODE`, do that in the background after sending the message. Make the call when it reports the
-approval.
+If it tells you to run `ccst gate wait CODE --context '...'`, do that in the background after sending the message. Put in the context why the
+call is needed, in one short sentence with nothing secret: it goes to the user's phone, marked as what the session says, after a summary
+the gate writes itself. At most 10 calls can be asked for this way. Make the call when it reports the approval.
 
 ## How to present the code to the user
 

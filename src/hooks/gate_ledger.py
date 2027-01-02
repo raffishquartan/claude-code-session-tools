@@ -5,6 +5,7 @@ subagent cannot reuse what the main session used.
 """
 from __future__ import annotations
 
+import datetime
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
@@ -44,9 +45,23 @@ CREATE TABLE IF NOT EXISTS answers (
     signature TEXT NOT NULL,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS offered_lines (
+    action_id TEXT PRIMARY KEY,
+    line TEXT NOT NULL,
+    offered_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS requests (
+    ref TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    args TEXT NOT NULL,
+    asked_at TEXT NOT NULL,
+    closed_at TEXT
+);
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
+_KEEP_LINES_DAYS = 7
 
 
 def ledger_path() -> Path:
@@ -160,6 +175,100 @@ def recent_answers(limit: int) -> list[sqlite3.Row]:
     try:
         return conn.execute(
             "SELECT received_at, code, payload FROM answers ORDER BY received_at DESC, rowid DESC LIMIT ?", (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def record_line(action_id: str, line: str, now: datetime.datetime) -> None:
+    """Keep the approval line the gate wrote for a call, which is what the user is told about it on
+    the phone. Lines not offered for a week are dropped."""
+    oldest = (now - datetime.timedelta(days=_KEEP_LINES_DAYS)).isoformat()
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute("DELETE FROM offered_lines WHERE offered_at < ?", (oldest,))
+            conn.execute(
+                "INSERT OR REPLACE INTO offered_lines (action_id, line, offered_at) VALUES (?, ?, ?)",
+                (action_id, line, now.isoformat()),
+            )
+    finally:
+        conn.close()
+
+
+def has_line(action_id: str, line: str) -> bool:
+    """True if the gate wrote *line* for the call *action_id*."""
+    if not ledger_path().exists():
+        return False
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT 1 FROM offered_lines WHERE action_id = ? AND line = ?", (action_id, line)
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def record_request(ref: str, session_id: str, code: str, args: str, asked_at: str) -> str:
+    """Note that the approval service is asked about the offer *ref*. Returns the arguments it was first
+    asked with: the service takes no others for one *ref*."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO requests (ref, session_id, code, args, asked_at) VALUES (?, ?, ?, ?, ?)",
+                (ref, session_id, code, args, asked_at),
+            )
+            return str(conn.execute("SELECT args FROM requests WHERE ref = ?", (ref,)).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def forget_request(ref: str) -> None:
+    """Drop the request for *ref*: the service refused it, so the user was not asked."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute("DELETE FROM requests WHERE ref = ?", (ref,))
+    finally:
+        conn.close()
+
+
+def close_request(session_id: str, code: str, closed_at: str) -> str | None:
+    """Close the unanswered request for *code* in *session_id*. Returns its ref, or None when there is
+    none to close."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            closed = conn.execute(
+                "UPDATE requests SET closed_at = ? WHERE session_id = ? AND code = ? AND closed_at IS NULL"
+                " AND ref NOT IN (SELECT ref FROM answers) RETURNING ref",
+                (closed_at, session_id, code),
+            ).fetchall()
+    finally:
+        conn.close()
+    return str(closed[0][0]) if closed else None
+
+
+def request_closed(ref: str) -> bool:
+    """True if the gate closed the request for *ref* because the code was typed."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT 1 FROM requests WHERE ref = ? AND closed_at IS NOT NULL", (ref,)
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def recent_requests(limit: int) -> list[sqlite3.Row]:
+    """The latest requests to the approval service, newest first."""
+    if not ledger_path().exists():
+        return []
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT asked_at, code, args FROM requests ORDER BY asked_at DESC, rowid DESC LIMIT ?", (limit,),
         ).fetchall()
     finally:
         conn.close()

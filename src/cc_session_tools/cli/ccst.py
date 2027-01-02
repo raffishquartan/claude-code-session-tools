@@ -146,6 +146,7 @@ import json
 import math
 import os
 import shlex
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -502,7 +503,7 @@ def _gate_offer_call(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _cmd_gate_offer(args: argparse.Namespace) -> int:
-    from hooks import confirm_8digit, remote_approval
+    from hooks import confirm_8digit
 
     try:
         call = _gate_offer_call(args)
@@ -516,14 +517,14 @@ def _cmd_gate_offer(args: argparse.Namespace) -> int:
     if isinstance(need, confirm_8digit.Refused):
         print(f"No code unlocks this call: {need.detail}", file=sys.stderr)
         return 1
-    print(confirm_8digit.offer_text([need.line], remote_approval.parse_settings(os.environ)))
+    print(confirm_8digit.offer_for(need))
     return 0
 
 
 def _cmd_gate_wait(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import approval_service
     from hooks import remote_approval
-    from hooks.transcript import session_folder
+    from hooks.transcript import session_name
 
     settings = remote_approval.parse_settings(os.environ)
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -532,13 +533,13 @@ def _cmd_gate_wait(args: argparse.Namespace) -> int:
         print(f"ccst gate wait: {reason}. See docs/approve-from-your-phone.md.", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
     try:
-        request = approval_service.find_request(session_id, args.code)
-        project = os.path.basename(session_folder(session_id) or os.getcwd())
+        request = approval_service.find_request(session_id, args.code, typed_codes=settings.typed_codes)
+        name = session_name(session_id)
         call = approval_service.http_call(settings.service)
-    except (ValueError, approval_service.ServiceError) as exc:
+    except (ValueError, approval_service.ServiceError, sqlite3.Error) as exc:
         print(f"ccst gate wait: nothing was asked: {exc}", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
-    code = approval_service.wait(request, project, settings.service, call)
+    code = approval_service.wait(request, name, args.context, settings.service, call)
     if code == approval_service.COULD_NOT_ASK and settings.typed_codes:
         print("The user can still approve by typing the code in this conversation, in a terminal session.")
     return code
@@ -561,11 +562,27 @@ def _cmd_gate_answers(limit: int) -> int:
     return 0
 
 
+def _cmd_gate_asked(limit: int) -> int:
+    from hooks.gate_ledger import recent_requests
+
+    requests = recent_requests(limit)
+    if not requests:
+        print("An approval service has not been asked anything.")
+        return 0
+    for row in requests:
+        sent = json.loads(row["args"])
+        said = f"  ({sent['context']})" if "context" in sent else ""
+        print(f"{row['asked_at'][:19]}  {row['code']}  {sent['session']}  {sent['summary']}{said}")
+    return 0
+
+
 def _cmd_gate_log(args: argparse.Namespace) -> int:
     from hooks.gate_ledger import recent_uses
 
     if args.answers:
         return _cmd_gate_answers(args.limit)
+    if args.asked:
+        return _cmd_gate_asked(args.limit)
     uses = recent_uses(args.limit)
     if not uses:
         print("No approvals have been used.")
@@ -4581,8 +4598,11 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_sub.required = True
     gate_log_parser = gate_sub.add_parser("log", help="List the approvals that have been used, newest first")
     gate_log_parser.add_argument("--limit", type=int, default=20, metavar="N", help="Rows to show (default 20)")
-    gate_log_parser.add_argument("--answers", action="store_true",
-                                 help="List the approval service's answers instead (the gate checks their signatures)")
+    gate_log_kind = gate_log_parser.add_mutually_exclusive_group()
+    gate_log_kind.add_argument("--answers", action="store_true",
+                               help="List the approval service's answers instead (the gate checks their signatures)")
+    gate_log_kind.add_argument("--asked", action="store_true",
+                               help="List what the approval service was asked instead: session, summary and context")
     gate_log_parser.set_defaults(func=_cmd_gate_log)
     gate_offer_parser = gate_sub.add_parser(
         "offer", help="Print the message that asks the user to approve a call, before trying it. Runs nothing",
@@ -4596,6 +4616,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "wait", help="Ask the approval service about an offered code and wait up to 30 minutes for the answer",
     )
     gate_wait_parser.add_argument("code", metavar="CODE", help="The code in the offer just sent to the user")
+    gate_wait_parser.add_argument(
+        "--context", default="", metavar="TEXT",
+        help="Why the calls are needed, in the session's words. Shown after the gate's own summary, as what the session says",
+    )
     gate_verify_parser = gate_sub.add_parser(
         "verify", help="Check that every action on your required list is still blocked without a code",
     )
