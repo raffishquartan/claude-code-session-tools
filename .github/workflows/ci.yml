@@ -39,6 +39,24 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # The official release archive, pinned by checksum: about a second, where apt or brew take
+      # far longer. The tests of the rg search path fail on CI without it (tests/test_cli_ccs.py).
+      - name: Install ripgrep
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) target=x86_64-unknown-linux-musl
+              sha256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599 ;;
+            macOS) target=aarch64-apple-darwin
+              sha256=378e973289176ca0c6054054ee7f631a065874a352bf43f0fa60ef079b6ba715 ;;
+          esac
+          name="ripgrep-15.1.0-$target"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$name.tar.gz" \
+            "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/$name.tar.gz"
+          echo "$sha256  $RUNNER_TEMP/$name.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
       - name: Install package and dev deps (non-editable)
         run: uv sync --no-editable --extra dev
 
