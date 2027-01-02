@@ -8,8 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import api_keys, prompts, rules
-from cc_session_tools.lib.paths import claude_settings_path
+from cc_session_tools.lib import api_keys, global_ignore, prompts, rules
+from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, claude_settings_path
 from cc_session_tools.lib.roots import (
     RootsConfigError,
     is_strict_root,
@@ -152,7 +152,7 @@ def main(
 
     date_str = (now or datetime.now()).strftime("%Y%m%d")
     session_name = f"{date_str}-{tag}"
-    session_dir = real_pwd / "cc-sessions" / session_name
+    session_dir = real_pwd / SESSIONS_DIR_NAME / session_name
 
     cmd = [
         "claude",
@@ -238,6 +238,13 @@ def main(
 
     (session_dir / "working").mkdir(parents=True, exist_ok=True)
     (session_dir / "out").mkdir(parents=True, exist_ok=True)
+
+    if global_ignore.notes_not_ignored(real_pwd):
+        print(
+            f"{prog}: note: git does not ignore {SESSIONS_DIR_NAME}/ here, so session notes can be committed by accident. Fix: "
+            f"`ccst git-ignore install --apply` (for every repository), or add the line {SESSIONS_DIR_NAME}/ to this one's .gitignore.",
+            file=sys.stderr,
+        )
 
     # No sessions.db row is written here: as of 3.0.0 a row's primary key includes the
     # session's real uuid, which Claude Code only assigns after this process execs into

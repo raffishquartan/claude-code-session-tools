@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 DATA_HOME_ENV = "CCST_DATA_HOME"
+SESSIONS_DIR_NAME = "cc-sessions"  # in each project and repo: one folder per session
 
 
 def data_home() -> Path:

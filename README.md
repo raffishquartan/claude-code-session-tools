@@ -127,6 +127,8 @@ ccst doctor                        # health check; prints only problems (add --a
 5. the standard **scheduled jobs**
 6. the **git hooks** that keep sessions from committing on `main`, in your global hooks folder and your repositories (a commit hook you
    already have in the global folder gets one line added: **see [step 5](#5-check-the-git-hooks)**; `CCST_GIT_HOOKS=0` turns this off)
+7. a block in your **global git ignore file** that names the files CCST makes in your projects (**see [step 6](#6-check-what-git-ignores)**;
+   `CCST_GIT_IGNORE=0` turns this off)
 
 then runs `ccst doctor`. It is idempotent, so it is safe to re-run.
 
@@ -178,6 +180,73 @@ repository, a symbolic link, one that is not a plain `sh`, `bash`, `dash`, `ksh`
 
 **Check it**: `ccst gate install-hooks` says `installed` for `pre-commit` and `pre-merge-commit` in each folder you use. `pre-push` is added
 by default only when the [gate covers `publish`](#codes-for-shell-commands), because it does nothing otherwise. Details, the opt-out for one repository and the limits are under [Codes for shell commands](#codes-for-shell-commands).
+
+### 6. Check what git ignores
+
+Sessions leave files in the folders they run in: notes, screenshots, record dumps, archives of moved data. They can hold private text, and `git add -A`
+would stage them. Step 3 therefore put this block at the top of your **global git ignore file**, which git reads in every repository:
+
+```gitignore
+# CCST START
+# Files that ccst makes for itself in projects and repos. Edits between these markers are replaced.
+# To keep one in git, add it to that repository's .gitignore with a ! before it, for example !cc-sessions/
+cc-sessions/
+.pdata-db-dump/
+.pdata-migrated/
+.pdata-migration-manifest.json
+.ccst-pdata-proposal.json
+ccst-pdata-init-write.log
+ccst-pdata-reorganize-write.log
+.ccst-pdata-rehearsal-db/
+.ccst-pdata-rehearsal-backups/
+**/prompts/orchestration.draft.md
+**/prompts/orchestration.md.*.bak
+**/prompts/.orchestration.md.*.tmp
+.worktrees/
+# CCST END
+```
+
+- **Which file**: the one your global `core.excludesFile` names, otherwise `$XDG_CONFIG_HOME/git/ignore`, or `~/.config/git/ignore` when that variable is not set.
+  git reads it without any setting. `ccst` changes no git setting.
+- **Not in a repository that reads another ignore file**, for example through `[includeIf "gitdir:..."]` with a `core.excludesFile` of its own. `ccst doctor` names
+  such repositories (`git:ignore` WARN). Copy the block into that file too; `ccst` does not keep it up to date there.
+- **Only the block changes.** Your own lines stay as they are and win over it, because the last match counts. A copy of the old file is kept in
+  `~/.local/share/claude/git-ignore-backups/`. Put lines of your own outside the block: each upgrade renews it.
+- **Not ignored**, because you may want them in git: `CLAUDE.md`, `prompts/orchestration.md`, `correspondence/`, `meetings-and-calls/`, `workstreams/`
+  and `workstreams-archived/`.
+- **To keep one of them in one repository**, for example record dumps, add `!.pdata-db-dump/` to its `.gitignore`. Install names the folders where git
+  already tracks dumps.
+- **A file that git already tracks stays tracked.** `ccst doctor` WARNs (`git:ignored-but-tracked`) and says how to stop that.
+
+**`git clean -fdX` deletes ignored files**, and `git clean -fdx` does too. That includes `cc-sessions/`, with your session notes, and `.pdata-migrated/`, which can be the only copy of
+data that was never committed. List first what would go: `git clean -ndX`.
+
+Search tools that follow git's ignore rules, such as ripgrep, leave these folders out when they search a whole repository.
+Name the folder (`rg <text> cc-sessions`), or search session notes with `ccs --contents`.
+
+| Step | Command | Check |
+| --- | --- | --- |
+| See what would change | `ccst git-ignore install` | prints the file and the block, and changes nothing |
+| Add or renew the block | `ccst git-ignore install --apply` (`ccst install-everything --apply` does it too) | `git check-ignore -v cc-sessions/x` in a repository names your global file |
+| See whether it is on | `ccst doctor --all` | the line `git:ignore` |
+| Turn it off | set `CCST_GIT_IGNORE=0` in the `env` block of `~/.claude/settings.json`, or in your shell profile | `ccst install-everything` shows no "Git ignore" step |
+| Remove the block | set `CCST_GIT_IGNORE=0`, then `ccst git-ignore uninstall --apply` | `git:ignore` says `off` and names no block |
+
+| Message | Fix |
+| --- | --- |
+| `git:ignore` FAIL: the block is `missing`, `old` or `edited by hand` | `ccst install-everything --apply` |
+| `git:ignore` WARN: `git reads another ignore file in ...` | copy the block into the file that `git -C <folder> config --show-origin core.excludesFile` names, or add `cc-sessions/` to that folder's `.gitignore` |
+| `git:ignored-but-tracked` WARN, or install: a folder was `not checked` | `git -C <folder> status` says why. For `dubious ownership`, follow git's advice if you trust the folder. For a root that is not there, connect its drive or correct `CLAUDE_SESSION_TOOLS_REPO_ROOT` |
+| `another ccst is changing the file (<lock file> held by live pid <pid>)` | run it again. If the message stays, look at that process with `ps -p <pid>`: when it is not a `ccst`, a crash left the lock file behind and its number now belongs to another program. You may then delete the lock file that the message names |
+| `... keeps changing while ccst updates it` | wait until the other program has finished, then run `ccst git-ignore install --apply` |
+| `git is too old ...` | update git to 2.26 or later |
+| `core.excludesFile does not come from your global settings` | run the command again without `git -c core.excludesFile=...`, or without the `GIT_CONFIG_COUNT` setting |
+| `... is a link to ..., which does not exist or cannot be reached` | restore the file the link names, or remove the link |
+| `... is not a regular file`, `... cannot be read`, `... is read-only`, `... cannot be written` | repair the file or its permissions. If a tool deploys it, put the block in that tool's source, or turn this off |
+| `core.excludesFile is set for the whole machine` | copy the lines you need to a file of your own and name it: `git config --global core.excludesFile ~/.config/git/ignore` |
+| `core.excludesFile is empty`, or `gives the relative path` | name a file with its full path, or go back to the default: `git config --global --unset core.excludesFile` |
+| `the lines ... are not one pair` | delete the marker lines and the patterns between them, then install again |
+| `git does not ignore cc-sessions/ here` (`ccd`) | `ccst git-ignore install --apply`, or add `cc-sessions/` to the repository's `.gitignore`. To keep notes in git on purpose, add `!cc-sessions/`: the line then stops |
 
 ### Optional configuration
 
@@ -944,10 +1013,9 @@ These keep the rest of CCST working without any action from you:
   of the reply to your message: `>lss` sent after `RESP4` gives `lss-MESG5-...`. That needs replies that start with a line
   of 70 `#` and then `RESP<N> - `; without them the name is `lss-<original name>`. Nothing is
   overwritten: a different file with that name is kept and the copy gets a suffix (`-2`, `-3`, ...).
-  Merely mentioning `>lss` makes a copy too. **Screenshots can hold private information, and CCST does
-  not make git ignore `cc-sessions/`:** in a repository that does not ignore it, `git add -A` stages
-  the copies. Check with `git check-ignore cc-sessions/`; if it prints nothing, add `cc-sessions/`
-  to the repository's `.gitignore`, or to your global one.
+  Merely mentioning `>lss` makes a copy too. **Screenshots can hold private information.** CCST makes git
+  ignore `cc-sessions/` ([step 6](#6-check-what-git-ignores)); if you turned that off, `git add -A` stages the copies in a
+  repository that does not ignore the folder itself.
 - `marker-allow` - lets skills drop small marker files without a permission prompt.
 
 ## Per-project data store: `pdata`
@@ -1279,6 +1347,7 @@ flag.
 | `sessions`           | inspect `sessions.db`; one-shot schema migrations                         |
 | `repair`             | repair known `sessions.db` corruption                                     |
 | `gate`               | `log` used approvals; `verify` that listed actions still need a code; `install-hooks`, `uninstall-hooks` for the git hooks, which run `pre-commit` and `pre-push` |
+| `git-ignore`         | `install`/`uninstall` the block in your global git ignore file ([step 6](#6-check-what-git-ignores)) |
 | `gc`                 | `report` and `prune` orphaned per-session data                            |
 | `telemetry`          | `query` and `trim` the hook log; `recover` a command from its hash        |
 | `migrate`            | one-shot migrations from legacy flat-file stores to SQLite                |
@@ -1323,6 +1392,7 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CLAUDE_SESSION_TOOLS_REPO_ROOT`         | loose session root (code repositories)                                       |
 | `CLAUDE_SESSION_TOOLS_PROJ_ROOT`         | strict `<project>-<label>` session root; also where `pdata` projects live (default `~/cc`) |
 | `CCST_GIT_HOOKS`                         | `0` stops `ccst install-everything` and upgrades from adding the [git hooks](#codes-for-shell-commands), and the line in an existing global one, that keep sessions off protected branches (on by default); `1` also adds the push hook where the gate does not cover `publish` |
+| `CCST_GIT_IGNORE`                        | `0` stops `ccst install-everything` and upgrades from keeping a [block in your global git ignore file](#6-check-what-git-ignores) (on by default) |
 | `CCST_PROJECTS_ROOT`                     | where `pdata` and `pm` projects live, when that is not the session root      |
 | `CCST_CONFIRM_8DIGIT_GATED_TOOLS`        | comma-separated tool names that require the 8-digit code (none by default)   |
 | `CCST_CONFIRM_8DIGIT_EXCEPTIONS`         | JSON array of rules exempting gated calls from the code (none by default)    |
@@ -1414,7 +1484,7 @@ when a new model ships, so the skill records the models it was written for.
 - **Uninstalling**: first `ccst gate uninstall-hooks --apply`, and take the lines out of any hook you added them to yourself. A repository that has
   moved out of your repository folder keeps its hooks; delete the files in its `.git/hooks` that say "Written by `ccst gate
   install-hooks`". Do the same before you go back to a version below 6.11.0, which would refuse every commit by a session. Then `ccst hooks uninstall --apply`, `ccst skills uninstall --apply`,
-  `ccst claude-md uninstall --apply` and `ccst shell uninstall --apply` remove what CCST
+  `ccst claude-md uninstall --apply`, `ccst git-ignore uninstall --apply` and `ccst shell uninstall --apply` remove what CCST
   added (everything is dry run until you pass `--apply`), then
   `uv tool uninstall claude-code-session-tools`. Your session directories and data stores are left in
   place.

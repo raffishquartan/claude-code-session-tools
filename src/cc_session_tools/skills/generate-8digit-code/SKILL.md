@@ -1,6 +1,6 @@
 ---
 name: generate-8digit-code
-description: Generate a cryptographically random 8-digit confirmation code. ALWAYS use this skill when you need an 8-digit code for a gated action — never invent or guess a number yourself. Triggers on any situation requiring an 8-digit confirmation: gated tool calls (delete-sessions, git push, PR merge, financial actions), the confirm-8digit hook asking for a fresh code, or any other context where the user must type a code back to confirm a high-stakes action.
+description: Generate a cryptographically random 8-digit confirmation code. ALWAYS use this skill when you need an 8-digit code for a gated action — never invent or guess a number yourself. Triggers on any situation requiring an 8-digit confirmation: an action that cannot be undone and that no check can settle (deleting sessions, paying, sending to other people), an instruction that asks for a code, or the confirm-8digit hook asking for one. Pushing a branch and merging a reviewed pull request need no code unless the hook asks.
 ---
 
 # Generate 8-digit confirmation code
@@ -17,6 +17,7 @@ LLMs are not random number generators. A model-generated "random" number is pred
 
 ## When NOT to use
 
+- Pushing a branch or merging a reviewed pull request, unless the hook asks for a code. Check that it is right, do it, and report what was checked.
 - The `delete-sessions` script — it generates its own code via `secrets.randbelow` internally; you do not need to supply one.
 - Verification of a code the user already typed — that is handled by `hooks.confirm_8digit` (the hook reads the transcript automatically).
 

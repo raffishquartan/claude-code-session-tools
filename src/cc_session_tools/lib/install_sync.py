@@ -26,6 +26,7 @@ from pathlib import Path
 from cc_session_tools.lib import sessions_db
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER
 from cc_session_tools.lib.git_hooks import NOTE as GIT_HOOKS_NOTE
+from cc_session_tools.lib.global_ignore import NOTE as GIT_IGNORE_NOTE
 from cc_session_tools.lib.timefmt import format_utc
 
 _SYNCED_VERSION_KEY = "synced_version"
@@ -339,9 +340,10 @@ def ensure_synced(*, noun: str | None, verb: str | None, installed_version: str)
         if rc == 0:
             print(f"ccst: install config synced to {installed_version}.", file=sys.stderr)
             # The step output is otherwise discarded; a hand-edited CLAUDE.md block that was
-            # just overwritten, and git hooks that were added or need a line, must still be visible.
+            # just overwritten, git hooks that were added or need a line, and a change of the user's
+            # global ignore file must still be visible.
             for line in buffer.getvalue().splitlines():
-                if DRIFT_WARNING_MARKER in line or line.startswith(GIT_HOOKS_NOTE):
+                if DRIFT_WARNING_MARKER in line or line.startswith((GIT_HOOKS_NOTE, GIT_IGNORE_NOTE)):
                     print(f"ccst: {line.strip()}", file=sys.stderr)
             # After the lock: another ccst must not wait for an answer.
             offer_optional_sections(Path.home() / ".claude" / "CLAUDE.md", mutes_path=default_mutes_path())

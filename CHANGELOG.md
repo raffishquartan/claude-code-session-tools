@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.25.0] - 2027-01-01
+
+### Added
+
+- **git now ignores the files that CCST makes in projects and repos**: `cc-sessions/`, record dumps, migration archives and logs, prompt drafts and
+  `.worktrees/`. `ccst install-everything` and this upgrade put a block into your global git ignore file, keep a copy of the old file and change no other line.
+  `CCST_GIT_IGNORE=0` turns it off and `ccst git-ignore uninstall --apply` removes the block. Files that git already tracks stay tracked.
+  **`git clean -fdX` deletes ignored files, your session notes included.** See "Check what git ignores" in the README.
+- If a repository of yours commits `.pdata-db-dump/`, the upgrade names it with the line to add to its `.gitignore`. It also names folders it could not check.
+- `ccst git-ignore install` and `ccst git-ignore uninstall`, dry run unless `--apply`.
+- `ccst doctor` FAILs when the block is missing or old (`git:ignore`) and WARNs when a repository reads another ignore file, when git tracks files the block
+  names, and when that could not be checked (`git:ignored-but-tracked`).
+- `ccd` and `ccdapi` print one line when git does not ignore `cc-sessions/` in the folder a session starts in.
+
+### Changed
+
+- The skill `generate-8digit-code` no longer names pushing a branch and merging a pull request as cases that need a code. They need one only when the
+  hook asks.
+
 ## [6.24.0] - 2027-01-01
 
 ### Added

@@ -735,6 +735,91 @@ def _git_hooks_step(args: argparse.Namespace) -> int:
     return 0
 
 
+def _install_git_ignore(*, apply: bool) -> bool:
+    """Bring the block in the user's global git ignore file up to date. False when that cannot be done."""
+    from cc_session_tools.lib import global_ignore
+    from cc_session_tools.lib.global_ignore import NOTE, State
+
+    try:
+        change = global_ignore.plan()
+        if change.state is State.CURRENT:
+            print(f"  up to date: {change.path}")
+            return True
+        dumps = global_ignore.tracked([global_ignore.DUMPS], change.new)
+        for folder in dumps.found:
+            print(
+                f"{NOTE} {folder} keeps {global_ignore.DUMPS} in git, and new files there will now be left out. To keep them, add "
+                f"the line !{global_ignore.DUMPS} to {folder / '.gitignore'}"
+            )
+        for folder in dumps.not_checked:
+            print(
+                f"{NOTE} {folder} was not checked: it cannot be listed, or git gives no answer there. If it keeps {global_ignore.DUMPS} in git, "
+                f"add the line !{global_ignore.DUMPS} to its .gitignore"
+            )
+        if not apply:
+            new = change.state is State.MISSING
+            print(f"  would {'add' if new else 'update'} the block {'to' if new else 'in'} {change.path}:\n")
+            print(global_ignore.block())
+            if change.state is State.EDITED:
+                print("  It was edited by hand. A copy will keep the edits.")
+            return True
+        change, copy = global_ignore.update()
+    except (global_ignore.Problem, OSError) as exc:
+        print(f"{NOTE} not written: {exc}")
+        return False
+    if change.state is State.CURRENT:  # another ccst was faster
+        print(f"  up to date: {change.path}")
+        return True
+    new, edited = change.state is State.MISSING, change.state is State.EDITED
+    print(
+        f"{NOTE} {'added a block to' if new else 'updated the block in'} {change.path}, so that git leaves out the files that ccst "
+        "makes, such as cc-sessions/"
+        + (". The block was edited by hand: put lines of your own outside it" if edited else "")
+        + (f". The old file is in {copy}" if copy else "")
+        + f" (to undo: {global_ignore.SWITCH}=0, then `ccst git-ignore uninstall --apply`)"
+    )
+    return True
+
+
+def _git_ignore_step(args: argparse.Namespace) -> int:
+    """The step of install-everything. It reports a problem but does not fail the run: only the user can repair the file."""
+    _install_git_ignore(apply=args.apply)
+    return 0
+
+
+def _cmd_git_ignore(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import global_ignore
+
+    if args.verb == "install":
+        done = _install_git_ignore(apply=args.apply)
+    else:
+        done = _uninstall_git_ignore(apply=args.apply)
+        if done and args.apply and not global_ignore.switched_off():
+            print(f"The next upgrade adds it again unless {global_ignore.SWITCH}=0 is set.")
+    if not args.apply:
+        print("Nothing was changed. Add --apply to do this.")
+    return 0 if done else 1
+
+
+def _uninstall_git_ignore(*, apply: bool) -> bool:
+    from cc_session_tools.lib import global_ignore
+
+    try:
+        change, copy = global_ignore.update(remove=True) if apply else (global_ignore.plan(remove=True), None)
+        if change.state is global_ignore.State.MISSING:
+            print(f"no block in {change.path}")
+        else:
+            print(
+                f"{'removed' if apply else 'would remove'} the block from {change.path}"
+                + (". It was edited by hand, and those lines go too" if change.state is global_ignore.State.EDITED else "")
+                + (f". The old file is in {copy}" if apply else ". A copy of the file will be kept")
+            )
+    except (global_ignore.Problem, OSError) as exc:
+        print(f"not removed: {exc}")
+        return False
+    return True
+
+
 def _cmd_tf_review(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import tf_guard
 
@@ -3689,7 +3774,7 @@ def run_install_everything(
     An auto-apply is not a diagnostic run and must not take a network
     dependency on someone else's command.
     """
-    from cc_session_tools.lib import git_hooks
+    from cc_session_tools.lib import git_hooks, global_ignore
 
     given_hooks_target = hooks_target
     hooks_target = hooks_target or str(Path.home() / ".claude" / "settings.json")
@@ -3729,10 +3814,12 @@ def run_install_everything(
             argparse.Namespace(apply=apply, reinstall=[]),
         ),
     ]
-    # A run with a target of its own is a trial or a test: it must not reach the real hooks folders.
+    # A run with a target of its own is a trial or a test: it must not reach the real hooks folders and ignore file.
     own_targets = any((skills_target, given_hooks_target, fragments_dir, claude_md_target))
     if not own_targets and not git_hooks.switched_off():
         steps.append(("Git hooks", "git-hooks", argparse.Namespace(verb="install-hooks", apply=apply)))
+    if not own_targets and not global_ignore.switched_off():
+        steps.append(("Git ignore", "git-ignore", argparse.Namespace(apply=apply)))
 
     dispatch: dict[str, object] = {
         "skills": _cmd_skills_install,
@@ -3741,6 +3828,7 @@ def run_install_everything(
         "claude-md": _cmd_claude_md_install,
         "ccsched-jobs": _cmd_ccsched_jobs_install,
         "git-hooks": _git_hooks_step,
+        "git-ignore": _git_ignore_step,
     }
 
     # +1 accounts for the trailing health check, which isn't itself a `steps` entry.
@@ -4434,6 +4522,17 @@ def _build_parser() -> argparse.ArgumentParser:
     ):
         git_hooks_parser = gate_sub.add_parser(verb, help=text)
         git_hooks_parser.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")
+
+    # ---- git-ignore ----
+    git_ignore_parser = sub.add_parser("git-ignore", help="The block in your global git ignore file that names the files ccst makes")
+    git_ignore_sub = git_ignore_parser.add_subparsers(dest="verb", metavar="<verb>")
+    git_ignore_sub.required = True
+    for verb, text in (
+        ("install", "Add the block, or bring it up to date"),
+        ("uninstall", "Remove the block and nothing else"),
+    ):
+        git_ignore_verb = git_ignore_sub.add_parser(verb, help=text)
+        git_ignore_verb.add_argument("--apply", action="store_true", help="Write changes (default: dry run)")
 
     # ---- tf ----
     tf_parser = sub.add_parser("tf", help="Review and apply a saved Terraform plan")
@@ -5719,6 +5818,9 @@ def main() -> None:
             sys.exit(_cmd_gate_pre_commit(args))
         if args.verb in ("install-hooks", "uninstall-hooks"):
             sys.exit(_cmd_gate_git_hooks(args))
+
+    if args.noun == "git-ignore":
+        sys.exit(_cmd_git_ignore(args))
 
     if args.noun == "telemetry":
         if args.verb == "trim":
