@@ -310,7 +310,10 @@ def job_findings(report: Report, names: Names) -> None:
     refs_known = [place.ref for place in projects.places()] if jobs else []
     for job in jobs:
         found: dict[str, Finding] = {}
-        for use in name_texts.uses_in_command(json.loads(job["command"])):
+        uses, complete = name_texts.uses_in_command(json.loads(job["command"]))
+        if not complete:
+            report.findings.append(Finding(Weight.NOTE, f"the job {job['job_id']} has a text that is too long or too deeply nested to check"))
+        for use in uses:
             refs = names.refs(use.name) or [ref for ref in refs_known if str(ref) == f"project:{use.name}"]
             near = names_near(use, refs_known)
             if use.problem and use.option is None and (use.dynamic or not refs and not near):
@@ -319,7 +322,8 @@ def job_findings(report: Report, names: Names) -> None:
                 text = f"the job {job['job_id']} fills in a name ({use.name}) when it runs. It must start with project: or repo:"
                 found.setdefault(text, Finding(Weight.NOTE, text))
                 continue
-            advice = f"Write {' or '.join(map(str, refs))}" if refs else f"But no project and no repo has this name{near or '.'} Write the right one"
+            unknown = f"{names.unsure()}." if names.unseen else f"no project and no repo has this name{near or '.'}"
+            advice = f"Write {' or '.join(map(str, refs))}" if refs else f"But {unknown} Write the right one"
             text = f"the job {job['job_id']} gives the bare name {use.name}. {advice} in its command: `ccsched edit --help`"
             found.setdefault(text, Finding(Weight.BLOCKS, text))
         report.findings += found.values()
@@ -347,7 +351,7 @@ def text_findings(names: Names | None = None) -> Iterator[Finding]:
         yield Finding(Weight.NOTE, f"{unknown} command(s) in instruction files name a folder that does not exist. `ccst names rewrite` lists them")
     for path, reason in found.refused:
         about = None if reason.endswith(names_rewrite.KEPT) else About.TEXT
-        yield Finding(Weight.NOTE, f"{path} {reason}, so its commands were not checked", about)
+        yield Finding(Weight.NOTE, f"{path} {reason}, so not all its commands were checked", about)
 
 
 # ---------- everything ----------

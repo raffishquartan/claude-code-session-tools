@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.26.1] - 2027-01-02
+
+### Fixed
+
+- `ccst names rewrite` changes nothing after a quote, bracket or backtick that never closes, or after a code fence indented by four, and lists the
+  command that holds it.
+- A very large or deeply nested file no longer stops or slows `ccst doctor`: it is read up to a limit, and the line from which on it is not checked is
+  given.
+- `ccst names check` does not say that a name has no folder while a root cannot be read.
+
 ## [6.26.0] - 2027-01-02
 
 ### Added

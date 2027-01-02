@@ -65,6 +65,9 @@ class Names:
             self._found[name] = projects.with_folder(name)
         return self._found[name]
 
+    def unsure(self) -> str:
+        return f"{' and '.join(map(str, self.unseen))} cannot be read, so it is not certain what the name means"
+
     def decide(self, use: Use) -> projects.Ref | str | None:
         """What to write for the name, or why it stays, or None when it is not worth a word: text that is no command and names
         nothing."""
@@ -74,7 +77,7 @@ class Names:
         if use.problem and not refs:
             return None
         if self.unseen:
-            return f"{' and '.join(map(str, self.unseen))} cannot be read, so it is not certain what the name means"
+            return self.unsure()
         if len(refs) > 1:
             return f"both {' and '.join(map(str, refs))} exist: write the one that is meant"
         if use.problem:
@@ -102,16 +105,17 @@ class FileChange:
 class Plan:
     changes: list[FileChange] = field(default_factory=list)
     listed: list[Listed] = field(default_factory=list)
-    refused: list[tuple[Path, str]] = field(default_factory=list)  # files that could not be used, with the reason
+    refused: list[tuple[Path, str]] = field(default_factory=list)  # files that could not be used, or not to their end
 
 
 def _is_shell(path: Path, text: str) -> bool:
     return path.suffix in _SHELL_FILES or _SHELL_LINE.match(text) is not None
 
 
-def _uses(path: Path, text: str) -> list[Use]:
+def _uses(path: Path, text: str) -> tuple[list[Use], int | None]:
     shell = _is_shell(path, text)
-    return name_texts.uses(text, shell=shell, other=not shell and path.suffix.casefold() not in _MARKDOWN_FILES)
+    other = path.suffix.casefold() not in _MARKDOWN_FILES or text.startswith("#!")  # a script of another language
+    return name_texts.uses(text, shell=shell, other=not shell and other)
 
 
 def _read(path: Path) -> tuple[bytes, str]:
@@ -146,7 +150,10 @@ def plan(files: Files, names: Names | None = None) -> Plan:
             continue
         done.add((status.st_dev, status.st_ino))
         inserts: list[tuple[Use, projects.Ref]] = []
-        for use in _uses(path, text):
+        uses, unread = _uses(path, text)
+        if unread is not None:
+            found.refused.append((path, f"is too long or too deeply nested to check from line {unread} on"))
+        for use in uses:
             answer = names.decide(use)
             if isinstance(answer, projects.Ref):
                 inserts.append((use, answer))

@@ -1392,7 +1392,8 @@ name. `ccst projects list` shows them all.
 
 Neither reads `.claude/commands`, `.claude/agents`, `.claude/rules`, hook commands in `settings.json`, scripts (also those of skills and scheduled jobs) or
 the files that the `CLAUDE.md` of a project or repo imports. Look at such a file by name: `ccst names rewrite <file>`. Files that are neither Markdown nor
-a shell script are only listed, never changed. Check: each line it prints for the file has a line number and what to write.
+a shell script are only listed, never changed. Check: each line it prints for the file has a line number and what to write. Nor does either read open
+requests to mirror a project (`mirror_requests`): they are forgotten after an hour.
 
 **If a file is shared with another machine (a synced folder, a repository), rewrite it only when every machine has CCST 6.24.0 or later**
 (`ccst --version` on each). An older version takes `project:<name>` for the name of a new project. CCST cannot check this for you.
@@ -1417,7 +1418,9 @@ prose, or a file in a folder of evidence, correspondence, meeting notes, session
 | `only repo:... has this name, and the command takes projects` | The command reads records or starts `ccp`, and repos have neither yet. Correct the name, or leave it |
 | `a placeholder or variable` | Write `project:<name>` in place of `<name>`, or put the kind in the variable |
 | `in plain text, ...`, `in a comment`, `inside a quoted text`, `in a here-document`, `in a list of words`, `in a code block of another language`, `in a file that is neither ...`, `not at the start of a command`, `after --` | It may be no command. If it is one, write the name that the message gives |
-| `after a quoted text or here-document whose end is not clear` | From there on nothing in that block is changed. Write the names there yourself |
+| `in or after a quoted text, bracket or here-document whose end is not clear` | From there on nothing in that block is changed. Write the names there yourself |
+| `is too long or too deeply nested to check from line ... on` | A block has over 50,000 characters or 20 levels of `"$(...)"`, or the file over 200,000 characters. Nothing from that line on is read or changed: look there yourself, or split the block or file |
+| `the job ... has a text that is too long or too deeply nested to check` | The same for a scheduled job. Look at its command: `ccsched show <job>` |
 | `... cannot be read, so it is not certain what the name means` | Give access to that root or mount its drive, then run it again |
 | `is in .../, which is kept as it is` | Evidence, letters, sessions, dumps and archives stay as they were written |
 | `was changed meanwhile` | You or a session saved the file while the command ran. Run it again |

@@ -3,6 +3,7 @@
 A name is safe to qualify only in a command that a shell would run: one that starts with a CCST tool, in a code block or between
 backticks. Everywhere else (a sentence, a comment, a quoted text) the same words can be a quotation or data, so the use says why it
 is not to be changed. Where the reader loses its way (a here-document whose end is not clear), that holds for the rest of the block.
+Hard limits on size and nesting keep the time short: a block beyond one is not read, nor is anything after it.
 This module only reads text; lib/names_rewrite.py decides and writes.
 """
 from __future__ import annotations
@@ -28,8 +29,7 @@ NOT_A_COMMAND = "not at the start of a command"
 QUOTED = "inside a quoted text"
 IN_COMMENT = "in a comment"
 IN_HERE_DOCUMENT = "in a here-document"
-BROKEN = "the quotes of the command do not match"
-UNCLEAR = "after a quoted text or here-document whose end is not clear"
+UNCLEAR = "in or after a quoted text, bracket or here-document whose end is not clear"
 IN_LIST = "in a list of words"
 OTHER_LANGUAGE = "in a code block of another language"
 OTHER_FILE = "in a file that is neither Markdown nor a shell script"
@@ -38,6 +38,11 @@ NO_COMMAND = "an option without its command"
 MORE_WORDS = "more words follow, so it may not be a command"
 SHORT_OPTION = "the option is shortened"
 REPO_OPTION = "ccst does not change --repo"
+
+# In characters. The time for odd text grows with the square of a block's size.
+MAX_TEXT = 200_000
+MAX_BLOCK = 50_000
+MAX_DEPTH = 20  # substitutions in quotes in substitutions
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +89,7 @@ class _Region:
     quoted: bool = False  # the lines start with the > of a Markdown quotation
     indent: int = 0  # how far the block itself is indented
     reason: str = NOT_IN_CODE  # why it is not code
+    spans: bool = False  # prose that can have code between backticks
 
 
 # ---------- code in Markdown ----------
@@ -98,6 +104,7 @@ _SHELL_MARKS = frozenset({"", "sh", "bash", "zsh", "shell", "console", "terminal
 
 
 def _paragraph(text: str, start: int, end: int) -> Iterator[_Region]:
+    """The prose and the code between backticks in the paragraph."""
     at, quoted = start, text[start:end].lstrip().startswith(">")
     for span in _SPAN.finditer(text, start, end):
         yield _Region(at, span.start(), code=False)
@@ -111,11 +118,23 @@ def _indent(line: str) -> int:
     return len(wide) - len(wide.lstrip())
 
 
+def _inside(before: str) -> int:
+    """How wide *before* is, without the marks of a quotation."""
+    _, quoted, inner = before.rpartition(">")
+    return len(inner.expandtabs(4)) - (1 if quoted and inner else 0)
+
+
 def _fenced(opening: re.Match[str], start: int, end: int) -> _Region:
     mark = opening["info"].split()[0].strip("{}.").casefold() if opening["info"].strip() else ""
-    _, quoted, inner = opening["before"].rpartition(">")
-    indent = len(inner.expandtabs(4)) - (1 if quoted and inner else 0)
-    return _Region(start, end, code=mark in _SHELL_MARKS, quoted=bool(quoted), indent=indent, reason=OTHER_LANGUAGE)
+    before = opening["before"]
+    return _Region(start, end, code=mark in _SHELL_MARKS, quoted=">" in before, indent=_inside(before), reason=OTHER_LANGUAGE)
+
+
+def _closes(line: str, opening: re.Match[str], item: int) -> bool:
+    """Whether *line* ends the block. Markdown takes a mark that is four or more further in than the text around it for text."""
+    mark, indent = opening["mark"], _inside(opening["before"])
+    found = re.fullmatch(rf"(?P<before>[ \t>]*){re.escape(mark[0])}{{{len(mark)},}}\s*", line)
+    return found is not None and _inside(found["before"]) <= max(indent, (item if item <= indent else 0) + 3)
 
 
 def _markdown(text: str) -> Iterator[_Region]:
@@ -126,8 +145,8 @@ def _markdown(text: str) -> Iterator[_Region]:
     for found in _LINE.finditer(text, 1 if text.startswith("\ufeff") else 0):
         line, start, end = found.group(), found.start(), found.end()
         if fence:
-            opened, mark = fence[0], fence[0]["mark"]
-            closed = re.fullmatch(rf"[ \t>]*{re.escape(mark[0])}{{{len(mark)},}}\s*", line) is not None
+            opened = fence[0]
+            closed = _closes(line, opened, 0 if ">" in opened["before"] else item)
             left = ">" in opened["before"] and not line.lstrip().startswith(">")  # the quotation ends, and its block with it
             if closed or left:
                 yield _fenced(opened, fence[1], start)
@@ -135,7 +154,7 @@ def _markdown(text: str) -> Iterator[_Region]:
             if not left or closed:
                 continue
         opening = _FENCE.match(line)
-        is_fence = opening is not None and not (opening["mark"][0] == "`" and "`" in opening["info"])
+        is_fence = opening is not None and not (opening["mark"][0] == "`" and "`" in opening["info"]) and _indent(line) < item + 4
         indented = (
             (after_blank or block is not None) and bool(line.strip()) and "`" not in line and _indent(line) >= (item + 4 if item else 4)
         )
@@ -143,7 +162,7 @@ def _markdown(text: str) -> Iterator[_Region]:
             yield _Region(block, start, code=True, indent=item + 4 if item else 4)
             block = None
         if paragraph is not None and (is_fence or not line.strip() or _ITEM.match(line) or _BLOCK_START.match(line)):
-            yield from _paragraph(text, paragraph, start)
+            yield _Region(paragraph, start, code=False, spans=True)
             paragraph = None
         if opening is not None and is_fence:
             fence = (opening, end)
@@ -161,7 +180,7 @@ def _markdown(text: str) -> Iterator[_Region]:
     if block is not None:
         yield _Region(block, len(text), code=True, indent=item + 4 if item else 4)
     if paragraph is not None:
-        yield from _paragraph(text, paragraph, len(text))
+        yield _Region(paragraph, len(text), code=False, spans=True)
 
 
 # ---------- commands in code ----------
@@ -172,6 +191,10 @@ _LIST_START = re.compile(r"\w+\+?=")
 
 class _Lost(Exception):
     """The reader cannot tell where a quoted text or a here-document ends."""
+
+
+class _TooDeep(Exception):
+    """The text is nested deeper than the reader goes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +210,7 @@ class _Ends:
 
     def __init__(self, text: str, region: _Region) -> None:
         self.text, self.region, self.end = text, region, region.end
+        self.depth = 0
 
     def find(self, what: str, at: int) -> int:
         found = self.text.find(what, at, self.end)
@@ -252,7 +276,12 @@ class _Ends:
     def part(self, at: int) -> int | None:
         """Where the substitution ends that starts at *at*, in double quotes. None when none starts there."""
         if self.text.startswith("$(", at, self.end):
-            return self.substitution(at + 2)
+            self.depth += 1
+            if self.depth > MAX_DEPTH:
+                raise _TooDeep
+            end = self.substitution(at + 2)
+            self.depth -= 1
+            return end
         if self.text.startswith("${", at, self.end):
             close = self.find("}", at)
             if '"' in self.text[at:close]:
@@ -330,6 +359,8 @@ class _Reader:
         if self.word is not None:
             if not self.drop_next:
                 self.words.append(self.word)
+            elif self.word.at:
+                self.loose.append(_Loose(self.word.at[0], self.word.at[-1] + 1, QUOTED))
             self.drop_next, self.word = False, None
 
     def _command(self) -> Iterator[list[_Word]]:
@@ -352,8 +383,8 @@ class _Reader:
             if self.word is not None:
                 self.word.dynamic = True
 
-    def _quoted(self, at: int) -> int | None:
-        """Read the quoted text that starts at *at*. Returns where it ends, or None when it does not."""
+    def _quoted(self, at: int) -> int:
+        """Read the quoted text that starts at *at*. Returns where it ends."""
         text, quote, word = self.text, self.text[at], self._open(at)
         here = at + 1
         while here < self.region.end:
@@ -373,7 +404,7 @@ class _Reader:
             word.dynamic |= quote == '"' and char == "$" or _PLACEHOLDER.match(text, here) is not None
             word.add(char, here)
             here += 1
-        return None
+        raise _Lost
 
     def _here_documents(self, at: int) -> int:
         """Skip the here-documents that start at the line *at*."""
@@ -389,11 +420,10 @@ class _Reader:
 
     def _give_up(self, at: int) -> int:
         """Take nothing from *at* on for a command, nor the commands that hold this place."""
-        for _, words, word, _ in self.around[:1]:
-            at, self.words = (words or [word or _Word(at)])[0].start, []
-        self.around = []
-        self.loose.append(_Loose(at, self.region.end, UNCLEAR))
-        self.drop_next, self.word = False, None
+        open_words = [words[0] if words else word for _, words, word, _ in [*self.around, ("", self.words, self.word, False)]]
+        start = min([at, *(word.start for word in open_words if word)])
+        self.loose.append(_Loose(start, self.region.end, UNCLEAR))
+        self.around, self.words, self.word, self.drop_next = [], [], None, False
         return self.region.end
 
     def _list(self, at: int) -> int:
@@ -407,7 +437,10 @@ class _Reader:
 
     def _is_table(self, at: int) -> bool:
         """Whether the | at *at* starts a line, as in a table and not in a command."""
-        return not self.words and self.word is None and not self.text[self.text.rfind("\n", 0, at) + 1:at].strip(" \t>")
+        return not self.words and self.word is None and self._starts_line(at)
+
+    def _starts_line(self, at: int) -> bool:
+        return not self.text[self.text.rfind("\n", 0, at) + 1:at].strip(" \t>")
 
     def commands(self) -> Iterator[list[_Word]]:
         text, region = self.text, self.region
@@ -418,7 +451,7 @@ class _Reader:
                 yield from self._command()
                 at = self._here_documents(at + 1)
                 continue
-            if region.quoted and char == ">" and not text[text.rfind("\n", 0, at) + 1:at].strip(" \t>"):
+            if region.quoted and char == ">" and self._starts_line(at):
                 at += 1
             elif char.isspace():
                 self._close()
@@ -435,8 +468,7 @@ class _Reader:
                 try:
                     done = self.ends.escaped(at)
                 except _Lost:
-                    at = self._give_up((self.words or [word])[0].start)
-                    self.words = []
+                    at = self._give_up(at)
                     continue
                 for here in range(at + 2, done - 1):
                     word.add(text[here], here)
@@ -444,20 +476,9 @@ class _Reader:
                 at = done
             elif char in "'\"":
                 try:
-                    closed = self._quoted(at)
+                    at = self._quoted(at)
                 except _Lost:
-                    at = self._give_up((self.words or [self._open(at)])[0].start)
-                    self.words = []
-                    continue
-                if closed is None:
-                    first = (self.words or [self._open(at)])[0].start
-                    newline = -1 if region.wraps else text.find("\n", at, end)
-                    line_end = end if newline < 0 else newline
-                    self.loose.append(_Loose(first, line_end, BROKEN))
-                    self.words, self.word = [], None
-                    at = line_end
-                else:
-                    at = closed
+                    at = self._give_up(at)
             elif char == "#" and self.word is None:
                 newline = -1 if region.wraps else text.find("\n", at, end)
                 line_end = end if newline < 0 else newline
@@ -474,8 +495,7 @@ class _Reader:
                 word, closing = self._open(at), "))" if text[at + 1] == "(" else "}"
                 done = text.find(closing, at, end)
                 if done < 0 or any(mark in text[at:done] for mark in "'\"`\\\n#" if mark != "#" or " #" in text[at:done]):
-                    at = self._give_up((self.words or [word])[0].start)
-                    self.words = []
+                    at = self._give_up(at)
                     continue
                 for here in range(at, done + len(closing)):
                     word.add(text[here], here)
@@ -493,7 +513,7 @@ class _Reader:
                 yield from self._leave()
                 at += 1
             elif char == "`":
-                self._open(at)
+                self._open(at).add("`", at)
                 self._enter("`")
                 at += 1
             elif char in ";&|)":
@@ -513,7 +533,7 @@ class _Reader:
                     at = self._give_up(at)
                     continue
                 if region.wraps:
-                    at = self._give_up(after)
+                    at = self._give_up(at)
                     continue
                 self.here.append(mark)
                 at = after
@@ -528,9 +548,9 @@ class _Reader:
                 word = self._open(at)
                 word.add(char, at)
                 at += 1
+        if self.around:  # a bracket or backtick that is not closed
+            self._give_up(end)
         yield from self._command()
-        while self.around:  # brackets that are not closed
-            yield from self._leave()
 
 
 # ---------- names in commands ----------
@@ -542,7 +562,7 @@ _PROGRAM = re.compile(rf"(?:.*/|cc_session_tools\.cli\.)?({_NAMES}|{_MODULE})(?:
 # The start of a line in a quotation or a comment, or a continued line, can stand between two words.
 _GAP = r"(?:\n[ \t]*[>#]+|\s|\\(?=\r?\n))+"
 _SHORT = "|".join(known[:size] for known, short in _SHORTEST.items() for size in range(len(known), len(short) - 1, -1))
-_LOOSE_NAME = r"(?:\\?[\"'](?P<quoted>[^\"'\\\n]+)\\?[\"']|(?P<plain>[^\s\"'`,;)\\|]+))"
+_LOOSE_NAME = r"(?:\\?[\"'](?P<quoted>[^\"'\\\n]+)\\?[\"']|(?P<plain>(?:[^\s\"'`,;)\\|]|\\ )+))"
 _LOOSE_OPTION = re.compile(rf"(?<![\w-])(?P<option>{_SHORT}|--repo)(?:=|{_GAP}|[\"']\s*,\s*){_LOOSE_NAME}")
 _LOOSE_CCP = re.compile(rf"(?:{_GAP}-[\w-]+)*(?:{_GAP}(?:{'|'.join(VERBS)})(?={_GAP}))?(?:{_GAP}-[\w-]+)*{_GAP}{_LOOSE_NAME}")
 
@@ -566,7 +586,7 @@ def _tool(name: str) -> str:
 
 def _loose_name(found: re.Match[str]) -> tuple[int, str]:
     group = "quoted" if found["quoted"] else "plain"
-    return found.start(group), found[group].rstrip(".:!?*")
+    return found.start(group), found[group].replace("\\ ", " ").rstrip(".:!?*")
 
 
 def _loose_uses(text: str, piece: _Loose) -> Iterator[Use]:
@@ -612,16 +632,17 @@ def _option_uses(tool: str, words: Sequence[_Word]) -> Iterator[Use]:
 
 
 def _without_start(words: list[_Word]) -> list[_Word]:
-    while words:
-        first = words[0]
-        # A quoted 'x=1' is the name of a program.
-        if first.value in _BEFORE or _ASSIGNMENT.match(first.value) and first.at[0] == first.start:
-            words = words[1:]
-        elif [word.value for word in words[:2]] == ["uv", "run"]:
-            words = words[2:]
+    start = 0
+    while start < len(words):
+        first = words[start]
+        # A quoted 'x=1' is the name of a program, and $(x) has the value $.
+        if (first.value in _BEFORE and not first.dynamic or _ASSIGNMENT.match(first.value)) and first.at[0] == first.start:
+            start += 1
+        elif [word.value for word in words[start:start + 2]] == ["uv", "run"]:
+            start += 2
         else:
             break
-    return words
+    return words[start:]
 
 
 def _command_uses(words: list[_Word], text: str) -> Iterator[Use]:
@@ -667,26 +688,44 @@ def _region_uses(text: str, region: _Region) -> Iterator[Use]:
         yield from _loose_uses(text, piece)
 
 
-def uses(text: str, *, shell: bool = False, other: bool = False) -> list[Use]:
-    """The names without their kind in *text*, in order. *text* is Markdown, with *shell* a shell script, and with *other* neither."""
-    regions = [_Region(0, len(text), code=shell, reason=OTHER_FILE)] if shell or other else _markdown(text)
+def uses(text: str, *, shell: bool = False, other: bool = False) -> tuple[list[Use], int | None]:
+    """The names without their kind in *text*, in order, and the line from which on a limit kept it from being read, if one did.
+    *text* is Markdown, with *shell* a shell script, and with *other* neither."""
+    cut = len(text) if len(text) <= MAX_TEXT else text.rfind("\n", 0, MAX_TEXT) + 1
+    part, unread = text[:cut], cut if cut < len(text) else None
     found: dict[int, Use] = {}
-    for region in regions:
-        for use in _region_uses(text, region):
+    for block in [_Region(0, cut, code=shell, reason=OTHER_FILE)] if shell or other else _markdown(part):
+        # A block that reaches the cut may go on after it, and then mean something else.
+        if block.end - block.start > MAX_BLOCK or unread is not None and block.end == cut:
+            unread = block.start
+            break
+        try:
+            inside = [use for region in (_paragraph(part, block.start, block.end) if block.spans else [block]) for use in _region_uses(part, region)]
+        except _TooDeep:
+            unread = block.start
+            break
+        for use in inside:
             if use.at not in found or use.problem is None:
                 found[use.at] = use
-    return [replace(use, line=text.count("\n", 0, at) + 1) for at, use in sorted(found.items())]
+    line, counted, numbered = 1, 0, []
+    for at, use in sorted(found.items()):
+        line, counted = line + text.count("\n", counted, at), at
+        numbered.append(replace(use, line=line))
+    return numbered, None if unread is None else text.count("\n", 0, unread) + 1
 
 
-def uses_in_command(argv: Sequence[str]) -> list[Use]:
+def uses_in_command(argv: Sequence[str]) -> tuple[list[Use], bool]:
     """The same for a command that is given as a list of arguments, also when another program starts the tool. A text among them
-    is read as shell, and what may be no command there has its ``problem``."""
+    is read as shell, and what may be no command there has its ``problem``. False when a limit kept one from being read."""
     found: list[Use] = []
+    complete = True
     words = [_Word(0, word, [0] * len(word)) for word in argv]
     start = next((place for place, word in enumerate(argv) if _PROGRAM.fullmatch(word)), None)
     if start is not None and (program := _PROGRAM.fullmatch(argv[start])):
         found += _tool_uses(_tool(program.group(1)), words[start + 1:])
     for word in argv:
         if any(char.isspace() for char in word):
-            found += uses(word, shell=True)
-    return [replace(use, line=1) for use in found]
+            inside, unread = uses(word, shell=True)
+            found += inside
+            complete &= unread is None
+    return [replace(use, line=1) for use in found], complete

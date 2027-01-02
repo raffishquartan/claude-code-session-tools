@@ -50,6 +50,7 @@ can hold commands it does not read.
 ### Requirement: Jobs
 Each bare name that a scheduled job gives to a CCST command SHALL be a problem, named with the job id, also when another program starts the command and
 when no folder has the name; the names it may mean are given then. A name that is filled in when the job runs SHALL be told without being a problem.
+So SHALL a text that is beyond the limits of `ccst names rewrite`. While a root cannot be read, the check SHALL not say that no folder has the name.
 
 #### Scenario: Job behind another program
 - **WHEN** a job runs `timeout 60 ccst pdata verify --project project-alpha`
@@ -69,6 +70,14 @@ When a configured root cannot be read, the check SHALL say so as a problem and S
 #### Scenario: Drive not mounted
 - **WHEN** the projects root is set and missing
 - **THEN** the exit code is 1, the root is named, and no store is said to have no folder
+
+### Requirement: Texts beyond a limit are named
+An instruction file beyond a limit of `ccst names rewrite` SHALL be named by the check and by `names:stale-texts`, with the line from which on it is not
+checked. It SHALL stop neither command.
+
+#### Scenario: Deep nesting in a project's file
+- **WHEN** a code block on line 4 of a project's `CLAUDE.md` has `"$(` 2,000 times and `ccst doctor` runs
+- **THEN** `names:stale-texts` is a WARN that names the file and line 4, and the other checks run
 
 ### Requirement: Doctor shows the same findings
 `ccst doctor` SHALL WARN with `names:stale-texts` for each instruction file with bare names of existing folders, with its lines; with `names:no-folder` for each
