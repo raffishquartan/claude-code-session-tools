@@ -59,6 +59,9 @@ def _texts(*, dry_run: bool, write: bool) -> list[str]:
         return by_hand
     later = f"{files} file(s) of yours still give names without project: or repo:, which ccst refuses now"
     if dry_run:
+        if problem := names_migration.programs_problem():
+            print(f"Your files cannot be changed yet: {problem}")
+            return [later, *by_hand]
         return [f"{files} file(s) would be changed", *by_hand]
     if problem := names_migration.texts_problem():
         print(f"Your files were not changed: {problem}")
@@ -67,7 +70,7 @@ def _texts(*, dry_run: bool, write: bool) -> list[str]:
     if not write and not (terminal and _accepted(files)):
         how = f"{names_migration.COMMAND} --write-texts"
         print("Your files were not changed.")
-        return [f"{later}. To change them as shown: {how}", *by_hand]
+        return [f"{later}. To change them as shown, when the user has seen them and agrees: {how}", *by_hand]
     try:
         result = names_rewrite.write(plan)
     except names_rewrite.Problem as exc:

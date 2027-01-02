@@ -225,9 +225,9 @@ def _in_use(files: list[Path]) -> list[str]:
     found = []
     for path in files:
         try:
-            conn = db.connect(path, busy_timeout_ms=_BUSY_MS)
+            # Not db.connect, which can change the journal mode of the file: a dry run asks this too.
+            conn = sqlite3.connect(f"{path.absolute().as_uri()}?mode=rw", uri=True, timeout=_BUSY_MS / 1000, isolation_level=None)
             try:
-                conn.isolation_level = None
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("ROLLBACK")
             finally:
@@ -241,9 +241,19 @@ def _blocked(report: names_check.Report) -> list[str]:
     return [finding.text for finding in report.findings if finding.weight is Weight.BLOCKS]
 
 
+def _look(names: Names) -> names_check.Report:
+    """What :func:`migrate` would do and everything that stops it."""
+    report = names_check.check_stores(names)
+    stops = _older_programs()
+    if not stops and not report.blocked:  # else the same store would be named twice
+        stops = _in_use([*store.waiting_files(), *_databases().values()])
+    report.findings += [names_check.Finding(Weight.BLOCKS, text) for text in stops]
+    return report
+
+
 def check() -> names_check.Report:
     """What :func:`migrate` would do and what stops it. Changes nothing."""
-    return names_check.check_stores(Names())
+    return _look(Names())
 
 
 # ---------- the backup ----------
@@ -596,13 +606,13 @@ def migrate() -> Done:
             files = store.waiting_files()
         except OSError as exc:
             raise Refused([f"the record stores cannot be listed: {exc}"]) from exc
-        names, all_files = Names(), [*files, *_databases().values()]
-        with _open(all_files):
+        names = Names()
+        with _open([*files, *_databases().values()]):
             files = store.waiting_files()  # again: a marker whose last change was still in a -wal file looked like a store
-            report = names_check.check_stores(names)
+            report = _look(names)
             unplaced, unmarked = _unplaced(), without_marker()
-            if blocked := [*_older_programs(), *_blocked(report)] or _in_use(all_files):
-                raise Refused(blocked)
+            if report.blocked:
+                raise Refused(_blocked(report))
         notes = [finding.text for finding in report.findings if finding.weight is Weight.NOTE]
         if not (unplaced or unmarked or any(finding.weight is Weight.CHANGES for finding in report.findings)):
             known = _ledger()
@@ -839,6 +849,11 @@ def texts_problem() -> str | None:
             return f"the records and messages are not in the form of 7.0.0 yet. First run: {COMMAND}"
     except OSError as exc:
         return f"the record stores cannot be listed: {exc}"
+    return programs_problem()
+
+
+def programs_problem() -> str | None:
+    """The part of :func:`texts_problem` that moving the records does not solve."""
     if not installed():
         return "there is no ccst on the PATH, so it is not certain that the commands in these files will be understood. Install it first"
     for path, version in _older(FIRST_WITH_KINDS):

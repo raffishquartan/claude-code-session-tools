@@ -284,7 +284,7 @@ def test_the_texts_are_changed_only_after_a_yes(
     asked = _terminal(monkeypatch, answer)
     code, out = _upgrade(capsys)
     assert len(asked) == 1 and (text.read_text() == NEW_LINE) is changed and code == (0 if changed else 1)
-    assert f"+{NEW_LINE}" in out and (changed or "ccst upgrade --write-texts" in out)
+    assert f"+{NEW_LINE}" in out and (changed or "ccst upgrade --write-texts" in out and "when the user has seen them and agrees" in out)
 
 
 def test_without_a_terminal_no_text_is_changed_and_nothing_is_asked(
@@ -313,6 +313,37 @@ def test_the_dry_run_of_the_upgrade_changes_nothing(text: Path, installed: None,
     code, out = _upgrade(capsys, dry_run=True)
     assert code == 1 and "1 store(s) move" in out and f"+{NEW_LINE}" in out and "1 file(s) would be changed" in out
     assert {path for path in home.rglob("*") if not path.name.endswith(("-wal", "-shm"))} == before and text.read_text() == OLD_LINE
+
+
+def test_the_dry_run_names_what_will_stop_the_upgrade(
+    text: Path, run: Run, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(names_migration, "installed", lambda: [("/opt/new/ccst", "7.0.0"), ("/opt/old/ccst", "6.14.1")])
+    code, out = _upgrade(capsys, dry_run=True)
+    left = out[out.index("== Left to do"):]
+    assert code == 1 and "In the way of 7.0.0: /opt/old/ccst is ccst 6.14.1" in out and "/opt/old/ccst" in left
+    assert "would begin an empty store" in out[out.index("Names in your"):]
+    code, out, _ = run("names", "migrate")
+    assert code == 1 and "/opt/old/ccst is ccst 6.14.1" in out
+
+
+def test_the_dry_run_names_a_store_in_use(text: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(names_migration, "_BUSY_MS", 50)
+    conn = sqlite3.connect(store.old_place(ALPHA), isolation_level=None)
+    conn.execute("BEGIN IMMEDIATE")
+    code, out = _upgrade(capsys, dry_run=True)
+    conn.close()
+    assert code == 1 and "project-alpha.db cannot be written to now" in out[out.index("== Left to do"):]
+
+
+def test_the_dry_run_leaves_every_store_as_it_is(text: Path, installed: None, capsys: pytest.CaptureFixture[str]) -> None:
+    place = store.old_place(ALPHA)
+    conn = sqlite3.connect(place)
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.close()
+    before = place.read_bytes()
+    _upgrade(capsys, dry_run=True)
+    assert place.read_bytes() == before
 
 
 def test_what_only_the_user_can_change_is_left_to_do(text: Path, installed: None, home: Path, capsys: pytest.CaptureFixture[str]) -> None:  # noqa: F811
