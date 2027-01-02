@@ -1722,6 +1722,8 @@ def _rewrite_names(args: argparse.Namespace) -> int:
     plan = names_rewrite.plan(named if args.files else instruction_files.defaults())
     if shown := names_rewrite.show(plan):
         print(shown)
+    if not args.files:
+        print(f"{instruction_files.NOT_READ}\n")
     status = 1 if plan.refused else 0
     files = sum(1 for change in plan.changes if not change.by_hand)
     if not files:

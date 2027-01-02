@@ -32,17 +32,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Ids of records, published dumps, message folders and session names are as in 6.x.
 
+## [6.26.1] - 2027-01-02
+
+### Fixed
+
+- `ccst names rewrite` changes nothing after a quote, bracket or backtick that never closes, or after a code fence indented by four, and lists the
+  command that holds it.
+- A very large or deeply nested file no longer stops or slows `ccst doctor`: it is read up to a limit, and the line from which on it is not checked is
+  given.
+- `ccst names check` does not say that a name has no folder while a root cannot be read.
+
 ## [6.26.0] - 2027-01-02
 
 ### Added
 
 - `ccst names check` lists what is in the way of 7.0.0, which will refuse names without `project:` or `repo:`: record stores, free space, messages,
-  mutes, scheduled jobs and instruction files. It changes nothing and exits 1 when something is in the way.
+  mutes, scheduled jobs and instruction files. It changes nothing and exits 1 when something is in the way. In a job it reports every bare name, also
+  behind another program such as `timeout`. It says which files it does not read.
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your `CLAUDE.md` files, prompts and skills. It shows a diff unless
   `--write` is given, saves a copy of each file first, and `--undo <time>` takes a run back. A name that is not certain is listed and not changed. It
   never edits your global `CLAUDE.md`. **Rewrite a file that machines share only when each has 6.24.0 or later.** See "Write names with their kind" in the README.
 - `ccst doctor` WARNs about instruction files with names without their kind (`names:stale-texts`), records without a project folder (`names:no-folder`, can
   be muted for one project) and names that differ only in case (`names:case`).
+
+### Fixed
+
+- A store whose name starts with a dot, such as the `._` files of macOS, no longer stops `ccst projects list`.
 
 ### Changed
 

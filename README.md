@@ -1392,6 +1392,11 @@ Commands refuse a name without `project:` or `repo:`, also when your own instruc
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your instruction files: the `CLAUDE.md` files of your roots,
   projects and repos (three folders deep), their `prompts/*.md` and skills, and your own skills. Give files to look at those only.
 
+Neither reads `.claude/commands`, `.claude/agents`, `.claude/rules`, hook commands in `settings.json`, scripts (also those of skills and scheduled jobs) or
+the files that the `CLAUDE.md` of a project or repo imports. Look at such a file by name: `ccst names rewrite <file>`. Files that are neither Markdown nor
+a shell script are only listed, never changed. Check: each line it prints for the file has a line number and what to write. Nor does either read open
+requests to mirror a project (`mirror_requests`): they are forgotten after an hour.
+
 **If a file is shared with another machine (a synced folder, a repository), rewrite it only when every machine has CCST 6.24.0 or later**
 (`ccst --version` on each). An older version takes `project:<name>` for the name of a new project. CCST cannot check this for you.
 
@@ -1414,19 +1419,27 @@ prose, or a file in a folder of evidence, correspondence, meeting notes, session
 | `no project and no repo has this name` | Often an example, which can stay. Otherwise correct the name |
 | `only repo:... has this name, and the command takes projects` | The command reads records or starts `ccp`, and repos have neither yet. Correct the name, or leave it |
 | `a placeholder or variable` | Write `project:<name>` in place of `<name>`, or put the kind in the variable |
-| `in plain text, ...`, `in a comment`, `inside a quoted text`, `in a here-document` | It may be no command. If it is one, write the name that the message gives |
+| `in plain text, ...`, `in a comment`, `inside a quoted text`, `in a here-document`, `in a list of words`, `in a code block of another language`, `in a file that is neither ...`, `not at the start of a command`, `after --` | It may be no command. If it is one, write the name that the message gives |
+| `in or after a quoted text, bracket or here-document whose end is not clear` | From there on nothing in that block is changed. Write the names there yourself |
+| `is too long or too deeply nested to check from line ... on` | A block has over 50,000 characters or 20 levels of `"$(...)"`, or the file over 200,000 characters. Nothing from that line on is read or changed: look there yourself, or split the block or file |
+| `the job ... has a text that is too long or too deeply nested to check` | The same for a scheduled job. Look at its command: `ccsched show <job>` |
 | `... cannot be read, so it is not certain what the name means` | Give access to that root or mount its drive, then run it again |
 | `is in .../, which is kept as it is` | Evidence, letters, sessions, dumps and archives stay as they were written |
 | `was changed meanwhile` | You or a session saved the file while the command ran. Run it again |
 | `was edited since` (`--undo`) | The file has newer changes, so it stays. The message names the copy of the old text |
 | `is read-only`, `cannot be read`, `cannot be looked into` | Correct the permissions of the file or folder, then run it again |
 | `there is no run of ...` (exit 2) | Use one of the times that the message gives |
+| `the list ... is damaged` (`--undo`, exit 2) | Nothing was put back. Copy the old texts back from the folder that the message names |
+| `the job ... gives the bare name ...` | Edit the job as the message says. A job fails in 7.0.0 with nobody watching |
+| `the job ... fills in a name ...` | Look where the variable gets its value, and put `project:` or `repo:` there |
+| `has a name that no command can use` | The file is no store that CCST made, for example a `._` file of macOS. Move it out of the folder |
 | `could not be checked: its last changes are still in the -wal file` | Run any `ccst pdata` command on that project once, then check again |
 | `... differ only in case: the store ... has no folder of its own spelling` | Rename the folder as the message says |
 | `has to move to ..., which exists` | A file is where 7.0.0 puts the store. Look at it and move it away |
 | `names:stale-texts` WARN in `ccst doctor` | An instruction file has bare names: step 2 |
 | `names:no-folder` WARN in `ccst doctor` | A project has records and no folder. They stay usable. If that is right: `ccst doctor --mute names:no-folder --project project:<name>` |
 | `names:case` WARN in `ccst doctor` | Two names differ only in case. Rename one if you confuse them |
+| `could not be checked: ...` from any of the three | A root cannot be read. Mount its drive or give access to it |
 
 Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccp`, `ccmsg`, `ccsched`,
 `claude-code-usage`, `cccs-stats`. Every command has `--help` and `--version`.

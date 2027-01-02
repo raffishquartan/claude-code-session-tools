@@ -31,8 +31,10 @@ _MADE_BY = re.compile(r"\{[^{}]*(?:\.quoted|format3_project_arg\(|\bref\b)[^{}]*
 
 def _bare(text: str) -> list[str]:
     lines = text.splitlines()
+    uses, unread = name_texts.uses(text)
+    assert unread is None
     return [
-        f"{use.line}: {use.option or 'ccp'} {use.name}" for use in name_texts.uses(text)
+        f"{use.line}: {use.option or 'ccp'} {use.name}" for use in uses
         if (use.option or not use.problem and not use.name.strip("[]").isupper())
         and (use.option or use.name not in PRINTED_BY_CCP)
         and not any(mark in lines[use.line - 1] for mark in (*ABOUT_BARE_NAMES, *FOR_OLD_TOOL))

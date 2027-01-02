@@ -1,13 +1,15 @@
 """What the migration to 7.0.0 would meet, where every name has its kind and each kind of store its own folder.
 
 ``ccst names check`` and ``ccst doctor`` show these findings, and the migration is to plan from them too, so that they cannot disagree.
-Nothing here writes, and no store gets a side file (``db.peek``).
+Nothing here writes, and no store gets a side file (``db.peek``). SQLite alone may note a reader in the ``-shm`` file that a store in
+use already has.
 """
 from __future__ import annotations
 
 import enum
 import json
 import os
+import stat
 import shutil
 import sqlite3
 import unicodedata
@@ -151,32 +153,38 @@ def _reading(path: Path, read: Callable[[sqlite3.Connection], _T]) -> _T:
     raise db.NotReadable("it is written to all the time. Check again when no session uses it")
 
 
-def _store_problem(conn: sqlite3.Connection) -> str | None:
+def _store_problem(conn: sqlite3.Connection, ref: projects.Ref) -> str | None:
+    only = f"--project {ref.quoted}"
     if (answer := conn.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
-        return f"is damaged ({answer}). `ccst pdata rehydrate --force` loads the published records again"
+        return f"is damaged ({answer}). `ccst pdata rehydrate {only} --force` loads the published records again"
     found = formats.pdata_format(conn)
     if found != formats.CURRENT_PDATA_FORMAT:
-        return f"has format {found}, not {formats.CURRENT_PDATA_FORMAT}. See {formats.RUNBOOK_PATH}, command `{formats.MIGRATE_COMMAND}`"
+        return f"has format {found}, not {formats.CURRENT_PDATA_FORMAT}. See {formats.RUNBOOK_PATH}, command `{formats.MIGRATE_COMMAND} {only}`"
     if vector_clock_store.unfinished(conn):
-        return f"was converted to format {found} but not verified. Run `{formats.MIGRATE_COMMAND} --write` again"
+        return f"was converted to format {found} but not verified. Run `{formats.MIGRATE_COMMAND} {only} --write` again"
     return None
 
 
 def _paths() -> list[Path]:
-    """Every record store that has yet to move to the folder of its kind. Raises OSError when they cannot be listed."""
+    """Every record store that has yet to move to the folder of its kind, a link that leads nowhere included. Raises OSError when
+    they cannot be listed."""
     folder = store.project_db_dir()
     names = sorted(os.listdir(folder)) if _stat(folder) else []
-    return [folder / name for name in names if name.endswith(".db") and os.path.isfile(folder / name)]
+    return [folder / name for name in names if name.endswith(".db") and not ((found := _stat(folder / name)) and stat.S_ISDIR(found.st_mode))]
 
 
 def _problem_of(path: Path) -> str | None:
-    if name_problem(path.stem):
-        return "has a name that no command can use. See `pdata:store-names` in `ccst doctor`"
     try:
-        problem = _reading(path, _store_problem)
+        ref = projects.Ref("project", path.stem)
+    except projects.BadName:
+        return "has a name that no command can use. Look at it and move it out of this folder"
+    try:
+        if _stat(path) is None:
+            return "is a link to a file that is not there. Remove the link, or put the file back"
+        problem = _reading(path, lambda conn: _store_problem(conn, ref))
     except (db.NotReadable, sqlite3.DatabaseError, OSError, ValueError) as exc:
         return f"could not be checked: {exc}"
-    if problem is None and os.path.lexists(place := store.db_path(projects.Ref("project", path.stem))):
+    if problem is None and os.path.lexists(place := store.db_path(ref)):
         return f"has to move to {place}, which exists. Move that file away"
     return problem
 
@@ -296,16 +304,34 @@ def mute_findings(report: Report, names: Names) -> None:
     report.checked.append(f"{len(mutes)} mute(s)")
 
 
+def names_near(use: name_texts.Use, known: list[projects.Ref]) -> str:
+    """The refs that the name may mean, as the end of a sentence. ``ccp`` takes the start of a name too."""
+    longer = [str(ref) for ref in known if use.tool == "ccp" and ref.kind == "project" and ref.name.startswith(use.name)]
+    return f". Did you mean {' or '.join(longer[:3])}?" if longer else projects.near(use.name)
+
+
 def job_findings(report: Report, names: Names) -> None:
     jobs = _table(job_store.db_path(), "jobs", "SELECT job_id, command FROM jobs ORDER BY job_id", report)
+    refs_known = [place.ref for place in projects.places()] if jobs else []
     for job in jobs:
-        for use in name_texts.uses_in_command(json.loads(job["command"])):
-            refs = names.refs(use.name)
-            if use.dynamic or not refs:
+        found: dict[str, Finding] = {}
+        uses, complete = name_texts.uses_in_command(json.loads(job["command"]))
+        if not complete:
+            report.findings.append(Finding(Weight.NOTE, f"the job {job['job_id']} has a text that is too long or too deeply nested to check"))
+        for use in uses:
+            refs = names.refs(use.name) or [ref for ref in refs_known if str(ref) == f"project:{use.name}"]
+            near = names_near(use, refs_known)
+            if use.problem and use.option is None and (use.dynamic or not refs and not near):
+                continue  # a sentence about ccp, for example in a prompt
+            if use.dynamic:
+                text = f"the job {job['job_id']} fills in a name ({use.name}) when it runs. It must start with project: or repo:"
+                found.setdefault(text, Finding(Weight.NOTE, text))
                 continue
-            forms = " or ".join(map(str, refs))
-            text = f"the job {job['job_id']} gives the bare name {use.name}. Write {forms} in its command: `ccsched edit --help`"
-            report.findings.append(Finding(Weight.BLOCKS, text))
+            unknown = f"{names.unsure()}." if names.unseen else f"no project and no repo has this name{near or '.'}"
+            advice = f"Write {' or '.join(map(str, refs))}" if refs else f"But {unknown} Write the right one"
+            text = f"the job {job['job_id']} gives the bare name {use.name}. {advice} in its command: `ccsched edit --help`"
+            found.setdefault(text, Finding(Weight.BLOCKS, text))
+        report.findings += found.values()
     report.checked.append(f"{len(jobs)} scheduled job(s)")
 
 
@@ -329,7 +355,8 @@ def text_findings(names: Names | None = None) -> Iterator[Finding]:
     if unknown:
         yield Finding(Weight.NOTE, f"{unknown} command(s) in instruction files name a folder that does not exist. `ccst names rewrite` lists them")
     for path, reason in found.refused:
-        yield Finding(Weight.NOTE, f"{path} {reason}, so its commands were not checked")
+        about = None if reason.endswith(names_rewrite.KEPT) else About.TEXT
+        yield Finding(Weight.NOTE, f"{path} {reason}, so not all its commands were checked", about)
 
 
 # ---------- everything ----------
@@ -353,5 +380,6 @@ def show(report: Report) -> str:
         if texts := [f"  - {finding.text}" for finding in report.findings if finding.weight is weight]:
             parts.append("\n".join([f"{weight.value}:", *texts]))
     parts.append("\n".join(["Checked:", *(f"  {line}" for line in report.checked)]))
+    parts.append(instruction_files.NOT_READ)
     parts.append("Something is in the way of 7.0.0: see the first list." if report.blocked else "Nothing is in the way of 7.0.0.")
     return "\n\n".join(parts)

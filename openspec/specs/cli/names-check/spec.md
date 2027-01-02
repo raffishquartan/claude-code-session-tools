@@ -7,7 +7,8 @@ messages, mutes, scheduled jobs and instruction files. `ccst doctor` and the lat
 ## Requirements
 
 ### Requirement: The check changes nothing
-`ccst names check` SHALL open stores read-only and SHALL make and change no file, the side files of SQLite included.
+`ccst names check` SHALL open stores read-only and SHALL make no file, the side files of SQLite included, and change none. One exception is not its own:
+SQLite notes a reader in the `-shm` file that a store in use already has.
 
 #### Scenario: Store without side files
 - **WHEN** the check runs on a folder that holds only `project-alpha.db`
@@ -23,7 +24,7 @@ and what is only worth knowing, SHALL be listed apart and not count.
 
 ### Requirement: Stores
 For each record store the check SHALL report its size, and a problem when it cannot be opened, is not format 4, has an unfinished migration, fails SQLite's
-`quick_check`, has a folder whose name differs only in case, or when its place in 7.0.0 is taken. A store without a folder, and a name that a repo has too, SHALL be
+`quick_check`, has a name that no command takes, has a folder whose name differs only in case, or when its place in 7.0.0 is taken. A store without a folder, and a name that a repo has too, SHALL be
 told without being a problem. Less free space than two copies of all stores need SHALL be a problem.
 
 #### Scenario: Store and folder differ in case
@@ -38,8 +39,26 @@ recorded. It SHALL print no text of a message.
 - **WHEN** a message waits in the partition `projects/project-alpha` for `project-alpha`
 - **THEN** the check counts it as one the migration changes, and exits 0
 
-### Requirement: Jobs and texts
-A scheduled job or an instruction file with a CCST command whose bare name a folder has SHALL be a problem, named with the job id, or with file and line.
+### Requirement: Texts
+An instruction file with a CCST command whose bare name a folder has SHALL be a problem, named with file and line. The check SHALL say which files that
+can hold commands it does not read.
+
+#### Scenario: Command in a skill
+- **WHEN** a skill of a project has `` `ccp project-alpha` `` on line 3
+- **THEN** the check names the file and line 3, and exits 1
+
+### Requirement: Jobs
+Each bare name that a scheduled job gives to a CCST command SHALL be a problem, named with the job id, also when another program starts the command and
+when no folder has the name; the names it may mean are given then. A name that is filled in when the job runs SHALL be told without being a problem.
+So SHALL a text that is beyond the limits of `ccst names rewrite`. While a root cannot be read, the check SHALL not say that no folder has the name.
+
+#### Scenario: Job behind another program
+- **WHEN** a job runs `timeout 60 ccst pdata verify --project project-alpha`
+- **THEN** the check names the job and `project:project-alpha`, and exits 1
+
+#### Scenario: Start of a name
+- **WHEN** a job runs `ccp run project-al` and there is a project `project-alpha`
+- **THEN** the check names the job, asks whether `project:project-alpha` is meant, and exits 1
 
 #### Scenario: Scheduled job
 - **WHEN** a job runs `ccst pdata verify --project project-alpha`
@@ -52,10 +71,18 @@ When a configured root cannot be read, the check SHALL say so as a problem and S
 - **WHEN** the projects root is set and missing
 - **THEN** the exit code is 1, the root is named, and no store is said to have no folder
 
+### Requirement: Texts beyond a limit are named
+An instruction file beyond a limit of `ccst names rewrite` SHALL be named by the check and by `names:stale-texts`, with the line from which on it is not
+checked. It SHALL stop neither command.
+
+#### Scenario: Deep nesting in a project's file
+- **WHEN** a code block on line 4 of a project's `CLAUDE.md` has `"$(` 2,000 times and `ccst doctor` runs
+- **THEN** `names:stale-texts` is a WARN that names the file and line 4, and the other checks run
+
 ### Requirement: Doctor shows the same findings
 `ccst doctor` SHALL WARN with `names:stale-texts` for each instruction file with bare names of existing folders, with its lines; with `names:no-folder` for each
-store without a folder; and with `names:case` for names of one kind that differ only in case. `names:no-folder` SHALL be mutable for one project,
-and SHALL say that it could not be checked when a configured root cannot be read.
+store without a folder; and with `names:case` for names of one kind that differ only in case. `names:no-folder` SHALL be mutable for one project.
+When a configured root cannot be read, all three SHALL say that they could not be checked. An instruction file that cannot be read SHALL be named.
 
 #### Scenario: Stale text
 - **WHEN** a project's `CLAUDE.md` has a bare name in a command on line 3

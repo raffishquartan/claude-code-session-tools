@@ -40,20 +40,58 @@ root cannot be read.
 - **THEN** the file is not changed and the list names the line and both `project:project-alpha` and `repo:project-alpha`
 
 ### Requirement: Text that may not be a command is listed
-A command in plain text, a comment, a quoted text or a here-document SHALL never change. It SHALL be listed when a folder has the name, and otherwise
-not, because it is then most often an example.
+A command in plain text, a comment, a quoted text, a here-document, a list of words, a code block of another language, or a file that is neither Markdown
+nor a shell script SHALL never change, nor one that another program gets as arguments. It SHALL be listed when a folder has the name, and otherwise not,
+because it is then most often an example.
 
 #### Scenario: Command in a comment
 - **WHEN** a code block has the line `# ccst pdata list --project project-alpha` and there is such a project
 - **THEN** the line stays and is listed with the reason
 
+### Requirement: Nothing changes after an unclear place
+When the end of a quoted text, a bracket, a backtick or a here-document is not certain, no name after it in that code block SHALL change, nor one in the
+command that holds it. Each SHALL be listed as above.
+
+#### Scenario: Mark that is not understood
+- **WHEN** a code block has `cat <<$END`, and lines with `ccst pdata list --project project-alpha` follow
+- **THEN** none of the lines changes, and each is listed
+
+#### Scenario: Quote that never closes
+- **WHEN** a code block has `echo it's`, and the line `ccst pdata list --project project-alpha` follows
+- **THEN** the line stays and is listed
+
+#### Scenario: Bracket that never closes
+- **WHEN** a code block has `ccst pdata list --project project-alpha $(date`
+- **THEN** the line stays and is listed
+
+### Requirement: Size and nesting have limits
+A block of over 50,000 characters or over 20 nested quoted substitutions SHALL not be read, nor the rest of its file, nor what follows the last whole block in
+the first 200,000 characters of a file. Nothing there SHALL change. The file and the line from which on it is not checked SHALL be named, and the exit
+code SHALL be 1.
+
+#### Scenario: Deep nesting
+- **WHEN** `ccst names rewrite` reads a file whose code block on line 4 has `"$(` 2,000 times
+- **THEN** it says that the file is not checked from line 4 on, and the exit code is 1
+
+#### Scenario: Names before the block
+- **WHEN** a file has `` `ccst pdata list --project project-alpha` `` before a block of 60,000 characters
+- **THEN** that name is changed, and nothing after it
+
 ### Requirement: Which files are read
 Without arguments the command SHALL read the `CLAUDE.md` and `CLAUDE.local.md` files of the roots, and of projects and repos to three folders deep,
-their `prompts/*.md` and skills, and the user's skills, except those that CCST ships. A folder that it cannot look into SHALL be named and give exit code 1. Other files SHALL be read only when named.
+their `prompts/*.md` and skills, and the user's skills, except those that CCST ships. A folder that it cannot look into SHALL be named and give exit code 1.
 
 #### Scenario: Notes are not searched
 - **WHEN** a project has `notes.md` with a bare name in a command and `ccst names rewrite` runs
 - **THEN** the file is neither shown nor changed
+
+### Requirement: The user is told what is not read
+Other files SHALL be read only when named, each once however often it is named. Without arguments the output SHALL say which files that can hold commands
+are not read, and that they can be named.
+
+#### Scenario: One file and a link to it
+- **WHEN** `ccst names rewrite --write` gets a file and a link to that file
+- **THEN** the file is changed once and the exit code is 0
 
 ### Requirement: Records of the past never change
 A file below a folder of evidence, correspondence, meeting notes, sessions, dumps or archives SHALL never change, also when it is named or is reached
@@ -73,7 +111,7 @@ them, also when they are named.
 
 ### Requirement: Writing is safe
 `--write` SHALL first save a copy of each file with its hash, write to the file that a link leads to, and keep line ends, mode and links. A file that
-changed since it was read, is read-only, cannot be read or is not UTF-8 SHALL be left as it is, be named, and give exit code 1; the other files SHALL
+changed since it was read, is gone, is read-only, cannot be read or is not UTF-8 SHALL be left as it is, be named, and give exit code 1; the other files SHALL
 be written. It SHALL print the command that undoes the change. It SHALL never commit.
 
 #### Scenario: File saved meanwhile
@@ -82,7 +120,7 @@ be written. It SHALL print the command that undoes the change. It SHALL never co
 
 ### Requirement: Undo
 `ccst names rewrite --undo <time>` SHALL restore each file of that run that still has the text that was written, leave every other file as it is and name it
-with exit code 1. An unknown time SHALL exit 2 and name the times there are.
+with exit code 1. An unknown time SHALL exit 2 and name the times there are. A run whose list is damaged SHALL exit 2, with the place of the copies.
 
 #### Scenario: One file was edited since
 - **WHEN** two files were rewritten, one was edited afterwards, and `--undo` runs

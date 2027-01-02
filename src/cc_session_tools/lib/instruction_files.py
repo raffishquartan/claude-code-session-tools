@@ -15,6 +15,11 @@ from cc_session_tools.lib.pdata import store
 from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
 from cc_session_tools.lib.pdata.init_paths import MIGRATED_ARCHIVE_DIRNAME
 
+# What can hold a command and is not looked for.
+NOT_READ = (
+    "Not read: .claude/commands, .claude/agents, .claude/rules, settings.json, scripts (also those of skills and jobs), and files that the CLAUDE.md "
+    "of a project or repo imports. To look at such a file, name it: ccst names rewrite FILE"
+)
 DEPTH = 3  # how many folders below a project or repo its CLAUDE.md files are looked for
 _MEMORY_FILES = ("CLAUDE.md", "CLAUDE.local.md")
 # What is kept as it was written, so that no tool may change it.

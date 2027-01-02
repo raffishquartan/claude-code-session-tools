@@ -120,7 +120,8 @@ def peek(path: Path) -> Iterator[sqlite3.Connection]:
     """Open the existing store *path* for reading and make no file.
 
     ``connect(readonly=True)`` leaves ``-wal`` and ``-shm`` files beside a WAL store that has none. Here such a store is opened as
-    immutable, which is right as long as nothing writes to it meanwhile: the reader sees an error or old rows then, never harm."""
+    immutable, which is right as long as nothing writes to it meanwhile: the reader sees an error or old rows then, never harm. A store
+    in use is opened read-only, and SQLite then notes the reader in the ``-shm`` file that is there."""
     mode = "mode=ro"
     if not os.path.exists(f"{path}-wal") or os.path.getsize(f"{path}-wal") == 0:
         mode += "&immutable=1"

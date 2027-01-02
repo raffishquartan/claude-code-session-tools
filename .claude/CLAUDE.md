@@ -145,7 +145,7 @@ other ad hoc `uv run` command during dev/testing — in the base repo or a
 worktree — should be prefixed with `CCST_NO_AUTO_SYNC=1`:
 
 ```sh
-CCST_NO_AUTO_SYNC=1 uv run python -m cc_session_tools.cli.ccst pdata schema list --project demo
+CCST_NO_AUTO_SYNC=1 uv run python -m cc_session_tools.cli.ccst pdata schema list --project project:demo
 ```
 
 ### After merging a PR

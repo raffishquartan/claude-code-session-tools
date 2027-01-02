@@ -7,6 +7,7 @@ import random
 import re
 import stat
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -93,12 +94,24 @@ CHANGED = {
     "ccp option first": ("ccp --dry-run project-alpha", "ccp --dry-run project:project-alpha"),
     "orch": ("ccst orch stop project-alpha", "ccst orch stop project:project-alpha"),
     "name that is a verb": ("ccp status\nccp status status\nccp start status", "ccp status\nccp status project:status\nccp start project:status"),
-    "after a broken quote": (
-        "echo it's\nccst pdata list --project project-alpha", "echo it's\nccst pdata list --project project:project-alpha",
-    ),
     "after a here-document": (
         "ccmsg send --to-project project-alpha --body-file - <<'EOF'\nccst pdata list --project project-alpha\nEOF\nccp project-alpha",
         "ccmsg send --to-project project:project-alpha --body-file - <<'EOF'\nccst pdata list --project project-alpha\nEOF\nccp project:project-alpha",
+    ),
+    "after a here-document with a dash": (
+        "cat <<-END-OF\n\tccp project-alpha\n\tEND-OF\nccp project-alpha", "cat <<-END-OF\n\tccp project-alpha\n\tEND-OF\nccp project:project-alpha",
+    ),
+    "after a substitution": (
+        "ccst pdata add --content $(date) --project project-alpha", "ccst pdata add --content $(date) --project project:project-alpha",
+    ),
+    "after a sum": ("echo $((1<<2)); ccp project-alpha", "echo $((1<<2)); ccp project:project-alpha"),
+    "in backticks": ("x=`ccst pdata list --project project-alpha`", "x=`ccst pdata list --project project:project-alpha`"),
+    "after quotes in a substitution": (
+        'x="$(cat "a b")"\nccp project-alpha', 'x="$(cat "a b")"\nccp project:project-alpha',
+    ),
+    "after a here-document in a quoted substitution": (
+        'git commit -m "$(cat <<\'EOF\'\nsay "\nccp project-alpha\nEOF\n)"\nccp project-alpha',
+        'git commit -m "$(cat <<\'EOF\'\nsay "\nccp project-alpha\nEOF\n)"\nccp project:project-alpha',
     ),
 }
 
@@ -142,12 +155,42 @@ KEPT: dict[str, tuple[str, str | None]] = {
     "other program": (_fenced("echo ccst pdata list --project project-alpha"), "not at the start of a command"),
     "argument list": (_fenced('["ccst", "pdata", "--project", "project-alpha"]'), "not at the start of a command"),
     "here-document": (_fenced("cat <<EOF\nccp project-alpha\nEOF"), "in a here-document"),
-    "quotes do not match": (_fenced("ccst pdata list --project project-alpha --x 'y"), "quotes of the command do not match"),
+    "quotes do not match": (_fenced("ccst pdata list --project project-alpha --x 'y"), "whose end is not clear"),
+    "after backticks as the name": (_fenced("ccst pdata list --project `echo x`"), "a placeholder or variable"),
+    "substitution as the name": (_fenced("ccst pdata list --project $(echo x)"), "a placeholder or variable"),
+    "after a substitution that starts the command": (_fenced("$(echo echo) ccst pdata list --project project-alpha"), "not at the start"),
+    "after a quoted prompt": (_fenced("'$' ccst pdata list --project project-alpha"), "not at the start"),
+    "joined to backticks": (_fenced("ccst`date` pdata list --project project-alpha"), "not at the start"),
+    "in the file of a redirection": (_fenced('echo a > "$(ccst pdata list --project project-alpha)"'), "inside a quoted text"),
+    "escaped space in a comment": (_fenced("# ccst pdata list --project my\\ project"), "in a comment"),
+    "in a default value": (_fenced("x=${y:-$(ccst pdata list --project project-alpha)}"), "inside a quoted text"),
+    "bracket without an end": (_fenced("ccst pdata list --project project-alpha $(date"), "whose end is not clear"),
+    "backtick without an end": (_fenced("ccst pdata list --project project-alpha `date"), "whose end is not clear"),
+    "comment in backticks": (_fenced("ccst pdata add --project project-alpha `# the project` \\\n  --group notes"), "whose end is not clear"),
+    "before the broken quote in a subshell": (_fenced("(ccst pdata list --project project-alpha 'x"), "whose end is not clear"),
+    "after an unclear mark on the line": (_fenced("ccmsg send --body-file - <<$END --to-project project-alpha\nx\n$END"), "whose end is not clear"),
     "plain text": ("Run ccst pdata list --project project-alpha now.\n", "in plain text"),
     "sentence about ccp": (_fenced("ccp project-alpha starts a session"), "more words follow"),
     "option alone": ("Give `--project project-alpha` to it.\n", "an option without its command"),
-    "short option": (_fenced("ccst pdata list --proj project-alpha"), "the option is shortened"),
+    "shortened option": (_fenced("ccst pdata list --proj project-alpha"), "the option is shortened"),
     "--repo": (_fenced("ccst doctor --mute x --repo project-bravo"), "does not change --repo"),
+    "assignment": (_fenced('x="$(ccst pdata list --project project-alpha)"'), "inside a quoted text"),
+    "assignment before a command": (_fenced('x="ccp project-alpha" ccst doctor'), "inside a quoted text"),
+    "path in a comment": (_fenced("# ~/.local/bin/ccst pdata list --project project-alpha"), "in a comment"),
+    "path after a program": (_fenced("timeout 5 /usr/local/bin/ccst pdata list --project project-alpha"), "not at the start"),
+    "module": (_fenced("python3 -m cc_session_tools.cli.ccst pdata list --project project-alpha"), "not at the start"),
+    "ccp with an option after a program": (_fenced("timeout 5 ccp --dry-run project-alpha"), "not at the start"),
+    "quoted name in a comment": (_fenced("# ccst pdata list --project 'my project'"), "in a comment"),
+    "shortest option": (_fenced("ccst pdata list --p project-alpha"), "the option is shortened"),
+    "short option": (_fenced("ccst pdata list --pr project-alpha"), "the option is shortened"),
+    "after a substitution of another program": (_fenced("echo $(date) ccst pdata list --project project-alpha"), "not at the start"),
+    "after backticks of another program": (_fenced("echo `date` ccst pdata list --project project-alpha"), "not at the start"),
+    "joined to a substitution": (_fenced("$(date)ccst pdata list --project project-alpha"), "not at the start"),
+    "quoted assignment": (_fenced("'x=1' ccst pdata list --project project-alpha"), "not at the start"),
+    "list of words": (_fenced("x=(ccst pdata list --project project-alpha)"), "in a list of words"),
+    "table in code": (_fenced("| ccst pdata list --project project-alpha | lists |"), "not at the start"),
+    "after two dashes": (_fenced("ccst pdata search -- --project project-alpha"), "after --"),
+    "json": ("```json\nccst pdata list --project project-alpha\n```\n", "code block of another language"),
     "qualified": (_fenced("ccst pdata list --project project:project-alpha"), None),
     "a path": (_fenced("ccmsg send --to-project ~/cc/project-alpha --from-project /x/project-alpha"), None),
     "other tool": (_fenced("gcloud list --project project-alpha"), None),
@@ -168,7 +211,72 @@ def test_what_is_not_certain_stays_and_is_listed(home: Path, case: str) -> None:
     else:
         assert len(listed) == 1 and reason in listed[0].reason
         needle = "both" if case == "both roots" else listed[0].name
-        assert needle in text.splitlines()[listed[0].line - 1]
+        assert needle in text.splitlines()[listed[0].line - 1].replace("\\ ", " ")
+
+
+LIST = "ccst pdata list --project project-alpha"
+
+
+# The command in each is the text of something else. It may only be listed, and nothing after an unclear place changes either.
+@pytest.mark.parametrize("text", [
+    f"cat > old.txt <<\\EOF\n{LIST}\nEOF", f"cat <<'END-OF'\n{LIST}\nEND-OF", f'cat <<"my end"\n{LIST}\nmy end', f"cat <<E'O'F\n{LIST}\nEOF",
+    f"cat <<$END\n{LIST}\n$END\n{LIST}", f"cat <<'EOF\n{LIST}\nEOF", f"cat <<EOF\n  EOF\n{LIST}\nEOF", f"cat <<-EOF\n  EOF\n{LIST}\nEOF",
+    f"cat <<EOF\nEOF \n{LIST}\nEOF", f"cat <<A <<B\nA\n{LIST}\nB",
+    f'git commit -m "$(cat <<\'EOF\'\nsay "\n{LIST}\nEOF\n)"', f'x="$(case a in a) echo "\n{LIST}\n";; esac)"', f"echo $'it\\'s\n{LIST}\n'",
+    f'echo "${{x:-"a\n{LIST}\n"}}"', f'echo "$(echo \'"\')\n{LIST}\n"',
+    f'echo "old text:\n{LIST}', f"echo 'old text:\n{LIST}", f"echo it's\n{LIST}\n{LIST}",
+    f"{LIST} $(cat <<$END\n{LIST}\n$END\n)", f"{LIST} $(echo \"$(date\n{LIST}",
+])
+def test_text_that_only_looks_like_a_command_is_listed(home: Path, text: str) -> None:
+    after, listed = _rewritten(home, _fenced(text))
+    assert after == _fenced(text)
+    assert [item.name for item in listed] == ["project-alpha"] * text.count("project-alpha")
+
+
+def test_a_here_document_in_an_indented_block_ends_at_its_indent(home: Path) -> None:
+    for prefix in ("   ", "> "):
+        text = "".join(f"{prefix}{line}\n" for line in ("```sh", "cat <<EOF", LIST, "EOF", "ccp project-alpha", "```"))
+        assert _rewritten(home, f"1. Run\n\n{text}")[0] == f"1. Run\n\n{text}".replace("ccp ", "ccp project:")
+
+
+@pytest.mark.parametrize("text", [
+    f"```sh\ncat > x.md <<'EOF'\n    ```\nEOF\n```\n\n{LIST} shows the records.\n",
+    f"~~~md\n    ~~~\n{LIST}\n~~~\n\n{LIST} shows the records.\n",
+    f"> ~~~md\n>     ~~~\n> {LIST}\n> ~~~\n\n{LIST} shows the records.\n",
+    f"Text:\n\n    ~~~\n\n{LIST} shows the records.\n",
+])
+def test_a_fence_that_is_indented_by_four_is_text(home: Path, text: str) -> None:
+    after, listed = _rewritten(home, text)
+    assert after == text and len(listed) == text.count("project-alpha")
+
+
+def test_a_code_block_in_a_list_ends_at_its_indent(home: Path) -> None:
+    for text in (f"10. Run\n\n    ```sh\n    {LIST}\n    ```\n\n{LIST} shows.\n", f"- ```sh\n  {LIST}\n  ```\n\n{LIST} shows.\n"):
+        assert _rewritten(home, text)[0] == text.replace("project-alpha", "project:project-alpha", 1)
+
+
+def test_a_quoted_code_block_ends_with_the_quotation(home: Path) -> None:
+    text = f"> ```\n> ccp project-alpha\n\n{LIST}\n"
+    assert _rewritten(home, text)[0] == text.replace("ccp ", "ccp project:")
+
+
+def test_inline_code_changes_over_a_line_end_in_a_quotation(home: Path) -> None:
+    text = "> Run `ccst pdata list --project\n> project-alpha` now.\n"
+    assert _rewritten(home, text)[0] == text.replace("project-alpha", "project:project-alpha")
+    plain = text.replace("`", "")
+    after, listed = _rewritten(home, plain)
+    assert after == plain and [(item.name, item.line) for item in listed] == [("project-alpha", 2)]
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("settings.json", '{\n\n    "command": "ccst pdata list --project project-alpha"\n}\n'),
+    ("settings.json", '{"command": "ccst pdata list --project \\"my project\\""}\n'),
+    ("tool.py", '"""Use:\n\n    ccst pdata list --project project-alpha\n"""\n'),
+    ("tool", '#!/usr/bin/env python3\n"""Use:\n\n    ccst pdata list --project project-alpha\n"""\n'),
+])
+def test_a_file_that_is_neither_markdown_nor_shell_is_only_listed(home: Path, name: str, text: str) -> None:
+    after, listed = _rewritten(home, text, name)
+    assert after == text and len(listed) == 1 and "neither Markdown nor a shell script" in listed[0].reason
 
 
 def test_wrong_case_is_listed_with_the_right_spelling(home: Path) -> None:
@@ -217,12 +325,12 @@ def test_only_kinds_are_inserted_and_a_second_run_changes_nothing(home: Path) ->
     for _ in range(3000):
         text = "".join(rng.choice(PIECES) for _ in range(rng.randint(1, 40)))
         for shell in (False, True):
-            inserts = [(use, answer) for use in name_texts.uses(text, shell=shell) if not isinstance(answer := names.decide(use), str) and answer]
+            inserts = [(use, answer) for use in name_texts.uses(text, shell=shell)[0] if not isinstance(answer := names.decide(use), str) and answer]
             after = text
             for use, ref in reversed(inserts):
                 assert text[use.at:].startswith(use.name[0]) or text[use.at] == "\\", text
                 after = f"{after[:use.at]}{ref.kind}:{after[use.at:]}"
-            again = [use for use in name_texts.uses(after, shell=shell) if not isinstance(answer := names.decide(use), str) and answer]
+            again = [use for use in name_texts.uses(after, shell=shell)[0] if not isinstance(answer := names.decide(use), str) and answer]
             assert again == [], (text, after)
             changed += bool(inserts)
     assert changed > 300
@@ -233,8 +341,60 @@ def test_text_without_ccst_commands_is_never_changed(home: Path) -> None:
     pieces = [piece for piece in PIECES if not re.search("ccst|ccp|ccmsg", piece)]
     for _ in range(2000):
         text = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 40)))
-        names = [use for use in name_texts.uses(text) if use.problem is None]
+        names = [use for use in name_texts.uses(text)[0] if use.problem is None]
         assert names == [], text
+
+
+# ---------- limits ----------
+
+BEFORE = f"`{LIST}`\n\n"
+
+
+@pytest.mark.parametrize("text", [
+    _fenced('echo ' + '"$(' * 2000), _fenced(f'{LIST} "$(' + '"$(' * 2000), _fenced("x" * name_texts.MAX_BLOCK),
+    "word\n" * (name_texts.MAX_BLOCK // 5 + 1), f"```sh\n{LIST}\n" + "echo a\n\n" * name_texts.MAX_BLOCK,
+])
+def test_a_file_is_not_read_from_a_block_beyond_a_limit_on(home: Path, text: str) -> None:
+    file = _file(home / "notes.md", f"{BEFORE}{text}\n\n{LIST}\n\n`{LIST}`\n")
+    plan = names_rewrite.plan(Files([file]))
+    assert plan.changes[0].new.decode() == file.read_text().replace("project-alpha", "project:project-alpha", 1)
+    line = 3 if text.startswith("word") else 4 if text.startswith("```") else 6
+    assert plan.listed == [] and plan.refused == [(file, f"is too long or too deeply nested to check from line {line} on")]
+
+
+def test_a_long_file_is_read_up_to_the_limit(home: Path) -> None:
+    size = name_texts.MAX_TEXT // len(BEFORE)
+    file = _file(home / "notes.md", BEFORE * (size + 50))
+    plan = names_rewrite.plan(Files([file]))
+    assert len(plan.changes[0].lines) >= size - 1 and "not" not in plan.changes[0].new.decode()
+    assert plan.refused[0][1].startswith("is too long") and len(plan.changes[0].lines) < size + 50
+
+
+def test_nesting_below_the_limit_is_read(home: Path) -> None:
+    text = 'echo "$(' * 5 + "date" + ')"' * 5 + f"\n{LIST}"
+    assert _rewritten(home, _fenced(text))[0] == _fenced(text).replace("project-alpha", "project:project-alpha")
+
+
+def test_a_file_beyond_a_limit_gives_exit_code_1(home: Path, run: Run) -> None:
+    file = _file(home / "notes.md", _fenced('"$(' * 2000))
+    code, out, _ = run("rewrite", file)
+    assert code == 1 and f"{file}: is too long or too deeply nested to check from line 4 on" in out
+
+
+SIZE = name_texts.MAX_BLOCK - 10
+
+
+@pytest.mark.parametrize("piece", [
+    "x", "$(", "(", "$(a) ", '"$(a)" ', "$ ", "a=1 ", ";|", "it's\n", "cat <<EOF\nEOF\n", "${a} ", "<a", "> ", "ccp ", "ccp\n", f"{LIST}\n", "`a ``b ```c ",
+    "# ccp -a ", "a -a ", "\\\n", " ", "--project ",
+])
+@pytest.mark.parametrize("start", ["", "# ccp ", "# ccst ", "'", '"'])
+def test_no_text_takes_long(piece: str, start: str) -> None:
+    text = start + (piece * SIZE)[:SIZE]
+    for shell in (True, False):
+        before = time.process_time()
+        name_texts.uses(text, shell=shell)
+        assert time.process_time() - before < 2
 
 
 # ---------- which files ----------
@@ -425,6 +585,66 @@ def test_a_stop_half_way_can_be_undone(home: Path, monkeypatch: pytest.MonkeyPat
     assert sorted(file.read_text() for file in files) == sorted([DONE, COMMAND])
     assert names_rewrite.undo(names_rewrite.times()[0]).failed == []
     assert [file.read_text() for file in files] == [COMMAND, COMMAND]
+
+
+def test_a_file_that_is_gone_does_not_stop_the_others(home: Path) -> None:
+    one, two = _file(home / "cc/project-alpha/CLAUDE.md"), _file(home / "cc/project-charlie/CLAUDE.md")
+    plan = names_rewrite.plan(Files([one, two]))
+    one.unlink()
+    result = names_rewrite.write(plan)
+    assert result.done == [two] and [path for path, _ in result.failed] == [one]
+    assert names_rewrite.undo(result.time).done == [two] and not one.exists()
+
+
+def test_a_file_that_is_named_twice_is_changed_once(home: Path, run: Run) -> None:
+    file, link, other = _file(home / "cc/project-alpha/CLAUDE.md"), home / "link.md", home / "other.md"
+    link.symlink_to(file)
+    os.link(file, other)
+    code, out, err = run("rewrite", "--write", file, file, link, other)
+    assert (code, err, file.read_text()) == (0, "", DONE) and out.count("changed: ") == 1
+
+
+def test_undo_goes_back_over_two_runs_in_order(home: Path) -> None:
+    file = _file(home / "cc/project-alpha/CLAUDE.md")
+    first = names_rewrite.write(names_rewrite.plan(Files([file])))
+    file.write_text(f"{DONE}`ccp project-charlie`\n")
+    second = names_rewrite.write(names_rewrite.plan(Files([file])))
+    assert "edited since" in names_rewrite.undo(first.time).failed[0][1]
+    assert names_rewrite.undo(second.time).failed == []
+    assert file.read_text() == f"{DONE}`ccp project-charlie`\n"
+
+
+@pytest.mark.parametrize("text", ['{"files": [', "{}", '{"files": [{"path": "x"}]}'])
+def test_undo_of_a_run_with_a_damaged_list_says_so(home: Path, run: Run, text: str) -> None:
+    _file(home / "data/migration-backups/texts-2027.01.02-000000/files.json", text)
+    code, _, err = run("rewrite", "--undo", "2027.01.02-000000")
+    assert code == 2 and "damaged" in err and "texts-2027.01.02-000000" in err
+
+
+def test_a_run_without_its_list_is_not_offered(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = _file(home / "cc/project-alpha/CLAUDE.md")
+    monkeypatch.setattr(os, "replace", lambda *_: (_ for _ in ()).throw(OSError("full")))
+    with pytest.raises(names_rewrite.Problem):
+        names_rewrite.write(names_rewrite.plan(Files([file])))
+    assert names_rewrite.times() == [] and file.read_text() == COMMAND
+
+
+@unreadable
+def test_undo_says_when_it_cannot_make_its_lock(home: Path, run: Run) -> None:
+    _file(home / "cc/project-alpha/CLAUDE.md")
+    time = _time(run("rewrite", "--write")[1])
+    (home / "data/.names-rewrite.lock").unlink(missing_ok=True)
+    (home / "data").chmod(0o555)
+    try:
+        code, _, err = run("rewrite", "--undo", time)
+    finally:
+        (home / "data").chmod(0o755)
+    assert code == 2 and "could not be undone" in err
+
+
+def test_it_says_which_files_it_does_not_read(home: Path, run: Run) -> None:
+    assert ".claude/commands" in run("rewrite")[1]
+    assert ".claude/commands" not in run("rewrite", _file(home / "x.md"))[1]
 
 
 def test_two_runs_in_one_second_have_their_own_copies(home: Path) -> None:
