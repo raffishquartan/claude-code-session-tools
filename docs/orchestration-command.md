@@ -19,7 +19,7 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 | `ccp [PROJECT]` | Start a session. Without a project, or with an unknown one, show the list and let you pick. |
 | `ccp --dry-run [PROJECT]` | Run every check of a start and print what would be launched; create and launch nothing. |
 | `ccp init PROJECT [--force]` | Write the default prompt. Never overwrites an edited file; `--force` replaces it after saving the old one. |
-| `ccp status` | One row per project: last orchestration session and prompt state. |
+| `ccp status` | Each unattended run under way, and one row per project: last orchestration session and prompt state. |
 | `ccp run PROJECT [--json] [--dry-run]` | Start an unattended run for the project's waiting messages and return at once. |
 | `ccp status PROJECT` | What waits, how the last run went, and the questions it left. |
 | `ccp status [PROJECT] --json` | The same for programs, for one project or all. |

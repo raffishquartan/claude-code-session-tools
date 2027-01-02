@@ -428,7 +428,7 @@ file is the project's orchestration profile; each project edits its own copy.
 
 ```sh
 ccp init project:project-alpha     # optional: write the default prompt (never overwrites an edited one)
-ccp status                 # per project: last orchestration session, prompt state
+ccp status                 # runs under way; per project: last orchestration session, prompt state
 ccp run project:project-alpha      # unattended: work through the project's waiting messages
 ccp status project:project-alpha   # what waits, and how the last run went (--json for programs)
 ccp stop project:project-alpha     # end the run

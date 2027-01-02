@@ -245,12 +245,14 @@ There is no `--rollback` flag. Recover by hand:
    `_pdata-db/<project>.db` sibling directory alongside `<project-root>` - a snapshot of the
    project's SQLite store at backup time, CCST's own tool state, not project content. Never
    move or copy it into `<project-root>` itself; if you need to restore the `.db`, copy it to
-   the real store path (`ccst pdata schema list --project project:<name>` will error with the current
-   path if you're unsure) and leave the extracted project folder alone.
+   the real store path (`~/.local/share/claude/project-db/projects/<project>.db`) and leave the extracted project folder alone.
 2. Undo the DB side with `ccst pdata delete --project project:<name> --id <uuid> --version <n>` for the
    specific rows that shouldn't have landed (record ids are UUIDs - take them from
-   `ccst pdata list --project project:<name> --group <record_group> --format json`), or - for a wholesale bad run - delete the project's
-   `.db` file directly and re-run `ccst pdata init` from scratch.
+   `ccst pdata list --project project:<name> --group <record_group> --format json`), or - for a wholesale bad run, and only when
+   the user has approved it - begin again without the store. Move (do not delete) two files out of `~/.local/share/claude/project-db/` into a folder that
+   the user names: the store, `project-db/projects/<project>.db`, and the small file `project-db/<project>.db` if there is one. That one says that the
+   records moved there in 7.0.0, and while it is there without the store, `ccst pdata init` refuses. Then re-run `ccst pdata init` from scratch, and when
+   the store has records again, `ccst names migrate --write`, which makes the small file again.
 3. Fix whatever was wrong in the proposal (classification, strategy, field mapping) before
    re-attempting.
 
@@ -263,4 +265,4 @@ by design, so it won't be re-imported until you do.
 
 - Invoke `--write` on an unreviewed proposal.
 - Delete anything under `.pdata-migrated/`.
-- Delete a project's `.db` file as part of a rollback.
+- Delete a project's `.db` file, or move it away, as part of a rollback.

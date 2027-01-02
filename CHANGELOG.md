@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Record stores are in `project-db/projects/<name>.db`**, and backups of `ccst pdata init` in `pdata-backups/projects/`. The first
   `ccst`, `ccp`, `ccd` or `ccr` after the installation moves the stores, after a backup, when nothing is in the way. Until then commands that need the records are
   refused. An older version cannot use a moved store. Change a script that opens the file by its path.
+  A refused command exits 4, so that a scheduled job that could do nothing is reported as failed.
 - **`project` in JSON output is `project:<name>`** (`ccst pm due`, `ccst pm overview`, `ccp run`, `ccp status`; new in `ccst projects list`). A program that needs the
   plain name reads `name`.
 - **Messages are stored with the kind** of the recipient and the sender, also those of earlier releases. Where the kind of a sender is not certain, it is shown
@@ -40,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ccst names rewrite --write` changes nothing while the records wait, or while a `ccst` older than 6.24.0 is on the PATH.
 - `ccst names check` no longer says that a store of format 3 is in the way: it moves as it is, and `ccst pdata migrate-uuid` finds it.
 - An unattended run reaches the records of its own folder only, also when a repo and a project have the same name.
+- `ccp status` without a project names the unattended runs under way.
+- The lock that keeps two runs of a job, or of the installation, apart is now the kernel's. Two processes could both take one that was just made or left behind.
 - The path of a project, or of a folder inside it, works wherever a name does, when it starts with `/` or `~`.
 
 Ids of records, published dumps, message folders and session names are as in 6.x.

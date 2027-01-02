@@ -1748,7 +1748,9 @@ def _cmd_names_rollback(args: argparse.Namespace) -> int:
         print(f"Dry run: {stores} would go back to the form of 6.x, with everything recorded since. To do it, run the same command with --write.")
         return 0
     print(f"{stores} are in the form of 6.x again. Backup of what they were: {result.backup}")
-    print(f"Now install {names_migration.LAST_BEFORE}: uv tool install claude-code-session-tools=={names_migration.LAST_BEFORE}")
+    print(f"Now install {names_migration.LAST_BEFORE} from your clone of the repository (<clone> is its full path):")
+    print(f"  {names_migration.INSTALL_LAST_BEFORE}")
+    print(f"The clone must have the tag. This shows it: {names_migration.FIND_LAST_BEFORE}")
     print("Not an older one: it does not understand project: and repo: in your files. Until then ccst refuses these records.")
     return 0
 

@@ -40,6 +40,9 @@ from cc_session_tools.lib.refs import KINDS, Ref, name_problem
 
 COMMAND = formats.UPGRADE_COMMAND
 LAST_BEFORE = "6.26.1"  # the release to go back to: it reads names with their kind, which rewritten texts have
+# From the user's clone: this release is on no package index.
+INSTALL_LAST_BEFORE = f'uv tool install --reinstall "git+file://<clone>@v{LAST_BEFORE}"'
+FIND_LAST_BEFORE = f"git -C <clone> tag --list v{LAST_BEFORE}"
 FIRST_WITH_KINDS = (6, 24, 0)  # older releases take project:<name> for the name of a new project
 FIRST_WITH_MOVED = (7, 0, 0)
 

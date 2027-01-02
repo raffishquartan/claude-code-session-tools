@@ -219,6 +219,19 @@ def test_doctor_runs_while_records_wait(home: Path, run: Run) -> None:  # noqa: 
     assert not _moved()
 
 
+def test_the_skill_says_how_to_begin_again_without_the_store_of_a_moved_project(home: Path, run: Run, installed: None) -> None:  # noqa: F811
+    skill = (Path(ccst.__file__).parents[1] / "skills" / "pm-pdata-do-init" / "SKILL.md").read_text()
+    for step in ("project-db/projects/<project>.db", "project-db/<project>.db", "ccst names migrate --write"):
+        assert step in skill
+    names_migration.migrate()
+    for path in (store.place(ALPHA), store.old_place(ALPHA)):
+        path.rename(home / f"{path.parent.name}-{path.name}")
+    code, _, err = run("pdata", "init", "--project", "project:project-alpha")
+    assert "were moved to" not in err, err
+    assert run("pdata", "add", "--project", "project:project-alpha", "--group", "notes", "--content", "y")[0] == 0
+    assert run("names", "migrate", "--write")[0] == 0 and _failures() == [] and _contents(ALPHA) == ["y"]
+
+
 # ---------- ccst names migrate, rollback and rewrite ----------
 
 
@@ -233,7 +246,10 @@ def test_the_way_back_by_command(home: Path, run: Run) -> None:  # noqa: F811
     code, out, _ = run("names", "rollback")
     assert code == 0 and "Dry run" in out and _moved()
     code, out, _ = run("names", "rollback", "--write")
-    assert code == 0 and "6.26.1" in out and not _moved()
+    assert code == 0 and not _moved()
+    command = 'uv tool install --reinstall "git+file://<clone>@v6.26.1"'
+    runbook = (Path(__file__).resolve().parents[1] / "docs" / "upgrade-to-7.0.0.md").read_text()
+    assert command in out and command in runbook and "git -C <clone> tag --list v6.26.1" in out  # 6.26.1 is on no package index
     code, _, err = run(*LIST)
     assert code == ccst.RECORDS_WAIT and "`ccst names rollback` put them there" in err
 
