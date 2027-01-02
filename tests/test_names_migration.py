@@ -519,6 +519,31 @@ def test_a_message_in_the_partition_for_unknown_folders_gets_its_kind_only_when_
     assert not names_migration.waiting()
 
 
+def test_a_first_run_without_the_root_variables_is_finished_when_they_are_set(
+    unattended: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A session that was started outside the user's shell. Only the folders tell what `project-bravo` is."""
+    _message("project-bravo", "_global", "project-alpha")
+    with monkeypatch.context() as patch:
+        patch.delenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT")
+        patch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT")
+        names_migration.automatic()
+        assert "Note: 1 message(s) do not say which kind of recipient" in capsys.readouterr().err
+        names_migration.automatic()
+        assert capsys.readouterr().err == ""  # nothing to do while they are not set
+    assert store.place(ALPHA).exists() and {to for to, _ in _recipients()} == {"project:project-alpha", "project-bravo"}
+    assert any("messages do not have the kind" in text for _, text in names_migration.problems())
+    names_migration.automatic()
+    assert {to for to, _ in _recipients()} == {"project:project-alpha", "repo:project-bravo"}
+    assert names_migration.problems() == [] and names_migration.done()
+
+
+def test_a_message_to_a_name_that_nobody_has_is_no_problem(machine: Path) -> None:
+    _message("nobody", "_global")
+    names_migration.migrate()
+    assert names_migration.problems() == [] and names_migration.done()
+
+
 def test_a_mute_that_has_both_forms_becomes_one(home: Path) -> None:  # noqa: F811
     for name in ("pdata-verify:project-alpha", "pdata-verify:project:project-alpha"):
         doctor_mutes.add_mute(sessions_db.default_db_path(), name, today="2027-01-01")

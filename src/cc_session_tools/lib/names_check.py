@@ -326,10 +326,10 @@ def session_folders(conn: sqlite3.Connection) -> dict[str, str]:
     return {row["uuid"]: row["project_dir"] for row in conn.execute("SELECT uuid, project_dir FROM sessions")}
 
 
-def waits_for_kind(conn: sqlite3.Connection) -> bool:
-    """Whether the store *conn* has messages in the partition of a project or repo whose recipient is a bare name."""
-    found = _rows(conn, "messages", "SELECT DISTINCT to_location, to_value FROM messages WHERE to_kind = 'project'")
-    return any(is_bare(row["to_value"]) and row["to_location"].startswith(_PARTITIONS) for row in found)
+def bare_recipients(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Each bare name that a message in the store *conn* is for, with the partition of the message."""
+    found = _rows(conn, "messages", "SELECT DISTINCT to_value, to_location FROM messages WHERE to_kind = 'project'")
+    return [(row["to_value"], row["to_location"]) for row in found if is_bare(row["to_value"])]
 
 
 def message_findings(report: Report, names: Names) -> None:

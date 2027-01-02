@@ -144,18 +144,25 @@ def without_marker() -> list[Ref]:
     return sorted(ref for ref in moved if not os.path.lexists(store.old_place(ref)) and os.path.exists(store.place(ref)))
 
 
-def _messages_wait() -> bool:
+def _bare_recipients() -> list[tuple[str, str]]:
     path = message_store.db_path()
     if not os.path.exists(path):
-        return False
+        return []
     try:
         conn = db.connect(path, readonly=True)
         try:
-            return names_check.waits_for_kind(conn)
+            return names_check.bare_recipients(conn)
         finally:
             conn.close()
     except sqlite3.DatabaseError:
-        return False  # the commands for messages report it
+        return []  # the commands for messages report it
+
+
+def _messages_wait() -> bool:
+    """Whether a message whose recipient is a bare name can get its kind."""
+    found = _bare_recipients()
+    names = Names() if found else None
+    return names is not None and any(names_check.recipient(name, partition, names) for name, partition in found)
 
 
 def waiting() -> bool:
@@ -666,8 +673,10 @@ def _markers() -> list[str]:
 
 
 def _record_end() -> None:
-    """Nothing is left to do."""
-    _record([*_markers(), _DONE], remove=lambda name: name in (_FAILED, _ROLLED_BACK))
+    """Nothing is left to do. While a variable for the roots is not set and a message has a recipient of unknown kind, a later run can
+    still find out, so the end is not recorded then."""
+    unsure = not (roots.proj_root() and roots.repo_root()) and _bare_recipients()
+    _record([*_markers(), *([] if unsure else [_DONE])], remove=lambda name: name in (_FAILED, _ROLLED_BACK))
 
 
 def automatic() -> None:
@@ -680,7 +689,7 @@ def automatic() -> None:
             return
         print("ccst: moving this machine's records and messages to the form of 7.0.0...", file=sys.stderr)
         result = migrate()
-        for line in lines(result):
+        for line in [*lines(result), *(f"Note: {note}" for note in result.notes)]:
             print(f"ccst: {line}", file=sys.stderr)
         print(f"ccst: to finish the upgrade (your instruction files, and a health check): {COMMAND}", file=sys.stderr)
     except Refused as exc:
