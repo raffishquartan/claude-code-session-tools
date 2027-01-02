@@ -545,7 +545,7 @@ def _gate_wait(args: argparse.Namespace) -> int:
     settings = remote_approval.parse_settings(os.environ)
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if settings.service is None:
-        reason = settings.problem or "no approval service is set in ~/.claude/settings.json or managed settings"
+        reason = settings.problem or "no approval service is set in ~/.claude/settings.json or a managed-settings.json file"
         print(f"ccst gate wait: {reason}. See docs/approve-from-your-phone.md.", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
     try:

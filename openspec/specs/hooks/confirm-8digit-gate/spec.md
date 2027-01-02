@@ -567,8 +567,13 @@ minutes have passed without an answer.
 ### Requirement: Setting up another service needs a code
 
 With the `gate-config` kind on, a command that runs `ccst gate setup-phone`, directly, through another program, in a shell script, in a scheduled job or as Python code
-on the command line, SHALL need a code. So SHALL `ccst upgrade` on a line that makes a terminal for it or removes `CLAUDECODE`. Help, searches, commit messages and an
-ordinary `ccst upgrade` SHALL need none.
+on the command line, SHALL need a code. So SHALL every program that does more than read or store text and has `ccst upgrade` or `setup-phone` in its arguments or
+input, a program that runs a file outside the session when that file has it, and `ccst upgrade` on a line that makes a terminal for it or removes `CLAUDECODE`.
+Help, searches, commit messages and `ccst upgrade` by itself SHALL need none.
+
+#### Scenario: Login to the same machine
+- **WHEN** the command is `printf 'y' | ssh -tt localhost ccst upgrade`, or sends `ccst upgrade` to a terminal app
+- **THEN** it needs a code
 
 #### Scenario: Setup by a session
 - **WHEN** the command is `script -q /dev/null ccst gate setup-phone`

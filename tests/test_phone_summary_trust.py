@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -215,15 +216,32 @@ def test_a_refused_second_run_keeps_the_request_that_is_open(
     assert len(gate_ledger.recent_requests(5)) == 1
 
 
+@pytest.mark.parametrize("how", ["read", "used"])
+def test_an_old_call_goes_without_another_offer(tmp_path: Path, how: str) -> None:
+    gate_ledger.record_call("a" * 24, "{}", _now() - approval_service.datetime.timedelta(days=2))
+    if how == "read":
+        assert gate_ledger.offered_call("a" * 24, _now()) is None
+    else:
+        gate_ledger.record_use(_CODE, "b" * 24, "s1", "line", _AT)
+    with sqlite3.connect(gate_ledger.ledger_path()) as conn:
+        assert conn.execute("SELECT count(*) FROM offered_calls").fetchone() == (0,)
+
+
+def test_a_kept_request_cannot_write_to_the_terminal() -> None:
+    row = json.dumps({"session": "s\x1b[2J", "context": "c\x07", "summary": "x\x1b[2J\nforged line"})
+    text = approval_service.asked_text(row)
+    assert text.isprintable() and "forged line" in text
+
+
 def test_calls_are_dropped_after_a_day(tmp_path: Path) -> None:
     now = _now()
     gate_ledger.record_call("a" * 24, "{}", now - approval_service.datetime.timedelta(days=2))
     gate_ledger.record_call("b" * 24, "{}", now)
-    assert gate_ledger.offered_call("a" * 24) is None and gate_ledger.offered_call("b" * 24) == "{}"
+    assert gate_ledger.offered_call("a" * 24, _now()) is None and gate_ledger.offered_call("b" * 24, _now()) == "{}"
 
 
 def test_a_call_kept_for_the_phone_is_the_hooks_own_input(key: Path, tmp_path: Path) -> None:  # noqa: F811
     _transcript(tmp_path)
     line = line_in(_verify(_call(to="a@example.com", body="x" * 500)).message)
-    kept = json.loads(gate_ledger.offered_call(line_id(line)) or "")
+    kept = json.loads(gate_ledger.offered_call(line_id(line), _now()) or "")
     assert kept == {"tool_name": _TOOL, "tool_input": {"to": "a@example.com", "body": "x" * 500}, "cwd": "/"}

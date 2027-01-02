@@ -34,7 +34,7 @@ be typed, and no job has to be paused. [docs/upgrade-to-7.0.0.md](docs/upgrade-t
 - **The service must speak the new interface**: `request_approval` takes `ref`, `digits`, `session`, `summary`, `context` and `actions`. `code`, `project` and
   `tools` are gone. Update the service first: an older one refuses the request, and a typed code still works.
 - At most 10 calls can be approved on the phone with one code. `ccst gate wait` refuses more, and a line that the gate does not come to again from the
-  call itself. The call is kept in `gate.db` for a day.
+  call itself. The call is kept in `gate.db` for a day, and dropped when the gate is next used after that.
 - `ccst gate wait` takes the gate's variables from `~/.claude/settings.json` and managed settings only. If yours are set in the shell or a project, move them.
 - With the `gate-config` kind on, these need a code too: `ccst gate` with a variable of the gate, `HOME` or `PATH` set on the same line, and Python on the
   command line that changes the gate's records.
@@ -44,8 +44,8 @@ be typed, and no job has to be paused. [docs/upgrade-to-7.0.0.md](docs/upgrade-t
 ### Added
 
 - `ccst gate setup-phone`: asks for the address and public key of your approval service, checks them and the token file, shows the change of `~/.claude/settings.json`, and sends a
-  test request. `ccst upgrade` offers it until you set it up or answer `n`. It is optional, and runs only in a terminal that Claude Code did not start.
-- With the `gate-config` kind on, a session needs a code to run that setup, or `ccst upgrade` in a terminal that the command makes.
+  test request. `ccst upgrade` offers it until you set it up or answer `n`. It is optional, and runs only in a local terminal that Claude Code did not start, not over SSH.
+- With the `gate-config` kind on, a session needs a code to run that setup, and to give it or `ccst upgrade` to a program that does more than read, such as `ssh`, a terminal app or `uv run`.
 - `ccst gate wait --context TEXT`: why the calls are needed. The phone shows it after `Session says:`.
 - A code typed in the conversation closes the request on the phone. A request is also withdrawn when you say something else after the offer, or do not answer.
 - The final states `cancelled` and `approved_via_terminal`. Neither approves anything.

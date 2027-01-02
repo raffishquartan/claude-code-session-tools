@@ -31,10 +31,12 @@ the change back is printed.
 
 **5. Who answers.** `isatty` is not enough: a session can make a terminal (`script`, `expect`, `tmux`) and answer itself. For files, jobs and lists the questions
 are not asked when `CLAUDECODE` is set. What a session could gain by going round that is the change it could also make by editing the file. For the phone setup it
-could gain the gate, so there are three layers:
+could gain the gate, so there are several layers:
 - the setup also refuses when Claude Code is among its ancestors, read from `/bin/ps` because a session sets `PATH`, and when that cannot be told;
+- it refuses in an SSH session, by variable or by ancestor: a session can log in to its own machine, and is no ancestor there;
 - it uses the home folder of the account and refuses another `HOME`;
-- the gate's `gate-config` kind asks for a code for a command that runs the setup in any way it can read, and for `ccst upgrade` in a terminal of the command's own.
+- the gate's `gate-config` kind asks for a code for every program that does more than read and has the setup or `ccst upgrade` in its arguments or input. A list of programs
+  that make a terminal would never be complete; `ccst upgrade` by itself stays free, as it offers nothing below Claude Code.
 
 **6. The settings file is changed in place.** It can hold keys of other services, so it is not parsed and written anew, and only the variables that change are
 shown. The result is parsed and compared with what was wanted before it is written.

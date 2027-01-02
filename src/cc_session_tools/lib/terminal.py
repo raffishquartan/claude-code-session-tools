@@ -7,6 +7,8 @@ import subprocess
 import sys
 
 _PS = ("/bin/ps", "/usr/bin/ps")  # fixed: a session can change PATH for what it starts
+_REMOTE_VARIABLES = ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY")
+_REMOTE = re.compile(r"sshd(?:[-:].*)?|dropbear|mosh-server|etserver|etterminal")  # a session shows as `sshd: alice@ttys001`
 _CLAUDE = re.compile(r"claude|claude-code|\d+\.\d+\.\d+")  # an installed copy is named by its version
 
 
@@ -39,9 +41,8 @@ def _processes() -> dict[int, tuple[int, str]]:
     return found
 
 
-def below_claude() -> bool:
-    """Whether Claude Code started this process, directly or not: a session can make a terminal and remove the variable. True also when
-    that cannot be told."""
+def _started_by(program: re.Pattern[str]) -> bool:
+    """Whether a program of that name started this process, directly or not. True also when that cannot be told."""
     try:
         processes = _processes()
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -50,6 +51,16 @@ def below_claude() -> bool:
     while pid in processes and pid not in seen:
         seen.add(pid)
         pid, name = processes[pid]
-        if _CLAUDE.fullmatch(name):
+        if program.fullmatch(name):
             return True
     return not seen
+
+
+def below_claude() -> bool:
+    """A session can make a terminal and remove the variable."""
+    return _started_by(_CLAUDE)
+
+
+def over_ssh() -> bool:
+    """Whether this terminal came through a remote login. A session can log in to its own machine, and is no ancestor then."""
+    return any(os.environ.get(name) for name in _REMOTE_VARIABLES) or _started_by(_REMOTE)

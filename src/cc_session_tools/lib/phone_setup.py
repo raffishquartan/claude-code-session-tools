@@ -1,7 +1,7 @@
 """``ccst gate setup-phone``: turns on approval from the phone, with questions in a terminal.
 
-What it writes decides whom the gate believes, so only the user may run it: it refuses without a terminal and below Claude Code, and the
-``gate-config`` kind asks for a code for a command that runs it. It writes the settings of the account's own home folder, never prints
+What it writes decides whom the gate believes, so only the user may run it: it refuses without a terminal, below Claude Code and over SSH, and
+the ``gate-config`` kind asks for a code for a command that runs it. It writes the settings of the account's own home folder, never prints
 another value of them, and never prints or copies the token.
 """
 from __future__ import annotations
@@ -57,6 +57,11 @@ def refusal() -> str | None:
             "only you can set this up, in a terminal that Claude Code did not start: it decides whose answers the gate believes. "
             f"Open a terminal and run: {COMMAND}"
         )
+    if terminal.over_ssh():
+        return (
+            "this terminal is an SSH session, which Claude Code can open to this machine too. Use a local terminal, in a window on the machine "
+            f"itself. Without one, {GUIDE} has the settings to write by hand"
+        )
     home = gate_settings.account_home()
     if os.path.realpath(Path.home()) != os.path.realpath(home):
         return f"HOME is not {home}, the home folder of this account"
@@ -85,12 +90,17 @@ def _strings(path: Path, text: str | None) -> dict[str, str]:
     return {name: value for name, value in env.items() if isinstance(value, str)}
 
 
-def _managed() -> bool:
-    """Whether an administrator's settings name the service, which win over the user's."""
+def _managed_variables() -> dict[str, str]:
+    """What an administrator's settings files set, which wins over the user's."""
+    found: dict[str, str] = {}
     for path in gate_settings.MANAGED_FILES:
-        if set(remote_approval.ENV_VARS) & set(_strings(path, _read(path))):
-            return True
-    return False
+        found |= _strings(path, _read(path))
+    return found
+
+
+def _managed() -> bool:
+    """Whether an administrator's settings name the service."""
+    return not set(remote_approval.ENV_VARS).isdisjoint(_managed_variables())
 
 
 # ---------- the offer of `ccst upgrade` ----------
@@ -211,8 +221,14 @@ def _wanted(known: Mapping[str, str], say: Say) -> dict[str, str]:
     key = _ask_until_good("Public key of the service (the line that starts with ssh-ed25519, or the path of its .pub file): ", _key_problem, say)
     # The comment after a key can be a name, and nothing needs it.
     values = {remote_approval.URL_ENV_VAR: url.rstrip("/"), remote_approval.KEY_ENV_VAR: " ".join(key.split()[:2])}
-    kinds = known.get(SHELL_ACTIONS_ENV_VAR, "")
-    if _KIND not in parse_shell_kinds(kinds).kinds:
+    managed, kinds = _managed_variables().get(SHELL_ACTIONS_ENV_VAR), known.get(SHELL_ACTIONS_ENV_VAR, "")
+    if managed is not None:
+        if _KIND not in parse_shell_kinds(managed).kinds:
+            say(
+                f"Your administrator's managed settings set {SHELL_ACTIONS_ENV_VAR} without {_KIND}, and only they can change that. Until they add it, "
+                "a session can change the gate's settings without a code, and put in a key of its own."
+            )
+    elif _KIND not in parse_shell_kinds(kinds).kinds:
         values[SHELL_ACTIONS_ENV_VAR] = f"{kinds.strip().strip(',')},{_KIND}".lstrip(",")
     return values
 

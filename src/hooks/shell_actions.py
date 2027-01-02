@@ -26,7 +26,7 @@ from hooks.hard_deny_git import _spelled
 from hooks.hard_deny_languages import python_git_commands
 from hooks.hard_deny_scan_types import _Scan
 from hooks.known_values import known_values
-from hooks.shell_parse import DYNAMIC, Word
+from hooks.shell_parse import DYNAMIC, ShellParseError, SimpleCommand, Word, split_commands
 
 PUBLISH, CLOUD_DELETE, SHARING, GATE_CONFIG, TERRAFORM, OVERWRITE = SHELL_KINDS
 
@@ -755,31 +755,107 @@ _GATE_VARIABLE_RE = re.compile(
 )
 
 
-# The setup that names whom the gate believes. It asks in a terminal, and a program can make one and give the answers.
+# The setup that names whom the gate believes, and the command that offers it. Both ask in a terminal, and a program can have
+# one opened outside the session, by ssh or a terminal app, and give the answers there.
 _PHONE_SETUP = "setup-phone"
 _PHONE_SETUP_CODE_RE = re.compile(r"\bphone_setup\b|\bsetup-phone\b")
-_UPGRADE_RE = re.compile(r"\bccst\b[\s\"',\\]+upgrade\b")
+_SETUP_TEXT_RE = re.compile(r"(?<![\w/-])setup-phone(?![\w.-])|\bccst\b[\s\"',\\]+upgrade\b")
 _OWN_TERMINAL_RE = re.compile(
     r"\b(?:script|expect|pexpect|unbuffer|pty|tmux|screen|zellij|dtach|abduco|socat|osascript|launchctl|systemd-run|setsid|CLAUDECODE)\b"
     r"|\benv\s+(?:-\S+\s+)*-(?:i|u|-ignore|-unset)"
 )
-_READERS = frozenset({"echo", "printf", "grep", "rg", "git", "gh", "man", "which", "cat", "ls", "ccmsg"})
+# Programs that run what they are given outside the session, also from a file.
+_ELSEWHERE = frozenset({
+    "ssh", "slogin", "autossh", "mosh", "et", "open", "xdg-open", "kitty", "kitten", "wezterm", "alacritty", "ghostty", "foot", "xterm",
+    "gnome-terminal", "konsole", "xdotool", "osascript", "launchctl", "systemd-run", "at", "batch", "crontab", "tmux", "screen", "zellij",
+    "expect", "script", "socat", "dtach", "abduco",
+})
+# Programs that show, store or pass on text and never run it.
+_READERS = frozenset({
+    "echo", "printf", "cat", "grep", "egrep", "fgrep", "rg", "sed", "head", "tail", "less", "wc", "sort", "uniq", "cut", "tr", "tee", "diff",
+    "which", "ls", "git", "gh", "ccmsg", "cd", "mkdir", "touch", "sleep", "true", "test",
+})
+_DOCUMENTS = (".md", ".txt", ".html", ".pdf")  # what `open` shows and does not run
 
 
-def _sets_up_phone(argvs: Sequence[tuple[str, tuple[Word, ...], bool]], code: Sequence[str], command: str) -> bool:
-    """True if the line runs the setup of phone approval, or `ccst upgrade`, which offers it, in a terminal of the line's own."""
-    for name, args, _ in argvs:
-        values = [w.value for w in args]
-        if name not in _READERS and _PHONE_SETUP in values and not {"-h", "--help"} & set(values):
-            return True
-    if any(map(_PHONE_SETUP_CODE_RE.search, code)):
-        return True
-    if not (_PHONE_SETUP in command or _UPGRADE_RE.search(command)) or not _OWN_TERMINAL_RE.search(command):
+def _only_reads(name: str, values: Sequence[str]) -> bool:
+    if name == "ccst":
+        return list(values[:1]) in (["pdata"], ["pm"])  # records hold text
+    return name in _READERS and not (name == "git" and "-c" in values)  # an alias given there is a command
+
+
+def _runs_setup(name: str, values: Sequence[str]) -> bool:
+    """True if program *name* has the setup, or the command that offers it, in its arguments. `ccst upgrade` itself does not: below
+    Claude Code it offers nothing."""
+    if name == "ccst" and values[:2] == ["gate", _PHONE_SETUP]:
+        return not {"-h", "--help"} & set(values)
+    return not _only_reads(name, values) and _SETUP_TEXT_RE.search(" ".join(values)) is not None
+
+
+def _program(command: SimpleCommand) -> tuple[str, list[str]]:
+    words = [word.value for word in command.words]
+    while words and (words[0] in "{(!" or re.match(r"\w+=", words[0])):
+        del words[0]
+    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+
+
+def _given_setup(argvs: Sequence[tuple[str, tuple[Word, ...], bool]], command: str) -> bool:
+    """True if a line that names the setup gives it to a program by a pipe, a here-document or a value worked out in the line."""
+    if not _SETUP_TEXT_RE.search(command):
         return False
-    # Only when a program does it, and not in a commit message or a search that names both.
-    return any(
-        name == "ccst" or name not in _READERS and _OWN_TERMINAL_RE.search(" ".join([name, *(w.value for w in args)]))
-        for name, args, _ in argvs
+    try:
+        commands = split_commands(command)
+    except ShellParseError:
+        return True
+    piped = held = False
+    for one in commands:
+        name, values = _program(one)
+        runs = bool(name) and name != "}" and not _only_reads(name, values)
+        here = any(_SETUP_TEXT_RE.search(text) for text in (*(w.value for w in one.herestrings), *(doc.body for doc in one.heredocs)))
+        if runs and (piped or here or one.stdin_redirected and held):
+            return True
+        # Inside a substitution or an assignment the text becomes an argument or the input of another program.
+        words = " ".join(word.value for word in one.words)
+        held = held or (bool(one.subshell) or not name) and (here or _SETUP_TEXT_RE.search(words) is not None)
+        piped = one.terminator in ("|", "|&")
+    return held and any(
+        DYNAMIC in word.value and not _only_reads(name, [w.value for w in args]) for name, args, _ in argvs for word in args
+    )
+
+
+def _file_has_setup(name: str, path: str, folder: str | None) -> bool:
+    if name == "open" and path.lower().endswith(_DOCUMENTS):
+        return False
+    try:
+        file = Path(_join(folder, path))
+        return file.is_file() and file.stat().st_size <= _SCRIPT_LIMIT and _SETUP_TEXT_RE.search(file.read_text(errors="replace")) is not None
+    except (OSError, ValueError):
+        return False
+
+
+def _elsewhere_from_file(argvs: Sequence[tuple[str, tuple[Word, ...], bool]], command: str, folder: str | None) -> bool:
+    """True if a program that runs things outside the session is on a line with a file that names the setup."""
+    found = [name for name, _, _ in argvs if name in _ELSEWHERE]
+    if not found:
+        return False
+    try:
+        commands = split_commands(command)
+    except ShellParseError:
+        return False  # the line as a whole is looked at as unreadable
+    paths = {word.value for one in commands for word in (*one.words, *(target for _, target in one.redirects))}
+    return any(_file_has_setup(found[0], path, folder) for path in paths if path and DYNAMIC not in path)
+
+
+def _sets_up_phone(
+    argvs: Sequence[tuple[str, tuple[Word, ...], bool]], code: Sequence[str], command: str, folder: str | None,
+) -> bool:
+    """True if the line can run the setup of phone approval, or `ccst upgrade`, which offers it, in a terminal that is not the user's."""
+    if any(_runs_setup(name, [w.value for w in args]) for name, args, _ in argvs) or any(map(_PHONE_SETUP_CODE_RE.search, code)):
+        return True
+    if _given_setup(argvs, command) or _elsewhere_from_file(argvs, command, folder):
+        return True
+    return _SETUP_TEXT_RE.search(command) is not None and _OWN_TERMINAL_RE.search(command) is not None and any(
+        name == "ccst" and values[:1] == ["upgrade"] for name, args, _ in argvs for values in [[w.value for w in args]]
     )
 
 
@@ -1343,7 +1419,7 @@ def _actions(
         nested += filter(None, [_nested_command(name, values)])
 
     unread = scan.runs_code or scan.opaque or scan.unreadable
-    if _sets_up_phone(scan.argvs, (command if unread else "", *scan.python_code, *scan.python_files), command):
+    if _sets_up_phone(scan.argvs, (command if unread else "", *scan.python_code, *scan.python_files), command, folder):
         yield Action(GATE_CONFIG, "can name another service that the gate believes")
     if _writes_gate_config(scan.redirect_targets, folder, scan):
         yield Action(GATE_CONFIG, "writes to the gate's settings, hooks or records")

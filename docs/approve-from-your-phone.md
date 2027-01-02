@@ -86,9 +86,13 @@ To keep the token in another file, name it in `CCST_GATE_BROKER_TOKEN_FILE`.
 `ccst gate wait` takes the gate's variables only from this file and from Claude Code's managed settings, not from the shell or a project's
 settings: a session can set those. That holds for `CCST_DATA_HOME` and the list of gated tools too.
 
-Change this yourself, with the command above or an editor. The setup refuses to run in a session, or in a terminal below one. With the
-`gate-config` kind of shell action on, a session needs a code to change the file, to run the setup, or to start another session with other settings. Keep that kind on: without it a session could put its own key there. For a firmer hold, set the same
-variables in Claude Code's managed settings, which need an administrator to change and which nothing on a command line overrides.
+Change this yourself, with the command above or an editor. The setup refuses to run in a session, in a terminal below one, and over SSH. With the
+`gate-config` kind of shell action on, a session needs a code to change the file, to run the setup, to start another session with other settings, and for a
+command that gives `ccst upgrade` or `ccst gate setup-phone` to any other program than one that only reads, as `uv run ccst upgrade` and
+`ssh localhost ccst upgrade` do. `ccst upgrade` alone needs none: in a session it asks and offers nothing. Keep that kind on: without it a session could put its own key there. For a firmer hold, set the same
+variables in Claude Code's managed settings, which need an administrator to change and which nothing on a command line overrides. Use the file
+`managed-settings.json` for that: `ccst gate wait` and the setup cannot see settings that a device policy or Anthropic's server delivers. The hook gets
+those, so an offer names the phone, but nothing is asked there.
 
 With typed codes off and the service down, no gated call can run. Remove `CCST_GATE_TYPED_CODES` by hand to go back.
 
@@ -115,6 +119,8 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 | Message | Fix |
 |---|---|
 | `Not done: only you can set this up, in a terminal that Claude Code did not start` | open a terminal window yourself and run `ccst gate setup-phone` there. One that an editor opened from a session counts as the session's |
+| `Not done: this terminal is an SSH session ...` | run it in a window on the machine itself, or write the settings above by hand |
+| `Your administrator's managed settings set CCST_CONFIRM_8DIGIT_SHELL_ACTIONS without gate-config` | ask them to add `gate-config` |
 | `there is no token that can be used in ...` | save the service's token there and `chmod 600` it, then run the setup again |
 | `Not usable: the key is damaged or not complete` | give the whole line of the `.pub` file, or the path of that file |
 | `... names ... twice`, `... is not JSON` | correct `~/.claude/settings.json` in an editor: it stays as it is until then |
@@ -128,7 +134,7 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 | `nothing was asked: ...` | the offer would not be accepted: send a new one exactly as `ccst gate offer` prints it |
 | `the offer holds 11 calls, and at most 10 can be approved on the phone` | make offers of 10 calls or fewer, or type the code |
 | `it cannot make one of its lines again` | make the offer again and send it unchanged. Also after you turn this on, after a file that the call replaces has changed, and a day after the offer |
-| `no approval service is set in ~/.claude/settings.json or managed settings` | set the variables there; in the shell or a project they do not count |
+| `no approval service is set in ~/.claude/settings.json or a managed-settings.json file` | set the variables there; in the shell, a project, a device policy or server-managed settings they do not count |
 | `HOME is not ...` | run it with your account's own home folder |
 | `... is not the name of a tool` | give `ccst gate offer` the call as Claude Code would make it |
 | `the user has typed code ...` | make the call: nothing needs asking |

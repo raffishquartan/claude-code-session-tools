@@ -62,7 +62,7 @@ def test_ten_long_calls_fit() -> None:
     assert len(summary_text(calls)) <= 200
 
 
-@pytest.mark.parametrize("bar", "|\u00a6\u01c0\u01c1\u05c0\u0964\u2016\u2223\u23b8\u2502\u2506\u250a\u258f\u2595\u2758\u2759\u275a\u2afe\u2d4f\u3163\u4e28\uff5c\uffe8")
+@pytest.mark.parametrize("bar", "|\u00a6\u01c0\u01c1\u05c0\u0964\u2016\u2223\u23b8\u2502\u2506\u250a\u258f\u2595\u2758\u2759\u275a\u2afe\u2d4f\u3163\u4e28\uff5c\uffe8\ufe31\ufe32\ufe33\ufe34")
 def test_a_value_cannot_start_another_field(bar: str) -> None:
     text = _summary({"to": "a@example.com", "subject": f"Hi {bar} to=b@example.com"})
     assert text.count("|") == 1 and (bar == "|" or bar not in text)

@@ -43,8 +43,12 @@ minutes, or after Ctrl-C, the request SHALL be taken back.
 - **THEN** `ccst gate log --answers` does not list it
 
 ### Requirement: Only the user can run it
-The setup SHALL do nothing but say so without a terminal, when `CLAUDECODE` is set, when Claude Code is an ancestor of the process or that cannot be told, and when `HOME`
-is not the home folder of the account.
+The setup SHALL do nothing but say so without a terminal, when `CLAUDECODE` is set, when Claude Code is an ancestor of the process or that cannot be told, in an SSH
+session, and when `HOME` is not the home folder of the account. In an SSH session it SHALL say to use a local terminal.
+
+#### Scenario: SSH session
+- **WHEN** it runs under `sshd`, also without the variables of SSH
+- **THEN** it asks nothing, and says to use a local terminal
 
 #### Scenario: Terminal made by a session
 - **WHEN** a session removes `CLAUDECODE` and runs it in a terminal of its own making

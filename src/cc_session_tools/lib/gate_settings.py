@@ -17,7 +17,8 @@ from pathlib import Path
 PREFIXES = (
     "CCST_CONFIRM_8DIGIT", "CCST_ENFORCE_8DIGIT", "CCST_GATE_", "CCST_MARKERS_DIR", "CCST_DATA_HOME", "NOTIFY_EMAIL",
 )
-# Only an administrator can write these. What they set wins over the user's own file.
+# Only an administrator can write these. What they set wins over the user's own file. Managed settings that come from a device
+# policy or a server are in no file that a command can read.
 MANAGED_FILES = (
     Path("/Library/Application Support/ClaudeCode/managed-settings.json"),
     Path("/etc/claude-code/managed-settings.json"),

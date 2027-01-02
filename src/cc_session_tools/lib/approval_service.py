@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 
-from cc_session_tools.lib.approval_summary import context_text, session_text, summary_text
+from cc_session_tools.lib.approval_summary import context_text, plain_text, session_text, summary_text
 from hooks import gate_ledger, remote_approval
 from hooks.approval import block_lines, line_id
 from hooks.confirm_8digit import NeedsCode, classify, settings_from_env, sole_offer
@@ -169,7 +169,7 @@ def _made_again(line: str, session_id: str) -> NeedsCode:
     so the gate must come to this very line from the call: the line's identifier is a hash of it, and the
     tool must be one the user's settings gate."""
     try:
-        call = json.loads(gate_ledger.offered_call(line_id(line)) or "null")
+        call = json.loads(gate_ledger.offered_call(line_id(line), _now()) or "null")
     except ValueError:
         call = None
     if isinstance(call, dict):
@@ -218,12 +218,12 @@ def _session_words(kept: str) -> tuple[str, str] | None:
 
 
 def asked_text(kept: str) -> str:
-    """A kept request as one line for ``ccst gate log --asked``."""
+    """A kept request as one line for ``ccst gate log --asked``. A session can write the row, so nothing in it reaches the terminal as it is."""
     words = _session_words(kept)
     if words is None:
         return "unreadable"
     said = context_text(words[1])
-    summary = json.loads(kept).get("summary", "")
+    summary = plain_text(str(json.loads(kept).get("summary", "")))
     return f"{session_text(words[0])}  {summary}{f'  ({said})' if said else ''}"
 
 

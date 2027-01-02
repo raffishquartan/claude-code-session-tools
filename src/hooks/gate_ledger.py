@@ -68,11 +68,16 @@ def ledger_path() -> Path:
     return data_home() / "gate.db"
 
 
+def _drop_old_calls(conn: sqlite3.Connection, now: datetime.datetime) -> None:
+    conn.execute("DELETE FROM offered_calls WHERE offered_at < ?", ((now - _KEEP_CALLS).isoformat(),))
+
+
 def record_use(code: str, action_id: str, session_id: str, line: str, used_at: str) -> bool:
     """Record one use. False if this code has already run this action."""
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         with conn:
+            _drop_old_calls(conn, datetime.datetime.fromisoformat(used_at))
             conn.execute(
                 "INSERT INTO uses (code, action_id, session_id, line, used_at) VALUES (?, ?, ?, ?, ?)",
                 (code, action_id, session_id, line, used_at),
@@ -182,13 +187,12 @@ def recent_answers(limit: int) -> list[sqlite3.Row]:
 
 def record_call(action_id: str, call: str, now: datetime.datetime) -> None:
     """Keep the *call* (JSON) an offer was made for, so that its approval line can be made again. A
-    session can write this row, so the line made from it must equal the one in the offer. Dropped after
-    a day, since a call can hold private text."""
-    oldest = (now - _KEEP_CALLS).isoformat()
+    session can write this row, so the line made from it must equal the one in the offer. One older
+    than a day is dropped whenever the gate next keeps, reads or uses something, since a call can hold private text."""
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         with conn:
-            conn.execute("DELETE FROM offered_calls WHERE offered_at < ?", (oldest,))
+            _drop_old_calls(conn, now)
             conn.execute(
                 "INSERT OR REPLACE INTO offered_calls (action_id, call, offered_at) VALUES (?, ?, ?)",
                 (action_id, call, now.isoformat()),
@@ -197,12 +201,14 @@ def record_call(action_id: str, call: str, now: datetime.datetime) -> None:
         conn.close()
 
 
-def offered_call(action_id: str) -> str | None:
-    """The call kept for *action_id*, as JSON."""
+def offered_call(action_id: str, now: datetime.datetime) -> str | None:
+    """The call kept for *action_id* in the last day, as JSON."""
     if not ledger_path().exists():
         return None
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
+        with conn:
+            _drop_old_calls(conn, now)
         row = conn.execute("SELECT call FROM offered_calls WHERE action_id = ?", (action_id,)).fetchone()
     finally:
         conn.close()

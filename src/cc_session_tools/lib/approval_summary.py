@@ -26,8 +26,8 @@ _MOST_MARKS = 3  # on one character
 # Whatever could be read as the quote that ends a value.
 _QUOTES_RE = re.compile("[\"\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02]")
 _BARS_RE = re.compile("[|\u00a6]")
-# Letters that are a plain upright stroke.
-_STROKES = frozenset("\u01c0\u01c1\u01c2\u2d4f\u3163\u4e28")
+# Letters and dashes that are a plain upright stroke.
+_STROKES = frozenset("\u01c0\u01c1\u01c2\u2d4f\u3163\u4e28\ufe31\ufe32\ufe33\ufe34")
 # Signs kept although most of their kind are not: too many of them look like a bar or a quote.
 _SIGNS = frozenset("\u00a1\u00a7\u00a9\u00ae\u00b0\u00b1\u00b6\u00b7\u00bf\u00d7\u00f7\u2022\u2026\u2122\u3001\u3002")
 
@@ -43,7 +43,7 @@ _PROSE = frozenset({"body", "body_html", "html", "html_body", "message", "text",
 _SHELL_KEYS = frozenset({*_GATES_WORDS, "folder", "script", "content_now"})
 
 
-def _plain(text: str) -> str:
+def plain_text(text: str) -> str:
     """*text* on one line, with nothing in it that is not seen."""
     shown: list[str] = []
     marks = 0
@@ -67,7 +67,7 @@ def _tame(character: str) -> str:
 
 def _inside(text: str) -> str:
     """*text* as it may stand inside double quotes."""
-    return "".join(map(_tame, _BARS_RE.sub("/", _QUOTES_RE.sub("'", _plain(text)))))
+    return "".join(map(_tame, _BARS_RE.sub("/", _QUOTES_RE.sub("'", plain_text(text)))))
 
 
 def _cut(text: str, limit: int) -> str:
@@ -80,7 +80,7 @@ def session_text(name: str) -> str:
 
 def context_text(words: str) -> str:
     """The session's own *words*, marked as such, or an empty string when there are none."""
-    text = _plain(words)
+    text = plain_text(words)
     return _cut(CONTEXT_START + text, MAX_CONTEXT) if text else ""
 
 
