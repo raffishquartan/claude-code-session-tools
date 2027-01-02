@@ -1,11 +1,13 @@
 """``--shard I/N``: run part I of N of the collected tests, so that CI can split a run between jobs.
 
-A test's part depends on its id only, so every job puts it in the same one.
+A test's part depends on its function's name and its place among that function's cases, so every job
+puts it in the same one.
 """
 from __future__ import annotations
 
 import re
 import zlib
+from collections import Counter
 
 import pytest
 
@@ -33,7 +35,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     part, parts = _part(spec)
     kept: list[pytest.Item] = []
     left: list[pytest.Item] = []
+    cases: Counter[str] = Counter()
     for item in items:
-        (kept if zlib.crc32(item.nodeid.encode()) % parts == part - 1 else left).append(item)
+        # Not the id of the case: some hold the date, and would move when a job starts after midnight.
+        function = item.nodeid.split("[", 1)[0]
+        number = zlib.crc32(function.encode()) + cases[function]
+        cases[function] += 1
+        (kept if number % parts == part - 1 else left).append(item)
     config.hook.pytest_deselected(items=left)
     items[:] = kept
