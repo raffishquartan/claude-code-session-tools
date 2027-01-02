@@ -11,6 +11,22 @@ The migration SHALL move each store `project-db/<name>.db` to `project-db/projec
 sender, and each mute of one project's result its project, with their kind. A name whose kind is not certain SHALL stay as it is and be reported. Nothing that
 machines share SHALL change.
 
+For a message the migration SHALL only put the kind before the stored name, and never another name in its place. The kind SHALL be that of the folder the
+sender's session was started in, or of the recipient's partition, when that has the same name; otherwise that of the one project or repo with a folder of the
+name. When there is none, or both, the name SHALL stay bare.
+
+#### Scenario: Sent from another folder than the session's own
+- **WHEN** a session that was started in the repo `project-bravo` sent a message as `project-alpha`, and only a project has that name
+- **THEN** its sender is `project:project-alpha`
+
+#### Scenario: Sent from a subfolder
+- **WHEN** the stored sender is `1a2b3c4d-notes`, the name that 6.x gave a folder inside a repo
+- **THEN** it stays, and is shown as `1a2b3c4d-notes (kind not recorded)`
+
+#### Scenario: Name of a project and a repo
+- **WHEN** the stored sender is `project-bravo`, which is both, and its session was started in the repo `project-bravo`
+- **THEN** it is `repo:project-bravo`, and it stays bare when the session was started in a folder of another name
+
 #### Scenario: Two projects, a message and a mute
 - **WHEN** `ccst names migrate --write` runs on a machine with the data of 6.x
 - **THEN** every record is found with its id, the message is addressed to `project:project-alpha`, and the mute names `project:project-alpha`
@@ -116,6 +132,10 @@ command SHALL print how to install 6.26.1 from a clone with that tag.
 #### Scenario: Stopped half way
 - **WHEN** one store cannot go back after others did
 - **THEN** the message says that it is not finished, and not that nothing was changed
+
+#### Scenario: Names of senders and recipients
+- **WHEN** the way back runs after the migration
+- **THEN** each sender and recipient that 6.x stored without a kind is exactly as it was before
 
 #### Scenario: Record made after the upgrade
 - **WHEN** a record was added after the migration and the way back runs

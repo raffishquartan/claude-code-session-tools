@@ -281,19 +281,32 @@ def is_bare(value: str) -> bool:
     return bool(value) and not is_qualified(value) and "/" not in value
 
 
-def recipient(value: str, partition: str, names: Names) -> str | None:
-    """What a message to the bare name *value* is addressed to, or None when that is not certain. The partition says the kind, and
-    for the one of unknown folders, the folder that has the name now."""
-    if partition.startswith(_PARTITIONS):
-        return label_of(partition)
+def _by_folder(value: str, names: Names) -> str | None:
+    """The bare name *value* with the kind of the one folder that has it, or None when none has it or more than one."""
     refs = names.refs(value) if roots.proj_root() and not names.unseen else []
-    return str(refs[0]) if len(refs) == 1 else None
+    return f"{refs[0].kind}:{value}" if len(refs) == 1 else None
 
 
-def sender(folder: str | None) -> str | None:
-    """Who sent a message, from the *folder* that the session was started in, or None when it is in no root."""
+# These two only put a kind before the name, so that the way back, which takes it off, restores what was stored.
+
+
+def recipient(value: str, partition: str, names: Names) -> str | None:
+    """The bare name *value* of a message's recipient with its kind, or None when that is not certain. The partition says the kind
+    when it is the one of that name, else the folder that has the name now."""
+    if partition.startswith(_PARTITIONS):
+        kind, _, name = label_of(partition).partition(":")
+        if roots.same_name(name, value):
+            return f"{kind}:{value}"
+    return _by_folder(value, names)
+
+
+def sender(value: str, folder: str | None, names: Names) -> str | None:
+    """The bare name *value* of a message's sender with its kind, or None when that is not certain. It is the folder that the message
+    was sent from, so the *folder* that the session was started in says the kind only when it has that name."""
     ref = _session_ref(folder) if folder else None
-    return str(ref) if ref else None
+    if ref and roots.same_name(ref.name, value):
+        return f"{ref.kind}:{value}"
+    return _by_folder(value, names)
 
 
 def bare_mutes(mutes: list[str]) -> dict[str, str]:
@@ -353,7 +366,7 @@ def message_findings(report: Report, names: Names) -> None:
     for row in sent_by:
         if not is_bare(row["from_project"]):
             continue
-        if sender(senders.get(row["from_uuid"])):
+        if sender(row["from_project"], senders.get(row["from_uuid"]), names):
             proven += row["many"]
         else:
             unproven += row["many"]
@@ -361,13 +374,14 @@ def message_findings(report: Report, names: Names) -> None:
     if changed:
         add(Finding(Weight.CHANGES, f"{changed} message(s) get the kind of their recipient"))
     if proven:
-        add(Finding(Weight.CHANGES, f"{proven} message(s) get the kind of their sender"))
+        add(Finding(Weight.CHANGES, f"{proven} message(s) get the kind of their sender. Its name stays as it is"))
     if unclear:
         listed = ", ".join(f"{name} ({many})" for name, many in sorted(unclear.items()))
         add(Finding(Weight.NOTE, f"{sum(unclear.values())} message(s) do not say which kind of recipient they are for, and stay as they are: "
                                  f"{listed}. `ccmsg list` shows them"))
     if unproven:
-        add(Finding(Weight.NOTE, f"{unproven} message(s) do not say which kind their sender is. They are shown without it"))
+        add(Finding(Weight.NOTE, f"{unproven} message(s) do not say which kind their sender is, and stay as they are. Each is shown "
+                                 "as `<name> (kind not recorded)`"))
     report.checked.append(f"{sum(row['many'] for row in sent_by)} message(s)")
 
 

@@ -37,8 +37,8 @@ copies of all stores need SHALL be a problem.
 - **THEN** the check names `ccst pdata migrate-uuid` for it and exits 0
 
 ### Requirement: Messages and mutes
-The check SHALL count the messages and mutes that the migration will qualify. It SHALL name how many messages have a recipient whose kind is not
-recorded. It SHALL print no text of a message.
+The check SHALL count the messages and mutes that the migration will qualify, recipients and senders apart, by the rule that the migration uses. It SHALL say
+how many messages have a recipient, and how many a sender, whose kind is not certain and that stay as they are. It SHALL print no text of a message.
 
 #### Scenario: Message for a project
 - **WHEN** a message waits in the partition `projects/project-alpha` for `project-alpha`

@@ -14,12 +14,13 @@ from collections import namedtuple
 from pathlib import Path
 
 import pytest
-from test_names_check import _message, _settle, _store, home  # noqa: F401  (home is a fixture)
+from test_names_check import UUID, _message, _settle, _store, home  # noqa: F401  (home is a fixture)
 
 from cc_session_tools import __version__
+from cc_session_tools.cli import ccmsg
 from cc_session_tools.lib import db, doctor_mutes, names_check, names_migration, proc_lock, sessions_db
 from cc_session_tools.lib.messaging import service as messaging, store as message_store
-from cc_session_tools.lib.messaging.addressing import Label
+from cc_session_tools.lib.messaging.addressing import Label, SessionContext
 from cc_session_tools.lib.names_migration import Refused
 from cc_session_tools.lib.pdata import content, service as records, store, verify
 from cc_session_tools.lib.refs import Ref
@@ -100,7 +101,7 @@ def _sound(home: Path) -> None:  # noqa: F811
         assert store.is_marker(store.old_place(ref))
     assert not list((home / "db" / "projects").glob(".*"))
     assert not names_migration.waiting() and names_migration.without_marker() == []
-    assert _recipients() == [("project:project-alpha", "project-bravo")]
+    assert _recipients() == [("project:project-alpha", "repo:project-bravo")]
     assert _mutes() == ["pdata-verify:project:project-alpha"]
     assert names_migration.done()
 
@@ -517,6 +518,94 @@ def test_a_message_in_the_partition_for_unknown_folders_gets_its_kind_only_when_
     names_migration.migrate()
     assert {to for to, _ in _recipients()} == {"repo:project-bravo", "nobody"}
     assert not names_migration.waiting()
+
+
+def _session(folder: Path, session_id: str) -> None:
+    conn = sessions_db.connect()
+    conn.execute(
+        "INSERT INTO sessions (project_dir, basename, uuid, start_date, discovered_at) VALUES (?, ?, ?, '2027-01-01', 'x')",
+        (str(folder), session_id, session_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def senders(home: Path) -> dict[str, str]:  # noqa: F811
+    """A message from each kind of sender, and what the migration makes of its name. `project-both` is a project and a repo."""
+    for folder in ("cc/project-both", "repos/project-both", "repos/project-bravo/notes"):
+        (home / folder).mkdir(parents=True)
+    for session_id, folder in {"alpha": "cc/project-alpha", "bravo": "repos/project-bravo", "both": "repos/project-both",
+                               "inside": "repos/project-bravo/notes"}.items():
+        _session(home / folder, session_id)
+    cases = [
+        ("project-alpha", "alpha", "project:project-alpha"),
+        ("project-alpha", "bravo", "project:project-alpha"),  # sent from another folder than the session's own
+        ("project-both", "both", "repo:project-both"),  # the session's folder decides between the two
+        ("project-both", "bravo", "project-both"),
+        ("project-bravo", "inside", "repo:project-bravo"),
+        ("1a2b3c4d-notes", "inside", "1a2b3c4d-notes"),  # a subfolder
+        ("project-gone", "alpha", "project-gone"),
+        ("project-alpha", "stranger", "project:project-alpha"),
+        ("project-both", "stranger", "project-both"),
+        ("other-paths/1a2b3c4d-notes", "alpha", "other-paths/1a2b3c4d-notes"),
+        ("", "alpha", ""),
+    ]
+    for name, session_id, _ in cases:
+        _message("project-alpha", "projects/project-alpha", name, session_id)
+    return {f"{name} of {session_id}": after for name, session_id, after in cases}
+
+
+def _sent_by() -> dict[str, str]:
+    conn = db.connect(message_store.db_path(), readonly=True)
+    try:
+        rows = conn.execute("SELECT from_project, from_uuid FROM messages").fetchall()
+    finally:
+        conn.close()
+    return {f"{row['from_project'].removeprefix('project:').removeprefix('repo:')} of {row['from_uuid']}": row["from_project"] for row in rows}
+
+
+def test_a_sender_gets_a_kind_and_never_another_name(senders: dict[str, str]) -> None:
+    names_migration.migrate()
+    assert _sent_by() == senders
+
+
+def test_the_way_back_gives_each_sender_and_recipient_its_exact_name(senders: dict[str, str]) -> None:
+    before = _recipients()
+    names_migration.migrate()
+    names_migration.roll_back(write=True)
+    assert _recipients() == before
+
+
+def test_the_dry_run_counts_the_senders_that_change(senders: dict[str, str]) -> None:
+    texts = [finding.text for finding in names_migration.check().findings]
+    changed = sum(after.startswith(("project:", "repo:")) for after in senders.values())
+    assert f"{changed} message(s) get the kind of their sender. Its name stays as it is" in texts
+    assert any(text.startswith("4 message(s) do not say which kind their sender is") and "(kind not recorded)" in text for text in texts)
+    names_migration.migrate()
+    texts = [finding.text for finding in names_migration.check().findings]
+    assert not any("get the kind of their sender" in text for text in texts) and names_migration.migrate().nothing
+
+
+def test_a_recipient_gets_a_kind_and_never_the_name_of_its_partition(home: Path) -> None:  # noqa: F811
+    _message("project-bravo", "projects/project-alpha")
+    _message("project-gone", "projects/project-alpha")
+    _message("project-gone", "projects/project-gone")
+    names_migration.migrate()
+    assert sorted(to for to, _ in _recipients()) == ["project-gone", "project:project-gone", "repo:project-bravo"]
+
+
+def test_the_sender_of_an_old_message_can_be_answered(senders: dict[str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Also one whose kind is not known: the answer goes to its session."""
+    _message("project-alpha", "projects/project-alpha", "1a2b3c4d-notes", UUID)
+    names_migration.migrate()
+    message = next(row for row in messaging.list_messages(from_uuid=UUID))
+    assert ccmsg.main(["read", message.id]) == 0
+    out = capsys.readouterr().out
+    assert "1a2b3c4d-notes (kind not recorded)" in out and f"from_uuid: {UUID}" in out
+    assert ccmsg.main(["send", "--to-session", UUID, "--subject", "answer", "--body", "b", "--from-uuid", "u"]) == 0
+    answer = capsys.readouterr().out.strip()
+    assert answer in messaging.deliver(SessionContext(uuid=UUID, partition="repos/project-bravo"), mode="full")
 
 
 def test_a_first_run_without_the_root_variables_is_finished_when_they_are_set(

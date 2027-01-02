@@ -23,8 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A refused command exits 4, so that a scheduled job that could do nothing is reported as failed.
 - **`project` in JSON output is `project:<name>`** (`ccst pm due`, `ccst pm overview`, `ccp run`, `ccp status`; new in `ccst projects list`). A program that needs the
   plain name reads `name`.
-- **Messages are stored with the kind** of the recipient and the sender, also those of earlier releases. Where the kind of a sender is not certain, it is shown
-  as `alpha (kind not recorded)`. A `ccmsg` of an earlier release can no longer send to a name.
+- **Messages are stored with the kind** of the recipient and the sender, also those of earlier releases: the name itself never changes, so the way
+  back restores it. Where the kind of a sender is not certain, it is shown as `alpha (kind not recorded)`. A `ccmsg` of an earlier release can no longer send to a name.
 - **Mutes of one result of `ccst doctor` have the kind in their name**: `pm:records:project:alpha` instead of `pm:records:alpha`. Existing ones are
   changed for you. Mutes made with `--project` or `--repo` are as before.
 - **The task list of Claude Code that `ccd` and `ccr` set is `project--<name>` or `repo--<name>`**, so that a project and a repo of one name no longer share one. Your
