@@ -133,8 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         started_in = _session_folder(uuid) or str(data.get("cwd", Path.cwd()))
         folder = _project_folder(started_in)
         partition = store.partition_for_cwd(folder or Path(started_in))
-        project = partition.split("/", 1)[-1]
-        ctx = SessionContext(uuid=uuid, project=project, partition=partition)
+        ctx = SessionContext(uuid=uuid, partition=partition)
 
         def is_own(message: Message) -> bool:
             return folder is not None and _processes_messages() and _from_own_project(message, ctx, folder)

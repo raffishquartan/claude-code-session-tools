@@ -44,6 +44,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock_store,
 )
 from cc_session_tools.lib.pm.project import project_of
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.scheduler import ledger
 from hooks.telemetry import TelemetryEntry, log_event
 
@@ -86,7 +87,7 @@ def _log_failure(reason: str) -> None:
     )
 
 
-def _resolve_project(cwd: str) -> tuple[str, Path] | None:
+def _resolve_project(cwd: str) -> tuple[Ref, Path] | None:
     """`(project, project_root)` for a cwd that is a real, pdata-migrated project, else None.
 
     Neither hook event's stdin carries a project name - only `cwd` - and this hook runs on every
@@ -100,7 +101,7 @@ def _resolve_project(cwd: str) -> tuple[str, Path] | None:
     if project is None or store.project_root(project).resolve() != cwd_path:
         # A session in a git repo, /tmp, or a cc-sessions/<tag>/ subdirectory lands here.
         return None
-    if not store.db_path(project).exists():
+    if not store.db_path(project).exists():  # raises NotMoved while the records wait for `ccst upgrade`
         # A project folder but never `ccst pdata init`'d - the established "is this project
         # pdata-migrated at all" test used throughout service.py/session_output.py.
         return None
@@ -241,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
             on_session_end(cwd)
         # Any other event: no-op. Only the two above are ever registered; this arm exists for the
         # same defensive reason catchup.py's own event branching does.
+    except store.NotMoved as exc:
+        message = f"[pdata-sync] migration pending, nothing was synced. {exc}" if event == "SessionStart" else None
     except (OSError, ValueError, sqlite3.Error) as exc:
         _log_failure(type(exc).__name__)
         _emit(None, event)

@@ -202,6 +202,31 @@ def test_comm_of_reads_the_real_proc_comm_file_on_linux():
     assert "/" not in comm
 
 
+def test_a_session_that_runs_the_command_itself_is_found(tmp_path, monkeypatch):
+    """`pgrep` of macOS leaves out its own ancestors. A shell called `claude` stands for the session, and the real `pgrep` is asked."""
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    shell = tmp_path / "claude"
+    shell.symlink_to("/bin/bash")  # macOS kills a copy, because of its signature
+    ask = tmp_path / "ask.py"
+    ask.write_text(
+        "import os\nfrom cc_session_tools.lib import occupancy\n"
+        "print(os.getppid() in occupancy._claude_pids(with_ancestors=True), os.getppid() in occupancy._claude_pids())\n"
+    )
+    done = subprocess.run([str(shell), "-c", f"'{sys.executable}' '{ask}'; true"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and done.stdout, done
+    found, by_default = done.stdout.split()
+    assert found == "True"
+    # The hook of pdata sync runs below its own session and relies on this.
+    assert by_default == ("False" if sys.platform == "darwin" else "True")
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_the_ancestors_are_looked_at_when_asked_for(monkeypatch, tmp_path, asked):
+    monkeypatch.setattr(occupancy, "_claude_pids", lambda *, with_ancestors=False: [111] if with_ancestors else [])
+    monkeypatch.setattr(occupancy, "_cwd_of_pid", lambda pid: tmp_path)
+    assert occupancy.is_occupied(tmp_path, with_ancestors=asked) is asked
+
+
 def test_the_suite_sees_no_other_claude_processes() -> None:
     """A real or stand-in `claude` elsewhere on the machine must not make a test project look busy."""
     assert occupancy._claude_pids() == []

@@ -13,14 +13,16 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from cc_session_tools import __version__
 from cc_session_tools.lib import projects, run_limits, sessions_db
 from cc_session_tools.lib.messaging import service, store
-from cc_session_tools.lib.messaging.addressing import SessionContext
+from cc_session_tools.lib.messaging.addressing import Label, SessionContext, label_of
 from cc_session_tools.lib.messaging.lock import AlreadyClaimedError
 from cc_session_tools.lib.messaging.message import ToKind
 from cc_session_tools.lib.messaging.session_ref import resolve_session_ref
+from cc_session_tools.lib.refs import BadName, Ref
 from cc_session_tools.lib.roots import RootsConfigError
 
 
@@ -145,8 +147,6 @@ class _Recipient:
     # The sender cannot know the partition of a session or of whoever claims a description, but every session sweeps
     # ``_global``, and ``addressing.targets`` decides there.
     partition: str = store.GLOBAL_PARTITION
-    # How --to-project was read when it is a bare name.
-    bare: projects.Named | None = None
 
 
 def _project_from_path(raw: str) -> _Recipient:
@@ -161,25 +161,25 @@ def _project_from_path(raw: str) -> _Recipient:
             f"--to-project path matches no known project: {raw} (a project is a folder "
             "directly under a configured session root, or any folder inside one)"
         )
-    return _Recipient("project", project_dir.name, store.partition_for_cwd(project_dir))
+    partition = store.partition_for_cwd(project_dir)
+    return _Recipient("project", label_of(partition), partition)
 
 
-def _project_from_name(text: str, *, override: str | None) -> _Recipient:
-    if override is None:
-        try:
-            found = projects.recipient(text)
-        except (OSError, RootsConfigError) as exc:
-            raise ValueError(f"cannot resolve --to-project {text}: {exc}") from exc
-        if found.link_to:
-            print(f"ccmsg: {text} is a link and was read as {found.link_to}", file=sys.stderr)
-        return _Recipient("project", found.named.name, found.partition, found.named)
-    # The sender says where the message goes, so this machine need not have the folder.
-    name = projects.parse(text).name if projects.is_qualified(text) else text
-    return _Recipient("project", name, bare=None if name != text else projects.known_name(text))
+def _project_from_ref(ref: Ref, *, override: str | None) -> _Recipient:
+    if override is not None:
+        # The sender says where the message goes, so this machine need not have the folder.
+        return _Recipient("project", str(ref))
+    try:
+        found = projects.recipient(ref)
+    except (OSError, RootsConfigError) as exc:
+        raise ValueError(f"cannot resolve --to-project {ref}: {exc}") from exc
+    if found.kind != ref.kind:
+        print(f"ccmsg: {ref} is a link and was read as {found}", file=sys.stderr)
+    return _Recipient("project", str(found), found.relpath)
 
 
 def _resolve_recipient(args: argparse.Namespace) -> _Recipient:
-    options: list[tuple[ToKind, str | None]] = [
+    options: list[tuple[ToKind, Any]] = [
         ("session", args.to_session),
         ("project", args.to_project),
         ("description", args.to_description),
@@ -190,21 +190,13 @@ def _resolve_recipient(args: argparse.Namespace) -> _Recipient:
             "exactly one of --to-session / --to-project / --to-description is required"
         )
     kind, val = chosen[0]
-    assert val is not None  # the filter above guarantees this; narrows for mypy
     if kind == "session":
         val = resolve_session_ref(
             val, find_by_name=sessions_db.find_exact,
             find_by_prefix=sessions_db.find_by_uuid_prefix,
         )
-    if kind == "project" and val.startswith(("/", "~")):
-        return _project_from_path(val)
-    if kind == "project" and ("/" in val or val in (".", "..")):
-        raise ValueError(
-            f"--to-project takes a project name or an absolute or ~-prefixed path, "
-            f"not a relative path: {val}"
-        )
     if kind == "project":
-        return _project_from_name(val, override=args.to_partition)
+        return _project_from_path(val) if isinstance(val, str) else _project_from_ref(val, override=args.to_partition)
     return _Recipient(kind, val)
 
 
@@ -228,18 +220,21 @@ def _validate_attachments(attachments: list[str]) -> None:
             raise ValueError(f"attachment path must be absolute: {a}")
 
 
-def _plain_project(text: str | None) -> str | None:
-    """The plain name of an option that names a project only to show or compare it."""
-    return projects.parse(text).name if text is not None and projects.is_qualified(text) else text
+# The options that take a project or repo.
+_REF_OPTIONS = {"to_project": "--to-project", "from_project": "--from-project", "project": "--project"}
 
 
-def _print_bare_note(argv: list[str], option: str, text: str | None, named: projects.Named | None) -> None:
-    if text is not None and named is not None and named.ref is not None:
-        print(f"ccmsg: {projects.bare_note('ccmsg', argv, option, text, named)}", file=sys.stderr)
+def _read_refs(args: argparse.Namespace, argv: list[str]) -> None:
+    """Put a ref in place of each name. Raises BadName for a bare one. A path stays for --to-project: the folder that it names can
+    have a name that no ref has, and still gets messages."""
+    for dest, option in _REF_OPTIONS.items():
+        text = getattr(args, dest, None)
+        if text is not None and not (dest == "to_project" and text.startswith(("/", "~"))):
+            setattr(args, dest, projects.argument(text, program="ccmsg", argv=argv, option=option))
 
 
-def _resolve_sender(args: argparse.Namespace) -> tuple[str, str, str, str]:
-    """Return (from_uuid, from_session, from_project, from_partition).
+def _resolve_sender(args: argparse.Namespace) -> tuple[str, str, Label]:
+    """Return (from_uuid, from_session, from_project).
 
     Unset flags are filled from the Claude Code environment and the cwd: the
     sender uuid from ``$CLAUDE_CODE_SESSION_ID`` (the same value the statusline/
@@ -251,27 +246,26 @@ def _resolve_sender(args: argparse.Namespace) -> tuple[str, str, str, str]:
             "cannot determine sender session uuid; pass --from-uuid or run inside "
             "Claude Code (which sets CLAUDE_CODE_SESSION_ID)"
         )
-    from_partition = args.from_partition or store.partition_for_cwd(Path.cwd())
-    from_project = _plain_project(args.from_project) or from_partition.split("/", 1)[-1]
+    if args.from_project is not None:
+        from_project = Label(str(args.from_project))
+    else:
+        from_project = label_of(args.from_partition or store.partition_for_cwd(Path.cwd()))
     from_session = args.from_session or os.environ.get("CLD_SESSION_TAG") or from_uuid
-    return from_uuid, from_session, from_project, from_partition
+    return from_uuid, from_session, from_project
 
 
-def _cmd_send(args: argparse.Namespace, argv: list[str]) -> int:
+def _cmd_send(args: argparse.Namespace) -> int:
     try:
         if not args.subject.strip():
             raise ValueError("subject must not be empty")
         recipient = _resolve_recipient(args)
         body = _resolve_body(args)
         _validate_attachments(args.attach)
-        from_uuid, from_session, from_project, from_partition = _resolve_sender(args)
+        from_uuid, from_session, from_project = _resolve_sender(args)
         run_limits.count_message()
     except ValueError as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2
-    _print_bare_note(argv, "--to-project", args.to_project, recipient.bare)
-    if args.from_project:
-        _print_bare_note(argv, "--from-project", args.from_project, projects.known_name(args.from_project))
     message_id = service.send(service.SendRequest(
         from_project=from_project,
         from_session=from_session,
@@ -298,7 +292,7 @@ def _cmd_read(args: argparse.Namespace) -> int:
         print(f"ccmsg: message not found: {args.id}", file=sys.stderr)
         return 1
     print(f"id:       {message.id}")
-    print(f"from:     {service.one_line(message.from_session)} ({service.one_line(message.from_project)})")
+    print(f"from:     {service.one_line(message.from_session)} ({service.sender(message)})")
     print(f"from_uuid: {message.from_uuid}")
     print(f"to:       {message.to_kind}={service.one_line(message.to_value)}")
     print(f"subject:  {service.one_line(message.subject)}")
@@ -324,29 +318,19 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_deliver(args: argparse.Namespace, argv: list[str]) -> int:
-    qualified = ""
+def _cmd_deliver(args: argparse.Namespace) -> int:
     if args.stdin:
         data = json.loads(sys.stdin.read())
-        uuid = str(data.get("session_id", ""))
         cwd = Path(str(data.get("cwd", Path.cwd())))
-        partition = store.partition_for_cwd(cwd)
-        project = partition.split("/", 1)[-1]
+        ctx = SessionContext(uuid=str(data.get("session_id", "")), partition=store.partition_for_cwd(cwd))
     else:
-        uuid = args.uuid or ""
-        partition = args.partition or ""
-        project = args.project or ""
-        if projects.is_qualified(project):
-            try:
-                # With --partition the caller says where to look, so this machine need not have the folder.
-                ref = projects.parse(project) if partition else projects.existing(project)
-            except projects.BadName as exc:
-                print(f"ccmsg: {exc}", file=sys.stderr)
-                return 2
-            project, qualified = ref.name, str(ref)
-        elif project:
-            _print_bare_note(argv, "--project", project, projects.known_name(project))
-    ctx = SessionContext(uuid=uuid, project=project, partition=partition, ref=qualified)
+        ref: Ref | None = args.project
+        partition: str = args.partition or ""
+        # With --partition the caller says where to look, so this machine need not have the folder.
+        if ref is not None and not partition and not projects.exists(ref):
+            print(f"ccmsg: {projects.not_found(ref)}", file=sys.stderr)
+            return 2
+        ctx = SessionContext(uuid=args.uuid or "", partition=partition, ref=ref)
     digest = service.deliver(ctx, mode=args.mode)
     if digest:
         print(digest)
@@ -405,18 +389,19 @@ def main(argv: list[str] | None = None) -> int:
     given = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(given)
     try:
+        _read_refs(args, given)
         run_limits.check_message_command(args)
-    except run_limits.NotInARun as exc:
+    except (BadName, run_limits.NotInARun) as exc:
         print(f"ccmsg: {exc}", file=sys.stderr)
         return 2
     if args.command == "send":
-        return _cmd_send(args, given)
+        return _cmd_send(args)
     if args.command == "read":
         return _cmd_read(args)
     if args.command == "list":
         return _cmd_list(args)
     if args.command == "deliver":
-        return _cmd_deliver(args, given)
+        return _cmd_deliver(args)
     if args.command == "claim":
         return _cmd_claim(args)
     if args.command == "archive":

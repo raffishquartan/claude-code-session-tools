@@ -14,14 +14,17 @@ import sys
 from pathlib import Path
 
 
-def _claude_pids() -> list[int]:
-    """Every running `claude` process's PID. Raises (OSError, subprocess.SubprocessError) on any
+def _claude_pids(*, with_ancestors: bool = False) -> list[int]:
+    """Every running `claude` process's PID. The `pgrep` of macOS leaves out its own ancestors, so the session that runs this
+    command is missing there unless *with_ancestors* is set; on Linux it is always found. Raises (OSError, subprocess.SubprocessError) on any
     genuine failure to enumerate them - does not swallow these into an empty list, since an
     empty list here is indistinguishable from "pgrep ran fine and found nothing" to is_occupied().
     A *clean* "no matches" from pgrep itself (exit code 1, empty stdout, no exception) is not a
     failure and correctly produces []."""
+    # Elsewhere `-a` means something else: it prints the command lines too.
+    ancestors = ["-a"] if with_ancestors and sys.platform == "darwin" else []
     out = subprocess.run(
-        ["pgrep", "-x", "claude"],
+        ["pgrep", *ancestors, "-x", "claude"],
         capture_output=True,
         text=True,
         timeout=5,
@@ -146,14 +149,18 @@ def launching_claude_pid(start_pid: int, *, max_hops: int = 5) -> int | None:
     return None
 
 
-def is_occupied(project_root: Path, *, exclude_pid: int | None = None) -> bool:
+def is_occupied(project_root: Path, *, exclude_pid: int | None = None, with_ancestors: bool = False) -> bool:
     """True if any live `claude` process (other than `exclude_pid`) has its cwd resolved to
     exactly `project_root` - matching Claude Code's own behaviour of keeping a session's cwd
     fixed at the project root for its whole lifetime (see e.g. ccd.py's os.chdir(real_pwd)),
-    never a cc-sessions/<tag>/ subdirectory."""
+    never a cc-sessions/<tag>/ subdirectory.
+
+    *with_ancestors* is for a command that must not change what the session running it uses. It is not the default because the
+    pdata-sync hook runs below its own session, and on macOS `launching_claude_pid` can fail to name that one: `ps` can give a
+    full path there. The hook would then find every project occupied by itself and never load a published dump."""
     resolved_root = project_root.resolve()
     try:
-        pids = _claude_pids()
+        pids = _claude_pids(with_ancestors=True) if with_ancestors else _claude_pids()
     except (OSError, subprocess.SubprocessError):
         return True  # can't even enumerate claude processes - fail safe, never fail open
     for pid in pids:

@@ -11,7 +11,7 @@ from cc_session_tools.lib.pdata.init_paths import (
     MIGRATED_MANIFEST_FILENAME,
 )
 from cc_session_tools.lib.pdata.manifest import ManifestEntry
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.timefmt import format_utc_epoch
 
 
@@ -23,7 +23,7 @@ def _pointer_heading(entry: ManifestEntry) -> str:
     return f"# {Path(entry.path).name} — migrated to pdata"
 
 
-def _pointer_file_content(*, project: str, entry: ManifestEntry) -> str:
+def _pointer_file_content(*, project: Ref, entry: ManifestEntry) -> str:
     """Generic pointer content (spec pdata/init-pointer-files): the record_group now
     holding this file's data, its field/schema table, and an example query — plus,
     when the entry carries preface_text (set by hand per pm-pdata-do-init's
@@ -32,7 +32,7 @@ def _pointer_file_content(*, project: str, entry: ManifestEntry) -> str:
         _pointer_heading(entry),
         "",
         f"{_POINTER_BODY_PREFIX} `{entry.db_group()}` for "
-        f"project `{project}`. The original was moved to "
+        f"`{project}`. The original was moved to "
         f"`{MIGRATED_ARCHIVE_DIRNAME}/{entry.path}` and is no longer read from here.",
         "",
         "## Schema",
@@ -47,7 +47,7 @@ def _pointer_file_content(*, project: str, entry: ManifestEntry) -> str:
         "## Example query",
         "",
         "```sh",
-        f"ccst pdata list --project {project_arg(project)} --group {entry.db_group()}",
+        f"ccst pdata list --project {project.quoted} --group {entry.db_group()}",
         "```",
     ]
     if entry.preface_text:
@@ -130,7 +130,7 @@ def plan_pointers(project_root: Path, entries: list[ManifestEntry]) -> list[Poin
 
 
 def _write_pointer_file(
-    *, project_root: Path, project: str, entry: ManifestEntry, plan: PointerPlan,
+    *, project_root: Path, project: Ref, entry: ManifestEntry, plan: PointerPlan,
 ) -> bool:
     """Write the planned pointer. False when the target appeared after planning (skip, never
     overwrite). A target that is the entry's own earlier pointer is rewritten in place."""
@@ -163,7 +163,7 @@ def _log_suffix(plan: PointerPlan) -> str:
 
 
 def archive_entries(
-    *, project_root: Path, entries: list[ManifestEntry], project: str,
+    *, project_root: Path, entries: list[ManifestEntry], project: Ref,
     write_pointer_files: bool = True,
     on_archived: Callable[[ManifestEntry], None] | None = None,
     on_pointer: Callable[[PointerPlan], None] | None = None,

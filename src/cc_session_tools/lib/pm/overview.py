@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from cc_session_tools.lib.pm import due, standard
+from cc_session_tools.lib.refs import Ref
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +21,7 @@ class Workstream:
 
 @dataclass(frozen=True, slots=True)
 class ProjectOverview:
-    project: str
+    project: Ref
     adopted: bool
     overdue: int
     soon: int
@@ -31,7 +32,7 @@ class ProjectOverview:
         return not (self.overdue or self.soon or self.workstreams)
 
 
-def collect(project: str, *, today: date) -> ProjectOverview:
+def collect(project: Ref, *, today: date) -> ProjectOverview:
     """Raises due.NoStoreError when the project has no store (never creates one), and ValueError
     for an invalid project name."""
     report = due.collect(project, today=today, days=due.DEFAULT_DAYS)

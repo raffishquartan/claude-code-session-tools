@@ -25,6 +25,7 @@ import pytest
 from cc_session_tools.cli import ccmsg, ccst
 from cc_session_tools.lib import orch, orch_run, paths, run_limits, run_store, sessions_db
 from cc_session_tools.lib.messaging import repository, service
+from cc_session_tools.lib.refs import Ref
 from hooks import messaging_deliver
 
 NOW = datetime(2026, 12, 22, 10, 30)
@@ -378,7 +379,7 @@ def test_a_run_store_that_cannot_be_read_is_an_error(world: World) -> None:
     world.send()
     run_store.db_path().parent.mkdir(parents=True, exist_ok=True)
     run_store.db_path().write_text("not a database, and long enough to be looked at as one" * 20)
-    for argv in (["run", "project-alpha", "--json"], ["stop", "project-alpha"], ["status", "project-alpha"]):
+    for argv in (["run", "project:project-alpha", "--json"], ["stop", "project:project-alpha"], ["status", "project:project-alpha"]):
         code, text = world.ccp(*argv)
         assert code == 1 and "message or run store" in text and "ccp: ccp:" not in text
 
@@ -605,7 +606,7 @@ def _prompt(world: World) -> str:
 
 def test_a_first_run_uses_the_default_prompt_and_drafts_one(world: World) -> None:
     text = _prompt(world)
-    assert orch.default_prompt_text("project-alpha") in text and f"Write `{DRAFT}`" in text
+    assert orch.default_prompt_text(Ref("project", "project-alpha")) in text and f"Write `{DRAFT}`" in text
     assert text.index(f"Write `{DRAFT}`") < text.index("ccmsg read"), "the draft comes before any message is read"
     assert "<first-run>" not in text and "<default-prompt>" not in text and "<project>" not in text
 
@@ -616,7 +617,7 @@ def test_no_draft_is_asked_for_when_there_is_something_to_go_by(world: World, na
     (world.alpha / name).write_text("Reading list: x")
     text = _prompt(world)
     assert f"Write `{DRAFT}`" not in text and "<first-run>" not in text
-    assert (orch.default_prompt_text("project-alpha") in text) is gets_default
+    assert (orch.default_prompt_text(Ref("project", "project-alpha")) in text) is gets_default
     assert ("its orchestration profile in an older place: orchestration-profile.md" in text) is (name == "orchestration-profile.md")
 
 
@@ -644,7 +645,7 @@ def test_only_a_run_that_was_asked_for_a_draft_can_write_it(world: World, monkey
 
 def test_an_untouched_default_counts_as_no_prompt(world: World) -> None:
     (world.alpha / "prompts").mkdir()
-    (world.alpha / "prompts" / "orchestration.md").write_text(orch.default_prompt_text("project-alpha"))
+    (world.alpha / "prompts" / "orchestration.md").write_text(orch.default_prompt_text(Ref("project", "project-alpha")))
     assert f"Write `{DRAFT}`" in _prompt(world)
     assert json.loads(world.ccp("status", "project:project-alpha", "--json")[1])["projects"][0]["prompt"] == "default"
 
@@ -911,14 +912,14 @@ def _ccst(monkeypatch: pytest.MonkeyPatch, *argv: str) -> int:
     return int(code or 0)
 
 
-SEND = ["send", "--to-project", "project-bravo", "--subject", "s"]
+SEND = ["send", "--to-project", "project:project-bravo", "--subject", "s"]
 
 
 @pytest.mark.parametrize("argv", [
     ["archive", "x"], ["unarchive", "x"], ["deliver", "--mode", "full"],
     ["claim", "someone-elses", "--uuid", "RUN", "--session", "s"],
     ["claim", "GIVEN", "--uuid", SENDER, "--session", "s"],
-    [*SEND, "--body", "b", "--from-uuid", SENDER], [*SEND, "--body", "b", "--from-project", "project-bravo"],
+    [*SEND, "--body", "b", "--from-uuid", SENDER], [*SEND, "--body", "b", "--from-project", "project:project-bravo"],
     [*SEND, "--body", "b", "--from-session", "x"], [*SEND, "--body", "b", "--from-partition", "projects/x"],
     [*SEND, "--body", "b", "--to-partition", "projects/x"], [*SEND, "--body", "b", "--attach", "/etc/hosts"],
     [*SEND, "--body-file", "/etc/hosts"], [*SEND, "--body-file", "../project-bravo/x"], [*SEND, "--body-file", "link"],
@@ -964,7 +965,7 @@ def test_a_run_can_send_only_so_many_messages_also_at_once(in_run: run_store.Run
 def test_an_ended_run_can_do_nothing_more(in_run: run_store.Run, monkeypatch: pytest.MonkeyPatch) -> None:
     run_store.finish(in_run.run_id, "done", NOW)
     assert ccmsg.main([*SEND, "--body", "late"]) == 2
-    assert _ccst(monkeypatch, "pdata", "list", "--project", "project-alpha", "--group", "notes") == 2
+    assert _ccst(monkeypatch, "pdata", "list", "--project", "project:project-alpha", "--group", "notes") == 2
 
 
 def test_a_subject_cannot_add_lines_to_what_ccmsg_prints(world: World, capsys: pytest.CaptureFixture[str]) -> None:
@@ -976,10 +977,10 @@ def test_a_subject_cannot_add_lines_to_what_ccmsg_prints(world: World, capsys: p
 
 
 @pytest.mark.parametrize("argv", [
-    ["add", "--project", "project-bravo", "--group", "notes", "--content", "x"],
-    ["add", "--project", "project-alpha", "--project", "project-bravo", "--group", "notes", "--content", "x"],
-    ["list", "--project", "project-bravo", "--group", "notes"],
-    ["delete", "--project", "project-alpha", "--id", SENDER, "--version", "1"],
+    ["add", "--project", "project:project-bravo", "--group", "notes", "--content", "x"],
+    ["add", "--project", "project:project-alpha", "--project", "project:project-bravo", "--group", "notes", "--content", "x"],
+    ["list", "--project", "project:project-bravo", "--group", "notes"],
+    ["delete", "--project", "project:project-alpha", "--id", SENDER, "--version", "1"],
     ["verify", "--all-projects"],
 ])
 def test_a_run_cannot_use_records_beyond_its_project(
@@ -993,7 +994,7 @@ def test_limits_that_cannot_be_read_refuse_everything(world: World, monkeypatch:
     for run_id in ("not-recorded", ""):
         monkeypatch.setenv("CCST_RUN_ID", run_id)
         assert ccmsg.main(["list"]) == 2
-        assert _ccst(monkeypatch, "pdata", "list", "--project", "project-alpha", "--group", "notes") == 2
+        assert _ccst(monkeypatch, "pdata", "list", "--project", "project:project-alpha", "--group", "notes") == 2
 
 
 def test_what_a_run_sends_is_only_announced_to_the_sessions_of_its_project(
@@ -1062,12 +1063,20 @@ def test_status_for_programs_and_for_people(world: World) -> None:
     world.plan(messages=[{"id": message, "outcome": "open", "note": "ask"}], questions=["Pay it?"])
     run = world.run()
     everything = json.loads(world.ccp("status", "--json")[1])
-    assert everything["version"] == 1 and [p["project"] for p in everything["projects"]] == ["project-alpha", "project-bravo"]
+    assert everything["version"] == 1 and [p["project"] for p in everything["projects"]] == ["project:project-alpha", "project:project-bravo"]
     alpha, bravo = everything["projects"]
     assert alpha["running"] is False and alpha["last_run"]["status"] == "done" and alpha["last_run"]["questions"] == ["Pay it?"]
     assert bravo["last_run"] is None and bravo["prompt"] == "missing"
     text = world.ccp("status", "project:project-alpha")[1]
     assert "Pay it?" in text and f"ccr {run.session}" in text and "0 message(s) for a run, 1 for the user" in text
+
+
+def test_the_list_of_projects_names_each_run_under_way(world: World) -> None:
+    world.send()
+    assert "run under way" not in world.ccp("status")[1]
+    run = world.start().run
+    assert run is not None
+    assert f"run under way: {run.session} of project:project-alpha, end it with: ccp stop project:project-alpha" in world.ccp("status")[1]
 
 
 def test_status_while_a_run_goes_on(world: World) -> None:

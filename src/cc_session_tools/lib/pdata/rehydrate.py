@@ -12,13 +12,15 @@ from pathlib import Path
 from cc_session_tools.lib.pdata import (
     dump,
     formats,
+    move_lock,
     repository,
     store,
     sync_lock,
     vector_clock,
     vector_clock_store,
 )
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.proc_lock import LockHeld
+from cc_session_tools.lib.refs import Ref
 
 
 class RehydrateOutcome(enum.Enum):
@@ -51,7 +53,7 @@ class RehydrateResult:
     unfinished_migration: bool = False
 
 
-def migration_pending_detail(result: RehydrateResult, *, project: str) -> str:
+def migration_pending_detail(result: RehydrateResult, *, project: Ref) -> str:
     """What to tell the user about a MIGRATION_PENDING outcome: both formats and the command.
     Raises on any other outcome, like conflict_detail."""
     if result.outcome is not RehydrateOutcome.MIGRATION_PENDING:
@@ -63,7 +65,7 @@ def migration_pending_detail(result: RehydrateResult, *, project: str) -> str:
 
 
 def format_gate(
-    project: str, *, project_root: Path, existing: dump.DumpInfo,
+    project: Ref, *, project_root: Path, existing: dump.DumpInfo,
 ) -> RehydrateResult | None:
     """A MIGRATION_PENDING result when `project` cannot sync until it is migrated, else None.
     That is: the local database is not the current format (it is never loaded into or
@@ -121,7 +123,7 @@ def _published_format(project_root: Path, *, existing: dump.DumpInfo) -> int | N
     return formats.PDATA_FORMAT_INTEGER_IDS if os.path.exists(legacy) else None
 
 
-def conflict_detail(result: RehydrateResult, *, project: str) -> str:
+def conflict_detail(result: RehydrateResult, *, project: Ref) -> str:
     """What to tell the user about a FORK or CHECKSUM_INVALID rehydrate outcome: what happened,
     and which command fixes it.
 
@@ -136,7 +138,7 @@ def conflict_detail(result: RehydrateResult, *, project: str) -> str:
     if result.outcome is RehydrateOutcome.FORK:
         return (
             f"unresolved fork with {result.from_machine} - run `ccst pdata resolve "
-            f"--project {project_arg(project)}`"
+            f"--project {project.quoted}`"
         )
     if result.outcome is RehydrateOutcome.CHECKSUM_INVALID:
         return (
@@ -146,7 +148,7 @@ def conflict_detail(result: RehydrateResult, *, project: str) -> str:
     raise ValueError(f"not a conflict outcome: {result.outcome.value}")
 
 
-def rehydrate(project: str, *, force: bool = False) -> RehydrateResult:
+def rehydrate(project: Ref, *, force: bool = False) -> RehydrateResult:
     project_root = store.project_root(project)
     info = dump.read_latest(project_root)
     # Before anything else, and not overridable by force: a format mismatch must never replace
@@ -188,10 +190,13 @@ def rehydrate(project: str, *, force: bool = False) -> RehydrateResult:
     latest = dump.latest_path(project_root)
     tmp_path = build_replacement(db_path.parent, dump.sql_body(latest.read_text()))
     try:
-        tmp_path.replace(db_path)  # atomic directory-entry swap on the same filesystem
+        replaced = put_in_place(tmp_path, project)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+    if not replaced:
+        tmp_path.unlink(missing_ok=True)
+        return RehydrateResult(outcome=RehydrateOutcome.DEFERRED)
     drop_stale_wal_sidecars(db_path)
 
     return RehydrateResult(
@@ -201,9 +206,23 @@ def rehydrate(project: str, *, force: bool = False) -> RehydrateResult:
     )
 
 
+def put_in_place(replacement: Path, project: Ref) -> bool:
+    """Swap the store of *project* for *replacement*. False when another program moves stores or writes to this one now. Raises
+    store.NotMoved when the store was moved since *replacement* was begun."""
+    try:
+        with move_lock.held(wait_s=move_lock.LOAD_WAIT_S):
+            db_path = store.db_path(project)
+            if sync_lock.is_locked(db_path):
+                return False
+            replacement.replace(db_path)  # atomic directory-entry swap on the same filesystem
+            return True
+    except LockHeld:
+        return False
+
+
 def build_replacement(db_dir: Path, sql_body: str) -> Path:
     """Write sql_body into a brand-new sqlite file next to the live .db, ready for an atomic
-    swap. Deliberately NOT opened through db.connect() — no WAL mode, no `PRAGMA
+    swap. Its name starts with a dot, so that nothing takes it for the store of a project. Deliberately NOT opened through db.connect() — no WAL mode, no `PRAGMA
     foreign_keys=ON` — for two independent reasons:
 
     - dump.serialize() orders its CREATE/INSERT statements by table *name*, not by foreign-key
@@ -217,7 +236,7 @@ def build_replacement(db_dir: Path, sql_body: str) -> Path:
       about the live store's invariants depends on this temporary connection seeing either
       pragma.
     """
-    with tempfile.NamedTemporaryFile(dir=db_dir, suffix=".db", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(dir=db_dir, prefix=".loading-", suffix=".db", delete=False) as tmp:
         tmp_path = Path(tmp.name)
     try:
         tmp_conn = sqlite3.connect(tmp_path)

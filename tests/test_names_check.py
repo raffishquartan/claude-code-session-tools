@@ -13,9 +13,11 @@ import pytest
 
 from cc_session_tools.cli import ccst
 from cc_session_tools.lib import db, doctor, doctor_mutes, names_check, sessions_db
+from cc_session_tools.lib.messaging.addressing import Label
 from cc_session_tools.lib.messaging import service
 from cc_session_tools.lib.names_check import Weight
-from cc_session_tools.lib.pdata import service as records
+from cc_session_tools.lib.pdata import service as records, store
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.scheduler import registry
 from cc_session_tools.lib.scheduler.jobspec import validate_job_fields
 
@@ -35,6 +37,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(value))
     for name in ("CCST_PROJECTS_ROOT", "CCST_SESSIONS_DIR", "CCST_MESSAGES_ROOT", "CC_SCHEDULER_DIR"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # the developer's own ccst may be too old for the migration
     _store("project-alpha")
     return tmp_path
 
@@ -61,12 +64,18 @@ def _settle(path: Path) -> None:
 
 
 def _store(name: str) -> None:
-    records.add_record(project=name, record_group="notes", content="x", file_path=None, fields={}, created_at=1)
+    """A store where releases before 7.0.0 have it, for the migration to move."""
+    records.add_record(project=Ref("project", name), record_group="notes", content="x", file_path=None, fields={}, created_at=1)
+    place = store.db_path(Ref("project", name))
+    _settle(place)
+    place.rename(place.parent.parent / place.name)
+    if not any(place.parent.iterdir()):
+        place.parent.rmdir()
 
 
 def _message(to: str, partition: str, sender: str = "", uuid: str = "u") -> None:
     service.send(service.SendRequest(
-        from_project=sender, from_session="s", from_uuid=uuid, to_kind="project", to_value=to, to_partition=partition,
+        from_project=Label(sender), from_session="s", from_uuid=uuid, to_kind="project", to_value=to, to_partition=partition,
         subject="secret subject", body="secret body",
     ))
 
@@ -146,21 +155,21 @@ def test_a_damaged_store_is_in_the_way(home: Path, run: Run) -> None:
     assert code == 1 and "project-alpha.db could not be checked" in out
 
 
-def test_an_old_format_is_in_the_way(home: Path) -> None:
+def test_a_store_of_an_old_format_moves_as_it_is(home: Path) -> None:
     conn = sqlite3.connect(home / "db" / "project-charlie.db")
     conn.execute("CREATE TABLE records (id INTEGER PRIMARY KEY)")
     conn.close()
     (home / "cc" / "project-charlie").mkdir()
-    assert any("has format 3" in text and "migrate-uuid" in text for text in _texts(Weight.BLOCKS))
+    assert any("has format 3" in text and "migrate-uuid" in text for text in _texts(Weight.NOTE)) and not _texts(Weight.BLOCKS)
 
 
-def test_an_unfinished_migration_is_in_the_way(home: Path) -> None:
+def test_a_store_that_was_not_verified_moves_as_it_is(home: Path) -> None:
     conn = db.connect(home / "db" / "project-alpha.db")
     conn.execute("INSERT INTO pdata_migrated_from (pdata_format) VALUES (3)")
     conn.execute("DELETE FROM migrations")
     conn.commit()
     conn.close()
-    assert any("not verified" in text for text in _texts(Weight.BLOCKS))
+    assert any("not verified" in text for text in _texts(Weight.NOTE))
 
 
 def test_the_remedies_name_the_project(home: Path) -> None:
@@ -170,10 +179,10 @@ def test_the_remedies_name_the_project(home: Path) -> None:
     conn.execute("INSERT INTO pdata_migrated_from (pdata_format) VALUES (3)")
     conn.commit()
     conn.close()
-    assert any("migrate-uuid --project project:project-alpha --write`" in text for text in _texts(Weight.BLOCKS))
+    assert any("migrate-uuid --project project:project-alpha` with --write" in text for text in _texts(Weight.NOTE))
     with sqlite3.connect(":memory:") as memory:
-        damaged = names_check._store_problem(_Damaged(memory), "project-alpha")  # type: ignore[arg-type]
-    assert damaged and "rehydrate --project project:project-alpha --force`" in damaged
+        damaged = names_check._damage(_Damaged(memory), Ref("project", "project-alpha"))  # type: ignore[arg-type]
+    assert damaged and "rehydrate --project project:project-alpha`" in damaged
 
 
 class _Damaged:
@@ -273,7 +282,7 @@ def test_messages_are_counted_and_never_shown(home: Path, run: Run) -> None:
     conn.commit()
     conn.close()
     _message("project-alpha", "projects/project-alpha", "project-alpha", "known")
-    _message("project-alpha", "_global", "project-alpha", "stranger")
+    _message("project-alpha", "_global", "1a2b3c4d-notes", "stranger")
     _message("project-delta", "_global", "")
     _message("project:project-alpha", "_global", "project:project-alpha")
     code, out = run()
@@ -384,8 +393,8 @@ def test_doctor_warns_from_the_same_findings(home: Path) -> None:
     file = home / ".claude" / "CLAUDE.md"
     file.write_text("# Mine\n\n`ccmsg send --to-project project-bravo`\n")
     found = _doctor()
-    assert found["names:no-folder:project-charlie"].status is doctor.Status.WARN
-    assert found["names:no-folder:project-charlie"].scope == doctor_mutes.Scope("project", "project-charlie")
+    assert found["names:no-folder:project:project-charlie"].status is doctor.Status.WARN
+    assert found["names:no-folder:project:project-charlie"].scope == doctor_mutes.Scope("project", "project-charlie")
     assert found["names:case"].status is doctor.Status.WARN and "Project-Delta" in found["names:case"].reason
     assert f"{file}:3" in found["names:stale-texts"].reason
     assert "names:no-folder" not in found

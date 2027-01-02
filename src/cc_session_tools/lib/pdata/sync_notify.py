@@ -45,6 +45,7 @@ from collections.abc import Callable
 
 from cc_session_tools.lib.scheduler.ledger import LedgerEntry, LedgerEvent, record
 from cc_session_tools.lib.scheduler.notify import send_telegram
+from cc_session_tools.lib.refs import Ref
 
 # Type of `send_telegram` (module-level, monkeypatchable by tests the same way
 # `notify.Poster` is - see this module's own docstring for why the underlying function itself
@@ -57,7 +58,7 @@ TelegramSend = Callable[[str], bool]
 _JOB_ID_PREFIX = "pdata-sync:"
 
 
-def notify_conflict(project: str, *, outcome: str, detail: str) -> None:
+def notify_conflict(project: Ref, *, outcome: str, detail: str) -> None:
     """Push a pdata sync conflict into both existing notification channels. Never raises: both
     `send_telegram` and `ledger.record` already degrade to a logged warning on failure, and this
     function adds no additional failure mode on top — a notification that can't be sent must

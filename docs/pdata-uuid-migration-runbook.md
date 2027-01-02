@@ -15,7 +15,7 @@ Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_
 
 | What | Where |
 |---|---|
-| A project's database | `~/.local/share/claude/project-db/<project>.db` |
+| A project's database | `~/.local/share/claude/project-db/projects/<project>.db` (before 7.0.0, and for 3.x: without `projects/`; `ccst upgrade` moves it) |
 | Pre-migration backups | `~/.local/share/claude/project-db/migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db` |
 | Format 3 dump (3.x, frozen after migration) | `~/cc/<project>/.pdata-db-dump/latest.sql` |
 | Format 4 dump (4.0.0) | `~/cc/<project>/.pdata-db-dump/v4/latest.sql` |
@@ -177,7 +177,7 @@ Expected for each project (exit 0):
 
 ```
 <project>: dry run - nothing was changed
-  database: ~/.local/share/claude/project-db/<project>.db
+  database: ~/.local/share/claude/project-db/projects/<project>.db
   plan: rewrite every id to uuid5("<project>:<integer id>"), back up, verify, record the marker, publish the format 4 dump
   records per group (including soft-deleted):
     <group>: <rows> (<n> soft-deleted)
@@ -292,7 +292,7 @@ Expected for each shared project (exit 0) - check that the plan line says **adop
 
 ```
 <project>: dry run - nothing was changed
-  database: ~/.local/share/claude/project-db/<project>.db
+  database: ~/.local/share/claude/project-db/projects/<project>.db
   plan: adopt the published format 4 dump (another machine migrated first); this database is backed up, then replaced by the dump's data
   ...
   preconditions:
@@ -363,7 +363,7 @@ The tag installs a distribution named `cc-session-tools` that ships the same com
 
 1. Close every `claude` session. Their hooks call `ccst`, which does not exist during the swap.
 2. Disable every scheduled job that runs `ccst`, while `ccsched` still exists. The scheduler never
-   sees the `export` in step 4, so a job that fires while 3.16.2 is installed would run it with its
+   sees the `export` in step 5, so a job that fires while 3.16.2 is installed would run it with its
    auto-sync on. Run `ccsched list`, write down every enabled job whose command starts with `ccst`
    (the bundled ones are `pdata-sync-hourly`, `pm-session-output-reconcile`, `pdata-verify-all`,
    `ccst-doctor-drift-weekly`, `session-gc-report-weekly`, `telemetry-trim-weekly`,
@@ -384,7 +384,17 @@ ccsched disable pdata-verify-all
 git ls-remote --tags https://github.com/raffishquartan/claude-code-session-tools v3.16.2
 ```
 
-4. Swap. 3.16.2 runs an install sync before most commands (`pdata sync-check`, `resolve` and `dump`
+4. Put the records back where releases before 7.0.0 look for them. 7.0.0 and later keep them in
+   another folder and leave a marker that older releases refuse (see
+   [Upgrade from 6.x to 7.0.0](upgrade-to-7.0.0.md)):
+
+```sh
+ccst names rollback --write                       # ... are in the form of 6.x again
+```
+
+   It ends by naming a release to install. Leave that out here: the next step installs 3.16.2.
+
+5. Swap. 3.16.2 runs an install sync before most commands (`pdata sync-check`, `resolve` and `dump`
    included) and would rewrite your real `~/.claude` hooks, skills and jobs from its older bundle,
    so the opt-out is exported for the whole time it is installed:
 
@@ -401,7 +411,8 @@ Do the recipe's own commands now, in this same shell. To swap back:
 uv tool uninstall cc-session-tools
 uv tool install claude-code-session-tools --upgrade
 unset CCST_NO_AUTO_SYNC
-ccst --version                                    # ccst 4.0.0 or later
+ccst --version                                    # ccst 7.0.0 or later
+ccst upgrade                                      # moves the records forward again
 ccst doctor
 ccsched enable pdata-sync-hourly
 ccsched enable pm-session-output-reconcile
@@ -443,13 +454,16 @@ database still holds the extra changes; keep it to copy them from.
 
 ```sh
 mkdir -p ~/pdata-pre-4.0.0-aside
-mv ~/.local/share/claude/project-db/<project>.db ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db ~/pdata-pre-4.0.0-aside/
 # and, if they exist:
-mv ~/.local/share/claude/project-db/<project>.db-wal ~/pdata-pre-4.0.0-aside/
-mv ~/.local/share/claude/project-db/<project>.db-shm ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db-wal ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db-shm ~/pdata-pre-4.0.0-aside/
+# and the marker that says that the records are there (`ccst upgrade` makes it again):
+mv ~/.local/share/claude/project-db/<project>.db ~/pdata-pre-4.0.0-aside/marker-<project>.db
 ccst pdata rehydrate --project project:<project>          # loads the format 4 dump: fast-forwarded ...
 ccst pdata migrate-uuid --project project:<project>       # already migrated
 ccst pdata verify --project project:<project>
+ccst upgrade
 ```
 
 Then re-enter the records that only the old database has (compare with `sqlite3` or any SQLite

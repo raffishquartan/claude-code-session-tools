@@ -1,8 +1,8 @@
 # src/cc_session_tools/lib/scheduler/lock.py
 """Per-job in-flight lock at <scheduler-dir>/.run.<job-id>.lock.
 
-The mechanism (O_CREAT|O_EXCL create, dead-holder reclaim, in-process
-threading.Lock guarding the reclaim TOCTOU window) lives in lib/proc_lock.py,
+The mechanism (a lock file that the kernel gives back when its holder ends)
+lives in lib/proc_lock.py,
 shared with install_sync's auto-apply lock. This module owns the per-job path
 derivation and the InFlightLockHeld type.
 

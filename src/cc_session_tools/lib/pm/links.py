@@ -8,10 +8,10 @@ from pathlib import PurePosixPath
 from cc_session_tools.lib.pdata import ids, repository, service
 from cc_session_tools.lib.pm import standard
 from cc_session_tools.lib.pdata.store import project_root
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 
-def _link_id(project: str, ws_id: str, target: str) -> str:
+def _link_id(project: Ref, ws_id: str, target: str) -> str:
     """The same on every machine, so two sessions cannot record one link twice."""
     return ids.deterministic_record_id(project, f"{standard.LINKS}:{ws_id.lower()}:{target}")
 
@@ -27,15 +27,15 @@ def _normalised(target: str) -> str:
     return path.as_posix()
 
 
-def _require_links(project: str) -> None:
+def _require_links(project: Ref) -> None:
     """Checked before any store is opened for writing, which would create a missing one."""
     if not standard.is_adopted(project) or not standard.fields_registered(project, standard.LINKS):
         raise standard.StandardError(
-            f"{project} cannot take links yet: run `ccst pm adopt --project {project_arg(project)} --write`"
+            f"{project} cannot take links yet: run `ccst pm adopt --project {project.quoted} --write`"
         )
 
 
-def link(project: str, ws_id: str, target: str) -> str:
+def link(project: Ref, ws_id: str, target: str) -> str:
     """Tag a record id or project-relative path with a workstream. Safe to repeat."""
     _require_links(project)
     target = _normalised(target)
@@ -64,7 +64,7 @@ def link(project: str, ws_id: str, target: str) -> str:
     return record_id
 
 
-def unlink(project: str, ws_id: str, target: str) -> None:
+def unlink(project: Ref, ws_id: str, target: str) -> None:
     """Take the tag off, including one added by hand with `ccst pdata add`."""
     _require_links(project)
     target = _normalised(target)
@@ -92,7 +92,7 @@ class View:
     files: list[str]
 
 
-def _files_under(project: str, folder: str) -> list[str]:
+def _files_under(project: Ref, folder: str) -> list[str]:
     """Only a folder below workstreams/ or workstreams-archived/ that resolves inside the project
     is listed, so a bad `folder` value or a symlink cannot list anything else."""
     parts = PurePosixPath(folder).parts
@@ -108,7 +108,7 @@ def _files_under(project: str, folder: str) -> list[str]:
     )
 
 
-def view(project: str, ws_id: str) -> View:
+def view(project: Ref, ws_id: str) -> View:
     """Everything on one workstream. Read-only. Raises StandardError for an unknown ws_id."""
     conn = standard.readonly(project)
     if conn is None:

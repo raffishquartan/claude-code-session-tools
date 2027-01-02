@@ -10,6 +10,7 @@ import pytest
 from hooks import pending_migration
 from cc_session_tools.lib import doctor_mutes
 from cc_session_tools.lib.doctor import LegacyMigrationPaths
+from cc_session_tools.lib.refs import Ref
 
 
 def _legacy_paths(tmp_path: Path) -> LegacyMigrationPaths:
@@ -135,13 +136,13 @@ def test_surfaces_a_format3_pdata_project(tmp_path: Path, monkeypatch: pytest.Mo
     from cc_session_tools.lib.pdata import formats
 
     _wire_tmp_paths(monkeypatch, tmp_path)
-    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "notes.db")
+    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "projects" / "notes.db")
 
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "u"})
     emitted = _capture_emit(monkeypatch)
     assert pending_migration.main() == 0
     [context] = emitted
-    assert "migration-to-4.0.0:pdata-uuid:notes" in context
+    assert "migration-to-4.0.0:pdata-uuid:project:notes" in context
     assert "ccst pdata migrate-uuid --write --project project:notes" in context
     assert formats.RUNBOOK_PATH in context
     assert "ccst migrate all" not in context
@@ -152,7 +153,7 @@ def test_format4_pdata_project_is_quiet(tmp_path: Path, monkeypatch: pytest.Monk
 
     _wire_tmp_paths(monkeypatch, tmp_path)
     _wire_pdata_db_dir(monkeypatch, tmp_path)
-    repository.connect("notes").close()
+    repository.connect(Ref("project", "notes")).close()
 
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "u"})
     emitted = _capture_emit(monkeypatch)
@@ -167,8 +168,8 @@ def test_pdata_marker_mismatch_surfaces(tmp_path: Path, monkeypatch: pytest.Monk
 
     _wire_tmp_paths(monkeypatch, tmp_path)
     db_dir = _wire_pdata_db_dir(monkeypatch, tmp_path)
-    repository.connect("notes").close()
-    conn = sqlite3.connect(str(db_dir / "notes.db"))
+    repository.connect(Ref("project", "notes")).close()
+    conn = sqlite3.connect(str(db_dir / "projects" / "notes.db"))
     conn.execute("DELETE FROM migrations WHERE name = 'pdata-uuid-ids'")
     conn.commit()
     conn.close()
@@ -177,19 +178,19 @@ def test_pdata_marker_mismatch_surfaces(tmp_path: Path, monkeypatch: pytest.Monk
     emitted = _capture_emit(monkeypatch)
     assert pending_migration.main() == 0
     [context] = emitted
-    assert "migration-to-4.0.0:pdata-uuid:notes" in context
+    assert "migration-to-4.0.0:pdata-uuid:project:notes" in context
     assert "marker" in context
 
 
 @pytest.mark.parametrize("mute", [
-    "migration-to-4.0.0:pdata-uuid:notes", "migration-to-4.0.0:pdata-uuid",
+    "migration-to-4.0.0:pdata-uuid:project:notes", "migration-to-4.0.0:pdata-uuid",
     "migration-to-4.0.0:pdata-uuid@project:notes",
 ])
 def test_muted_pdata_project_is_quiet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mute: str) -> None:
     from pdata.legacy_fixture import make_format3_db
 
     _wire_tmp_paths(monkeypatch, tmp_path)
-    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "notes.db")
+    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "projects" / "notes.db")
     doctor_mutes.add_mute(
         tmp_path / "sessions.db", mute, today="2026-10-22"
     )
@@ -209,7 +210,7 @@ def test_legacy_and_pdata_findings_each_get_their_remedy(
     old_root = tmp_path / "cc-messages" / "projects" / "alpha" / "inbox"
     old_root.mkdir(parents=True)
     (old_root / "msg.md").write_text("x")
-    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "notes.db")
+    make_format3_db(_wire_pdata_db_dir(monkeypatch, tmp_path) / "projects" / "notes.db")
 
     _stdin(monkeypatch, {"hook_event_name": "SessionStart", "session_id": "u"})
     emitted = _capture_emit(monkeypatch)
@@ -217,7 +218,7 @@ def test_legacy_and_pdata_findings_each_get_their_remedy(
     [context] = emitted
     assert "migration-to-1.0.0:ccmsg" in context
     assert "ccst migrate all" in context
-    assert "migration-to-4.0.0:pdata-uuid:notes" in context
+    assert "migration-to-4.0.0:pdata-uuid:project:notes" in context
 
 
 def test_degrades_when_pdata_check_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

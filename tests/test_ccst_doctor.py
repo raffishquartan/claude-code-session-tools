@@ -45,6 +45,7 @@ from cc_session_tools.lib.doctor import (
 )
 from cc_session_tools.lib import db as _db
 from cc_session_tools.lib import telemetry_store
+from cc_session_tools.lib.refs import Ref
 from hooks.telemetry import TelemetryEntry, log_event
 
 
@@ -1706,7 +1707,7 @@ def test_check_pending_pdata_migration_reports_one_result_per_pending_project(
 
     results = check_pending_pdata_migration([tmp_path])
     assert {r.status for r in results} == {Status.WARN}
-    assert {r.name for r in results} == {"pdata-init:pending:demo", "pdata-init:pending:other"}
+    assert {r.name for r in results} == {"pdata-init:pending:project:demo", "pdata-init:pending:project:other"}
 
 
 def test_run_all_checks_includes_pdata_migration_check_when_projects_root_given(
@@ -1879,10 +1880,10 @@ def test_check_pdata_verify_warns_when_never_run(monkeypatch, tmp_path):
     from cc_session_tools.lib.doctor import Status, check_pdata_verify
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    results = check_pdata_verify(["never-verified"])
+    results = check_pdata_verify([Ref("project", "never-verified")])
     assert len(results) == 1
     assert results[0].status == Status.WARN
-    assert results[0].name == "pdata-verify:never-verified"
+    assert results[0].name == "pdata-verify:project:never-verified"
     assert "not run yet" in results[0].reason
 
 
@@ -1892,11 +1893,11 @@ def test_check_pdata_verify_ok_when_last_run_clean(monkeypatch, tmp_path):
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="notes", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="notes", content="x",
                        file_path=None, fields={}, created_at=1)
-    verify.run_verify(project="demo", full=True)
+    verify.run_verify(project=Ref("project", "demo"), full=True)
 
-    results = check_pdata_verify(["demo"])
+    results = check_pdata_verify([Ref("project", "demo")])
     assert results[0].status == Status.OK
     assert re.search(r"last run \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC, no issues", results[0].reason)
 
@@ -1907,11 +1908,11 @@ def test_check_pdata_verify_fails_when_last_run_had_a_fail_issue(monkeypatch, tm
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="filings", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="x",
                        file_path="missing.pdf", fields={}, created_at=1)
-    verify.run_verify(project="demo", full=True)
+    verify.run_verify(project=Ref("project", "demo"), full=True)
 
-    results = check_pdata_verify(["demo"])
+    results = check_pdata_verify([Ref("project", "demo")])
     assert results[0].status == Status.FAIL
     assert "issue(s)" in results[0].reason
 
@@ -1920,8 +1921,8 @@ def test_check_pdata_verify_returns_one_result_per_project(monkeypatch, tmp_path
     from cc_session_tools.lib.doctor import check_pdata_verify
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    results = check_pdata_verify(["alpha", "beta"])
-    assert {r.name for r in results} == {"pdata-verify:alpha", "pdata-verify:beta"}
+    results = check_pdata_verify([Ref("project", "alpha"), Ref("project", "beta")])
+    assert {r.name for r in results} == {"pdata-verify:project:alpha", "pdata-verify:project:beta"}
 
 
 def test_run_all_checks_includes_pdata_verify_when_projects_given(monkeypatch, tmp_path):
@@ -1944,9 +1945,9 @@ def test_run_all_checks_includes_pdata_verify_when_projects_given(monkeypatch, t
         skills_target_dir=tmp_path / "skills",
         env={"CLAUDE_SESSION_TOOLS_REPO_ROOT": None, "CLAUDE_SESSION_TOOLS_PROJ_ROOT": None},
         skip_pypi=True,
-        pdata_verify_projects=["demo"],
+        pdata_verify_projects=[Ref("project", "demo")],
     )
-    assert any(r.name == "pdata-verify:demo" for r in results)
+    assert any(r.name == "pdata-verify:project:demo" for r in results)
 
 
 # ---------- check_sessions_project_dir_absolute ----------
@@ -2290,7 +2291,7 @@ def _pdata_db_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _format4_db(project: str) -> None:
     from cc_session_tools.lib.pdata import repository
 
-    repository.connect(project).close()
+    repository.connect(Ref("project", project)).close()
 
 
 def _drop_uuid_marker(db_file: Path) -> None:
@@ -2327,10 +2328,10 @@ def test_check_pdata_uuid_migration_ok_when_project_has_no_database(
     from cc_session_tools.lib.doctor import Status, check_pdata_uuid_migration
 
     _pdata_db_dir(tmp_path, monkeypatch)
-    [result] = check_pdata_uuid_migration(["p"])
-    assert result.name == "migration-to-4.0.0:pdata-uuid:p"
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
+    assert result.name == "migration-to-4.0.0:pdata-uuid:project:p"
     assert result.status is Status.OK
-    assert not (tmp_path / "project-db" / "p.db").exists()
+    assert not (tmp_path / "project-db" / "projects" / "p.db").exists()
 
 
 def test_check_pdata_uuid_migration_ok_when_format4_with_marker(
@@ -2340,7 +2341,7 @@ def test_check_pdata_uuid_migration_ok_when_format4_with_marker(
 
     _pdata_db_dir(tmp_path, monkeypatch)
     _format4_db("p")
-    [result] = check_pdata_uuid_migration(["p"])
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
     assert result.status is Status.OK, result.reason
 
 
@@ -2353,9 +2354,9 @@ def test_check_pdata_uuid_migration_fails_on_format3_naming_command_and_runbook(
     from cc_session_tools.lib.pdata import formats
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
-    make_format3_db(db_dir / "p.db")
-    [result] = check_pdata_uuid_migration(["p"])
-    assert result.name == "migration-to-4.0.0:pdata-uuid:p"
+    make_format3_db(db_dir / "projects" / "p.db")
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
+    assert result.name == "migration-to-4.0.0:pdata-uuid:project:p"
     assert result.status is Status.FAIL
     assert "ccst pdata migrate-uuid --write --project project:p" in result.reason
     assert "plain terminal" in result.reason
@@ -2371,9 +2372,9 @@ def test_check_pdata_uuid_migration_fails_when_format3_has_the_marker(
     from cc_session_tools.lib.doctor import Status, check_pdata_uuid_migration
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
-    make_format3_db(db_dir / "p.db")
-    _add_uuid_marker(db_dir / "p.db")
-    [result] = check_pdata_uuid_migration(["p"])
+    make_format3_db(db_dir / "projects" / "p.db")
+    _add_uuid_marker(db_dir / "projects" / "p.db")
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
     assert result.status is Status.FAIL
     assert "marker" in result.reason
     assert "format 3" in result.reason
@@ -2386,8 +2387,8 @@ def test_check_pdata_uuid_migration_fails_when_format4_lacks_the_marker(
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
     _format4_db("p")
-    _drop_uuid_marker(db_dir / "p.db")
-    [result] = check_pdata_uuid_migration(["p"])
+    _drop_uuid_marker(db_dir / "projects" / "p.db")
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
     assert result.status is Status.FAIL
     assert "marker" in result.reason
     assert "ccst pdata migrate-uuid --write --project project:p" in result.reason
@@ -2399,9 +2400,9 @@ def test_check_pdata_uuid_migration_fails_on_an_unreadable_database(
     from cc_session_tools.lib.doctor import Status, check_pdata_uuid_migration
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
-    db_dir.mkdir()
-    (db_dir / "p.db").write_bytes(b"not a sqlite database at all" * 100)
-    [result] = check_pdata_uuid_migration(["p"])
+    (db_dir / "projects").mkdir(parents=True)
+    (db_dir / "projects" / "p.db").write_bytes(b"not a sqlite database at all" * 100)
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
     assert result.status is Status.FAIL
     assert "failed to open" in result.reason
 
@@ -2414,12 +2415,12 @@ def test_check_pdata_uuid_migration_fails_on_an_unknown_id_type(
     from cc_session_tools.lib.doctor import Status, check_pdata_uuid_migration
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
-    db_dir.mkdir()
-    conn = sqlite3.connect(str(db_dir / "p.db"))
+    (db_dir / "projects").mkdir(parents=True)
+    conn = sqlite3.connect(str(db_dir / "projects" / "p.db"))
     conn.execute("CREATE TABLE records (id BLOB PRIMARY KEY)")
     conn.commit()
     conn.close()
-    [result] = check_pdata_uuid_migration(["p"])
+    [result] = check_pdata_uuid_migration([Ref("project", "p")])
     assert result.status is Status.FAIL
     assert "BLOB" in result.reason
 
@@ -2430,7 +2431,7 @@ def test_run_all_checks_reports_pdata_uuid_migration_before_pdata_verify(
     from pdata.legacy_fixture import make_format3_db
 
     db_dir = _pdata_db_dir(tmp_path, monkeypatch)
-    make_format3_db(db_dir / "p.db")
+    make_format3_db(db_dir / "projects" / "p.db")
     settings = tmp_path / "settings.json"
     settings.write_text('{"hooks": {}}')
     results = run_all_checks(
@@ -2441,12 +2442,12 @@ def test_run_all_checks_reports_pdata_uuid_migration_before_pdata_verify(
         skills_target_dir=tmp_path / "skills",
         env={"CLAUDE_SESSION_TOOLS_REPO_ROOT": None, "CLAUDE_SESSION_TOOLS_PROJ_ROOT": None},
         skip_pypi=True,
-        pdata_verify_projects=["p"],
+        pdata_verify_projects=[Ref("project", "p")],
     )
     names = [r.name for r in results]
-    assert "migration-to-4.0.0:pdata-uuid:p" in names
-    assert names.index("migration-to-4.0.0:pdata-uuid:p") < names.index("pdata-verify:p")
-    [check] = [r for r in results if r.name == "migration-to-4.0.0:pdata-uuid:p"]
+    assert "migration-to-4.0.0:pdata-uuid:project:p" in names
+    assert names.index("migration-to-4.0.0:pdata-uuid:project:p") < names.index("pdata-verify:project:p")
+    [check] = [r for r in results if r.name == "migration-to-4.0.0:pdata-uuid:project:p"]
     assert check.status is Status.FAIL
 
 
@@ -2585,7 +2586,7 @@ def test_a_project_with_pdata_files_in_two_folders_fails_until_the_used_one_is_p
     roots = _two_roots(tmp_path)
     (tmp_path / "cc" / "project-bravo" / ".pdata-db-dump").mkdir(parents=True)  # only there: used
     (result,) = check_pdata_projects_root(roots)
-    assert (result.name, result.status) == ("pdata:projects-root:project-alpha", Status.FAIL)
+    assert (result.name, result.status) == ("pdata:projects-root:project:project-alpha", Status.FAIL)
     dump = tmp_path / "work" / "project-alpha" / ".pdata-db-dump"
     dump.mkdir()
     assert check_pdata_projects_root(roots)[0].status is Status.FAIL  # nothing published in it yet
@@ -2614,7 +2615,7 @@ def test_doctor_checks_the_projects_in_every_folder(tmp_path: Path) -> None:
     archived.touch()
     (tmp_path / "work").mkdir()
     (result,) = check_pending_pdata_migration([tmp_path / "work", tmp_path / "cc"])
-    assert (result.name, result.status) == ("pdata-init:pending:project-alpha", Status.WARN)
+    assert (result.name, result.status) == ("pdata-init:pending:project:project-alpha", Status.WARN)
 
 
 @pytest.mark.parametrize(("env", "status", "says"), [

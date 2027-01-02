@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.pdata import formats, repository, store
+from cc_session_tools.lib.refs import Ref
 
 from pdata.legacy_fixture import make_format3_db
 
@@ -65,11 +66,11 @@ def _run_script(doctor_status: int = 0) -> subprocess.CompletedProcess[str]:
 
 
 def _format3(project: str) -> None:
-    make_format3_db(store.db_path(project))
+    make_format3_db(store.db_path(Ref("project", project)))
 
 
 def _format4(project: str) -> None:
-    repository.connect(project).close()
+    repository.connect(Ref("project", project)).close()
 
 
 def test_banner_names_the_format3_project_commands_and_runbook(home: Path) -> None:
@@ -80,7 +81,7 @@ def test_banner_names_the_format3_project_commands_and_runbook(home: Path) -> No
     out = result.stdout
     assert _BANNER_HEADLINE in out
     banner = out[out.index(_BANNER_HEADLINE):]
-    assert "  - notes" in banner
+    assert "  - project:notes" in banner
     assert "ledger" not in banner
     assert "ccst pdata migrate-uuid --all-projects" in banner
     assert "ccst pdata migrate-uuid --all-projects --write" in banner
@@ -93,7 +94,7 @@ def test_the_dry_run_report_precedes_the_banner(home: Path) -> None:
     _format3("notes")
     result = _run_script()
     combined = result.stdout + result.stderr
-    assert "notes: " in combined
+    assert "project:notes: " in combined
     assert result.stdout.index("ccst pdata migrate-uuid --all-projects (dry run)") < (
         result.stdout.index(_BANNER_HEADLINE)
     )
@@ -139,7 +140,7 @@ def test_migration_notice_alone_prints_nothing_when_nothing_is_format3(home: Pat
 
 
 def test_migration_notice_reports_an_unreadable_database_and_still_exits_0(home: Path) -> None:
-    db_dir = store.project_db_dir()
+    db_dir = store.project_db_dir() / "projects"
     db_dir.mkdir(parents=True)
     (db_dir / "broken.db").write_bytes(b"not a sqlite database at all" * 100)
     _format3("notes")
@@ -148,4 +149,4 @@ def test_migration_notice_reports_an_unreadable_database_and_still_exits_0(home:
     )
     assert result.returncode == 0
     assert "broken" in result.stderr
-    assert "  - notes" in result.stdout
+    assert "  - project:notes" in result.stdout

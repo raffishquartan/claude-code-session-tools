@@ -34,12 +34,13 @@ from typing import Any
 
 from cc_session_tools.lib import run_limits, run_store, sessions_db
 from cc_session_tools.lib.messaging import repository, store
-from cc_session_tools.lib.messaging.addressing import project_labels
+from cc_session_tools.lib.messaging.addressing import Address, label_of
 from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.orch import (
     ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, default_prompt_text, find_other_profile, has_draft, has_own_prompt,
     is_first_run, skill_reference,
 )
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.run_store import RUN_ENV_VAR, Run, RunMessage
 
 BUDGET_ENV = "CCST_RUN_BUDGET_USD"
@@ -125,8 +126,8 @@ def limits() -> Limits:
 def _waiting(project_dir: Path) -> list[Message]:
     """Messages to the project that nobody has dealt with, oldest first."""
     partitions = [store.partition_for_cwd(project_dir), store.GLOBAL_PARTITION]
-    labels = project_labels(project_dir.name, partitions[0])
-    found = repository.unhandled_read(partitions, "", labels) + repository.unread_for_recipient(partitions, "", labels)
+    address = Address(label_of(partitions[0]), partitions[0])
+    found = repository.unhandled_read(partitions, "", address) + repository.unread_for_recipient(partitions, "", address)
     return sorted((m for m in found if m.to_kind == "project"), key=lambda m: m.id)
 
 
@@ -238,7 +239,7 @@ def _first_run_text(project_dir: Path) -> str:
         return f"\nThis project keeps its orchestration profile in an older place: {other}. Read it too, its standing rules apply.\n"
     draft = skill_reference("unattended-draft.md").read_text(encoding="utf-8") if asks_for_draft(project_dir) else ""
     text = skill_reference("unattended-first-run.md").read_text(encoding="utf-8")
-    return draft + text.replace("<default-prompt>", default_prompt_text(project_dir.name).strip())
+    return draft + text.replace("<default-prompt>", default_prompt_text(Ref("project", project_dir.name)).strip())
 
 
 def prompt_text(run: Run) -> str:

@@ -38,7 +38,7 @@ def test_reconcile_requires_project_or_all_projects(base_env):
 def test_reconcile_rejects_both_project_and_all_projects(base_env, tmp_path):
     r = _run(
         base_env, "pdata", "reconcile-session-output",
-        "--project", "x", "--all-projects",
+        "--project", "project:x", "--all-projects",
     )
     assert r.returncode == 2
 
@@ -48,7 +48,7 @@ def test_reconcile_single_project_reports_scanned_and_registered(base_env, tmp_p
     _touch(proj_root / "myproj" / "cc-sessions" / "20260710-a" / "out" / "r.md", 2000)
     base_env["CLAUDE_SESSION_TOOLS_PROJ_ROOT"] = str(proj_root)
 
-    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "myproj")
+    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "project:myproj")
 
     assert r.returncode == 0, r.stderr
     assert "myproj" in r.stdout
@@ -60,7 +60,7 @@ def test_reconcile_unknown_project_errors(base_env, tmp_path):
     proj_root.mkdir()
     base_env["CLAUDE_SESSION_TOOLS_PROJ_ROOT"] = str(proj_root)
 
-    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "nope")
+    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "project:nope")
 
     assert r.returncode == 1
     assert "nope" in r.stderr
@@ -74,10 +74,10 @@ def test_reconcile_ignores_repo_root(base_env, tmp_path):
     base_env["CLAUDE_SESSION_TOOLS_REPO_ROOT"] = str(repo_root)
     base_env["CLAUDE_SESSION_TOOLS_PROJ_ROOT"] = str(proj_root)
 
-    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "repo-only")
+    r = _run(base_env, "pdata", "reconcile-session-output", "--project", "project:repo-only")
 
     assert r.returncode == 2
-    assert "repo:repo-only is a repo" in r.stderr
+    assert "there is no project:repo-only, only repo:repo-only" in r.stderr
 
 
 def test_reconcile_all_projects(base_env, tmp_path):
@@ -110,7 +110,7 @@ def test_reconcile_dry_run(base_env, tmp_path):
 
     r = _run(
         base_env, "pdata", "reconcile-session-output",
-        "--project", "myproj", "--dry-run",
+        "--project", "project:myproj", "--dry-run",
     )
 
     assert r.returncode == 0, r.stderr
@@ -124,7 +124,7 @@ def test_reconcile_schema_only_bootstraps_schema_without_scanning(base_env, tmp_
 
     r = _run(
         base_env, "pdata", "reconcile-session-output",
-        "--project", "myproj", "--schema-only",
+        "--project", "project:myproj", "--schema-only",
     )
 
     assert r.returncode == 0, r.stderr
@@ -132,7 +132,7 @@ def test_reconcile_schema_only_bootstraps_schema_without_scanning(base_env, tmp_
 
     # The file was NOT scanned/registered by --schema-only. `pdata query` renders an empty
     # table result as the literal "No rows." (formatting.render), not as empty output.
-    r2 = _run(base_env, "pdata", "query", "--project", "myproj", "--group", "session-output")
+    r2 = _run(base_env, "pdata", "query", "--project", "project:myproj", "--group", "session-output")
     assert r2.returncode == 0, r2.stderr
     assert r2.stdout.strip() == "No rows."
 

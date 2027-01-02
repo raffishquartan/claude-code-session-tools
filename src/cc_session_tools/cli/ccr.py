@@ -8,11 +8,10 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import api_keys
+from cc_session_tools.lib import api_keys, names_migration
 from cc_session_tools.lib.claude_flags import get_claude_flags
 from cc_session_tools.lib.roots import load_session_roots
 from cc_session_tools.lib.sessions import SESSION_FULL_RE, SessionMatch, find_all_jsonls_for_session, find_matching_sessions, find_orphan_transcripts, session_tag
-from cc_session_tools.lib.tasklist import id_for_project
 
 
 def _format_size(num_bytes: int) -> str:
@@ -249,9 +248,6 @@ def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
     # on Opus 4.8, Sonnet 5, Fable 5, Mythos 5+ unless this is set, regardless of
     # whether a task list ID resolves below.
     env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
-    task_list_id = id_for_project(m.project_dir)
-    if task_list_id is not None:
-        env["CLAUDE_CODE_TASK_LIST_ID"] = task_list_id
 
     # Prefer UUID-based resume: works even when the jsonl custom-title still
     # has the old name (e.g. after a rename before /rename updates the title).
@@ -276,6 +272,9 @@ def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
     ]
     if remainder:
         cmd.extend(remainder)
+    names_migration.automatic()  # before the session starts to use the records
+    if (task_list_id := names_migration.task_list_id(m.project_dir)) is not None:
+        env["CLAUDE_CODE_TASK_LIST_ID"] = task_list_id
     debug(f"resuming: {m.basename} in {m.project_dir}")
     launch_claude_resume(cmd, env, cwd=m.project_dir)
     return 0

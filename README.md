@@ -305,6 +305,11 @@ transcripts that have no `cc-sessions/` directory.
 ccr login-bug
 ```
 
+Both give the sessions of one folder one task list of Claude Code, which lasts beyond a session: `project--<name>` or `repo--<name>` in `~/.claude/tasks`, with a
+short code at the end when the name has other characters than letters, digits and dashes. `ccd --dry-run <tag>` shows it as `task_list_id`. A list from before
+7.0.0 gets this name at the first start with no other session open in the folder, and a copy is kept in
+`~/.local/share/claude/project-db/migration-backups/task-lists/`.
+
 **`ccs`** (and `ccl`, its shell-function wrapper) lists and searches sessions:
 
 ```sh
@@ -428,7 +433,7 @@ file is the project's orchestration profile; each project edits its own copy.
 
 ```sh
 ccp init project:project-alpha     # optional: write the default prompt (never overwrites an edited one)
-ccp status                 # per project: last orchestration session, prompt state
+ccp status                 # runs under way; per project: last orchestration session, prompt state
 ccp run project:project-alpha      # unattended: work through the project's waiting messages
 ccp status project:project-alpha   # what waits, and how the last run went (--json for programs)
 ccp stop project:project-alpha     # end the run
@@ -442,8 +447,7 @@ The first session of a project reviews how the project already works and writes 
 writes only in the project, and has no network, no sending tool and no MCP server. What needs you stays open as a question. One run per project at a
 time, with limits on time, cost and runs per day.
 
-A missing or unknown project name shows a numbered list to pick from (a unique prefix also works; `project:<name>` is always
-the exact name). A
+A missing or unknown project name shows a numbered list to pick from. A
 real start needs a terminal; `--dry-run` works anywhere. Setup with a check for each step, how a
 second same-day session is named, and an error-to-fix table:
 [docs/orchestration-command.md](docs/orchestration-command.md).
@@ -1341,7 +1345,8 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
-| `names`              | `check`: what is in the way of 7.0.0; `rewrite`: qualify the names in your instruction files |
+| `upgrade`            | finish an upgrade: records, messages, names in your files, jobs, health check (`--dry-run`) |
+| `names`              | `check`: what still has names without their kind; `rewrite`: qualify the names in your instruction files; `migrate`, `rollback`: the records of 6.x |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
@@ -1362,13 +1367,16 @@ flag.
 `CLAUDE_SESSION_TOOLS_REPO_ROOT`. Every command with a project argument takes both, so a project and a repo may have the same
 name. `ccst projects list` shows them all.
 
-- A name without its kind works as before, and the command prints one line on stderr with the qualified command to use instead.
-  7.0.0 will refuse it: [`ccst names`](#write-names-with-their-kind-ccst-names) gets you ready. In `claude-code-usage` a bare name counts every folder of that name, wherever it is.
+- A name without its kind is refused: nothing is read or changed, the exit code is 2, and the whole command to use instead is printed. When a project
+  and a repo have the name, you get both commands. [`ccst names`](#write-names-with-their-kind-ccst-names) corrects your instruction files.
+- The path of a project or repo, or of a folder inside it, works in place of the name when it starts with `/` or `~`.
+- JSON output has the qualified name as `project` and `ref`, and the plain one as `name`.
 - Only projects have records (`ccst pdata`, `ccst pm`) and weekly orchestration (`ccp`) at present; repos follow in a later release.
 
 | Message | Cause and fix |
 | --- | --- |
-| `... does not say whether it is a project or a repo` | The name has no kind. It was read as the line says; use the command it prints |
+| `... does not say which kind it is` | The name has no kind. Use the command, or one of the two, that the message prints |
+| `... names no project and no repo` | No folder can have that name. Write `project:<name>`, `repo:<name>` or a path that starts with `/` or `~` |
 | `... is a repo, and repos get records in a later release` | Record commands take projects only. Nothing was made |
 | `cannot read ...` (`ccst projects list`, exit 1) | The list lacks the folders of that root. Give your terminal access to it |
 | `cannot tell whether ...: ... cannot be read`, `cannot find ...` | A root cannot be read, so the name may be a repo's or a project's. Give access to the root, mount its drive or correct the variable; or write the kind, as the message says |
@@ -1377,16 +1385,16 @@ name. `ccst projects list` shows them all.
 | `... is a link to ..., so no session gets messages for it` | Send to the folder that the message names |
 | `there is no project:...` | Spell the name as the folder is, also in upper and lower case: `ccst projects list` |
 | `there is no project:..., only repo:...` | To start a new project of that name: `ccst pdata init --project project:<name>` |
-| `no project and no repo is called ...` (`ccmsg`) | No folder has the name, so nobody would get the message. Check it with `ccst projects list` |
+| `No project and no repo has that name` | Spell the name as the folder is, and write its kind: `ccst projects list` |
 | `not published: project:... has records but no folder` | An older version made a store for the name of a repo. If it is a project, run the command in the message; otherwise leave it |
 | `pdata:store-names` FAIL in `ccst doctor` | A store or folder has `:` in its name. Move its contents to the real project, or rename it |
 
 ### Write names with their kind: `ccst names`
 
-7.0.0 will refuse a name without `project:` or `repo:`, also in the commands that your own instruction files give to sessions. Two commands get you ready:
+Commands refuse a name without `project:` or `repo:`, also when your own instruction files give it to a session. Two commands help:
 
-- `ccst names check` lists what is in the way of 7.0.0. It changes nothing. It looks at the record stores, the free space, messages, mutes,
-  scheduled jobs and instruction files.
+- `ccst names check` lists what is in the way of names with their kind. It changes nothing. It looks at the record stores, the free space, messages, mutes,
+  scheduled jobs, task lists and instruction files.
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your instruction files: the `CLAUDE.md` files of your roots,
   projects and repos (three folders deep), their `prompts/*.md` and skills, and your own skills. Give files to look at those only.
 
@@ -1403,6 +1411,7 @@ requests to mirror a project (`mirror_requests`): they are forgotten after an ho
    would change.
 3. Write: `ccst names rewrite --write`. Check: it prints `changed:` for each file and the command that takes it back, and `ccst names rewrite` then says
    `No file to change.` It never commits: see `git diff` in your repositories.
+   It refuses while your records wait for `ccst upgrade`, or while a `ccst` older than 6.24.0 is on your PATH.
 4. Change by hand what it lists under `Not changed` and `To change by hand`. It never edits your global `~/.claude/CLAUDE.md`, the files that one imports, or
    copies of them. Check: `ccst names check` lists no instruction file any more.
 5. To go back: `ccst names rewrite --undo <time>`, with the time that step 3 printed. Check: it prints `put back:` for each file.
@@ -1434,6 +1443,8 @@ prose, or a file in a folder of evidence, correspondence, meeting notes, session
 | `could not be checked: its last changes are still in the -wal file` | Run any `ccst pdata` command on that project once, then check again |
 | `... differ only in case: the store ... has no folder of its own spelling` | Rename the folder as the message says |
 | `has to move to ..., which exists` | A file is where 7.0.0 puts the store. Look at it and move it away |
+| `nothing was changed: the records and messages are not in the form of 7.0.0 yet` | `ccst upgrade` first |
+| `nothing was changed: ... is ccst ..., which takes project:<name> for ...` | An older `ccst` is on your PATH. Upgrade or remove it |
 | `names:stale-texts` WARN in `ccst doctor` | An instruction file has bare names: step 2 |
 | `names:no-folder` WARN in `ccst doctor` | A project has records and no folder. They stay usable. If that is right: `ccst doctor --mute names:no-folder --project project:<name>` |
 | `names:case` WARN in `ccst doctor` | Two names differ only in case. Rename one if you confuse them |
@@ -1533,10 +1544,12 @@ when a new model ships, so the skill records the models it was written for.
   | `ccst doctor --unmute git:commit-hooks --repo repo:project-alpha` | nothing: removes that mute |
 
   `--repo` works with `git:commit-hooks`. `--project` works with `names:no-folder`, `pdata-fixed-limit`, `pdata-init:pending`,
-  `pdata:projects-root`, `pdata-verify`, `pm:records` and `migration-to-4.0.0:pdata-uuid`.
+  `pdata:projects-root`, `pdata-verify`, `pm:records`, `migration-to-4.0.0:pdata-uuid` and `migration-to-7.0.0:names`.
 - **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run
   `ccst install-everything` (dry run) any time to preview what it would change.
+- **From 6.x to 7.0.0**: after the installation run `ccst upgrade`. It moves your records and messages, shows the names to correct in your files and asks before it
+  changes them, and says what is left. [Upgrade from 6.x to 7.0.0](docs/upgrade-to-7.0.0.md) has the steps, the way back and the errors.
 - **Data migrations**: a major version that changes on-disk data ships a `ccst doctor` FAIL
   and a one-shot `ccst migrate ...` command, and a SessionStart hook surfaces it. See
   [CHANGELOG.md](CHANGELOG.md) before a major upgrade.

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Literal, NamedTuple, TypedDict, TypeGuard
 
 from cc_session_tools.lib import machine_identity
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.pdata import (
     dump,
     naming,
@@ -165,14 +166,14 @@ def _invalid_choice_message(record_id: str, choice: str) -> str:
     return f"invalid choice {choice!r} for record_id {record_id}: must be 'local' or 'dump'"
 
 
-def _read_valid_dump_info(project: str, project_root: Path) -> dump.DumpInfo:
+def _read_valid_dump_info(project: Ref, project_root: Path) -> dump.DumpInfo:
     """The published dump's header (vector/machine_id), refusing a dump that fails its checksum —
     there is nothing reliable to diff against in that case (spec: "Checksum failure... nothing
     reliable to diff"; the fix is `ccst pdata dump --force`, not a resolve)."""
     info = dump.read_latest(project_root)
     if not info.checksum_valid:
         raise ValueError(
-            f"dump for project {project!r} fails its checksum check — nothing reliable to diff "
+            f"dump for {project} fails its checksum check — nothing reliable to diff "
             f"against (see `ccst pdata dump --force` to republish from local)"
         )
     return info
@@ -192,7 +193,7 @@ def _build_diff(
     )
 
 
-def diff_against_dump(project: str) -> ResolveDiff:
+def diff_against_dump(project: Ref) -> ResolveDiff:
     """Diff project's live local `.db` against its published dump. Raises ValueError if the dump
     fails its checksum — there is nothing reliable to diff against in that case.
 
@@ -213,7 +214,7 @@ def diff_against_dump(project: str) -> ResolveDiff:
         dump_conn.close()
 
 
-def apply_resolution(project: str, choices: dict[str, Choice]) -> ApplyOutcome:
+def apply_resolution(project: Ref, choices: dict[str, Choice]) -> ApplyOutcome:
     """Apply choices (`{record_id: "local" | "dump"}`) for the current diff. All-or-nothing:
     `choices` must name EVERY record_id in the diff, no more and no fewer, or nothing is applied
     at all.
@@ -275,7 +276,7 @@ def apply_resolution(project: str, choices: dict[str, Choice]) -> ApplyOutcome:
 
 
 def _apply_resolution(
-    project: str,
+    project: Ref,
     project_root: Path,
     choices: dict[str, Choice],
     local_conn: sqlite3.Connection,

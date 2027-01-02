@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.pm import mirror_request
+from cc_session_tools.lib.refs import Ref
 from hooks import correspondence_mirror
 
 NOW = datetime(2027, 1, 10, 9, 0, tzinfo=timezone.utc)
@@ -68,10 +69,10 @@ def test_it_asks_one_session_an_hour(project: Path, run) -> None:
 
 def test_the_claim_is_given_again_after_the_interval(project: Path) -> None:
     def claim(after: timedelta) -> bool:
-        return mirror_request.claim("project-alpha", session_id="s", now=NOW + after)
+        return mirror_request.claim(Ref("project", "project-alpha"), session_id="s", now=NOW + after)
 
     assert [claim(timedelta(minutes=m)) for m in (0, 59, 60, 61)] == [True, False, True, False]
-    assert mirror_request.claim("project-bravo", session_id="s", now=NOW)
+    assert mirror_request.claim(Ref("project", "project-bravo"), session_id="s", now=NOW)
 
 
 def test_it_is_silent_where_there_is_nothing_to_do(
@@ -109,7 +110,7 @@ def test_a_locked_database_gives_up_well_inside_the_hooks_timeout(
 ) -> None:
     logged: list[str] = []
     monkeypatch.setattr(correspondence_mirror, "_log_failure", logged.append)
-    assert mirror_request.claim("project-bravo", session_id="s", now=NOW)
+    assert mirror_request.claim(Ref("project", "project-bravo"), session_id="s", now=NOW)
     other = sqlite3.connect(tmp_path / "db" / "sessions.db", isolation_level=None)
     other.execute("BEGIN IMMEDIATE")
     start = time.monotonic()

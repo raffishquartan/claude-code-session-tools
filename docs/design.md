@@ -63,9 +63,10 @@ API from `roots.py` plus `RootsConfigError` so callers can import from one place
 `iter_sessions()` (sorted by start date), `session_start_date()`, `grep_session()`,
 `enumerate_session_files()`, and `grep_files()`.
 
-**`tasklist.py`** - Task list ID derivation. `id_for_project()` returns the Claude
-Code task-list ID for a given project directory by matching it against the configured
-roots - used so `ccd` can set `CLAUDE_CODE_TASK_LIST_ID` before launching Claude.
+**`tasklist.py`** - The task list of each project and repo. `for_session()` returns the
+Claude Code task-list id for a session that starts in a folder and first gives a list from
+before 7.0.0 its new name; `ccd` and `ccr` call it through `names_migration.task_list_id()`
+and set `CLAUDE_CODE_TASK_LIST_ID`. `put_back()` is its part of `ccst names rollback`.
 
 **`levenshtein.py`** - Pure-Python Levenshtein distance. Used by `ccd` to detect
 likely tag typos and by `ccr` to fuzzy-match session basename fragments.

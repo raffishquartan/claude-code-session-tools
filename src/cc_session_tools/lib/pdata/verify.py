@@ -25,6 +25,7 @@ from pathlib import Path
 
 from cc_session_tools.lib import projects
 from cc_session_tools.lib.pdata import formats, importers, init_paths, manifest, repository, store
+from cc_session_tools.lib.refs import Ref
 
 # {record_id_type} is records.id's own type (formats.record_id_sql_type), so the watermark matches
 # the database it is created in: TEXT on format 4, INTEGER on a format 3 database that verify (one
@@ -65,7 +66,7 @@ class VerifyIssue:
 
 @dataclass
 class VerifySummary:
-    project: str
+    project: Ref
     run_at: int
     full_scan: bool
     status: str
@@ -142,7 +143,7 @@ def _check_manifest_missing_with_evidence(
     ]
 
 
-def check_row_count_parity(conn: sqlite3.Connection, project: str) -> list[VerifyIssue]:
+def check_row_count_parity(conn: sqlite3.Connection, project: Ref) -> list[VerifyIssue]:
     """For every db-owned entry in the project's classification proposal (spec §7.1) whose
     original file is still archived under .pdata-migrated/, recompute the row count the importer
     would have produced. Uses `importers.count_source_rows()` — the same function the init
@@ -201,7 +202,7 @@ def check_row_count_parity(conn: sqlite3.Connection, project: str) -> list[Verif
 
 
 def check_file_path_resolution(
-    conn: sqlite3.Connection, project: str, *, since: int | None,
+    conn: sqlite3.Connection, project: Ref, *, since: int | None,
 ) -> list[VerifyIssue]:
     """Every active record with a non-null file_path must resolve under the project root (spec
     §4.2's own resolution rule). Read-only: uses store.project_root()
@@ -245,7 +246,7 @@ def check_file_path_resolution(
 
 
 def check_suspicious_double_updates(
-    conn: sqlite3.Connection, project: str, *, since: int | None,
+    conn: sqlite3.Connection, project: Ref, *, since: int | None,
 ) -> list[VerifyIssue]:
     """Flag an active row whose version has advanced by >=2 and whose updated_at has moved by no
     more than _DOUBLE_UPDATE_WINDOW_SECONDS since the last time verify looked at it — i.e. at
@@ -334,7 +335,7 @@ def _persist_run(
     )
 
 
-def run_verify(*, project: str, full: bool = False) -> VerifySummary:
+def run_verify(*, project: Ref, full: bool = False) -> VerifySummary:
     """Run all three checks (spec §6.3) and persist the result. Row-count parity always runs in
     full; file_path resolution and the double-update check are scoped to rows changed since the
     last run unless full=True.
@@ -346,7 +347,7 @@ def run_verify(*, project: str, full: bool = False) -> VerifySummary:
     exist" standard, applied here to a single explicitly-named project."""
     if not store.db_path(project).exists():
         raise ValueError(
-            f"no data store found for project {project!r} — run 'ccst pdata add' "
+            f"no data store found for {project} — run 'ccst pdata add' "
             f"or 'ccst pdata init' for this project first"
         )
     conn = repository.connect(project)
@@ -370,7 +371,7 @@ def run_verify(*, project: str, full: bool = False) -> VerifySummary:
         conn.close()
 
 
-def last_run(project: str) -> VerifySummary | None:
+def last_run(project: Ref) -> VerifySummary | None:
     """Read-only: the most recently persisted verify run, or None if verify has never run for
     this project (or its .db doesn't exist yet). Never triggers a run itself — ccst doctor calls
     this, not run_verify()."""
@@ -401,11 +402,8 @@ def last_run(project: str) -> VerifySummary | None:
         conn.close()
 
 
-def discover_projects() -> list[str]:
-    """Every project with a .db under project_db_dir(), sorted — used by both
+def discover_projects() -> list[Ref]:
+    """Every project with a record store, sorted — used by both
     `ccst pdata verify --all-projects` and the doctor check, so a project need not have an
     on-disk folder yet to be found. A file whose name no command accepts is left to `ccst doctor`."""
-    db_dir = store.project_db_dir()
-    if not db_dir.is_dir():
-        return []
-    return sorted(p.stem for p in db_dir.glob("*.db") if store.is_project_name(p.stem))
+    return store.stored_projects()

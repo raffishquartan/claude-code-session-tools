@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cc_session_tools.lib import db, paths
 from cc_session_tools.lib.pdata import store
+from cc_session_tools.lib.refs import Ref
 
 BACKUP_DIR_ENV = "CCST_PDATA_BACKUP_DIR"
 
@@ -36,7 +37,7 @@ def backup_dir() -> Path:
     return Path(override).expanduser() if override else paths.data_home() / "pdata-backups"
 
 
-def _snapshot_db_into_tar(tar: tarfile.TarFile, *, project: str, tmp_dir: Path) -> None:
+def _snapshot_db_into_tar(tar: tarfile.TarFile, *, project: Ref, tmp_dir: Path) -> None:
     """Add a point-in-time consistent copy of the project's .db to the archive, via
     db.backup_to() (the sqlite3 backup API, WAL-safe — a raw file copy of a WAL-mode database
     can miss rows still sitting in the -wal file that haven't been checkpointed into the main
@@ -56,16 +57,16 @@ def _snapshot_db_into_tar(tar: tarfile.TarFile, *, project: str, tmp_dir: Path) 
     db_source = store.db_path(project)
     if not db_source.exists():
         return
-    snapshot_path = tmp_dir / f"{project}.db"
+    snapshot_path = tmp_dir / f"{project.name}.db"
     try:
         db.backup_to(db_source, snapshot_path)
-        tar.add(snapshot_path, arcname=f"_pdata-db/{project}.db")
+        tar.add(snapshot_path, arcname=f"_pdata-db/{project.name}.db")
     finally:
         snapshot_path.unlink(missing_ok=True)
 
 
 def create_backup(
-    *, project: str, project_root: Path,
+    *, project: Ref, project_root: Path,
     files: tuple[Path, ...] | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> Path:
@@ -79,7 +80,7 @@ def create_backup(
     philosophy (spec goals).
 
     Written to a temp path first and atomically renamed to the final
-    `<project>-<YYYYMMDD-HHMMSS>.tar.gz` name only once the archive is fully and successfully
+    `projects/<name>-<YYYYMMDD-HHMMSS>.tar.gz` name only once the archive is fully and successfully
     written — a failed or interrupted run never leaves a corrupt file at the name a valid
     backup would use. The timestamp is second-granularity specifically so it keeps the same
     collision-resistance across reruns within the same minute that the epoch it replaced had
@@ -97,11 +98,11 @@ def create_backup(
     error surfacing through the sqlite3 backup API) — without this it would escape unwrapped,
     skip the retry/backoff below, and leave tmp_path behind.
     """
-    target_dir = backup_dir()
+    target_dir = (backup_dir() / project.relpath).parent
     target_dir.mkdir(parents=True, exist_ok=True)
     # A partial archive is named apart, so it is never taken for a copy of the project folder.
     kind = "" if files is None else "-partial"
-    final_path = target_dir / f"{project}{kind}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    final_path = target_dir / f"{project.name}{kind}-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     tmp_path = final_path.parent / (final_path.name + ".tmp")
 
     last_exc: OSError | sqlite3.Error | None = None
@@ -110,10 +111,10 @@ def create_backup(
             with tarfile.open(tmp_path, "w:gz") as tar:
                 _snapshot_db_into_tar(tar, project=project, tmp_dir=target_dir)
                 if files is None:
-                    tar.add(project_root, arcname=project)
+                    tar.add(project_root, arcname=project.name)
                 else:
                     for file in files:
-                        arcname = Path(project) / file.relative_to(project_root)
+                        arcname = Path(project.name) / file.relative_to(project_root)
                         # resolve(): a symlinked file is saved by content, not as a link.
                         tar.add(file.resolve(), arcname=arcname.as_posix())
             os.replace(tmp_path, final_path)
@@ -126,5 +127,5 @@ def create_backup(
             if attempt < _MAX_ATTEMPTS:
                 time.sleep(_backoff_seconds(attempt))
     raise BackupError(
-        f"backup of {project!r} failed after {_MAX_ATTEMPTS} attempts: {last_exc}"
+        f"backup of {project} failed after {_MAX_ATTEMPTS} attempts: {last_exc}"
     ) from last_exc

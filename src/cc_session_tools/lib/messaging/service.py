@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Literal
 
+from cc_session_tools.lib.refs import is_qualified
 from cc_session_tools.lib.timefmt import format_utc
 from cc_session_tools.lib.messaging import cursor as cursor_mod
 from cc_session_tools.lib.messaging import repository
 from cc_session_tools.lib.messaging import retention
 from cc_session_tools.lib.messaging.addressing import (
     MatchKind,
+    Label,
     SessionContext,
     targets,
 )
@@ -61,7 +63,9 @@ def _now_iso() -> str:
 
 @dataclass(frozen=True)
 class SendRequest:
-    from_project: str
+    """What to store. ``to_value`` of a project or repo is a ``Label``."""
+
+    from_project: Label
     from_session: str
     from_uuid: str
     to_kind: ToKind
@@ -210,9 +214,15 @@ def _short(text: str, limit: int) -> str:
     return line if len(line) <= limit else line[: limit - 3] + "..."
 
 
+def sender(message: Message, limit: int | None = None) -> str:
+    """The sender's project or repo on one line. Releases before 7.0.0 stored its name alone."""
+    name = one_line(message.from_project) if limit is None else _short(message.from_project, limit)
+    return name if is_qualified(message.from_project) or "/" in message.from_project else f"{name} (kind not recorded)"
+
+
 def _digest_line(message: Message, now: datetime) -> str:
     return (
-        f"[{message.id}] from {_short(message.from_session, _MAX_NAME)} ({_short(message.from_project, _MAX_NAME)}) · "
+        f"[{message.id}] from {_short(message.from_session, _MAX_NAME)} ({sender(message, _MAX_NAME)}) · "
         f"{_short(message.subject, _MAX_SUBJECT)} · {relative_age(message.sent_at, now)}"
     )
 
@@ -226,7 +236,7 @@ def _swept_partitions(ctx: SessionContext) -> list[str]:
 
 def _unread(ctx: SessionContext) -> list[Message]:
     """Messages waiting for this session, oldest first. What it sent to its own project is for the others there."""
-    found = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.labels)
+    found = repository.unread_for_recipient(_swept_partitions(ctx), ctx.uuid, ctx.address)
     return [m for m in found if m.to_kind == "session" or m.from_uuid != ctx.uuid]
 
 
@@ -288,10 +298,10 @@ def _mark_read(messages: list[Message], ctx: SessionContext, now: datetime) -> l
     another session read first is left out.
 
     SessionContext carries no display tag (the hook stdin does not include one), so auto-read stamps the project
-    label (ctx.project). The sender's receipt therefore reads "by <project>" for auto-read and "by <session-tag>"
+    label. The sender's receipt therefore reads "by <project>" for auto-read and "by <session-tag>"
     for an explicit claim. This is intentional - do NOT "fix" it by inventing a tag. If a true session tag is ever
     wanted in receipts, add a ``session_tag`` field to SessionContext threaded from the hook stdin."""
-    taken = repository.mark_read([m.id for m in messages], ctx.uuid, now.strftime("%Y-%m-%dT%H:%M:%SZ"), ctx.project)
+    taken = repository.mark_read([m.id for m in messages], ctx.uuid, now.strftime("%Y-%m-%dT%H:%M:%SZ"), ctx.address.label)
     return [m for m in messages if m.id in taken]
 
 
@@ -331,7 +341,7 @@ def deliver(
         # session/project messages stay until claimed (handled) or archived (discarded). Both
         # lists are oldest first, so the cap never hides the longest-waiting items.
         proposals = [m for m in repository.pending_proposals(partitions) if in_view(m)]
-        unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.labels) if in_view(m)]
+        unhandled = [m for m in repository.unhandled_read(partitions, ctx.uuid, ctx.address) if in_view(m)]
     # By status, not by cursor: that also finds a message restored by `ccmsg unarchive`, and one sent in the same
     # second as the cursor's with a lower id.
     waiting = [m for m in _unread(ctx) if in_view(m)]
@@ -369,7 +379,7 @@ def _claim_hint(ctx: SessionContext) -> str:
         return "ccmsg claim <id> --uuid <uuid> --session <name>"
     return (
         f"ccmsg claim <id> --uuid {shlex.quote(ctx.uuid)} "
-        f"--session {shlex.quote(ctx.project)}"
+        f"--session {shlex.quote(ctx.address.label)}"
     )
 
 

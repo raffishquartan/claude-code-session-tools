@@ -3,7 +3,7 @@
 New records get a random UUIDv4, so two machines writing independently can never pick the same
 id. Records that are unique by meaning (the session-output watermark, each registered
 session-output file) and records rewritten by `ccst pdata migrate-uuid` get a UUIDv5 over
-`"<project>:<key>"` in RECORD_ID_NAMESPACE, so every machine derives the same id from the same
+`"<seed>:<key>"` (`Ref.id_seed`) in RECORD_ID_NAMESPACE, so every machine derives the same id from the same
 input with no coordination.
 """
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Final
+
+from cc_session_tools.lib.refs import Ref
 
 # Fixed for the life of the product: changing it would give every deterministic id a new value
 # and make two machines on different releases disagree about the same record.
@@ -26,10 +28,10 @@ def new_record_id() -> str:
     return str(uuid.uuid4())
 
 
-def deterministic_record_id(project: str, key: str) -> str:
+def deterministic_record_id(project: Ref, key: str) -> str:
     """The record id every machine derives for `key` in `project`: UUIDv5 over
-    `"<project>:<key>"`."""
-    return str(uuid.uuid5(RECORD_ID_NAMESPACE, f"{project}:{key}"))
+    `"<seed>:<key>"`, where the seed of a project is its bare name (`Ref.id_seed`)."""
+    return str(uuid.uuid5(RECORD_ID_NAMESPACE, f"{project.id_seed}:{key}"))
 
 
 def is_record_id(value: str) -> bool:

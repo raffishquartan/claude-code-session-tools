@@ -2,29 +2,26 @@
 
 ## Purpose
 Lets every command say which folder it means when a project and a repo have the same name: `project:<name>` for the projects root, `repo:<name>`
-for the repos root. Bare names still work in this major version, and no store or folder is made under a name that belongs to a repo.
+for the repos root. A bare name is refused with the corrected command, new data is stored with the kind, and a project and a repo never share a store.
 
 ## Requirements
 
 ### Requirement: Every command with a project argument accepts a qualified name
-Every `ccst`, `ccmsg`, `ccp` and `claude-code-usage` command with a project argument SHALL accept `project:<name>` for a folder of the projects root and
-`repo:<name>` for a folder of the repos root. The kind SHALL come from the root, never from a `.git` folder.
+Every `ccst`, `ccmsg`, `ccp` and `claude-code-usage` command with a project argument SHALL accept `project:<name>` for a folder of the projects root,
+`repo:<name>` for a folder of the repos root, and an absolute or `~` path of a folder in one of them or below it. The kind SHALL come from the root, never
+from a `.git` folder. What a name means SHALL NOT depend on which other folders exist.
 
 #### Scenario: Qualified name of a project
 - **WHEN** `ccst pdata add --project project:project-alpha --group notes --content text` runs
-- **THEN** the record is in the same store that `--project project-alpha` uses
+- **THEN** the record is in the store of the project `project-alpha`
 
 #### Scenario: The same name in both roots
 - **WHEN** `project-alpha` is a folder of both roots and `repo:project-alpha` is given to `ccmsg send --to-project`
 - **THEN** only sessions in the repo get the message, also when the project's folder was made later
 
-### Requirement: The qualified name of a project does what its bare name does
-`project:<name>` SHALL give the same stdout, exit code and stored data as the bare name of a project gives, except for `claude-code-usage` (see "Usage of
-a bare name") and for old messages that `ccmsg deliver` finds by their qualified name only.
-
-#### Scenario: Both forms of one project
-- **WHEN** `ccst pdata list --group notes` runs with `--project project-alpha` and with `--project project:project-alpha`
-- **THEN** stdout and the exit code are the same
+#### Scenario: Path
+- **WHEN** `--project` is the absolute path of a folder inside the project `project-alpha`
+- **THEN** the command does what it does for `project:project-alpha`
 
 ### Requirement: Characters of a qualified name
 A name with `/`, `\`, `:`, a control character or a leading dot SHALL be refused after `project:` or `repo:` with exit 2.
@@ -33,34 +30,12 @@ A name with `/`, `\`, `:`, a control character or a leading dot SHALL be refused
 - **WHEN** `--project project:project:project-alpha` is given
 - **THEN** the exit code is 2 and nothing is made
 
-### Requirement: A bare name keeps its meaning and says how to qualify it
-A bare name SHALL mean what it meant before, except as stated below for repos and unknown recipients. The command SHALL then print one line on stderr
-with the qualified command, with the folder's exact spelling. When a folder of that name exists in the other root too, the line SHALL say so. stdout
-SHALL NOT change. A qualified name SHALL print no such line, nor a name that nothing has, except in `ccst pdata add` and `init`, which can start a project.
-
-#### Scenario: Bare name
-- **WHEN** `ccst pdata list --project project-alpha --group notes` runs
-- **THEN** stderr has one line that contains `ccst pdata list --project project:project-alpha --group notes`
-
-#### Scenario: Long or multi-line argument
-- **WHEN** another argument of the command holds a line break
-- **THEN** the line shows the command's verb and the qualified option only
-
-### Requirement: Usage of a bare name
-`claude-code-usage query --project <name>` SHALL count the sessions of every folder of that name, wherever it is, and its line on stderr SHALL say so and
-name the qualified forms, which each count one folder only. A qualified name SHALL also count sessions of a folder that is gone, and of the folder that a
-link leads to.
-
-#### Scenario: Three folders of one name
-- **WHEN** there are sessions in `project-alpha` of both roots and in `/old/place/project-alpha`
-- **THEN** `--project project-alpha` counts all three, and `--project project:project-alpha` only the one in the projects root
-
 ### Requirement: A root that cannot be read stops no command on a project that exists
 When the repos root cannot be read, a command that only reads, or works on a project that has its folder, SHALL give the same stdout and exit code as
 with a readable root.
 
 #### Scenario: Repos root without permission
-- **WHEN** the repos root cannot be read and `ccp run project-alpha --json` runs
+- **WHEN** the repos root cannot be read and `ccp run project:project-alpha --json` runs
 - **THEN** stdout and the exit code are those of a readable root
 
 ### Requirement: A root that cannot be read is never taken for an empty one
@@ -69,12 +44,12 @@ that would make a store or a folder for it SHALL exit 2, name the root and make 
 project while only the repos root cannot be read.
 
 #### Scenario: First record while the repos root is closed
-- **WHEN** the repos root cannot be read, nothing of `project-bravo` is found, and `ccst pdata add` runs for it in either form
+- **WHEN** the repos root cannot be read, nothing of `project-bravo` is found, and `ccst pdata add --project project:project-bravo` runs
 - **THEN** the exit code is 2, stderr names the repos root, and there is no new store
 
 #### Scenario: Old store while the repos root is closed
 - **WHEN** a store without a folder exists, the repos root cannot be read, and `ccst pdata list` runs for it
-- **THEN** its records are printed as before
+- **THEN** its records are printed
 
 ### Requirement: A closed projects root ends no command with an operating system error
 When the projects root cannot be read, a command that needs it SHALL exit with 1 or 2 and name the root, the same in every supported Python version.
@@ -97,12 +72,12 @@ JSON.
 - **THEN** stdout is a JSON array of the projects, stderr names the repos root, and the exit code is 1
 
 ### Requirement: A project in the session root only
-When `CCST_PROJECTS_ROOT` names another folder than the session root, `project:<name>` and the bare name SHALL both find a project that is only in the
-session root. No message SHALL recommend the name that it refuses.
+When `CCST_PROJECTS_ROOT` names another folder than the session root, `project:<name>` SHALL find a project that is only in the session root. No message
+SHALL recommend the name that it refuses.
 
 #### Scenario: First record of such a project
 - **WHEN** `project-alpha` is only in the session root and `ccst pdata add --project project:project-alpha` runs
-- **THEN** the record is stored as for the bare name
+- **THEN** the record is stored
 
 ### Requirement: A colon is refused in the name of a store or folder
 A project name with `:` SHALL be refused wherever a store or a project folder is opened or made, also below the command line.
@@ -112,17 +87,20 @@ A project name with `:` SHALL be refused wherever a store or a project folder is
 - **THEN** it gets an error and no file or folder is made
 
 ### Requirement: Record commands refuse a repo
-For records (`ccst pdata`, `ccst pm`), `repo:<name>` and a bare name that is only a folder of the repos root SHALL be refused with exit 2 and the
-statement that repos get records in a later release. Nothing SHALL be made. `ccst pm status` SHALL instead answer that the repo has not adopted the
-standard.
+For records (`ccst pdata`, `ccst pm`), `repo:<name>` SHALL be refused with exit 2 and the statement that repos get records in a later release. Nothing SHALL
+be made. `ccst pm status` SHALL instead answer that the repo has not adopted the standard.
 
 #### Scenario: Bare name that is only a repo
-- **WHEN** `project-bravo` is only in the repos root and `ccst pdata add --project project-bravo` runs
+- **WHEN** `project-bravo` is only in the repos root and `ccst pdata add --project project-bravo --group notes --content text` runs
+- **THEN** the exit code is 2, stderr holds the command for `repo:project-bravo` and says that repos get records in a later release
+
+#### Scenario: Repo
+- **WHEN** `ccst pdata add --project repo:project-bravo --group notes --content text` runs
 - **THEN** the exit code is 2, stderr names `repo:project-bravo`, and there is no new store or folder
 
 ### Requirement: A project's store is found, and no folder is made for a repo's name
 `project:<name>` SHALL be refused when only a repo has that name, except by `ccst pdata init`. An existing store SHALL stay usable by its name. While
-only a repo has the name, commands that would make a folder for it SHALL refuse it: `reorganize` and `rename-group` in both forms, `init` the bare name.
+only a repo has the name, `reorganize` and `rename-group`, which would make a folder for it, SHALL refuse it.
 
 #### Scenario: Qualified project name that only a repo has
 - **WHEN** `project-bravo` is only in the repos root, has no store, and `ccst pdata add --project project:project-bravo` runs
@@ -130,7 +108,7 @@ only a repo has the name, commands that would make a folder for it SHALL refuse 
 
 #### Scenario: A repo made later beside a project
 - **WHEN** a repo with the name of an existing project appears
-- **THEN** the project's bare and qualified name give the same records as before
+- **THEN** the project's name gives the same records as before
 
 ### Requirement: Sync makes no folder for a repo's name
 None of `ccst pdata sync-check`, `dump` and `migrate-uuid` SHALL make a project folder for a store whose name is only a repo, or may be one
@@ -155,7 +133,7 @@ store. Otherwise the command SHALL exit 2 and name the folders that differ only 
 
 ### Requirement: A new project may differ from another only in case
 `ccst pdata init --project project:<name>` SHALL start a project whose name differs only in case from an existing one where the file system keeps the two
-apart, as the bare name does. Where it does not, the command SHALL exit 2, name the existing project and make nothing.
+apart. Where it does not, the command SHALL exit 2, name the existing project and make nothing.
 
 #### Scenario: File system that tells case apart
 - **WHEN** the folder is `project-alpha` and `ccst pdata init --project project:Project-Alpha` runs
@@ -168,18 +146,19 @@ apart, as the bare name does. Where it does not, the command SHALL exit 2, name 
 ### Requirement: `ccst projects list` shows every project and repo
 `ccst projects list` SHALL print one line per project and repo with its qualified name, its folder, and whether a project has a record store. It SHALL
 list the immediate subfolders of the roots that are not hidden and are no links, and stores that have no folder. `--json` SHALL print an array of objects with
-`ref`, `kind`, `name`, `folder` (null without one) and `has_store`. It SHALL write nothing.
+`project`, `ref`, `kind`, `name`, `folder` (null without one) and `has_store`. It SHALL write nothing.
 
 #### Scenario: Both roots
 - **WHEN** `project-alpha` is a folder of both roots
 - **THEN** the list has `project:project-alpha` and `repo:project-alpha`, each with its own folder
 
 ### Requirement: JSON output names the kind
-Each JSON object that `ccst pm` or `ccp` prints with a `project` field SHALL also have `ref`, `kind` and `name`. `project` SHALL keep its value.
+Each JSON object that `ccst pm`, `ccst projects` or `ccp` prints for a project SHALL have `project` and `ref` with the qualified name, `kind` and `name`. An
+error answer of `ccp run --json` for a name without its kind SHALL give the text in `project` and null in the others.
 
 #### Scenario: Due records
-- **WHEN** `ccst pm due --project project-alpha --format json` runs
-- **THEN** the object has `project` `project-alpha`, `ref` `project:project-alpha`, `kind` `project` and `name` `project-alpha`
+- **WHEN** `ccst pm due --project project:project-alpha --format json` runs
+- **THEN** the object has `project` and `ref` `project:project-alpha`, `kind` `project` and `name` `project-alpha`
 
 ### Requirement: Doctor reports names that cannot be used
 `ccst doctor` SHALL fail the check `pdata:store-names` for each store or project folder whose name contains `:`, and name its path.
@@ -215,3 +194,68 @@ A printed name that a shell would split or read otherwise SHALL be quoted togeth
 #### Scenario: Name with a space
 - **WHEN** a command is printed for the project `my project`
 - **THEN** it has `'project:my project'`
+
+### Requirement: A bare name is refused with the corrected command
+A command of any CCST tool whose project argument is a name without its kind SHALL exit 2 before it reads or makes anything, with nothing on stdout. stderr
+SHALL say that the name does not say its kind, and give the whole command with the qualified name, quoted so that it can be copied: one line for each of the
+project and the repo that exists. When neither exists it SHALL name near names.
+
+#### Scenario: Only the project exists
+- **WHEN** `ccst pdata list --project project-alpha --group 'my notes'` runs
+- **THEN** the exit code is 2 and stderr holds `ccst pdata list --project project:project-alpha --group 'my notes'`
+
+#### Scenario: Both exist
+- **WHEN** `project-alpha` is a folder of both roots and a command that takes repos gets `project-alpha`
+- **THEN** stderr holds the command with `project:project-alpha` and the one with `repo:project-alpha`
+
+#### Scenario: Neither exists
+- **WHEN** the name is `project-alhpa` and there is a project `project-alpha`
+- **THEN** stderr says that no project and no repo has that name and names `project:project-alpha`
+
+#### Scenario: A command that can start a project
+- **WHEN** `ccst pdata init --project project-new` runs and nothing has that name
+- **THEN** the exit code is 2 and stderr holds `ccst pdata init --project project:project-new`
+
+#### Scenario: Control characters
+- **WHEN** another argument holds a terminal escape sequence
+- **THEN** stderr gives the verb and the qualified option only
+
+#### Scenario: A command that is added later
+- **WHEN** a command with a project argument is added to a parser
+- **THEN** the tests, which take the commands from the parsers, run it with a bare name
+
+### Requirement: Stored data says the kind
+Record stores and backups SHALL be in a folder for their kind, `projects` or `repos`. Recipients and senders of messages, mirror requests, job ids of sync
+notices and the `project` of a migration manifest SHALL be written as `<kind>:<name>`. A file of an earlier release at `project-db/<name>.db` SHALL NOT be
+taken for a store.
+
+#### Scenario: First record of a project
+- **WHEN** the first record of `project:project-alpha` is added
+- **THEN** the store is `project-db/projects/project-alpha.db`
+
+#### Scenario: Manifest of an earlier release
+- **WHEN** a manifest has `"project": "project-alpha"`
+- **THEN** it is read as that of `project:project-alpha`, and written with the kind
+
+### Requirement: What machines share keeps its form
+The ids that are made from a project's name SHALL be made from its bare name, and a repo's from `repo:<name>`. The place and content of the published dump,
+the partitions of messages, the mutes of `ccst doctor` with `@` and the session tags SHALL NOT change.
+
+#### Scenario: Two machines with different releases
+- **WHEN** one machine with 6.26.0 and one with 7.0.0 adopt the same project
+- **THEN** the records that adoption makes have the same ids on both
+
+### Requirement: An unattended run reaches the records of its own folder only
+An unattended run SHALL be refused the records of every project and repo but the one whose folder it runs in, one of the same name in the other root included.
+
+#### Scenario: The same name in both roots
+- **WHEN** a run in the project `project-alpha` gives a record command for `repo:project-alpha`, or a run in that repo one for `project:project-alpha`
+- **THEN** the command is refused
+
+### Requirement: Usage of one folder
+`claude-code-usage query --project <kind>:<name>` SHALL count the sessions of that one folder, also when the folder is gone, and of the folder that it leads to
+when it is a link.
+
+#### Scenario: Three folders of one name
+- **WHEN** there are sessions in `project-alpha` of both roots and in `/old/place/project-alpha`
+- **THEN** `--project project:project-alpha` counts only those in the projects root

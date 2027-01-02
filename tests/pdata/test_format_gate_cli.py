@@ -24,7 +24,7 @@ def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
 @pytest.fixture
 def legacy(tmp_path):
     db_dir = tmp_path / "project-db"
-    make_format3_db(db_dir / "old.db")
+    make_format3_db(db_dir / "projects" / "old.db")
     projects_root = tmp_path / "projects"
     (projects_root / "old" / "cc-sessions").mkdir(parents=True)
     (projects_root / "old" / "docs").mkdir()
@@ -36,28 +36,28 @@ def legacy(tmp_path):
 
 
 _GATED = [
-    ("add", "--project", "old", "--group", "notes", "--content", "x"),
-    ("schema", "add-field", "--project", "old", "--group", "notes", "--field", "f:TEXT"),
-    ("schema", "list", "--project", "old"),
-    ("schema", "show", "--project", "old", "--group", "notes"),
-    ("get", "--project", "old", "--id", _SOME_ID),
-    ("list", "--project", "old", "--group", "notes"),
-    ("query", "--project", "old", "--group", "notes"),
-    ("search", "--project", "old", "--group", "notes", "--text", "x"),
-    ("update", "--project", "old", "--id", _SOME_ID, "--version", "1", "--content", "x"),
-    ("delete", "--project", "old", "--id", _SOME_ID, "--version", "1"),
-    ("restore", "--project", "old", "--id", _SOME_ID),
-    ("init", "--project", "old"),
-    ("init", "--project", "old", "--write"),
-    ("reorganize", "--project", "old", "--folder", "docs", "--strategy", "by-year"),
-    ("rename-group", "--project", "old", "--from", "notes", "--to", "memos"),
-    ("reconcile-session-output", "--project", "old"),
+    ("add", "--project", "project:old", "--group", "notes", "--content", "x"),
+    ("schema", "add-field", "--project", "project:old", "--group", "notes", "--field", "f:TEXT"),
+    ("schema", "list", "--project", "project:old"),
+    ("schema", "show", "--project", "project:old", "--group", "notes"),
+    ("get", "--project", "project:old", "--id", _SOME_ID),
+    ("list", "--project", "project:old", "--group", "notes"),
+    ("query", "--project", "project:old", "--group", "notes"),
+    ("search", "--project", "project:old", "--group", "notes", "--text", "x"),
+    ("update", "--project", "project:old", "--id", _SOME_ID, "--version", "1", "--content", "x"),
+    ("delete", "--project", "project:old", "--id", _SOME_ID, "--version", "1"),
+    ("restore", "--project", "project:old", "--id", _SOME_ID),
+    ("init", "--project", "project:old"),
+    ("init", "--project", "project:old", "--write"),
+    ("reorganize", "--project", "project:old", "--folder", "docs", "--strategy", "by-year"),
+    ("rename-group", "--project", "project:old", "--from", "notes", "--to", "memos"),
+    ("reconcile-session-output", "--project", "project:old"),
     ("reconcile-session-output", "--all-projects"),
-    ("dump", "--project", "old"),
+    ("dump", "--project", "project:old"),
     ("dump", "--all-projects"),
-    ("rehydrate", "--project", "old"),
-    ("resolve", "--project", "old"),
-    ("resolve", "--project", "old", "--choice", f"{_SOME_ID}=local"),
+    ("rehydrate", "--project", "project:old"),
+    ("resolve", "--project", "project:old"),
+    ("resolve", "--project", "project:old", "--choice", f"{_SOME_ID}=local"),
 ]
 
 
@@ -73,7 +73,7 @@ def test_record_verbs_refuse_on_a_format_3_database_and_write_nothing(legacy, ar
 
 
 def _add_new_project(env: dict[str, str]) -> None:
-    r = _run(env, "pdata", "add", "--project", "new", "--group", "notes", "--content", "x")
+    r = _run(env, "pdata", "add", "--project", "project:new", "--group", "notes", "--content", "x")
     assert r.returncode == 0, r.stderr
 
 
@@ -85,7 +85,7 @@ def test_dump_all_projects_skips_unmigrated_projects_and_publishes_the_rest(lega
     r = _run(env, "pdata", "dump", "--all-projects")
 
     assert r.returncode == 1, (r.stdout, r.stderr)
-    assert "ccst pdata dump: skipped old: database is format 3" in r.stderr
+    assert "ccst pdata dump: skipped project:old: database is format 3" in r.stderr
     assert "new:" not in r.stderr
     assert "published 1 of 1 project(s)" in r.stdout
     assert (tmp_path / "projects" / "new" / ".pdata-db-dump" / "v4" / "latest.sql").exists()
@@ -102,10 +102,10 @@ def test_reconcile_all_projects_skips_unmigrated_projects_and_reconciles_the_res
     r = _run(env, "pdata", "reconcile-session-output", "--all-projects")
 
     assert r.returncode == 1, (r.stdout, r.stderr)
-    assert "skipped old: database is format 3" in r.stderr
+    assert "skipped project:old: database is format 3" in r.stderr
     assert "new: scanned 1, registered 1" in r.stdout
     assert "old:" not in r.stdout
-    r = _run(env, "pdata", "list", "--project", "new", "--group", "session-output")
+    r = _run(env, "pdata", "list", "--project", "project:new", "--group", "session-output")
     assert r.returncode == 0, r.stderr
     assert "report.md" in r.stdout
 
@@ -115,14 +115,14 @@ def test_rehydrate_all_projects_skips_unmigrated_projects_and_checks_the_rest(le
     _add_new_project(env)
     r = _run(env, "pdata", "rehydrate", "--all-projects")
     assert r.returncode == 1, (r.stdout, r.stderr)
-    assert "skipped old: database is format 3" in r.stderr
+    assert "skipped project:old: database is format 3" in r.stderr
     assert "of 1 project(s)" in r.stdout
 
 
 def test_all_projects_with_nothing_unmigrated_exits_0(legacy):
     env, tmp_path = legacy
     _add_new_project(env)
-    (tmp_path / "project-db" / "old.db").rename(tmp_path / "old.db.aside")
+    (tmp_path / "project-db" / "projects" / "old.db").rename(tmp_path / "old.db.aside")
     r = _run(env, "pdata", "dump", "--all-projects")
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert "skipped" not in r.stderr
@@ -130,17 +130,17 @@ def test_all_projects_with_nothing_unmigrated_exits_0(legacy):
 
 def test_a_format_4_project_is_not_gated(legacy):
     env, _ = legacy
-    r = _run(env, "pdata", "add", "--project", "new", "--group", "notes", "--content", "x")
+    r = _run(env, "pdata", "add", "--project", "project:new", "--group", "notes", "--content", "x")
     assert r.returncode == 0, r.stderr
-    r = _run(env, "pdata", "list", "--project", "new", "--group", "notes")
+    r = _run(env, "pdata", "list", "--project", "project:new", "--group", "notes")
     assert r.returncode == 0, r.stderr
 
 
 def test_verify_still_runs_on_a_format_3_database(legacy):
     env, _ = legacy
-    r = _run(env, "pdata", "verify", "--project", "old", "--full")
+    r = _run(env, "pdata", "verify", "--project", "project:old", "--full")
     assert "database is format 3" not in r.stderr
-    assert r.stdout.startswith("old: "), (r.stdout, r.stderr)
+    assert r.stdout.startswith("project:old: "), (r.stdout, r.stderr)
 
 
 def test_sync_check_on_a_format_3_database_reports_status_only(legacy):
@@ -150,7 +150,7 @@ def test_sync_check_on_a_format_3_database_reports_status_only(legacy):
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert r.stderr == ""
     assert r.stdout.startswith(
-        "ccst pdata sync-check: old: migration pending (format 3 dump: not_published) - "
+        "ccst pdata sync-check: project:old: migration pending (format 3 dump: not_published) - "
     ), r.stdout
     assert "ccst pdata migrate-uuid --project project:old" in r.stdout
     assert snapshot_dir(tmp_path) == before
@@ -167,7 +167,7 @@ def test_sync_check_all_projects_counts_pending_migrations(legacy):
 
 def test_readiness_scan_is_not_gated(legacy):
     env, _ = legacy
-    r = _run(env, "pdata", "readiness-scan", "--project", "old")
+    r = _run(env, "pdata", "readiness-scan", "--project", "project:old")
     assert "database is format 3" not in r.stderr
     assert r.returncode == 0, r.stderr
 
@@ -185,11 +185,11 @@ def test_rehydrate_reports_a_format_mismatched_dump_as_a_pending_migration(legac
     from .legacy_fixture import write_format3_dump
 
     env, tmp_path = legacy
-    r = _run(env, "pdata", "add", "--project", "new", "--group", "notes", "--content", "x")
+    r = _run(env, "pdata", "add", "--project", "project:new", "--group", "notes", "--content", "x")
     assert r.returncode == 0, r.stderr
     project_root = tmp_path / "projects" / "new"
     legacy_dir = write_format3_dump(
-        tmp_path / "project-db" / "old.db", project_root, machine_id="machine-a",
+        tmp_path / "project-db" / "projects" / "old.db", project_root, machine_id="machine-a",
         vector={"machine-a": 3},
     )
     v4 = legacy_dir / "v4"
@@ -205,10 +205,10 @@ def test_rehydrate_reports_a_format_mismatched_dump_as_a_pending_migration(legac
 
     before = files()
 
-    for argv in (("--project", "new"), ("--project", "new", "--force")):
+    for argv in (("--project", "project:new"), ("--project", "project:new", "--force")):
         r = _run(env, "pdata", "rehydrate", *argv)
         assert r.returncode == 0, (r.stdout, r.stderr)
-        assert r.stdout.startswith("ccst pdata rehydrate: new: migration pending - "), r.stdout
+        assert r.stdout.startswith("ccst pdata rehydrate: project:new: migration pending - "), r.stdout
         assert "published dump is format 3" in r.stdout
         assert "ccst pdata migrate-uuid --project project:new" in r.stdout
         assert files() == before
@@ -218,14 +218,14 @@ def test_a_database_of_an_unknown_format_is_refused(legacy):
     import sqlite3
 
     env, tmp_path = legacy
-    conn = sqlite3.connect(str(tmp_path / "project-db" / "weird.db"))
+    conn = sqlite3.connect(str(tmp_path / "project-db" / "projects" / "weird.db"))
     try:
         conn.execute("CREATE TABLE records (id BLOB PRIMARY KEY, record_group TEXT)")
         conn.commit()
     finally:
         conn.close()
     before = snapshot_dir(tmp_path)
-    r = _run(env, "pdata", "list", "--project", "weird", "--group", "notes")
+    r = _run(env, "pdata", "list", "--project", "project:weird", "--group", "notes")
     assert r.returncode == 1, (r.stdout, r.stderr)
-    assert "ccst pdata list: weird: records.id is declared 'BLOB'" in r.stderr
+    assert "ccst pdata list: project:weird: records.id is declared 'BLOB'" in r.stderr
     assert snapshot_dir(tmp_path) == before

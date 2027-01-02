@@ -64,7 +64,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
 from cc_session_tools.lib import approval_service
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import KINDS, Ref, name_problem
 from hooks import bash_security_review, remote_approval, review_policy
 
 if TYPE_CHECKING:
@@ -107,6 +107,7 @@ GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
 NAMES_NO_FOLDER_CHECK = "names:no-folder"
 NAMES_CASE_CHECK = "names:case"
 NAMES_TEXTS_CHECK = "names:stale-texts"
+NAMES_MIGRATION_CHECK = "migration-to-7.0.0:names"
 PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
@@ -120,13 +121,20 @@ SCOPED_CHECKS: dict[ScopeKind, tuple[str, ...]] = {
     "repo": (GIT_COMMIT_HOOKS_CHECK,),
     "project": (
         NAMES_NO_FOLDER_CHECK, PDATA_FIXED_LIMIT_CHECK, PDATA_INIT_PENDING_CHECK, PDATA_PROJECTS_ROOT_CHECK,
-        PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK,
+        PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK, NAMES_MIGRATION_CHECK,
     ),
 }
 
 
-def _project_result(check: str, project: str, status: Status, reason: str) -> CheckResult:
-    return CheckResult(f"{check}:{project}", status, reason, check, Scope("project", project))
+def _project_result(check: str, project: Ref, status: Status, reason: str) -> CheckResult:
+    return CheckResult(f"{check}:{project}", status, reason, check, Scope("project", project.name))
+
+
+def _folder_result(check: str, folder: Path, status: Status, reason: str) -> CheckResult:
+    """A result about the project of *folder*. One whose name no project can have is named as it is, and cannot be muted alone."""
+    if name_problem(folder.name):
+        return CheckResult(f"{check}:{folder.name}", status, reason, check)
+    return _project_result(check, Ref("project", folder.name), status, reason)
 
 
 def _project_folders(projects_roots: list[Path]) -> list[Path]:
@@ -1341,7 +1349,7 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
     MIGRATED_ARCHIVE_DIRNAME/MIGRATED_MANIFEST_FILENAME constants (the same ones
     cutover.py writes to) rather than re-typing the literal strings, so the two
     can never drift apart."""
-    pending: list[tuple[str, Path, int]] = []
+    pending: list[tuple[Path, Path, int]] = []
     for project_dir in _project_folders(projects_roots):
         archive_dir = project_dir / MIGRATED_ARCHIVE_DIRNAME
         if not os.path.isdir(archive_dir):
@@ -1351,7 +1359,7 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
             if p.is_file() and p.name != MIGRATED_MANIFEST_FILENAME
         ]
         if remaining:
-            pending.append((project_dir.name, archive_dir, len(remaining)))
+            pending.append((project_dir, archive_dir, len(remaining)))
 
     if not pending:
         return [CheckResult(
@@ -1360,15 +1368,15 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
         )]
 
     return [
-        _project_result(
-            PDATA_INIT_PENDING_CHECK, project_name, Status.WARN,
+        _folder_result(
+            PDATA_INIT_PENDING_CHECK, project_dir, Status.WARN,
             (
                 f"{count} archived migrated-source file(s) remain at {archive_dir} — "
                 "safe to remove once verified (ccst pdata init never deletes "
                 "automatically, spec §7.1 step 7; manual delete only)"
             ),
         )
-        for project_name, archive_dir, count in pending
+        for project_dir, archive_dir, count in pending
     ]
 
 
@@ -1390,8 +1398,8 @@ def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
             if not any(os.path.exists(ignored / marker) for marker in markers):
                 continue
             published = any((used / DUMP_ROOT_DIR_NAME).rglob("latest.sql"))
-            results.append(_project_result(
-                name, ignored.name, Status.WARN if published else Status.FAIL,
+            results.append(_folder_result(
+                name, ignored, Status.WARN if published else Status.FAIL,
                 (
                     f"{used} is this project's folder, but {ignored} also holds pdata files, which are not "
                     "read or updated. Compare the two and merge anything missing into the first by hand; "
@@ -1407,7 +1415,9 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
     from cc_session_tools.lib.pdata import store
 
     db_dir = store.project_db_dir()
-    found = [*(sorted(db_dir.glob("*:*.db")) if db_dir.is_dir() else []), *(p for p in _project_folders(roots) if ":" in p.name)]
+    store_folders = [db_dir, *(db_dir / f"{kind}s" for kind in KINDS)]
+    found = [path for folder in store_folders if os.path.isdir(folder) for path in sorted(folder.glob("*:*.db"))]
+    found += [folder for folder in _project_folders(roots) if ":" in folder.name]
     return [
         CheckResult(
             name=PDATA_STORE_NAMES_CHECK, status=Status.FAIL,
@@ -1415,6 +1425,20 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
         )
         for path in found
     ] or [CheckResult(name=PDATA_STORE_NAMES_CHECK, status=Status.OK, reason="every store and project folder has a usable name")]
+
+
+def check_names_migration() -> list[CheckResult]:
+    """FAIL for every store and message that is not in the form of 7.0.0: commands refuse those records or cannot find them."""
+    from cc_session_tools.lib import names_migration
+
+    try:
+        found = names_migration.problems()
+    except OSError as exc:
+        return [CheckResult(NAMES_MIGRATION_CHECK, Status.FAIL, f"the record stores cannot be listed: {exc}")]
+    return [
+        _project_result(NAMES_MIGRATION_CHECK, ref, Status.FAIL, text) if ref else CheckResult(NAMES_MIGRATION_CHECK, Status.FAIL, text)
+        for ref, text in found
+    ] or [CheckResult(NAMES_MIGRATION_CHECK, Status.OK, "every record store and message is in the form of 7.0.0")]
 
 
 def check_names() -> list[CheckResult]:
@@ -1431,7 +1455,7 @@ def check_names() -> list[CheckResult]:
     ]
     for finding in (*names_check.folder_findings(), *names_check.text_findings()):
         if finding.about is names_check.About.NO_FOLDER and finding.project is not None:
-            results.append(_project_result(NAMES_NO_FOLDER_CHECK, finding.project, Status.WARN, finding.text))
+            results.append(_project_result(NAMES_NO_FOLDER_CHECK, Ref("project", finding.project), Status.WARN, finding.text))
         elif finding.about is not None:
             results.append(CheckResult(finding.about.value, Status.WARN, finding.text))
     warned = {result.check or result.name for result in results}
@@ -1442,7 +1466,7 @@ def _fmt_epoch(epoch: int) -> str:
     return format_utc_epoch(epoch)
 
 
-def check_pdata_verify(projects: list[str]) -> list[CheckResult]:
+def check_pdata_verify(projects: list[Ref]) -> list[CheckResult]:
     """Read (never run) each project's most recently persisted `ccst pdata verify` result — a
     background ccsched job produces it, this only reports it (spec §8.2's own "feeding failures
     into ccst doctor... rather than only running silently in the background"). A project with no
@@ -1479,26 +1503,26 @@ def check_pdata_verify(projects: list[str]) -> list[CheckResult]:
                 PDATA_VERIFY_CHECK, project, status, (
                     f"last run {_fmt_epoch(summary.run_at)}: {len(summary.issues)} "
                     f"issue(s), worst={summary.status} — run 'ccst pdata verify "
-                    f"--project {project_arg(project)}' for details"
+                    f"--project {project.quoted}' for details"
                 ),
             ))
     return results
 
 
-def pdata_uuid_migration_remedy(project: str) -> str:
+def pdata_uuid_migration_remedy(project: Ref) -> str:
     """What to run for `project`'s pending format 4 migration: the command, where to run it,
     and where the runbook lives. Shared by this check and the `pending-migration` hook."""
     from cc_session_tools.lib.pdata import formats
 
     return (
-        f"run `{formats.MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then "
-        f"`{formats.MIGRATE_COMMAND} --write --project {project_arg(project)}`, from a plain terminal with "
+        f"run `{formats.MIGRATE_COMMAND} --project {project.quoted}` (dry run), then "
+        f"`{formats.MIGRATE_COMMAND} --write --project {project.quoted}`, from a plain terminal with "
         f"no `claude` session running; follow {formats.RUNBOOK_PATH} in the claude-code-session-tools "
         f"repository (every machine sharing the project must be converged first)"
     )
 
 
-def check_pm_records(projects: list[str]) -> list[CheckResult]:
+def check_pm_records(projects: list[Ref]) -> list[CheckResult]:
     """WARN for each project that has adopted the record standard and holds records breaking it
     (imports, merges from another machine and records older than adoption are not checked on
     write). Read-only."""
@@ -1517,12 +1541,12 @@ def check_pm_records(projects: list[str]) -> list[CheckResult]:
         if broken:
             results.append(_project_result(
                 PM_RECORDS_CHECK, project, Status.WARN,
-                f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project_arg(project)}`",
+                f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project.quoted}`",
             ))
     return results or [CheckResult(name=PM_RECORDS_CHECK, status=Status.OK, reason="no record problems")]
 
 
-def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
+def check_pdata_uuid_migration(projects: list[Ref]) -> list[CheckResult]:
     """FAIL for each project whose pdata database still has format 3 (integer) record ids, or
     whose schema format and `pdata-uuid-ids` marker disagree. Every `ccst pdata` record verb,
     the sync hook and the scheduled jobs refuse a format 3 database, so this is the doctor's
@@ -1580,7 +1604,7 @@ def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
                     "database is format 4 but the "
                     f"{formats.UUID_IDS_MIGRATION} marker is missing - an earlier "
                     f"`{formats.MIGRATE_COMMAND} --write` stopped before finishing; re-run "
-                    f"`{formats.MIGRATE_COMMAND} --write --project {project_arg(project)}` from a plain "
+                    f"`{formats.MIGRATE_COMMAND} --write --project {project.quoted}` from a plain "
                     "terminal to finish it"
                 ),
             ))
@@ -1771,7 +1795,7 @@ def run_all_checks(
     store_paths: dict[str, Path] | None = None,
     legacy_migration_paths: LegacyMigrationPaths | None = None,
     projects_roots: list[Path] | None = None,
-    pdata_verify_projects: list[str] | None = None,
+    pdata_verify_projects: list[Ref] | None = None,
     sessions_db_path: Path | None = None,
     synced_version: str | None = None,
     failed_attempt: FailedAttempt | None = None,
@@ -1948,6 +1972,7 @@ def run_all_checks(
         results.extend(check_pdata_projects_root(projects_roots))
         results.extend(check_pdata_store_names(projects_roots))
     if names:
+        results.extend(check_names_migration())
         results.extend(check_names())
 
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project

@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from cc_session_tools.lib import paths, run_store
+from cc_session_tools.lib import paths, projects, run_store
 
 MAX_SENT = 20
 MESSAGE_COMMANDS = ("list", "read", "claim", "send")
@@ -311,7 +311,7 @@ def check_record_command(args: argparse.Namespace) -> None:
         return
     if args.verb not in RECORD_VERBS:
         raise NotInARun(f"an unattended run cannot use ccst pdata {args.verb}")
-    if args.project != run.project_dir.name:
+    if args.project is None or args.project != projects.of(run.project_dir):
         raise NotInARun("an unattended run can use only the records of its own project")
 
 

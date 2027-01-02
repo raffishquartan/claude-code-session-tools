@@ -4,6 +4,7 @@ import pytest
 
 from cc_session_tools.lib.pdata import init_paths, manifest, repository, service, verify
 from cc_session_tools.lib.pdata.manifest import Manifest, ManifestEntry
+from cc_session_tools.lib.refs import Ref
 
 
 def _write_proposal(project_root, entries):
@@ -14,7 +15,7 @@ def _write_proposal(project_root, entries):
 
 def test_ensure_verify_tables_creates_watermark_and_runs_tables(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         verify.ensure_verify_tables(conn)
         tables = {
@@ -30,7 +31,7 @@ def test_ensure_verify_tables_creates_watermark_and_runs_tables(monkeypatch, tmp
 
 def test_ensure_verify_tables_is_idempotent(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         verify.ensure_verify_tables(conn)
         verify.ensure_verify_tables(conn)  # must not raise
@@ -44,7 +45,7 @@ def test_verify_issue_and_summary_are_plain_dataclasses():
         record_id="3f2b8c1e-6d4a-4e9b-9a7c-2d5e8f1b0c64", message="broken",
     )
     summary = verify.VerifySummary(
-        project="demo", run_at=1000, full_scan=False, status="FAIL", issues=[issue],
+        project=Ref("project", "demo"), run_at=1000, full_scan=False, status="FAIL", issues=[issue],
     )
     assert summary.issues[0].message == "broken"
 
@@ -52,9 +53,9 @@ def test_verify_issue_and_summary_are_plain_dataclasses():
 def test_row_count_parity_skips_project_with_no_migration_history(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "dbs"))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -67,11 +68,11 @@ def test_row_count_parity_skips_project_using_pdata_add_directly(monkeypatch, tm
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "dbs"))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
     service.add_record(
-        project="demo", record_group="notes", content="x", file_path=None, fields={},
+        project=Ref("project", "demo"), record_group="notes", content="x", file_path=None, fields={},
     )
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -85,9 +86,9 @@ def test_row_count_parity_fails_when_manifest_missing_but_archive_has_content(
     archived = project_root / init_paths.MIGRATED_ARCHIVE_DIRNAME / "notes"
     archived.mkdir(parents=True)
     (archived / "notes.md").write_text("archived original")
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        issues = verify.check_row_count_parity(conn, "demo")
+        issues = verify.check_row_count_parity(conn, Ref("project", "demo"))
     finally:
         conn.close()
     assert len(issues) == 1
@@ -105,12 +106,12 @@ def test_row_count_parity_resolves_legacy_manifest_name(monkeypatch, tmp_path):
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
     manifest.save(
-        Manifest(project="demo", entries=[]),
+        Manifest(project=Ref("project", "demo"), entries=[]),
         project_root / init_paths.LEGACY_PROPOSAL_FILENAME,
     )
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -126,14 +127,14 @@ def test_row_count_parity_ok_when_counts_match(monkeypatch, tmp_path):
     archive_root.mkdir(parents=True)
     (archive_root / "ideas.csv").write_text("idea\nfirst\nsecond\n")
 
-    service.add_record(project="demo", record_group="ideas", content="first",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="first",
                        file_path=None, fields={}, created_at=1)
-    service.add_record(project="demo", record_group="ideas", content="second",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="second",
                        file_path=None, fields={}, created_at=2)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -149,13 +150,13 @@ def test_row_count_parity_fails_when_rows_missing(monkeypatch, tmp_path):
     archive_root.mkdir(parents=True)
     (archive_root / "ideas.csv").write_text("idea\nfirst\nsecond\n")
 
-    service.add_record(project="demo", record_group="ideas", content="first",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="first",
                        file_path=None, fields={}, created_at=1)
     # "second" was never inserted — simulates a silent write-loss bug.
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        issues = verify.check_row_count_parity(conn, "demo")
+        issues = verify.check_row_count_parity(conn, Ref("project", "demo"))
         assert len(issues) == 1
         assert issues[0].severity == "FAIL"
         assert issues[0].check == "row-count-parity"
@@ -178,14 +179,14 @@ def test_row_count_parity_ok_when_more_rows_than_migrated(monkeypatch, tmp_path)
     archive_root.mkdir(parents=True)
     (archive_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    service.add_record(project="demo", record_group="ideas", content="first",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="first",
                        file_path=None, fields={}, created_at=1)
-    service.add_record(project="demo", record_group="ideas", content="added later",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="added later",
                        file_path=None, fields={}, created_at=2)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -202,9 +203,9 @@ def test_row_count_parity_skips_entries_not_yet_cut_over(monkeypatch, tmp_path):
     _write_proposal(project_root, [entry])
     # No .pdata-migrated/ideas.csv written — never cut over.
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -237,12 +238,12 @@ def test_row_count_parity_sums_expected_across_entries_sharing_a_record_group(
     # own expected (3) when checked independently, so a per-entry comparison would report this
     # project clean. The correct comparison is 3 actual < 4 summed-expected -> FAIL.
     for content in ("first", "second", "third"):
-        service.add_record(project="demo", record_group="log", content=content,
+        service.add_record(project=Ref("project", "demo"), record_group="log", content=content,
                            file_path=None, fields={}, created_at=1)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        issues = verify.check_row_count_parity(conn, "demo")
+        issues = verify.check_row_count_parity(conn, Ref("project", "demo"))
         assert len(issues) == 1
         assert issues[0].record_group == "log"
     finally:
@@ -266,15 +267,15 @@ def test_row_count_parity_not_tripped_by_a_legitimate_delete(monkeypatch, tmp_pa
     archive_root.mkdir(parents=True)
     (archive_root / "ideas.csv").write_text("idea\nfirst\nsecond\n")
 
-    record = service.add_record(project="demo", record_group="ideas", content="first",
+    record = service.add_record(project=Ref("project", "demo"), record_group="ideas", content="first",
                                 file_path=None, fields={}, created_at=1)
-    service.add_record(project="demo", record_group="ideas", content="second",
+    service.add_record(project=Ref("project", "demo"), record_group="ideas", content="second",
                        file_path=None, fields={}, created_at=2)
-    service.delete_record(project="demo", record_id=record.id, expected_version=1)
+    service.delete_record(project=Ref("project", "demo"), record_id=record.id, expected_version=1)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_row_count_parity(conn, "demo") == []
+        assert verify.check_row_count_parity(conn, Ref("project", "demo")) == []
     finally:
         conn.close()
 
@@ -286,12 +287,12 @@ def test_file_path_resolution_ok_when_file_exists(monkeypatch, tmp_path):
     project_root.mkdir(parents=True)
     (project_root / "a.pdf").write_bytes(b"%PDF-1.4")
 
-    service.add_record(project="demo", record_group="filings", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="x",
                        file_path="a.pdf", fields={}, created_at=1)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_file_path_resolution(conn, "demo", since=None) == []
+        assert verify.check_file_path_resolution(conn, Ref("project", "demo"), since=None) == []
     finally:
         conn.close()
 
@@ -303,12 +304,12 @@ def test_file_path_resolution_fails_when_file_missing(monkeypatch, tmp_path):
     project_root.mkdir(parents=True)
     # a.pdf deliberately not created
 
-    service.add_record(project="demo", record_group="filings", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="x",
                        file_path="a.pdf", fields={}, created_at=1)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        issues = verify.check_file_path_resolution(conn, "demo", since=None)
+        issues = verify.check_file_path_resolution(conn, Ref("project", "demo"), since=None)
         assert len(issues) == 1
         assert issues[0].severity == "FAIL"
         assert issues[0].check == "file-path-resolution"
@@ -319,11 +320,11 @@ def test_file_path_resolution_fails_when_file_missing(monkeypatch, tmp_path):
 def test_file_path_resolution_ignores_rows_with_no_file_path(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "dbs"))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="ccst-ideas", content="an idea",
+    service.add_record(project=Ref("project", "demo"), record_group="ccst-ideas", content="an idea",
                        file_path=None, fields={}, created_at=1)
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        assert verify.check_file_path_resolution(conn, "demo", since=None) == []
+        assert verify.check_file_path_resolution(conn, Ref("project", "demo"), since=None) == []
     finally:
         conn.close()
 
@@ -337,18 +338,18 @@ def test_file_path_resolution_honors_since_cursor(monkeypatch, tmp_path):
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
 
-    service.add_record(project="demo", record_group="filings", content="old",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="old",
                        file_path="missing-old.pdf", fields={}, created_at=100)
-    service.add_record(project="demo", record_group="filings", content="new",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="new",
                        file_path="missing-new.pdf", fields={}, created_at=200)
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
-        issues = verify.check_file_path_resolution(conn, "demo", since=150)
+        issues = verify.check_file_path_resolution(conn, Ref("project", "demo"), since=150)
         assert len(issues) == 1
         assert "missing-new.pdf" in issues[0].message
 
-        issues_full = verify.check_file_path_resolution(conn, "demo", since=None)
+        issues_full = verify.check_file_path_resolution(conn, Ref("project", "demo"), since=None)
         assert len(issues_full) == 2
     finally:
         conn.close()
@@ -358,13 +359,13 @@ def test_double_update_check_no_issue_on_first_sighting(monkeypatch, tmp_path):
     """A row verify has never seen before has nothing to compare against —
     it is recorded as a fresh watermark, not flagged."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    record = service.add_record(project="demo", record_group="key-events", content="x",
+    record = service.add_record(project=Ref("project", "demo"), record_group="key-events", content="x",
                                 file_path=None, fields={}, created_at=1000)
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
         verify.ensure_verify_tables(conn)
         with repository._immediate(conn):
-            issues = verify.check_suspicious_double_updates(conn, "demo", since=None)
+            issues = verify.check_suspicious_double_updates(conn, Ref("project", "demo"), since=None)
         assert issues == []
         watermark = conn.execute(
             "SELECT * FROM pdata_verify_watermark WHERE record_id=?", (record.id,),
@@ -376,23 +377,23 @@ def test_double_update_check_no_issue_on_first_sighting(monkeypatch, tmp_path):
 
 def test_double_update_check_flags_two_updates_within_window(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    record = service.add_record(project="demo", record_group="key-events", content="x",
+    record = service.add_record(project=Ref("project", "demo"), record_group="key-events", content="x",
                                 file_path=None, fields={}, created_at=1000)
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
         verify.ensure_verify_tables(conn)
         with repository._immediate(conn):
-            verify.check_suspicious_double_updates(conn, "demo", since=None)  # first sighting
+            verify.check_suspicious_double_updates(conn, Ref("project", "demo"), since=None)  # first sighting
 
-        service.update_record(project="demo", record_id=record.id, expected_version=1,
+        service.update_record(project=Ref("project", "demo"), record_id=record.id, expected_version=1,
                               content="v2", file_path=None, fields={}, updated_at=1010)
-        service.update_record(project="demo", record_id=record.id, expected_version=2,
+        service.update_record(project=Ref("project", "demo"), record_id=record.id, expected_version=2,
                               content="v3", file_path=None, fields={}, updated_at=1020)
 
-        conn2 = repository.connect("demo")
+        conn2 = repository.connect(Ref("project", "demo"))
         try:
             with repository._immediate(conn2):
-                issues = verify.check_suspicious_double_updates(conn2, "demo", since=None)
+                issues = verify.check_suspicious_double_updates(conn2, Ref("project", "demo"), since=None)
             assert len(issues) == 1
             assert issues[0].severity == "WARN"
             assert issues[0].check == "suspicious-double-update"
@@ -405,23 +406,23 @@ def test_double_update_check_flags_two_updates_within_window(monkeypatch, tmp_pa
 
 def test_double_update_check_ignores_single_update(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    record = service.add_record(project="demo", record_group="key-events", content="x",
+    record = service.add_record(project=Ref("project", "demo"), record_group="key-events", content="x",
                                 file_path=None, fields={}, created_at=1000)
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
         verify.ensure_verify_tables(conn)
         with repository._immediate(conn):
-            verify.check_suspicious_double_updates(conn, "demo", since=None)
+            verify.check_suspicious_double_updates(conn, Ref("project", "demo"), since=None)
     finally:
         conn.close()
 
-    service.update_record(project="demo", record_id=record.id, expected_version=1,
+    service.update_record(project=Ref("project", "demo"), record_id=record.id, expected_version=1,
                           content="v2", file_path=None, fields={}, updated_at=1010)
 
-    conn2 = repository.connect("demo")
+    conn2 = repository.connect(Ref("project", "demo"))
     try:
         with repository._immediate(conn2):
-            issues = verify.check_suspicious_double_updates(conn2, "demo", since=None)
+            issues = verify.check_suspicious_double_updates(conn2, Ref("project", "demo"), since=None)
         assert issues == []
     finally:
         conn2.close()
@@ -429,26 +430,26 @@ def test_double_update_check_ignores_single_update(monkeypatch, tmp_path):
 
 def test_double_update_check_ignores_updates_outside_window(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    record = service.add_record(project="demo", record_group="key-events", content="x",
+    record = service.add_record(project=Ref("project", "demo"), record_group="key-events", content="x",
                                 file_path=None, fields={}, created_at=1000)
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
         verify.ensure_verify_tables(conn)
         with repository._immediate(conn):
-            verify.check_suspicious_double_updates(conn, "demo", since=None)
+            verify.check_suspicious_double_updates(conn, Ref("project", "demo"), since=None)
     finally:
         conn.close()
 
     far_future = 1000 + verify._DOUBLE_UPDATE_WINDOW_SECONDS + 1000
-    service.update_record(project="demo", record_id=record.id, expected_version=1,
+    service.update_record(project=Ref("project", "demo"), record_id=record.id, expected_version=1,
                           content="v2", file_path=None, fields={}, updated_at=1010)
-    service.update_record(project="demo", record_id=record.id, expected_version=2,
+    service.update_record(project=Ref("project", "demo"), record_id=record.id, expected_version=2,
                           content="v3", file_path=None, fields={}, updated_at=far_future)
 
-    conn2 = repository.connect("demo")
+    conn2 = repository.connect(Ref("project", "demo"))
     try:
         with repository._immediate(conn2):
-            issues = verify.check_suspicious_double_updates(conn2, "demo", since=None)
+            issues = verify.check_suspicious_double_updates(conn2, Ref("project", "demo"), since=None)
         assert issues == []  # version advanced by 2, but not within the window
     finally:
         conn2.close()
@@ -457,21 +458,21 @@ def test_double_update_check_ignores_updates_outside_window(monkeypatch, tmp_pat
 def test_run_verify_persists_ok_summary_with_no_issues(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="ccst-ideas", content="an idea",
+    service.add_record(project=Ref("project", "demo"), record_group="ccst-ideas", content="an idea",
                        file_path=None, fields={}, created_at=1000)
-    summary = verify.run_verify(project="demo", full=True)
+    summary = verify.run_verify(project=Ref("project", "demo"), full=True)
     assert summary.status == "OK"
     assert summary.issues == []
-    assert summary.project == "demo"
+    assert summary.project == Ref("project", "demo")
     assert summary.full_scan is True
 
 
 def test_run_verify_persists_worst_status_across_checks(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="filings", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="filings", content="x",
                        file_path="missing.pdf", fields={}, created_at=1000)
-    summary = verify.run_verify(project="demo", full=True)
+    summary = verify.run_verify(project=Ref("project", "demo"), full=True)
     assert summary.status == "FAIL"  # file-path-resolution is FAIL-severity
     assert len(summary.issues) == 1
 
@@ -479,10 +480,10 @@ def test_run_verify_persists_worst_status_across_checks(monkeypatch, tmp_path):
 def test_run_verify_second_call_reads_persisted_last_run(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="notes", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="notes", content="x",
                        file_path=None, fields={}, created_at=1)
-    verify.run_verify(project="demo", full=True)
-    last = verify.last_run("demo")
+    verify.run_verify(project=Ref("project", "demo"), full=True)
+    last = verify.last_run(Ref("project", "demo"))
     assert last is not None
     assert last.status == "OK"
 
@@ -496,27 +497,27 @@ def test_run_verify_raises_for_project_with_no_existing_store(monkeypatch, tmp_p
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
     with pytest.raises(ValueError, match="no data store"):
-        verify.run_verify(project="never-touched-project", full=True)
+        verify.run_verify(project=Ref("project", "never-touched-project"), full=True)
     assert not (tmp_path / "never-touched-project.db").exists()
 
 
 def test_last_run_returns_none_when_never_run(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    assert verify.last_run("never-verified-project") is None
+    assert verify.last_run(Ref("project", "never-verified-project")) is None
 
 
 def test_last_run_returns_none_when_db_does_not_exist(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path / "does-not-exist"))
-    assert verify.last_run("demo") is None
+    assert verify.last_run(Ref("project", "demo")) is None
 
 
 def test_discover_projects_lists_dbs_sorted(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    service.add_record(project="zeta", record_group="notes", content="x",
+    service.add_record(project=Ref("project", "zeta"), record_group="notes", content="x",
                        file_path=None, fields={}, created_at=1)
-    service.add_record(project="alpha", record_group="notes", content="x",
+    service.add_record(project=Ref("project", "alpha"), record_group="notes", content="x",
                        file_path=None, fields={}, created_at=1)
-    assert verify.discover_projects() == ["alpha", "zeta"]
+    assert verify.discover_projects() == [Ref("project", "alpha"), Ref("project", "zeta")]
 
 
 def test_discover_projects_empty_when_dir_missing(monkeypatch, tmp_path):
@@ -527,11 +528,11 @@ def test_discover_projects_empty_when_dir_missing(monkeypatch, tmp_path):
 def test_run_verify_prunes_old_runs_beyond_retention(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     monkeypatch.setenv(init_paths.PROJECTS_ROOT_ENV, str(tmp_path / "projects"))
-    service.add_record(project="demo", record_group="notes", content="x",
+    service.add_record(project=Ref("project", "demo"), record_group="notes", content="x",
                        file_path=None, fields={}, created_at=1)
     for _ in range(verify._MAX_RETAINED_RUNS + 5):
-        verify.run_verify(project="demo", full=True)
-    conn = repository.connect("demo")
+        verify.run_verify(project=Ref("project", "demo"), full=True)
+    conn = repository.connect(Ref("project", "demo"))
     try:
         count = conn.execute("SELECT COUNT(*) AS c FROM pdata_verify_runs").fetchone()["c"]
         assert count == verify._MAX_RETAINED_RUNS

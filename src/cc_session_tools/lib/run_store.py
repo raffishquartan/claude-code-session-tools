@@ -212,6 +212,14 @@ def running(project_dir: Path) -> Run | None:
         return _run(conn, row) if row else None
 
 
+def with_running() -> list[Path]:
+    """The projects with a run that has no recorded end, sorted."""
+    if not db_path().exists():
+        return []
+    with _read() as conn:
+        return [Path(row["project_dir"]) for row in conn.execute("SELECT DISTINCT project_dir FROM runs WHERE status='running' ORDER BY project_dir")]
+
+
 def latest(project_dir: Path) -> Run | None:
     with _read() as conn:
         row = conn.execute(

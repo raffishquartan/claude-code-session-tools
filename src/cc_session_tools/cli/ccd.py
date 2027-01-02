@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import api_keys, global_ignore, prompts, rules
+from cc_session_tools.lib import api_keys, global_ignore, names_migration, prompts, rules
 from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, claude_settings_path
 from cc_session_tools.lib.roots import (
     RootsConfigError,
@@ -18,7 +18,6 @@ from cc_session_tools.lib.roots import (
     uncovered_session_roots,
 )
 from cc_session_tools.lib.sessions import session_name_taken
-from cc_session_tools.lib.tasklist import id_for_project
 
 
 def launch_claude(cmd: list[str], env: dict[str, str]) -> None:
@@ -162,19 +161,13 @@ def main(
     ]
 
     if args.dry_run:
-        # Derive task_list_id without modifying env (dry-run is read-only).
-        # id_for_project returns None (not raises) when cwd is outside all roots.
-        try:
-            task_list_id: str | None = id_for_project(real_pwd)
-        except RootsConfigError:
-            task_list_id = None
         _print_dry_run_report(
             real_pwd=real_pwd,
             tag=tag,
             raw_tag=raw_tag,
             session_name=session_name,
             session_dir=session_dir,
-            task_list_id=task_list_id,
+            task_list_id=names_migration.task_list_id(real_pwd, change=False),
             force=args.force,
             validation_ok=ok,
             validation_errors=errors,
@@ -236,6 +229,8 @@ def main(
             file=sys.stderr,
         )
 
+    names_migration.automatic()  # before the session starts to use the records
+
     (session_dir / "working").mkdir(parents=True, exist_ok=True)
     (session_dir / "out").mkdir(parents=True, exist_ok=True)
 
@@ -269,11 +264,7 @@ def main(
     env["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
     if key_label is not None:
         api_keys.with_api_key(env, keys[key_label])
-    try:
-        task_list_id = id_for_project(real_pwd)
-    except RootsConfigError:
-        task_list_id = None
-    if task_list_id is not None:
+    if (task_list_id := names_migration.task_list_id(real_pwd)) is not None:
         env["CLAUDE_CODE_TASK_LIST_ID"] = task_list_id
 
     # Chdir to the resolved project path so Claude Code records its

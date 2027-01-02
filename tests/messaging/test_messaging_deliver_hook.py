@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from hooks import messaging_deliver
+from cc_session_tools.lib.messaging.addressing import Label
 from cc_session_tools.lib.messaging import service
 
 
@@ -59,7 +60,7 @@ def test_hook_emits_digest_for_addressed_message(
     from cc_session_tools.lib.messaging import store
     partition = store.partition_for_cwd(cwd)
     service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="session", to_value="recipient-uuid", to_partition=partition,
         subject="Ping", body="b", attachments=[], thread=None,
     ))
@@ -152,7 +153,7 @@ def test_hook_does_not_resurface_after_first_sweep(
     from cc_session_tools.lib.messaging import store
     partition = store.partition_for_cwd(cwd)
     service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="session", to_value="recipient-uuid", to_partition=partition,
         subject="Once", body="b", attachments=[], thread=None,
     ))

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.pdata import formats, migrate_uuid, repository, store
+from cc_session_tools.lib.refs import Ref
 
 from pdata.legacy_fixture import make_format3_db, snapshot_dir, write_format3_dump
 
@@ -45,9 +46,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
 
 
 def _converged(project: str, *, dump_vector: dict[str, int] | None = None) -> Path:
-    path = make_format3_db(store.db_path(project))
+    path = make_format3_db(store.db_path(Ref("project", project)))
     write_format3_dump(
-        path, store.project_root(project), machine_id="machine-a",
+        path, store.project_root(Ref("project", project)), machine_id="machine-a",
         vector=dump_vector or {"machine-a": 3},
     )
     return path
@@ -60,7 +61,7 @@ def test_target_is_required(env: dict[str, str]) -> None:
 
 
 def test_dry_run_and_write_are_mutually_exclusive(env: dict[str, str]) -> None:
-    result = _run(env, "--project", "p", "--dry-run", "--write")
+    result = _run(env, "--project", "project:p", "--dry-run", "--write")
     assert result.returncode == 2
     assert "not allowed with argument" in result.stderr
 
@@ -68,7 +69,7 @@ def test_dry_run_and_write_are_mutually_exclusive(env: dict[str, str]) -> None:
 def test_the_default_is_a_dry_run(env: dict[str, str], tmp_path: Path) -> None:
     _converged("p")
     before = snapshot_dir(tmp_path / "project-db")
-    result = _run(env, "--project", "p")
+    result = _run(env, "--project", "project:p")
     assert result.returncode == 0, result.stderr
     assert "p: dry run - nothing was changed" in result.stdout
     assert "notes: 2 (1 soft-deleted)" in result.stdout
@@ -78,12 +79,12 @@ def test_the_default_is_a_dry_run(env: dict[str, str], tmp_path: Path) -> None:
 
 def test_explicit_dry_run_matches_the_default(env: dict[str, str]) -> None:
     _converged("p")
-    assert _run(env, "--project", "p", "--dry-run").stdout == _run(env, "--project", "p").stdout
+    assert _run(env, "--project", "project:p", "--dry-run").stdout == _run(env, "--project", "project:p").stdout
 
 
 def test_a_dry_run_with_an_unmet_precondition_exits_1(env: dict[str, str]) -> None:
     _converged("p", dump_vector={"machine-a": 2})
-    result = _run(env, "--project", "p")
+    result = _run(env, "--project", "project:p")
     assert result.returncode == 1
     assert "[NO] converged with the published format 3 dump" in result.stderr
     assert formats.LAST_FORMAT3_RELEASE in result.stderr
@@ -97,21 +98,21 @@ def test_dry_run_lists_fields_that_suggest_ids(env: dict[str, str]) -> None:
         conn.commit()
     finally:
         conn.close()
-    write_format3_dump(path, store.project_root("p"), machine_id="machine-a",
+    write_format3_dump(path, store.project_root(Ref("project", "p")), machine_id="machine-a",
                        vector={"machine-a": 3})
-    result = _run(env, "--project", "p")
+    result = _run(env, "--project", "project:p")
     assert "ext_notes: extension field parent_id" in result.stdout
 
 
 def test_write_migrates_and_names_the_backup(env: dict[str, str]) -> None:
     path = _converged("p")
-    result = _run(env, "--project", "p", "--write")
+    result = _run(env, "--project", "project:p", "--write")
     assert result.returncode == 0, result.stderr
     assert "p: migrated to format 4" in result.stdout
     assert "migration-backups/pdata-p-pre-4.0.0-" in result.stdout
     assert formats.database_format(path) == formats.PDATA_FORMAT_UUID_IDS
 
-    again = _run(env, "--project", "p", "--write")
+    again = _run(env, "--project", "project:p", "--write")
     assert again.returncode == 0
     assert "already migrated" in again.stdout
 
@@ -119,14 +120,14 @@ def test_write_migrates_and_names_the_backup(env: dict[str, str]) -> None:
 def test_a_refused_write_exits_1_and_changes_nothing(env: dict[str, str], tmp_path: Path) -> None:
     _converged("p", dump_vector={"machine-a": 2, "machine-b": 1})
     before = snapshot_dir(tmp_path / "project-db")
-    result = _run(env, "--project", "p", "--write")
+    result = _run(env, "--project", "project:p", "--write")
     assert result.returncode == 1
     assert "refused - nothing was changed" in result.stderr
     assert snapshot_dir(tmp_path / "project-db") == before
 
 
 def test_a_project_with_no_database_exits_0(env: dict[str, str]) -> None:
-    result = _run(env, "--project", "nothing-here", "--write")
+    result = _run(env, "--project", "project:nothing-here", "--write")
     assert result.returncode == 0
     assert "nothing to migrate" in result.stdout
 
@@ -139,7 +140,7 @@ def test_all_projects_with_no_databases_exits_0(env: dict[str, str]) -> None:
 
 def test_all_projects_reports_every_project(env: dict[str, str]) -> None:
     _converged("legacy")
-    conn = repository.connect("fresh")
+    conn = repository.connect(Ref("project", "fresh"))
     conn.close()
     result = _run(env, "--all-projects", "--write")
     assert result.returncode == 0, result.stderr
@@ -150,7 +151,7 @@ def test_all_projects_reports_every_project(env: dict[str, str]) -> None:
 def test_an_invalid_project_name_exits_2(env: dict[str, str]) -> None:
     result = _run(env, "--project", "../escape")
     assert result.returncode == 2
-    assert "invalid project name" in result.stderr
+    assert "names no project and no repo" in result.stderr
 
 
 def test_a_failed_migration_exits_2(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -158,7 +159,7 @@ def test_a_failed_migration_exits_2(monkeypatch: pytest.MonkeyPatch, capsys) -> 
 
     def failed(project: str, *, write: bool) -> migrate_uuid.MigrationResult:
         return migrate_uuid.MigrationResult(
-            project=project, outcome=migrate_uuid.Outcome.FAILED,
+            project=Ref("project", project), outcome=migrate_uuid.Outcome.FAILED,
             messages=("migration failed: simulated",),
         )
 

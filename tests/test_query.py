@@ -57,11 +57,11 @@ def test_run_query_no_filters_no_groupby_returns_single_total_row() -> None:
 def test_filter_by_project_returns_only_matching_rows() -> None:
     df = _df(
         [
-            _row(project_name="sandbox", input_tokens=1_000_000, output_tokens=0),
-            _row(project_name="example-repo", input_tokens=2_000_000, output_tokens=0),
+            _row(project_cwd="/home/alice/cc/sandbox", input_tokens=1_000_000, output_tokens=0),
+            _row(project_cwd="/home/alice/repos/sandbox", input_tokens=2_000_000, output_tokens=0),
         ]
     )
-    result = query.run_query(df, project="sandbox")
+    result = query.run_query(df, project_folders={"/home/alice/cc/sandbox"})
     assert result.iloc[0]["input_tokens"] == 1_000_000
 
 

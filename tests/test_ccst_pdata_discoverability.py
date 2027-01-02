@@ -14,6 +14,7 @@ import pytest
 
 from cc_session_tools.cli import ccst
 from cc_session_tools.lib.pdata import service
+from cc_session_tools.lib.refs import Ref
 
 _PROJECT = "project-alpha"
 _BASE = "id,record_group,content,file_path,created_at,updated_at,version,deleted_at"
@@ -32,11 +33,11 @@ def record(env) -> service.Record:
         ("sender", "TEXT", "who sent it"), ("amount", "INTEGER", None),
     ):
         service.schema_add_field(
-            project=_PROJECT, record_group="notes", field_name=name, sql_type=sql_type,
+            project=Ref("project", _PROJECT), record_group="notes", field_name=name, sql_type=sql_type,
             description=description, default=None,
         )
     return service.add_record(
-        project=_PROJECT, record_group="notes", content="hello", file_path=None,
+        project=Ref("project", _PROJECT), record_group="notes", content="hello", file_path=None,
         fields={"sender": "alice"}, created_at=100,
     )
 
@@ -61,7 +62,7 @@ def _fails(result: subprocess.CompletedProcess[str]) -> list[str]:
 
 
 def _contents() -> list[str]:
-    return [r.content for r in service.list_records(project=_PROJECT, record_group="notes")]
+    return [r.content for r in service.list_records(project=Ref("project", _PROJECT), record_group="notes")]
 
 
 # ---------- table output is unchanged ----------
@@ -143,7 +144,7 @@ def test_schema_list_json(env, record):
 
 def test_schema_list_csv_booleans(env, record):
     service.add_record(
-        project=_PROJECT, record_group="plain", content="x", file_path=None, fields={},
+        project=Ref("project", _PROJECT), record_group="plain", content="x", file_path=None, fields={},
         created_at=200,
     )
     assert _out(_run(env, "schema", "list", "--format", "csv")) == (
@@ -207,7 +208,7 @@ def test_unregistered_field_on_update(env, record):
 
 def test_unregistered_field_on_group_without_fields(env):
     service.add_record(
-        project=_PROJECT, record_group="notes", content="x", file_path=None, fields={},
+        project=Ref("project", _PROJECT), record_group="notes", content="x", file_path=None, fields={},
     )
     assert _fails(_add_fields(env, "notes", "recipient=bob"))[1] == "registered fields: (none)"
 
@@ -247,7 +248,7 @@ def test_mistyped_group_is_reported_and_not_created(env, record):
         "group 'noets' does not exist; existing groups: notes",
         f"see: ccst pdata schema list --project project:{_PROJECT}",
     ]
-    assert [g["record_group"] for g in service.schema_list(project=_PROJECT)] == ["notes"]
+    assert [g["record_group"] for g in service.schema_list(project=Ref("project", _PROJECT))] == ["notes"]
 
 
 def test_field_on_first_record_of_an_empty_store(env):

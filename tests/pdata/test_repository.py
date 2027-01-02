@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from cc_session_tools.lib.pdata import ids, repository
+from cc_session_tools.lib.refs import Ref
 
 
 def test_connect_creates_records_and_record_group_fields_tables(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         tables = {
             r["name"]
@@ -30,8 +31,8 @@ def test_connect_creates_records_and_record_group_fields_tables(monkeypatch, tmp
 
 def test_connect_is_idempotent(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    repository.connect("testproj").close()
-    conn = repository.connect("testproj")  # must not raise on re-run
+    repository.connect(Ref("project", "testproj")).close()
+    conn = repository.connect(Ref("project", "testproj"))  # must not raise on re-run
     conn.close()
 
 
@@ -39,12 +40,12 @@ def test_connect_rejects_unsafe_project_name(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     import pytest
     with pytest.raises(ValueError, match="project"):
-        repository.connect("../escape")
+        repository.connect(Ref("project", "../escape"))
 
 
 def test_insert_base_record_then_get_by_id(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         record_id = repository.insert_base_record(
             conn, record_group="ccst-ideas", content="an idea", file_path=None,
@@ -66,8 +67,8 @@ def test_insert_base_record_then_get_by_id(monkeypatch, tmp_path):
 
 def test_insert_base_record_uses_a_given_record_id(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    given = ids.deterministic_record_id("testproj", "k")
-    conn = repository.connect("testproj")
+    given = ids.deterministic_record_id(Ref("project", "testproj"), "k")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         record_id = repository.insert_base_record(
             conn, record_group="ccst-ideas", content="x", file_path=None,
@@ -81,7 +82,7 @@ def test_insert_base_record_uses_a_given_record_id(monkeypatch, tmp_path):
 
 def test_has_any_records_is_false_for_an_empty_schema_only_db(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         assert repository.has_any_records(conn) is False
     finally:
@@ -90,7 +91,7 @@ def test_has_any_records_is_false_for_an_empty_schema_only_db(monkeypatch, tmp_p
 
 def test_has_any_records_is_true_for_a_live_row(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -109,7 +110,7 @@ def test_has_any_records_is_false_when_every_row_is_soft_deleted(monkeypatch, tm
     count those as real content, or a failed write would permanently block adopt-from-dump on
     that exact machine."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             record_id = repository.insert_base_record(
@@ -126,7 +127,7 @@ def test_has_any_records_is_false_when_every_row_is_soft_deleted(monkeypatch, tm
 
 def test_get_base_record_returns_none_for_missing_id(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         assert repository.get_base_record(conn, 999) is None
     finally:
@@ -135,7 +136,7 @@ def test_get_base_record_returns_none_for_missing_id(monkeypatch, tmp_path):
 
 def test_ensure_extension_table_creates_table_with_record_id_pk(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.ensure_extension_table(conn, "key-events")
@@ -151,7 +152,7 @@ def test_ensure_extension_table_creates_table_with_record_id_pk(monkeypatch, tmp
 
 def test_ensure_extension_table_is_idempotent(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.ensure_extension_table(conn, "key-events")
@@ -163,7 +164,7 @@ def test_ensure_extension_table_is_idempotent(monkeypatch, tmp_path):
 
 def test_add_extension_column_creates_typed_column(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -175,7 +176,7 @@ def test_add_extension_column_creates_typed_column(monkeypatch, tmp_path):
 
 def test_add_extension_column_with_default(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "is_read", "INTEGER", default=0)
@@ -196,7 +197,7 @@ def test_add_extension_column_with_default(monkeypatch, tmp_path):
 
 def test_add_extension_column_is_idempotent_noop_if_column_exists(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -216,7 +217,7 @@ def test_add_extension_column_rejects_type_change_on_existing_field(monkeypatch,
     import pytest
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -234,7 +235,7 @@ def test_add_extension_column_same_type_rerun_still_a_noop(monkeypatch, tmp_path
     """Rerunning with the SAME sql_type must remain a safe no-op - only an actual type
     change is rejected."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             added_first = repository.add_extension_column(
@@ -253,7 +254,7 @@ def test_add_extension_column_same_type_rerun_still_a_noop(monkeypatch, tmp_path
 def test_add_extension_column_rejects_bad_type(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     import pytest
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with pytest.raises(ValueError, match="type"):
             with repository._immediate(conn):
@@ -267,7 +268,7 @@ def test_add_extension_column_with_text_default_escapes_quotes(monkeypatch, tmp_
     DEFAULT ? is not valid SQLite (confirmed: raises OperationalError), so the default must be
     embedded as an escaped literal instead."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(
@@ -289,7 +290,7 @@ def test_add_extension_column_with_text_default_escapes_quotes(monkeypatch, tmp_
 def test_add_extension_column_with_invalid_integer_default_raises(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     import pytest
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with pytest.raises(ValueError, match="INTEGER"):
             with repository._immediate(conn):
@@ -305,7 +306,7 @@ def test_ensure_extension_table_backfills_rows_that_predate_it(monkeypatch, tmp_
     before its first schema add-field call must still get an ext row for each of those rows —
     otherwise a later `update --field` on one of them silently updates zero rows."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             pre_existing_id = repository.insert_base_record(
@@ -331,7 +332,7 @@ def test_ensure_extension_table_backfills_rows_that_predate_it(monkeypatch, tmp_
 
 def test_upsert_field_description(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.upsert_field_description(
@@ -363,7 +364,7 @@ def test_upsert_field_description(monkeypatch, tmp_path):
 
 def test_list_record_groups_returns_counts_and_ext_flag(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -391,7 +392,7 @@ def test_list_record_groups_returns_counts_and_ext_flag(monkeypatch, tmp_path):
 
 def test_list_record_groups_excludes_soft_deleted_from_row_count(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(
@@ -407,7 +408,7 @@ def test_list_record_groups_excludes_soft_deleted_from_row_count(monkeypatch, tm
 
 def test_insert_extension_row(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -428,7 +429,7 @@ def test_insert_extension_row(monkeypatch, tmp_path):
 
 def test_insert_extension_row_with_no_fields_still_creates_row(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -448,7 +449,7 @@ def test_insert_extension_row_with_no_fields_still_creates_row(monkeypatch, tmp_
 
 def test_list_base_records_filters_by_group_since_until(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(conn, record_group="a", content="1",
@@ -478,7 +479,7 @@ def test_list_base_records_filters_by_group_since_until(monkeypatch, tmp_path):
 
 def test_list_base_records_excludes_deleted_unless_asked(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="1",
@@ -496,7 +497,7 @@ def test_list_base_records_excludes_deleted_unless_asked(monkeypatch, tmp_path):
 
 def test_query_records_filters_on_base_and_extension_columns(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sent_at", "INTEGER", default=None)
@@ -525,7 +526,7 @@ def test_query_records_filters_on_base_and_extension_columns(monkeypatch, tmp_pa
 def test_query_records_rejects_unknown_field(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     import pytest
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(conn, record_group="key-events", content="a",
@@ -541,7 +542,7 @@ def test_query_records_rejects_unknown_field(monkeypatch, tmp_path):
 
 def test_update_base_record_succeeds_with_correct_version(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="old",
@@ -562,7 +563,7 @@ def test_update_base_record_succeeds_with_correct_version(monkeypatch, tmp_path)
 
 def test_update_base_record_returns_false_on_version_mismatch(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="old",
@@ -585,7 +586,7 @@ def test_update_base_record_with_content_none_preserves_existing_file_path(monke
     column value untouched, not overwrite it with NULL — a content-only or file-only update is
     the normal case per spec §4.2's content+file_path record shape."""
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(
@@ -608,7 +609,7 @@ def test_update_base_record_with_content_none_preserves_existing_file_path(monke
 
 def test_update_extension_row(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(conn, "key-events", "sender", "TEXT", default=None)
@@ -625,7 +626,7 @@ def test_update_extension_row(monkeypatch, tmp_path):
 
 def test_soft_delete_sets_deleted_at_with_version_check(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="x",
@@ -642,7 +643,7 @@ def test_soft_delete_sets_deleted_at_with_version_check(monkeypatch, tmp_path):
 
 def test_soft_delete_returns_false_on_version_mismatch(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="x",
@@ -658,7 +659,7 @@ def test_soft_delete_returns_false_on_version_mismatch(monkeypatch, tmp_path):
 
 def test_restore_clears_deleted_at(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             rid = repository.insert_base_record(conn, record_group="a", content="x",
@@ -676,7 +677,7 @@ def test_restore_clears_deleted_at(monkeypatch, tmp_path):
 
 def test_list_record_groups_includes_a_group_with_only_an_extension_table(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         with repository._immediate(conn):
             repository.add_extension_column(

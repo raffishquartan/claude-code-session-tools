@@ -26,17 +26,17 @@ def base_env(tmp_path):
 
 
 def test_pdata_verify_clean_project_exits_zero(base_env):
-    _run(base_env, "pdata", "add", "--project", "demo", "--group", "ccst-ideas",
+    _run(base_env, "pdata", "add", "--project", "project:demo", "--group", "ccst-ideas",
          "--content", "an idea")
-    r = _run(base_env, "pdata", "verify", "--project", "demo")
+    r = _run(base_env, "pdata", "verify", "--project", "project:demo")
     assert r.returncode == 0, r.stderr
     assert "demo: OK" in r.stdout
 
 
 def test_pdata_verify_reports_issue_and_exits_one(base_env):
-    _run(base_env, "pdata", "add", "--project", "demo", "--group", "filings",
+    _run(base_env, "pdata", "add", "--project", "project:demo", "--group", "filings",
          "--content", "x", "--file", "missing.pdf")
-    r = _run(base_env, "pdata", "verify", "--project", "demo")
+    r = _run(base_env, "pdata", "verify", "--project", "project:demo")
     assert r.returncode == 1
     assert "FAIL" in r.stdout
 
@@ -52,9 +52,9 @@ def test_pdata_verify_all_default_is_one_line_summary_when_clean(base_env):
     output was "very long" (one line per project) even when every project is
     clean - --all-projects without --verbose must collapse that to a single
     confirming line, not print each project."""
-    _run(base_env, "pdata", "add", "--project", "alpha", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:alpha", "--group", "notes",
          "--content", "x")
-    _run(base_env, "pdata", "add", "--project", "beta", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:beta", "--group", "notes",
          "--content", "y")
     r = _run(base_env, "pdata", "verify", "--all-projects")
     assert r.returncode == 0, r.stderr
@@ -66,9 +66,9 @@ def test_pdata_verify_all_default_is_one_line_summary_when_clean(base_env):
 
 
 def test_pdata_verify_all_verbose_shows_full_per_project_listing(base_env):
-    _run(base_env, "pdata", "add", "--project", "alpha", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:alpha", "--group", "notes",
          "--content", "x")
-    _run(base_env, "pdata", "add", "--project", "beta", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:beta", "--group", "notes",
          "--content", "y")
     r = _run(base_env, "pdata", "verify", "--all-projects", "--verbose")
     assert r.returncode == 0, r.stderr
@@ -77,9 +77,9 @@ def test_pdata_verify_all_verbose_shows_full_per_project_listing(base_env):
 
 
 def test_pdata_verify_all_default_flags_issues_and_suggests_verbose(base_env):
-    _run(base_env, "pdata", "add", "--project", "alpha", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:alpha", "--group", "notes",
          "--content", "x")
-    _run(base_env, "pdata", "add", "--project", "broken", "--group", "filings",
+    _run(base_env, "pdata", "add", "--project", "project:broken", "--group", "filings",
          "--content", "x", "--file", "missing.pdf")
     r = _run(base_env, "pdata", "verify", "--all-projects")
     assert r.returncode == 1
@@ -91,9 +91,9 @@ def test_pdata_verify_all_default_flags_issues_and_suggests_verbose(base_env):
 def test_pdata_verify_single_project_is_unaffected_by_verbose_split(base_env):
     """--project is already just one project's worth of output - the compact/
     verbose split only applies to --all-projects."""
-    _run(base_env, "pdata", "add", "--project", "demo", "--group", "ccst-ideas",
+    _run(base_env, "pdata", "add", "--project", "project:demo", "--group", "ccst-ideas",
          "--content", "an idea")
-    r = _run(base_env, "pdata", "verify", "--project", "demo")
+    r = _run(base_env, "pdata", "verify", "--project", "project:demo")
     assert r.returncode == 0, r.stderr
     assert "demo: OK" in r.stdout
 
@@ -107,7 +107,7 @@ def test_pdata_verify_project_not_found_exits_two(base_env):
     """A --project name with no existing .db (typo, or genuinely never touched) must be
     reported as an error, never silently created and reported clean (run_verify()'s own
     ValueError, plan Decision 8's "2 for a CLI/validation error")."""
-    r = _run(base_env, "pdata", "verify", "--project", "never-touched-project")
+    r = _run(base_env, "pdata", "verify", "--project", "project:never-touched-project")
     assert r.returncode == 2
     assert "no data store" in r.stderr.lower()
 
@@ -117,11 +117,11 @@ def test_pdata_verify_all_crash_on_one_project_does_not_abort_the_sweep(base_env
     expected "no data store" ValueError (a corrupt .db, a transient race, a
     genuine bug) must not take the whole --all-projects sweep down silently -
     every other project still gets checked and reported."""
-    _run(base_env, "pdata", "add", "--project", "alpha", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:alpha", "--group", "notes",
          "--content", "x")
-    _run(base_env, "pdata", "add", "--project", "broken", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:broken", "--group", "notes",
          "--content", "y")
-    db_path = Path(base_env["CCST_PROJECT_DB_DIR"]) / "broken.db"
+    db_path = Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "broken.db"
     db_path.write_bytes(b"not a sqlite database")
 
     r = _run(base_env, "pdata", "verify", "--all-projects")
@@ -136,9 +136,9 @@ def test_pdata_verify_all_crash_diagnostic_rerun_happens_exactly_once(base_env):
     diagnostic rerun, never a retry loop - a persistently broken project (the
     corrupt-file case here) must report the rerun's own failure once and move
     on, not hang or retry indefinitely."""
-    _run(base_env, "pdata", "add", "--project", "broken", "--group", "notes",
+    _run(base_env, "pdata", "add", "--project", "project:broken", "--group", "notes",
          "--content", "y")
-    db_path = Path(base_env["CCST_PROJECT_DB_DIR"]) / "broken.db"
+    db_path = Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "broken.db"
     db_path.write_bytes(b"not a sqlite database")
 
     r = _run(base_env, "pdata", "verify", "--all-projects")

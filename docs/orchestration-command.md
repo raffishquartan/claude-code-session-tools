@@ -16,20 +16,20 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 
 | Command | What it does |
 | --- | --- |
-| `ccp [PROJECT]` | Start a session. Without a project, or with an unknown one, show the list and let you pick. `PROJECT` may be a unique prefix. |
+| `ccp [PROJECT]` | Start a session. Without a project, or with an unknown one, show the list and let you pick. |
 | `ccp --dry-run [PROJECT]` | Run every check of a start and print what would be launched; create and launch nothing. |
 | `ccp init PROJECT [--force]` | Write the default prompt. Never overwrites an edited file; `--force` replaces it after saving the old one. |
-| `ccp status` | One row per project: last orchestration session and prompt state. |
+| `ccp status` | Each unattended run under way, and one row per project: last orchestration session and prompt state. |
 | `ccp run PROJECT [--json] [--dry-run]` | Start an unattended run for the project's waiting messages and return at once. |
 | `ccp status PROJECT` | What waits, how the last run went, and the questions it left. |
 | `ccp status [PROJECT] --json` | The same for programs, for one project or all. |
 | `ccp stop PROJECT` | End the project's run. |
 
 `ccst orch ...` takes the same arguments. A project that is literally named `init`, `status`,
-`start`, `run` or `stop` is reached as `ccp start project:init`.
+`start`, `run` or `stop` is reached as `ccp project:init`.
 
-`PROJECT` is best written `project:<name>`, the exact name. Without `project:` it works too, and one line on stderr shows the
-command to use instead. `repo:<name>` is refused: `ccp` takes repos in a later release.
+`PROJECT` is `project:<name>`, the whole name, or the path of the project's folder. A name without `project:` is refused (exit 2) with the command to use
+instead. `repo:<name>` is refused: `ccp` takes repos in a later release.
 
 ## Setup
 
@@ -206,7 +206,7 @@ less than one run per day. Other variables of that program do not reach the run,
 `ccp run project:project-alpha --json` prints one object:
 
 ```json
-{"version": 1, "project": "project-alpha", "started": true, "notice": null, "reason": "started",
+{"version": 1, "project": "project:project-alpha", "started": true, "notice": null, "reason": "started",
  "run": {"session_id": "0b0e7c9e-...", "session": "20270105-project-alpha-run", "session_dir": "/home/alice/projects/project-alpha/cc-sessions/20270105-project-alpha-run",
          "status": "running", "started_at": "2027-01-05T09:00:00Z", "ended_at": null, "cost_usd": null, "detail": "", "summary": "",
          "questions": [], "messages": [{"id": "20270105T085900Z-1a2b", "outcome": "given", "note": ""}]}}
@@ -215,7 +215,8 @@ less than one run per day. Other variables of that program do not reach the run,
 - `reason`: `started`; `already-running` (`run` is the one that goes on, or `null` when it has just ended); `nothing-waiting`; `daily-limit`; `error`
   (with `error`, exit code 1 or 2).
 - The other reasons exit 0, so read `started`, not the exit code.
-- `ref`, `kind` and `name` say which project it is, as `project:<name>`, `project` and the name. They are `null` when none was found.
+- `project` and `ref` are the qualified name, `kind` is `project` and `name` the plain name. For a name without its kind, `project` is the text as it was
+  given and the others are `null`.
 - `--dry-run` always prints JSON, with the reason `dry-run` and, in place of `run`: `would` (the reason a start would give), `messages` (ids),
   `session_dir`, `limits` and `command`.
 - `notice`: text to show the user, or `null`. At present only that a draft prompt waits for review.
@@ -224,8 +225,8 @@ less than one run per day. Other variables of that program do not reach the run,
 
 | Field | Meaning |
 | --- | --- |
-| `project` | Its name |
-| `ref`, `kind`, `name` | `project:<name>`, `project` and the name |
+| `project`, `ref` | `project:<name>` |
+| `kind`, `name` | `project` and the plain name |
 | `running` | Whether a run goes on |
 | `messages_waiting` | Messages that runs can take; one run gets 20 at most |
 | `messages_for_user` | Messages that wait for you |
@@ -256,9 +257,11 @@ argument errors with `usage:`.
 | --- | --- | --- |
 | `[CST-ROOTS-CONFIG-ERROR]` | `CLAUDE_SESSION_TOOLS_PROJ_ROOT` unset, missing or a file | Set it to your projects directory (README, "Tell CCST where your projects live"). |
 | `has no projects` | The root holds no folder `ccd` accepts | Create a project folder with a lower-case dashed name. |
-| `is not a project` | Unknown name; also upper case, a path, a symlink out of the root or to another project, or shell characters | Pick from the list shown; the message names close names and where a link resolves. Names are lower-case. |
-| `takes repos in a later release` | `repo:<name>`, or a name that only a repo has | Start a normal session in the repo with `ccd`. |
-| `matches more than one project` | The prefix fits several projects | Type more of the name or pick by number. |
+| `is not a project` | Unknown name or only a part of one; also upper case, or a symlink out of the root or to another project | Pick from the list shown; the message names close names and where a link resolves. Names are lower-case. |
+| `takes repos in a later release` | `repo:<name>`, or a project name that only a repo has | Start a normal session in the repo with `ccd`. |
+| `does not say which kind it is` | The name has no `project:` (exit 2) | Use the command that the message prints. |
+| `names no project and no repo` | Shell characters, a `/` in the name or a relative path (exit 2) | Write `project:<name>`, or a path that starts with `/` or `~`. |
+| `is in no project and no repo` | The path is not inside a folder of a root (exit 2) | Give the path of the project's folder. |
 | `pick a project by name` | A choice is needed and there is no terminal (exit 2) | Name the project: `ccp project:project-alpha`. |
 | `no valid answer` | Three unrecognised answers at the list (exit 2) | Run again and type a number, a name or `q`. |
 | `init needs a project name` | `ccp init` without a project (exit 2) | `ccp init project:project-alpha`. `init` takes the exact name. |
@@ -281,4 +284,4 @@ argument errors with `usage:`.
 | `check of its tool calls cannot be loaded` | Python finds this package only in your user folder, which a run leaves out for safety | Install it with `uv tool install` or `pipx`. |
 | `message or run store` | `ccmsg.db` or `ccp-runs.db` is locked or damaged | Try again; `ccst doctor` checks the stores. |
 | `unattended run` (from `ccmsg` or `ccst pdata`) | A run asked for something it may not do | Nothing to fix: the message stays open for you. |
-| `unrecognized arguments` | A typo or an extra argument (exit 2), for example `ccp status project-alpha project-bravo` | See `ccp --help`. |
+| `unrecognized arguments` | A typo or an extra argument (exit 2), for example `ccp status project:project-alpha project:project-bravo` | See `ccp --help`. |

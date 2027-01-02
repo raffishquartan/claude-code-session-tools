@@ -13,6 +13,7 @@ from cc_session_tools.lib.pdata import (
     repository,
     service,
 )
+from cc_session_tools.lib.refs import Ref
 
 
 def _env(monkeypatch, tmp_path):
@@ -24,9 +25,9 @@ def test_dry_run_reports_row_count_and_no_extension_table(monkeypatch, tmp_path)
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
 
-    plan = rename_group.dry_run(project="demo", project_root=project_root, old="old-name", new="new-name")
+    plan = rename_group.dry_run(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert plan.row_count == 1
     assert plan.has_extension_table is False
@@ -39,36 +40,36 @@ def test_dry_run_rejects_unknown_old_group(monkeypatch, tmp_path):
     project_root.mkdir(parents=True)
 
     with pytest.raises(ValueError, match="no such record_group"):
-        rename_group.dry_run(project="demo", project_root=project_root, old="nope", new="new-name")
+        rename_group.dry_run(project=Ref("project", "demo"), project_root=project_root, old="nope", new="new-name")
 
 
 def test_dry_run_rejects_new_group_that_already_has_rows(monkeypatch, tmp_path):
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
-    service.add_record(project="demo", record_group="new-name", content="y", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="new-name", content="y", file_path=None, fields={})
 
     with pytest.raises(ValueError, match="already exists"):
-        rename_group.dry_run(project="demo", project_root=project_root, old="old-name", new="new-name")
+        rename_group.dry_run(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
 
 def test_dry_run_rejects_same_old_and_new(monkeypatch, tmp_path):
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
 
     with pytest.raises(ValueError, match="are the same record_group"):
-        rename_group.dry_run(project="demo", project_root=project_root, old="old-name", new="old-name")
+        rename_group.dry_run(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="old-name")
 
 
 def test_dry_run_finds_matching_manifest_entries(monkeypatch, tmp_path):
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
-    m = manifest.Manifest(project="demo", entries=[
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
+    m = manifest.Manifest(project=Ref("project", "demo"), entries=[
         manifest.ManifestEntry(
             path="receipts.csv", classification="db-owned", record_group="old-name",
             strategy="csv-rows",
@@ -77,7 +78,7 @@ def test_dry_run_finds_matching_manifest_entries(monkeypatch, tmp_path):
     ])
     manifest.save(m, project_root / init_paths.PROPOSAL_FILENAME)
 
-    plan = rename_group.dry_run(project="demo", project_root=project_root, old="old-name", new="new-name")
+    plan = rename_group.dry_run(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert plan.manifest_entry_paths == ["receipts.csv"]
 
@@ -87,20 +88,20 @@ def test_write_renames_records_and_extension_table(monkeypatch, tmp_path):
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
     record = service.add_record(
-        project="demo", record_group="old-name", content="x", file_path=None, fields={},
+        project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={},
     )
     service.schema_add_field(
-        project="demo", record_group="old-name", field_name="amount", sql_type="TEXT",
+        project=Ref("project", "demo"), record_group="old-name", field_name="amount", sql_type="TEXT",
         description="an amount field", default=None,
     )
 
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert result.failure is None
     assert result.backup_path is not None
     assert result.backup_path.exists()
 
-    conn = repository.connect("demo")
+    conn = repository.connect(Ref("project", "demo"))
     try:
         assert conn.execute(
             "SELECT COUNT(*) FROM records WHERE record_group='old-name'"
@@ -119,7 +120,7 @@ def test_write_renames_records_and_extension_table(monkeypatch, tmp_path):
     finally:
         conn.close()
 
-    updated = service.get_record(project="demo", record_id=record.id)
+    updated = service.get_record(project=Ref("project", "demo"), record_id=record.id)
     assert updated is not None
     assert updated.record_group == "new-name"
 
@@ -128,9 +129,9 @@ def test_write_updates_matching_manifest_entries_only(monkeypatch, tmp_path):
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
     proposal_path = project_root / init_paths.PROPOSAL_FILENAME
-    m = manifest.Manifest(project="demo", entries=[
+    m = manifest.Manifest(project=Ref("project", "demo"), entries=[
         manifest.ManifestEntry(
             path="receipts.csv", classification="db-owned", record_group="old-name",
             strategy="csv-rows",
@@ -142,7 +143,7 @@ def test_write_updates_matching_manifest_entries_only(monkeypatch, tmp_path):
     ])
     manifest.save(m, proposal_path)
 
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert result.failure is None
     reloaded = manifest.load(proposal_path)
@@ -155,9 +156,9 @@ def test_write_is_a_noop_on_disk_when_project_was_never_migrated(monkeypatch, tm
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
 
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert result.failure is None
     assert not (project_root / init_paths.PROPOSAL_FILENAME).exists()
@@ -176,13 +177,13 @@ def test_backup_holds_only_the_database_and_the_manifest(monkeypatch, tmp_path, 
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
     (project_root / "large-unrelated-file").write_text("x")
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
     expected = ["_pdata-db/demo.db"]
     if manifest_name is not None:
-        manifest.save(manifest.Manifest(project="demo", entries=[]), project_root / manifest_name)
+        manifest.save(manifest.Manifest(project=Ref("project", "demo"), entries=[]), project_root / manifest_name)
         expected.append(f"demo/{manifest_name}")
 
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert _backup_members(result.backup_path) == sorted(expected)
     assert result.backup_path.name.startswith("demo-partial-")
@@ -192,12 +193,12 @@ def test_backup_saves_the_contents_of_a_symlinked_manifest(monkeypatch, tmp_path
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
     target = tmp_path / "elsewhere.json"
-    manifest.save(manifest.Manifest(project="demo", entries=[]), target)
+    manifest.save(manifest.Manifest(project=Ref("project", "demo"), entries=[]), target)
     (project_root / init_paths.PROPOSAL_FILENAME).symlink_to(target)
 
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     with tarfile.open(result.backup_path) as tar:
         assert tar.getmember(f"demo/{init_paths.PROPOSAL_FILENAME}").isfile()
@@ -207,14 +208,14 @@ def test_failed_backup_renames_nothing(monkeypatch, tmp_path):
     _env(monkeypatch, tmp_path)
     project_root = tmp_path / "projects" / "demo"
     project_root.mkdir(parents=True)
-    service.add_record(project="demo", record_group="old-name", content="x", file_path=None, fields={})
+    service.add_record(project=Ref("project", "demo"), record_group="old-name", content="x", file_path=None, fields={})
 
     def fail(**_kwargs):
         raise backup.BackupError("disk full")
 
     monkeypatch.setattr(backup, "create_backup", fail)
-    result = rename_group.write(project="demo", project_root=project_root, old="old-name", new="new-name")
+    result = rename_group.write(project=Ref("project", "demo"), project_root=project_root, old="old-name", new="new-name")
 
     assert result.failure is not None
     assert result.failure.reasons == ["disk full"]
-    assert [g["record_group"] for g in service.schema_list(project="demo")] == ["old-name"]
+    assert [g["record_group"] for g in service.schema_list(project=Ref("project", "demo"))] == ["old-name"]

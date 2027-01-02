@@ -46,7 +46,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock_store,
     verify,
 )
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ class GroupCount:
 
 @dataclass(frozen=True, slots=True)
 class MigrationPlan:
-    project: str
+    project: Ref
     db_path: Path
     path: MigrationPath
     group_counts: tuple[GroupCount, ...]
@@ -111,7 +111,7 @@ class MigrationPlan:
 
 @dataclass(frozen=True, slots=True)
 class MigrationResult:
-    project: str
+    project: Ref
     outcome: Outcome
     plan: MigrationPlan | None = None
     messages: tuple[str, ...] = ()
@@ -127,7 +127,7 @@ _STEP_MARKER: Final = f"record the {formats.UUID_IDS_MIGRATION} marker"
 _STEP_PUBLISH: Final = "publish the format 4 dump"
 
 
-def migrate_project(project: str, *, write: bool) -> MigrationResult:
+def migrate_project(project: Ref, *, write: bool) -> MigrationResult:
     """Plan and, with `write`, perform the migration of `project`. Raises ValueError for an
     invalid project name and formats.UnknownPdataFormatError for a database of no known
     format; every other outcome is reported in the result."""
@@ -156,7 +156,7 @@ def migrate_project(project: str, *, write: bool) -> MigrationResult:
 
 
 def _plan(
-    project: str, *, db_path: Path, project_root: Path, published: dump.DumpInfo,
+    project: Ref, *, db_path: Path, project_root: Path, published: dump.DumpInfo,
 ) -> MigrationPlan:
     conn = db.connect(db_path, readonly=True)
     try:
@@ -193,16 +193,16 @@ def _plan(
     )
 
 
-def _reinstall_recipe(project: str) -> str:
+def _reinstall_recipe(project: Ref) -> str:
     """The way back to a converged format 3 state once ccst 4.x is installed (design D6c)."""
     return (
         f"swap to {formats.LAST_FORMAT3_RELEASE} ({formats.swap_to_format3_instructions()}), run "
         f"`ccst pdata sync-check --project {formats.format3_project_arg(project)}` until it reports \"unchanged\", then swap back "
-        f"and re-run `{formats.MIGRATE_COMMAND} --project {project_arg(project)}`"
+        f"and re-run `{formats.MIGRATE_COMMAND} --project {project.quoted}`"
     )
 
 
-def _converged_precondition(project: str, *, project_root: Path) -> Precondition:
+def _converged_precondition(project: Ref, *, project_root: Path) -> Precondition:
     name = "converged with the published format 3 dump"
     status = sync_check.format3_status(project, project_root=project_root)
     if status is sync_check.Format3Status.UNCHANGED:
@@ -237,14 +237,14 @@ def _converged_precondition(project: str, *, project_root: Path) -> Precondition
     return Precondition(name, False, remedies[status])
 
 
-def _reentry_explanation(project: str) -> str:
+def _reentry_explanation(project: Ref) -> str:
     return (
         f"another machine already migrated {project} and published the format 4 dump, from a "
         "format 3 state this database is not in: this database has format 3 changes that "
         "lineage never saw, so it cannot be migrated to match it. Nothing was changed. To "
         "adopt the format 4 data, move this database, and any -wal and -shm files beside it, out "
         f"of the project-db directory (keep them to copy from), run `ccst pdata rehydrate "
-        f"--project {project_arg(project)}` so the project starts from the format 4 dump, then re-enter the "
+        f"--project {project.quoted}` so the project starts from the format 4 dump, then re-enter the "
         "missing changes by hand. Session-output rows "
         "need no re-entry: the reconcile job re-derives them. See "
         f"{formats.RUNBOOK_PATH} (troubleshooting: lineage mismatch)"
@@ -252,14 +252,14 @@ def _reentry_explanation(project: str) -> str:
 
 
 def _adopt_preconditions(
-    project: str, *, project_root: Path, published: dump.DumpInfo, vector: dict[str, int],
+    project: Ref, *, project_root: Path, published: dump.DumpInfo, vector: dict[str, int],
     old_ids: list[int],
 ) -> list[Precondition]:
     if not published.checksum_valid:
         return [Precondition(
             "the published format 4 dump is readable", False,
             "the format 4 dump fails its checksum; republish it from a migrated machine "
-            f"(`ccst pdata dump --project {project_arg(project)} --force`), then re-run",
+            f"(`ccst pdata dump --project {project.quoted} --force`), then re-run",
         )]
     lineage = Precondition("this database is the format 3 state the format 4 dump came from", True)
     if published.migrated_from_format3_vector != vector:
@@ -275,7 +275,7 @@ def _adopt_preconditions(
     return [lineage, Precondition("the format 4 dump holds every record of this database", True)]
 
 
-def _ids_missing_from_dump(project: str, *, project_root: Path, old_ids: list[int]) -> list[int]:
+def _ids_missing_from_dump(project: Ref, *, project_root: Path, old_ids: list[int]) -> list[int]:
     """The integer ids whose mapped UUID is not a record in the published format 4 dump.
     Records are never hard-deleted, so a converged machine's mapped ids are all in the dump."""
     conn = sqlite3.connect(":memory:")
@@ -289,7 +289,7 @@ def _ids_missing_from_dump(project: str, *, project_root: Path, old_ids: list[in
     )
 
 
-def _folder_precondition(project: str, *, project_root: Path) -> Precondition:
+def _folder_precondition(project: Ref, *, project_root: Path) -> Precondition:
     """Publishing makes the project's folder, which must not happen for a store that an older version made for a repo."""
     no_folder = projects.no_folder(project)
     if no_folder is not None and no_folder.closed:
@@ -297,7 +297,7 @@ def _folder_precondition(project: str, *, project_root: Path) -> Precondition:
     if no_folder is not None:
         return Precondition(
             "the project has a folder", False,
-            f"there is no folder {project_root}, and repo:{project} has the name; if it is a project, make that folder first",
+            f"there is no folder {project_root}, and repo:{project.name} has the name; if it is a project, make that folder first",
         )
     return Precondition("the project has a folder, or its name is free", True)
 
@@ -406,8 +406,8 @@ def _take_backup(plan: MigrationPlan) -> Path:
     """Back up the database into migration-backups/ and check the copy is a readable format 3
     database with the planned row counts. Raises MigrationFailedError if it is not."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup_path = plan.db_path.parent / BACKUP_DIR_NAME / (
-        f"pdata-{plan.project}-pre-{formats.FORMAT4_RELEASE}-{stamp}.db"
+    backup_path = store.project_db_dir() / BACKUP_DIR_NAME / (
+        f"pdata-{plan.project.name}-pre-{formats.FORMAT4_RELEASE}-{stamp}.db"
     )
     db.backup_to(plan.db_path, backup_path)
     conn = db.connect(backup_path, readonly=True)
@@ -632,7 +632,7 @@ def _check_converted(plan: MigrationPlan) -> None:
 
 
 def _known_fail_issues(
-    project: str, db_path: Path, *, include_row_count_parity: bool,
+    project: Ref, db_path: Path, *, include_row_count_parity: bool,
 ) -> Counter[tuple[str, str | None]]:
     """FAIL-severity verify issues the database already has, by (check, record group), from the
     read-only checks. A verify FAIL after the rewrite fails the migration only when it is not one
@@ -648,7 +648,7 @@ def _known_fail_issues(
     return Counter((i.check, i.record_group) for i in issues if i.severity == "FAIL")
 
 
-def _verify_against(project: str, baseline: Counter[tuple[str, str | None]]) -> None:
+def _verify_against(project: Ref, baseline: Counter[tuple[str, str | None]]) -> None:
     summary = verify.run_verify(project=project, full=True)
     after = Counter(
         (i.check, i.record_group) for i in summary.issues if i.severity == "FAIL"
@@ -662,7 +662,7 @@ def _verify_against(project: str, baseline: Counter[tuple[str, str | None]]) -> 
         raise MigrationFailedError(f"verify failed after the rewrite: {'; '.join(messages)}")
 
 
-def _record_marker(project: str) -> None:
+def _record_marker(project: Ref) -> None:
     conn = repository.connect(project)
     try:
         db.record_migration(
@@ -672,7 +672,7 @@ def _record_marker(project: str) -> None:
         conn.close()
 
 
-def _publish(project: str, *, project_root: Path) -> str:
+def _publish(project: Ref, *, project_root: Path) -> str:
     machine_id = machine_identity.resolve().machine_id
     conn = repository.connect(project)
     try:
@@ -708,7 +708,8 @@ def _adopt(plan: MigrationPlan, *, project_root: Path) -> MigrationResult:
                 raise MigrationFailedError(f"{latest} does not hold a format 4 database")
         finally:
             conn.close()
-        replacement.replace(plan.db_path)
+        if not rehydrate.put_in_place(replacement, plan.project):
+            raise MigrationFailedError("another program is using or moving the store. Try again")
     except (OSError, sqlite3.Error, MigrationFailedError) as exc:
         replacement.unlink(missing_ok=True)
         return _failed(plan, backup_path=backup_path, error=exc, where=_unchanged(backup_path))
@@ -725,7 +726,7 @@ def _adopt(plan: MigrationPlan, *, project_root: Path) -> MigrationResult:
             where=(
                 f"the database holds the adopted format 4 data but its "
                 f"{formats.UUID_IDS_MIGRATION} marker is not recorded; re-run "
-                f"`{formats.MIGRATE_COMMAND} --project {project_arg(plan.project)} --write` to finish (the "
+                f"`{formats.MIGRATE_COMMAND} --project {plan.project.quoted} --write` to finish (the "
                 f"backup is {backup_path})"
             ),
         )
@@ -748,7 +749,7 @@ def _marker_recorded(db_path: Path) -> bool:
         conn.close()
 
 
-def _resume(project: str, *, db_path: Path, project_root: Path, write: bool) -> MigrationResult:
+def _resume(project: Ref, *, db_path: Path, project_root: Path, write: bool) -> MigrationResult:
     """A format 4 database: finish what an earlier run left undone, or report it done. A
     database converted by this command has a migration origin; when it has no marker the run
     stopped before verify, and when the format 4 dump is missing it stopped before publishing.
@@ -809,7 +810,7 @@ def _resume(project: str, *, db_path: Path, project_root: Path, write: bool) -> 
             plan, backup_path=None, error=exc,
             where=(
                 f"the steps finished before the failure are kept ({done}); re-run "
-                f"`{formats.MIGRATE_COMMAND} --project {project_arg(project)} --write` to finish"
+                f"`{formats.MIGRATE_COMMAND} --project {project.quoted} --write` to finish"
             ),
         )
     return MigrationResult(
@@ -865,7 +866,7 @@ def _render_plan(plan: MigrationPlan) -> list[str]:
             lines.append("  plan: adopt the published format 4 dump (another machine migrated "
                          "first); this database is backed up, then replaced by the dump's data")
         else:
-            lines.append(f"  plan: rewrite every id to uuid5(\"{plan.project}:<integer id>\"), "
+            lines.append(f"  plan: rewrite every id to uuid5(\"{plan.project.id_seed}:<integer id>\"), "
                          "back up, verify, record the marker, publish the format 4 dump")
         lines.append("  records per group (including soft-deleted):")
         lines.extend(
@@ -898,7 +899,7 @@ def _render_plan(plan: MigrationPlan) -> list[str]:
 _BANNER_RULE: Final = "#" * 78
 
 
-def install_banner(projects: Sequence[str]) -> list[str]:
+def install_banner(projects: Sequence[Ref]) -> list[str]:
     """The framed notice `install-everything.sh` prints when `projects` (the format 3 ones) is
     not empty; no lines when it is (design D6a)."""
     if not projects:

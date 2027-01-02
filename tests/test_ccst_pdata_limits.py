@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.pdata import service
+from cc_session_tools.lib.refs import Ref
 
 _PROJECT = "project-alpha"
 
@@ -22,7 +23,7 @@ def env(tmp_path, monkeypatch) -> dict[str, str]:
 
 def _add(content: str, created_at: int, group: str = "notes") -> None:
     service.add_record(
-        project=_PROJECT, record_group=group, content=content, file_path=None, fields={},
+        project=Ref("project", _PROJECT), record_group=group, content=content, file_path=None, fields={},
         created_at=created_at,
     )
 
@@ -64,8 +65,8 @@ def test_newest_applies_after_where(three_notes):
 
 
 def test_newest_skips_deleted_unless_asked(three_notes):
-    newest = service.list_records(project=_PROJECT, record_group="notes")[-1]
-    service.delete_record(project=_PROJECT, record_id=newest.id, expected_version=newest.version)
+    newest = service.list_records(project=Ref("project", _PROJECT), record_group="notes")[-1]
+    service.delete_record(project=Ref("project", _PROJECT), record_id=newest.id, expected_version=newest.version)
     assert _contents(_run(three_notes, *_LIST, "--newest", "1")) == ["second"]
     assert _contents(_run(three_notes, *_LIST, "--newest", "1", "--include-deleted")) == ["third"]
 

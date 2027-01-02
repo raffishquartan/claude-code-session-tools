@@ -40,7 +40,7 @@ SHALL NOT write a pointer file for any entry cut over in that run, and `ccst pda
 SHALL describe both the default-on pointer-file behavior and this opt-out flag.
 
 #### Scenario: A write run opts out of pointer files
-- **WHEN** `ccst pdata init --project <name> --write --leave-no-pointer-files` cuts over one or
+- **WHEN** `ccst pdata init --project project:<name> --write --leave-no-pointer-files` cuts over one or
   more `db-owned` entries
 - **THEN** no pointer file is created at any of those entries' original paths
 

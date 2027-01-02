@@ -15,8 +15,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
-from cc_session_tools.lib import db
-from cc_session_tools.lib.pdata import naming, repository, service, store
+from cc_session_tools.lib.pdata import naming, repository, service
+from cc_session_tools.lib.pm import standard
+from cc_session_tools.lib.refs import Ref
 
 _MATCH_FUNCTION = "pdata_search_match"
 _ELLIPSIS = "..."
@@ -40,7 +41,7 @@ class SearchRequest:
     """One search, as given on the command line. `fields` and `select` are None when the flag
     was not given; an empty tuple means the flag named nothing and is rejected."""
 
-    project: str
+    project: Ref
     groups: tuple[str, ...]
     text: str | None = None
     regex: str | None = None
@@ -63,7 +64,6 @@ class SearchRequest:
     until_day: date | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        store.validate_project_name(self.project)
         if not self.groups:
             raise ValueError("ccst pdata search needs at least one --group")
         for group in self.groups:
@@ -168,7 +168,7 @@ def _plan_groups(
     for group in request.groups:
         if group not in existing:
             raise ValueError(
-                f"unknown group {group!r} in project {request.project!r}; existing groups: "
+                f"unknown group {group!r} in {request.project}; existing groups: "
                 f"{', '.join(existing) or '(none)'}"
             )
     types = {group: _ext_types(conn, group) for group in request.groups}
@@ -328,10 +328,10 @@ def _count_matches(
 
 
 def run(request: SearchRequest) -> SearchResult:
-    if not store.db_path(request.project).exists():
-        raise ValueError(f"project {request.project!r} has no pdata store")
     # Read-only handle: repository.connect would run the schema DDL, a write.
-    conn = db.connect(store.db_path(request.project), readonly=True)
+    conn = standard.readonly(request.project)
+    if conn is None:
+        raise ValueError(f"{request.project} has no pdata store")
     try:
         if request.pattern is not None:
             conn.create_function(

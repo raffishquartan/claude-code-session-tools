@@ -13,7 +13,7 @@ A leading `~` SHALL be expanded.
 
 #### Scenario: Only the session root is set
 - **WHEN** `CLAUDE_SESSION_TOOLS_PROJ_ROOT` names a folder and `CCST_PROJECTS_ROOT` is not set
-- **THEN** `ccst pdata dump --project project-alpha` publishes to `project-alpha` inside that folder
+- **THEN** `ccst pdata dump --project project:project-alpha` publishes to `project-alpha` inside that folder
 
 #### Scenario: Both are set
 - **WHEN** both variables are set to different folders

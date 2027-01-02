@@ -214,7 +214,7 @@ def test_diff_from_bundled_names_every_differing_field():
 
 def test_diff_from_bundled_detects_a_changed_command():
     job = _job("pdata-verify-all")
-    spec = _spec_for(job, command=["ccst", "pdata", "verify", "--project", "x"])
+    spec = _spec_for(job, command=["ccst", "pdata", "verify", "--project", "project:x"])
     assert diff_from_bundled(spec, job) == ("command",)
 
 
@@ -244,13 +244,13 @@ def test_diff_from_bundled_detail_carries_every_differing_field_in_order():
 
 def test_diff_from_bundled_detail_renders_command_as_a_shell_line_not_a_tuple_repr():
     job = _job("pdata-verify-all")
-    spec = _spec_for(job, command=["ccst", "pdata", "verify", "--project", "x y"])
+    spec = _spec_for(job, command=["ccst", "pdata", "verify", "--project", "project:x y"])
     diffs = diff_from_bundled_detail(spec, job)
     assert len(diffs) == 1
     assert diffs[0].field == "command"
     assert diffs[0].bundled == "ccst pdata verify --all-projects"
     # shlex.join quotes the argument containing a space, unlike a bare join(" ")
-    assert diffs[0].current == "ccst pdata verify --project 'x y'"
+    assert diffs[0].current == "ccst pdata verify --project 'project:x y'"
 
 
 def test_diff_from_bundled_detail_is_the_single_source_diff_from_bundled_wraps():

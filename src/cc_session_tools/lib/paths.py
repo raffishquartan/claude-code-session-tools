@@ -44,7 +44,7 @@ def claude_live_sessions_dir() -> Path:
 
 
 def claude_tasks_dir() -> Path:
-    """Claude Code's task lists, ~/.claude/tasks (one directory per encoded
-    session-directory key). Resolved on each call so tests that redirect
-    Path.home() see their own."""
+    """Claude Code's task lists, ~/.claude/tasks (one directory per list id, see
+    lib/tasklist.py, or per encoded session-directory key). Resolved on each call so
+    tests that redirect Path.home() see their own."""
     return Path.home() / ".claude" / "tasks"

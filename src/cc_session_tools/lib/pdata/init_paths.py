@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from cc_session_tools.lib.pdata import backup, project_claude_md, store
+from cc_session_tools.lib.refs import Ref
 
 PROJECTS_ROOT_ENV = store.PROJECTS_ROOT_ENV
 # Permanent tool state, not a draft - a project's pdata classification/migration record. Named
@@ -61,7 +62,7 @@ def resolve_proposal_path(project_root: Path) -> Path:
     return new_path
 
 
-def project_root_exists_already(project: str, *, rehearse: Path | None) -> bool:
+def project_root_exists_already(project: Ref, *, rehearse: Path | None) -> bool:
     """Whether resolve_project_root's target directory exists BEFORE it is called - used to
     gate one-time new-project folder scaffolding (see init_service.dry_run, the first and only
     call site that ever creates a project's root). Must be called before
@@ -72,11 +73,10 @@ def project_root_exists_already(project: str, *, rehearse: Path | None) -> bool:
     rehearsal operates against a pre-populated sandbox copy, not project creation."""
     if rehearse is not None:
         return True
-    store.validate_project_name(project)
     return os.path.exists(store.project_root(project))
 
 
-def scaffold_new_project(project_root: Path, project: str) -> None:
+def scaffold_new_project(project_root: Path, project: Ref) -> None:
     """Create NEW_PROJECT_SCAFFOLD_DIRNAMES under project_root and, if absent, its starting
     CLAUDE.md. Idempotent (mkdir(exist_ok=True) per folder; an existing CLAUDE.md is never
     overwritten) - safe to call even if some or all already exist, though callers should gate
@@ -86,16 +86,15 @@ def scaffold_new_project(project_root: Path, project: str) -> None:
         (project_root / name).mkdir(parents=True, exist_ok=True)
     claude_md = project_root / "CLAUDE.md"
     if not claude_md.exists():
-        claude_md.write_bytes(project_claude_md.seed_text(project).encode("utf-8"))
+        claude_md.write_bytes(project_claude_md.seed_text(project.name).encode("utf-8"))
 
 
-def resolve_project_root(project: str, *, rehearse: Path | None) -> Path:
+def resolve_project_root(project: Ref, *, rehearse: Path | None) -> Path:
     """The directory ccst pdata init reads/writes files against: --rehearse's path
     when given (spec §7.1 step 0 — the copy already happened before this call), else
-    <projects_root>/<project>, created if this is a genuinely new project (spec:
+    <projects_root>/<name>, created if this is a genuinely new project (spec:
     "safe to run against an empty folder... also how a genuinely new project gets
     its .db")."""
-    store.validate_project_name(project)
     if rehearse is not None:
         return rehearse
     root = store.project_root(project)
@@ -106,7 +105,7 @@ def resolve_project_root(project: str, *, rehearse: Path | None) -> Path:
 @contextmanager
 def project_db_dir_override(rehearse: Path | None) -> Iterator[None]:
     """Redirect every service.py/repository.py call inside the `with` block to a
-    self-contained rehearsal .db instead of the real project-db/<project>.db, by
+    self-contained rehearsal .db instead of the real one, by
     reusing Plan A's own CCST_PROJECT_DB_DIR test seam (store.PROJECT_DB_DIR_ENV) —
     rehearsal touches zero Plan A code. No-op when rehearse is None."""
     if rehearse is None:

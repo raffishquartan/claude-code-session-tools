@@ -45,7 +45,7 @@ def test_the_guide_commands_run_as_written(tmp_path: Path, monkeypatch: pytest.M
     for words in commands:
         run(words)
 
-    status = run(shlex.split("ccst pm status --project project-alpha"))
+    status = run(shlex.split("ccst pm status --project project:project-alpha"))
     assert "adopted, 0 record(s) break the standard" in status
-    shown = run(shlex.split("ccst pm show WS-01 --project project-alpha"))
+    shown = run(shlex.split("ccst pm show WS-01 --project project:project-alpha"))
     assert "Chase Alex" in shown and "Draft the page list" in shown and "research-hosting" in shown

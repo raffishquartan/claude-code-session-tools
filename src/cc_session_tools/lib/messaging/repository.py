@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from cc_session_tools.lib import db
 from cc_session_tools.lib.messaging import store
+from cc_session_tools.lib.messaging.addressing import Address
 from cc_session_tools.lib.messaging.lock import AlreadyClaimedError
 from cc_session_tools.lib.messaging.message import Message
 
@@ -249,8 +250,8 @@ def pending_proposals(partitions: list[str]) -> list[Message]:
     return [_row_to_message(r) for r in rows]
 
 
-def unhandled_read(partitions: list[str], uuid: str, labels: tuple[str, ...]) -> list[Message]:
-    """Messages addressed to this session (``uuid``) or its project (any of ``labels``) that were
+def unhandled_read(partitions: list[str], uuid: str, address: Address) -> list[Message]:
+    """Messages addressed to this session (``uuid``) or its project (``address``) that were
     auto-read but never claimed or archived, oldest first. ``ccmsg claim`` (handled)
     or ``ccmsg archive`` (discarded) removes one from this set."""
     if not partitions:
@@ -261,17 +262,17 @@ def unhandled_read(partitions: list[str], uuid: str, labels: tuple[str, ...]) ->
         rows = conn.execute(
             f"SELECT * FROM messages WHERE to_location IN ({placeholders}) "
             "AND status='read' AND ((to_kind='session' AND to_value=?) "
-            f"OR (to_kind='project' AND to_value IN ({', '.join('?' for _ in labels)}))) ORDER BY id",
-            [*partitions, uuid, *labels],
+            "OR (to_kind='project' AND (to_value=? OR (to_value=? AND to_location=?)))) ORDER BY id",
+            [*partitions, uuid, address.label, address.bare, address.partition],
         ).fetchall()
     finally:
         conn.close()
     return [_row_to_message(r) for r in rows]
 
 
-def unread_for_recipient(partitions: list[str], uuid: str, labels: tuple[str, ...]) -> list[Message]:
+def unread_for_recipient(partitions: list[str], uuid: str, address: Address) -> list[Message]:
     """Messages still ``sent`` that are addressed to this session (``uuid``) or its project
-    (any of ``labels``), oldest first, regardless of any delivery cursor. A message gets here
+    (``address``), oldest first, regardless of any delivery cursor. A message gets here
     when it was restored by ``unarchive`` after the recipient's cursor had passed it."""
     if not partitions:
         return []
@@ -281,8 +282,8 @@ def unread_for_recipient(partitions: list[str], uuid: str, labels: tuple[str, ..
         rows = conn.execute(
             f"SELECT * FROM messages WHERE to_location IN ({placeholders}) "
             "AND status='sent' AND ((to_kind='session' AND to_value=?) "
-            f"OR (to_kind='project' AND to_value IN ({', '.join('?' for _ in labels)}))) ORDER BY id",
-            [*partitions, uuid, *labels],
+            "OR (to_kind='project' AND (to_value=? OR (to_value=? AND to_location=?)))) ORDER BY id",
+            [*partitions, uuid, address.label, address.bare, address.partition],
         ).fetchall()
     finally:
         conn.close()

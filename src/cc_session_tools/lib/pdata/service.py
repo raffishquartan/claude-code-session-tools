@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from cc_session_tools.lib import machine_identity
 from cc_session_tools.lib.pdata import naming, repository, store, vector_clock_store
 from cc_session_tools.lib.pm import standard
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 # op is deliberately \S+ here (not the literal alternation of valid ops) — matching only a
 # literal alternation would make an invalid op (e.g. "~=") fail to match the whole regex at all,
@@ -95,7 +95,7 @@ _BASE_COLUMN_ADVICE = {
 
 
 def _unregistered_fields_error(
-    conn: sqlite3.Connection, *, project: str, record_group: str, unregistered: set[str],
+    conn: sqlite3.Connection, *, project: Ref, record_group: str, unregistered: set[str],
 ) -> ValueError:
     """Name the unknown --field names, what is registered, and only advice that is safe to
     follow: `schema add-field` on a mistyped group would create that group for good."""
@@ -110,7 +110,7 @@ def _unregistered_fields_error(
             f"group {record_group!r} does not exist; existing groups: "
             f"{', '.join(groups) or '(none)'}"
         )
-        lines.append(f"see: ccst pdata schema list --project {project_arg(project)}")
+        lines.append(f"see: ccst pdata schema list --project {project.quoted}")
         return ValueError("\n".join(lines))
 
     registered = [
@@ -119,7 +119,7 @@ def _unregistered_fields_error(
         if column["source"] == "extension"
     ]
     lines.append(f"registered fields: {', '.join(registered) or '(none)'}")
-    lines.append(f"see: ccst pdata schema show --project {project_arg(project)} --group {record_group}")
+    lines.append(f"see: ccst pdata schema show --project {project.quoted} --group {record_group}")
     registrable = False
     for name in names:
         if name in naming.BASE_RECORD_COLUMNS:
@@ -136,7 +136,7 @@ def _unregistered_fields_error(
             registrable = True
     if registrable:
         lines.append(
-            f"register: ccst pdata schema add-field --project {project_arg(project)} "
+            f"register: ccst pdata schema add-field --project {project.quoted} "
             f"--group {record_group} --field NAME:TYPE"
         )
     return ValueError("\n".join(lines))
@@ -144,7 +144,7 @@ def _unregistered_fields_error(
 
 def add_record(
     *,
-    project: str,
+    project: Ref,
     record_group: str,
     content: str,
     file_path: str | None,
@@ -196,7 +196,7 @@ def add_record(
 
 
 def get_record(
-    *, project: str, record_id: str, include_deleted: bool = False,
+    *, project: Ref, record_id: str, include_deleted: bool = False,
 ) -> Record | None:
     conn = repository.connect(project)
     try:
@@ -227,7 +227,7 @@ def record_to_dict(record: Record) -> dict[str, object]:
     return d
 
 
-def record_columns(*, project: str, record_group: str) -> list[str]:
+def record_columns(*, project: Ref, record_group: str) -> list[str]:
     """The keys of record_to_dict for this group's records, known even when it has none."""
     return [
         *naming.BASE_RECORD_COLUMNS,
@@ -241,7 +241,7 @@ def record_columns(*, project: str, record_group: str) -> list[str]:
 
 def list_records(
     *,
-    project: str,
+    project: Ref,
     record_group: str,
     since: int | None = None,
     until: int | None = None,
@@ -273,7 +273,7 @@ def list_records(
 
 
 def query_records(
-    *, project: str, record_group: str, where: list[str], limit: int | None = None,
+    *, project: Ref, record_group: str, where: list[str], limit: int | None = None,
     include_deleted: bool = False,
     newest: bool = False,
 ) -> list[Record]:
@@ -302,7 +302,7 @@ def query_records(
 
 
 def count_list_records(
-    *, project: str, record_group: str, since: int | None = None, until: int | None = None,
+    *, project: Ref, record_group: str, since: int | None = None, until: int | None = None,
     include_deleted: bool = False,
 ) -> int:
     """How many records list_records would return with no limit."""
@@ -318,7 +318,7 @@ def count_list_records(
 
 
 def count_query_records(
-    *, project: str, record_group: str, where: list[str], include_deleted: bool = False,
+    *, project: Ref, record_group: str, where: list[str], include_deleted: bool = False,
 ) -> int:
     """How many records query_records would return with no limit."""
     naming.validate_record_group(record_group)
@@ -333,7 +333,7 @@ def count_query_records(
         conn.close()
 
 
-def find_records_by_file_path_prefix(*, project: str, prefix: str) -> list[Record]:
+def find_records_by_file_path_prefix(*, project: Ref, prefix: str) -> list[Record]:
     """Every active record across every record_group in this project whose file_path starts
     with prefix - used by lib/pdata/reorganize.py to find which rows need their file_path
     updated when a folder is split into a nested structure. Returns [] both when the project
@@ -409,7 +409,7 @@ class VersionConflictError(Exception):
 
 def update_record(
     *,
-    project: str,
+    project: Ref,
     record_id: str,
     expected_version: int,
     content: str | None,
@@ -513,7 +513,7 @@ def update_record(
 
 
 def delete_record(
-    *, project: str, record_id: str, expected_version: int, deleted_at: int | None = None,
+    *, project: Ref, record_id: str, expected_version: int, deleted_at: int | None = None,
 ) -> None:
     ts = deleted_at if deleted_at is not None else int(time.time())
     conn = repository.connect(project)
@@ -547,7 +547,7 @@ def delete_record(
         conn.close()
 
 
-def restore_record(*, project: str, record_id: str, restored_at: int | None = None) -> None:
+def restore_record(*, project: Ref, record_id: str, restored_at: int | None = None) -> None:
     ts = restored_at if restored_at is not None else int(time.time())
     conn = repository.connect(project)
     try:
@@ -569,7 +569,7 @@ def restore_record(*, project: str, record_id: str, restored_at: int | None = No
 
 def schema_add_field(
     *,
-    project: str,
+    project: Ref,
     record_group: str,
     field_name: str,
     sql_type: str,
@@ -601,7 +601,7 @@ def schema_add_field(
         conn.close()
 
 
-def schema_list(*, project: str) -> list[dict[str, object]]:
+def schema_list(*, project: Ref) -> list[dict[str, object]]:
     conn = repository.connect(project)
     try:
         return repository.list_record_groups(conn)
@@ -621,7 +621,7 @@ def _is_iso_date_value(value: str) -> bool:
 
 
 def date_field_warnings(
-    *, project: str, record_group: str, fields: Mapping[str, str | None],
+    *, project: Ref, record_group: str, fields: Mapping[str, str | None],
 ) -> list[str]:
     """One warning per value written to a date-like TEXT field that is not an ISO date form.
 
@@ -653,7 +653,7 @@ def date_field_warnings(
     return warnings
 
 
-def schema_show(*, project: str, record_group: str) -> list[dict[str, object]]:
+def schema_show(*, project: Ref, record_group: str) -> list[dict[str, object]]:
     naming.validate_record_group(record_group)
     conn = repository.connect(project)
     try:

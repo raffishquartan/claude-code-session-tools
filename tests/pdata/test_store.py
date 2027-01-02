@@ -4,50 +4,51 @@ import pytest
 
 from cc_session_tools.lib import roots
 from cc_session_tools.lib.pdata import init_paths, store
+from cc_session_tools.lib.refs import Ref
 
 
 def test_db_path_default_location(monkeypatch, tmp_path):
     monkeypatch.delenv(store.PROJECT_DB_DIR_ENV, raising=False)
     monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path))
-    assert store.db_path("gcd") == tmp_path / "project-db" / "gcd.db"
+    assert store.db_path(Ref("project", "gcd")) == tmp_path / "project-db" / "projects" / "gcd.db"
 
 
 def test_db_path_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv(store.PROJECT_DB_DIR_ENV, str(tmp_path / "custom"))
-    assert store.db_path("gcd") == tmp_path / "custom" / "gcd.db"
+    assert store.db_path(Ref("project", "gcd")) == tmp_path / "custom" / "projects" / "gcd.db"
 
 
 @pytest.mark.parametrize("bad_name", ["", ".", "..", "a/b", "../escape", "/abs"])
 def test_db_path_rejects_unsafe_project_names(bad_name):
-    with pytest.raises(ValueError, match="project"):
-        store.db_path(bad_name)
+    with pytest.raises(ValueError, match="not a valid name"):
+        store.db_path(Ref("project", bad_name))
 
 
 def test_db_path_accepts_normal_project_names():
     # Must not raise for ordinary project names (short, dashed, and common words).
     for name in ("gcd", "project-alpha", "project-bravo", "sandbox", "claude", "home"):
-        store.db_path(name)
+        store.db_path(Ref("project", name))
 
 
 def test_project_root_default_location(monkeypatch, tmp_path, mocker):
     monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
     mocker.patch("pathlib.Path.home", return_value=tmp_path)
-    assert store.project_root("gcd") == tmp_path / "cc" / "gcd"
+    assert store.project_root(Ref("project", "gcd")) == tmp_path / "cc" / "gcd"
 
 
 def test_project_root_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "custom"))
-    assert store.project_root("gcd") == tmp_path / "custom" / "gcd"
+    assert store.project_root(Ref("project", "gcd")) == tmp_path / "custom" / "gcd"
 
 
 def test_project_root_rejects_unsafe_project_names():
     with pytest.raises(ValueError, match="project"):
-        store.project_root("../escape")
+        store.project_root(Ref("project", "../escape"))
 
 
 def test_project_root_never_creates_the_directory(monkeypatch, tmp_path):
     monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path))
-    root = store.project_root("gcd")
+    root = store.project_root(Ref("project", "gcd"))
     assert root == tmp_path / "gcd"
     assert not root.exists()
 
@@ -67,7 +68,7 @@ def test_a_missing_session_root_is_kept_not_replaced_by_the_default(monkeypatch,
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv(store.PROJECTS_ROOT_ENV, raising=False)
     monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "not-mounted"))
-    assert store.project_root("project-alpha") == tmp_path / "not-mounted" / "project-alpha"
+    assert store.project_root(Ref("project", "project-alpha")) == tmp_path / "not-mounted" / "project-alpha"
 
 
 @pytest.mark.parametrize("name", [store.PROJECTS_ROOT_ENV, roots.PROJ_ROOT_ENV])
@@ -90,14 +91,14 @@ def test_a_project_only_in_the_default_folder_stays_there(monkeypatch, tmp_path,
     monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(tmp_path / "work"))
     old = tmp_path / "cc" / "project-alpha"
     old.mkdir(parents=True)
-    assert store.project_root("project-alpha") == old
+    assert store.project_root(Ref("project", "project-alpha")) == old
     new = tmp_path / "work" / "project-alpha"
     new.mkdir(parents=True)
-    assert store.project_root("project-alpha") == new
+    assert store.project_root(Ref("project", "project-alpha")) == new
 
 
 def test_the_override_never_looks_in_the_default_folder(monkeypatch, tmp_path, mocker):
     mocker.patch("pathlib.Path.home", return_value=tmp_path)
     (tmp_path / "cc" / "project-alpha").mkdir(parents=True)
     monkeypatch.setenv(store.PROJECTS_ROOT_ENV, str(tmp_path / "work"))
-    assert store.project_root("project-alpha") == tmp_path / "work" / "project-alpha"
+    assert store.project_root(Ref("project", "project-alpha")) == tmp_path / "work" / "project-alpha"

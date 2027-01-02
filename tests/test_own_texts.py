@@ -8,8 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from cc_session_tools.lib import claude_md_install, name_texts, projects
+from cc_session_tools.lib import claude_md_install, name_texts
 from cc_session_tools.lib.pdata import migrate_uuid
+from cc_session_tools.lib.refs import Ref
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -25,7 +26,7 @@ PRINTED_BY_CCP = ("<version>", "dry-run:")
 FOR_OLD_TOOL = ("Commands for the 3.x tool", "a fork. Run `ccst pdata sync-check", "with the 3.x tooling", "  differences, then `ccst pdata resolve", "Swap to the 3.x tool", "(swap to the 3.x tool)")
 _OPTION = re.compile(r"(?<![\w-])--(?:to-|from-)?project(?:=| +)[\"']?(?P<name>[^\s\"'`]+)")
 _CCP = re.compile(r"\b(?:ccp|ccst orch) (?:(?:init|run|stop|status|start) )?(?P<name>\{[^}]*\})")
-_MADE_BY = re.compile(r"\{[^{}]*(?:project_arg\(|\bref\b)[^{}]*\}")
+_MADE_BY = re.compile(r"\{[^{}]*(?:\.quoted|format3_project_arg\(|\bref\b)[^{}]*\}")
 
 
 def _bare(text: str) -> list[str]:
@@ -103,7 +104,7 @@ def _bare_in_lists(tree: ast.AST) -> list[int]:
     return [
         name.lineno for node in ast.walk(tree) if isinstance(node, ast.List) for option, name in zip(node.elts, node.elts[1:])
         if isinstance(option, ast.Constant) and option.value in name_texts.OPTIONS
-        and not ast.unparse(name).lstrip("f").strip("'\"").startswith(("project:", "repo:", "--"))
+        and not ast.unparse(name).lstrip("f").strip("'\"").startswith(("project:", "repo:", "--", "str("))
     ]
 
 
@@ -120,15 +121,15 @@ def test_argument_lists_in_the_code_give_no_bare_name() -> None:
 def test_the_reader_of_code_sees_bare_names() -> None:
     assert _bare_in_code("run ccst pm due --project {project}") == ["{project}"]
     assert _bare_in_code("see: ccp status {name}") == ["{name}"]
-    assert _bare_in_code("run ccst pm due --project {projects.project_arg(project)}, --project project:NAME") == []
+    assert _bare_in_code("run ccst pm due --project {project.quoted}, --project project:NAME") == []
 
 
 def test_a_printed_name_is_qualified_and_quoted() -> None:
-    assert projects.project_arg("project-alpha") == "project:project-alpha"
-    assert projects.project_arg("my project") == "'project:my project'"
+    assert Ref("project", "project-alpha").quoted == "project:project-alpha"
+    assert Ref("project", "my project").quoted == "'project:my project'"
 
 
 def test_commands_for_the_3x_version_stay_plain() -> None:
-    recipe = migrate_uuid._reinstall_recipe("project-alpha")
+    recipe = migrate_uuid._reinstall_recipe(Ref("project", "project-alpha"))
     assert "`ccst pdata sync-check --project project-alpha`" in recipe
     assert "`ccst pdata migrate-uuid --project project:project-alpha`" in recipe

@@ -6,7 +6,7 @@ A read-only view of what is overdue, due soon or unchecked across project record
 ## Requirements
 
 ### Requirement: Due items command
-`ccst pm due` SHALL take `--project NAME` or `--all-projects`, `--days N` (default 14) and
+`ccst pm due` SHALL take `--project project:NAME` or `--all-projects`, `--days N` (default 14) and
 `--format table|json`, list open `deadlines` records overdue or due within N days, count undated and
 rows with no or an unlisted state, and list stale workstreams. It SHALL change no record and create no store.
 

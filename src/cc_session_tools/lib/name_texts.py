@@ -13,7 +13,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 
 from cc_session_tools.lib.orch import VERBS
-from cc_session_tools.lib.projects import is_qualified
+from cc_session_tools.lib.refs import is_qualified
 
 OPTIONS = ("--project", "--to-project", "--from-project")
 TOOLS = ("ccst", "ccmsg", "ccp", "claude-code-usage")
