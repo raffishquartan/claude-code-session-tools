@@ -420,20 +420,20 @@ Keep it out of `~/.claude` and your shell rc files. Start from the value-free te
 
 ## Weekly project orchestration: `ccp`
 
-`ccp <project>` (also `ccst orch <project>`) starts a weekly orchestration session for one project.
+`ccp project:<project>` (also `ccst orch project:<project>`) starts a weekly orchestration session for one project.
 It changes into the project's directory and runs `ccd` there with the tag
 `<project>-orchestration` and a first message telling the session to read
 `<project>/prompts/orchestration.md` and run the `pm-do-project-weekly-orchestration` skill. The prompt
 file is the project's orchestration profile; each project edits its own copy.
 
 ```sh
-ccp init project-alpha     # optional: write the default prompt (never overwrites an edited one)
+ccp init project:project-alpha     # optional: write the default prompt (never overwrites an edited one)
 ccp status                 # per project: last orchestration session, prompt state
-ccp run project-alpha      # unattended: work through the project's waiting messages
-ccp status project-alpha   # what waits, and how the last run went (--json for programs)
-ccp stop project-alpha     # end the run
-ccp --dry-run project-alpha
-ccp project-alpha          # start; omit the name to pick from a list
+ccp run project:project-alpha      # unattended: work through the project's waiting messages
+ccp status project:project-alpha   # what waits, and how the last run went (--json for programs)
+ccp stop project:project-alpha     # end the run
+ccp --dry-run project:project-alpha
+ccp project:project-alpha          # start; omit the name to pick from a list
 ```
 
 The first session of a project reviews how the project already works and writes its orchestration prompt with you, then goes on with the orchestration.
@@ -982,7 +982,7 @@ This prevents mistakes and is not a firm control: git runs no commit hook for a 
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
 | `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits or pushes | reinstall or upgrade `ccst`, or remove the hook |
-| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks --repo NAME` if that repository's hook makes the check some other way |
+| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks --repo repo:NAME` if that repository's hook makes the check some other way |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 

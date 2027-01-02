@@ -54,7 +54,7 @@ folder-owned (`pm-project-layout-reference` §4, "Relationship to pdata": a proj
 pdata-migrated and still have a live `correspondence/` folder beside its `data/`). Cross-check each candidate
 against what was migrated before deciding it is stale, using whichever is available:
 
-- `ccst pdata list --project <name> --group <record_group>` for the groups you would expect;
+- `ccst pdata list --project project:<name> --group <record_group>` for the groups you would expect;
 - the project's `ccst-pdata-init-write.log`, for the record groups the migration created;
 - `<project-root>/.pdata-migrated/`, which holds every migrated file's original, unchanged
   content under its original relative path.
@@ -64,11 +64,11 @@ against what was migrated before deciding it is stale, using whichever is availa
 Rewrite each confirmed-stale reference to describe the pdata-backed store:
 
 - Replace the file path with the record_group(s) now holding that data, and the `ccst pdata`
-  command a reader would actually use: `ccst pdata list --project <name> --group <record_group>`
-  to browse, `ccst pdata get --project <name> --id <uuid>` for one record (ids are UUIDs, so
+  command a reader would actually use: `ccst pdata list --project project:<name> --group <record_group>`
+  to browse, `ccst pdata get --project project:<name> --id <uuid>` for one record (ids are UUIDs, so
   docs name the query that finds a record rather than quoting an id), `ccst pdata query
-  --project <name> --group <record_group> --where '<field> <op> <value>'` to filter, and
-  `ccst pdata search --project <name> --group <record_group> --text '<substring>'` to find
+  --project project:<name> --group <record_group> --where '<field> <op> <value>'` to filter, and
+  `ccst pdata search --project project:<name> --group <record_group> --text '<substring>'` to find
   records by text.
 - Write no fixed `--limit` into a read that must be complete: past that many records the newest
   drop off. For the latest records only, write `--newest N`.
@@ -96,7 +96,7 @@ criteria. Look specifically for:
 
 **Do not restructure anything here.** Note any drift in the final report as an observation, not an
 action taken. Reorganising is a separate, deliberate pass: the user runs `ccst pdata reorganize
---project <name> --folder <folder> --strategy by-year|by-year-month` (dry-run first, `--write` to
+--project project:<name> --folder <folder> --strategy by-year|by-year-month` (dry-run first, `--write` to
 apply) when they decide to act on it.
 
 ## Step 6 - Report

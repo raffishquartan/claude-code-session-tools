@@ -303,7 +303,7 @@ def test_session_start_fork_notifies_and_also_tells_the_live_session_immediately
     assert len(notified) == 1
     project, outcome, detail = notified[0]
     assert (project, outcome) == ("proj", "fork")
-    assert "ccst pdata resolve --project proj" in detail
+    assert "ccst pdata resolve --project project:proj" in detail
     assert message is not None
     assert detail in message
     assert "proj" in message
@@ -640,7 +640,7 @@ def test_session_start_on_a_format3_database_reports_a_pending_migration(
     assert message is not None
     assert message.startswith("[pdata-sync] proj: migration pending - ")
     assert "format 3" in message and "format 4" in message
-    assert "ccst pdata migrate-uuid --project proj" in message
+    assert "ccst pdata migrate-uuid --project project:proj" in message
     assert _project_files("proj") == before
     assert notified == []  # not a fork, not a conflict
 

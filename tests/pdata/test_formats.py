@@ -122,7 +122,7 @@ def test_projects_needing_migration_lists_only_format_3(db_dir):
 
 def test_legacy_format_message_names_the_command_and_runbook():
     message = formats.legacy_format_message("old")
-    assert "ccst pdata migrate-uuid --project old" in message
+    assert "ccst pdata migrate-uuid --project project:old" in message
     assert "docs/pdata-uuid-migration-runbook.md" in message
     assert "format 3" in message
 

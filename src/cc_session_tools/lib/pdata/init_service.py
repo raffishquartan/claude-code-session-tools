@@ -26,6 +26,7 @@ from cc_session_tools.lib.pdata import (
 )
 from cc_session_tools.lib.pdata.importers import ImportRow, count_source_rows, import_entry
 from cc_session_tools.lib.pdata.manifest import Manifest, ManifestEntry
+from cc_session_tools.lib.projects import project_arg
 
 
 @dataclass
@@ -62,12 +63,12 @@ def dry_run(*, project: str, rehearse: Path | None = None) -> DryRunResult:
             latest_path = dump.latest_path(project_root)
             published_at = _format_published_at(pending, latest_path)
             report = (
-                f"ccst pdata init --project {project}: a published sync dump already exists "
+                f"ccst pdata init --project {project_arg(project)}: a published sync dump already exists "
                 f"(from {pending.machine_id}, at {published_at}) and this machine has no local "
                 f"pdata content for this project yet.\n\n`--write` will adopt that dump directly "
                 f"(same mechanism as the ongoing sync trigger) instead of classifying/importing "
                 f"this machine's current flat files, which would create a second, disconnected "
-                f"history for this project.\n\nRun `ccst pdata init --project {project} --write` "
+                f"history for this project.\n\nRun `ccst pdata init --project {project_arg(project)} --write` "
                 f"to adopt it."
             )
             return DryRunResult(
@@ -409,7 +410,7 @@ def _pending_adoption(*, project: str, project_root: Path) -> dump.DumpInfo | No
     info = dump.read_latest(project_root)
     if not info.checksum_valid:
         raise ValueError(
-            f"ccst pdata init --project {project}: the existing sync dump at {latest_path} "
+            f"ccst pdata init --project {project_arg(project)}: the existing sync dump at {latest_path} "
             "failed its checksum check — refusing to silently fall through to a fresh "
             "classification/import, which would create a second, disconnected history for this "
             "project. Publish a fresh dump from a known-good machine (ccst pdata dump --force) "
@@ -435,7 +436,7 @@ def _format_mismatch_refusal(project: str, dump_format: int) -> str:
         project, local_format=formats.CURRENT_PDATA_FORMAT, dump_format=dump_format,
     )
     return (
-        f"ccst pdata init --project {project}: refusing to adopt the published sync dump - "
+        f"ccst pdata init --project {project_arg(project)}: refusing to adopt the published sync dump - "
         f"{detail}"
     )
 
@@ -477,7 +478,7 @@ def _adopt_from_dump(
     # false success this task exists to prevent.
     if result.outcome is not rehydrate.RehydrateOutcome.FAST_FORWARDED:
         raise ValueError(
-            f"ccst pdata init --project {project}: adopting the existing sync dump did not "
+            f"ccst pdata init --project {project_arg(project)}: adopting the existing sync dump did not "
             f"complete (rehydrate reported {result.outcome.value!r}, not fast_forwarded) — "
             "no local .db was created. Retry, or reconcile manually (ccst pdata resolve) once "
             "that command exists."
@@ -521,7 +522,7 @@ def write(
         if not proposal_path.exists():
             raise FileNotFoundError(
                 f"no classification proposal found at {proposal_path} — run "
-                f"'ccst pdata init --project {project}' (add --rehearse if rehearsing) first"
+                f"'ccst pdata init --project {project_arg(project)}' (add --rehearse if rehearsing) first"
             )
         m = manifest.load(proposal_path)
         _validate_no_conflicting_field_types(m)

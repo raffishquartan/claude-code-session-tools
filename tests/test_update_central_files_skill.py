@@ -12,7 +12,7 @@ SKILL = (
 )
 
 PHRASES = [
-    "ccst pdata schema list --project <project> --format json",
+    "ccst pdata schema list --project project:<project> --format json",
     "Excludes `session-output`",
     "every group that the cross-reference (Step 3) shows to be behind",
     "every other project file the cross-reference shows to be stale or incomplete",

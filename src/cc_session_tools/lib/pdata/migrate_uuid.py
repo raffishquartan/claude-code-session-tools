@@ -46,6 +46,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock_store,
     verify,
 )
+from cc_session_tools.lib.projects import project_arg
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +197,8 @@ def _reinstall_recipe(project: str) -> str:
     """The way back to a converged format 3 state once ccst 4.x is installed (design D6c)."""
     return (
         f"swap to {formats.LAST_FORMAT3_RELEASE} ({formats.swap_to_format3_instructions()}), run "
-        f"`ccst pdata sync-check --project {project}` until it reports \"unchanged\", then swap back "
-        f"and re-run `{formats.MIGRATE_COMMAND} --project {project}`"
+        f"`ccst pdata sync-check --project {formats.format3_project_arg(project)}` until it reports \"unchanged\", then swap back "
+        f"and re-run `{formats.MIGRATE_COMMAND} --project {project_arg(project)}`"
     )
 
 
@@ -224,13 +225,13 @@ def _converged_precondition(project: str, *, project_root: Path) -> Precondition
             "this database and the published format 3 dump have diverged (fork); the fork must "
             f"be resolved with the 3.x tooling first: swap to {formats.LAST_FORMAT3_RELEASE} "
             f"({formats.swap_to_format3_instructions()}), run `ccst "
-            f"pdata resolve --project {project}` and resolve every record, then `ccst pdata "
+            f"pdata resolve --project {formats.format3_project_arg(project)}` and resolve every record, then `ccst pdata "
             "sync-check` until it reports \"unchanged\", then swap back and re-run"
         ),
         sync_check.Format3Status.CHECKSUM_INVALID: (
             "the published format 3 dump fails its checksum; republish it from the machine with "
             f"good data using {formats.LAST_FORMAT3_RELEASE} ({formats.swap_to_format3_instructions()}; "
-            f"`ccst pdata dump --project {project} --force`), then re-run"
+            f"`ccst pdata dump --project {formats.format3_project_arg(project)} --force`), then re-run"
         ),
     }
     return Precondition(name, False, remedies[status])
@@ -243,7 +244,7 @@ def _reentry_explanation(project: str) -> str:
         "lineage never saw, so it cannot be migrated to match it. Nothing was changed. To "
         "adopt the format 4 data, move this database, and any -wal and -shm files beside it, out "
         f"of the project-db directory (keep them to copy from), run `ccst pdata rehydrate "
-        f"--project {project}` so the project starts from the format 4 dump, then re-enter the "
+        f"--project {project_arg(project)}` so the project starts from the format 4 dump, then re-enter the "
         "missing changes by hand. Session-output rows "
         "need no re-entry: the reconcile job re-derives them. See "
         f"{formats.RUNBOOK_PATH} (troubleshooting: lineage mismatch)"
@@ -258,7 +259,7 @@ def _adopt_preconditions(
         return [Precondition(
             "the published format 4 dump is readable", False,
             "the format 4 dump fails its checksum; republish it from a migrated machine "
-            f"(`ccst pdata dump --project {project} --force`), then re-run",
+            f"(`ccst pdata dump --project {project_arg(project)} --force`), then re-run",
         )]
     lineage = Precondition("this database is the format 3 state the format 4 dump came from", True)
     if published.migrated_from_format3_vector != vector:
@@ -724,7 +725,7 @@ def _adopt(plan: MigrationPlan, *, project_root: Path) -> MigrationResult:
             where=(
                 f"the database holds the adopted format 4 data but its "
                 f"{formats.UUID_IDS_MIGRATION} marker is not recorded; re-run "
-                f"`{formats.MIGRATE_COMMAND} --project {plan.project} --write` to finish (the "
+                f"`{formats.MIGRATE_COMMAND} --project {project_arg(plan.project)} --write` to finish (the "
                 f"backup is {backup_path})"
             ),
         )
@@ -808,7 +809,7 @@ def _resume(project: str, *, db_path: Path, project_root: Path, write: bool) -> 
             plan, backup_path=None, error=exc,
             where=(
                 f"the steps finished before the failure are kept ({done}); re-run "
-                f"`{formats.MIGRATE_COMMAND} --project {project} --write` to finish"
+                f"`{formats.MIGRATE_COMMAND} --project {project_arg(project)} --write` to finish"
             ),
         )
     return MigrationResult(

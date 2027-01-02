@@ -26,6 +26,11 @@ Current subcommands:
                                  deletes old files automatically.
   sessions list                  List all sessions recorded in sessions.db
                                  (debug/inspection; --json for scripting).
+  names check                    Read-only: what stands in the way of names with their kind
+                                 (project:NAME, repo:NAME) in stores, messages, mutes, jobs and
+                                 instruction files. Exit 0 when nothing does, 1 otherwise.
+  names rewrite [FILE...]        Put project: or repo: before bare names in the commands of your
+                                 instruction files. Dry run unless --write; --undo TIME restores.
   telemetry trim                 Trim telemetry.db by size / age (see ccst telemetry trim --help).
   telemetry query                Query recent hook fires from telemetry.db (see
                                  ccst telemetry query --help).
@@ -47,29 +52,29 @@ Current subcommands:
                                  or more groups of a project (read-only; see
                                  ccst pdata search --help).
   pdata reconcile-session-output Backfill the session-output index from cc-sessions/*/out/ on
-                                 disk for one project (--project NAME) or every discovered
+                                 disk for one project (--project project:NAME) or every discovered
                                  project (--all-projects). Provisioned as a 7-day ccsched job by
                                  `ccst ccsched-jobs install` — see ccst ccsched-jobs --help.
                                  --schema-only bootstraps the schema/index for --project without
                                  scanning or registering files.
   pdata verify                   Run the integrity-check backstop (row-count parity, file_path
-                                 resolution, suspicious double-updates) for --project NAME or
+                                 resolution, suspicious double-updates) for --project project:NAME or
                                  --all-projects and persist the result for ccst doctor.
   pdata dump                     Publish the current local DB state to
-                                 .pdata-db-dump/v4/latest.sql for --project NAME or
+                                 .pdata-db-dump/v4/latest.sql for --project project:NAME or
                                  --all-projects. Refuses (unless --force) to overwrite an
                                  unresolved cross-machine fork.
   pdata rehydrate                Fast-forward the local DB from the published dump for
-                                 --project NAME or --all-projects, if it's ahead. --force
+                                 --project project:NAME or --all-projects, if it's ahead. --force
                                  fast-forwards even over a diverged local revision.
   pdata resolve                  Diagnose (default, prints the diff) or apply per-record
                                  --choice UUID=local|dump resolutions for a cross-machine fork.
   pdata sync-check               Do whichever of rehydrate/dump each project needs, in that
-                                 order, for --project NAME or --all-projects. The unattended
+                                 order, for --project project:NAME or --all-projects. The unattended
                                  trigger behind the hourly pdata-sync-hourly ccsched job:
                                  skips an unchanged republish and never overrides a fork.
   pdata migrate-uuid             Convert format 3 (integer id) databases to format 4 (UUID
-                                 ids) for --project NAME or --all-projects. Dry run unless
+                                 ids) for --project project:NAME or --all-projects. Dry run unless
                                  --write; run from a plain terminal with no `claude` session.
   pdata migration-notice         Print the migrate-uuid dry run and a framed banner when any
                                  project is still format 3; nothing otherwise. Used by
@@ -159,16 +164,17 @@ from cc_session_tools.lib.claude_md_install import SECTION_IDS as CLAUDE_MD_SECT
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER, MarkdownAction, MarkdownResult
 from cc_session_tools.lib.hook_registry import HOOK_DESCRIPTIONS, HOOK_VERBS
 from cc_session_tools.lib.paths import claude_settings_path
+from cc_session_tools.lib.projects import project_arg
 from cc_session_tools.lib.text_wrap import wrap_block
 
 if TYPE_CHECKING:
+    from cc_session_tools.lib import names_rewrite
     from cc_session_tools.lib.doctor_mutes import Scope, ScopeKind
     # Type-only, so the handler's own lazy `from ... import sync_check` (this file's convention:
     # pdata modules are imported inside the handler that needs them, never at module scope) is
     # still the only runtime import.
     from cc_session_tools.lib.pdata.resolve import RecordPayload
     from cc_session_tools.lib.pdata.sync_check import SyncCheckResult
-    from cc_session_tools.lib import names_rewrite
 
 
 # ---------- path discovery ----------
@@ -1261,10 +1267,13 @@ def _muted_repo(text: str, check: str, stored: list[str]) -> Scope:
 
 def _shown_mute(key: str) -> str:
     """A stored mute as the arguments that --mute and --unmute take."""
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.doctor_mutes import split_key
 
     check, scope = split_key(key)
-    return check if scope is None else f"{check} --{scope.kind} {shlex.quote(scope.value)}"
+    if scope is None:
+        return check
+    return f"{check} --{scope.kind} {projects.project_arg(scope.value) if scope.kind == 'project' else shlex.quote(scope.value)}"
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -1400,6 +1409,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             Path(scope.value) for name, scope in map(doctor_mutes.split_key, mutes)
             if name == GIT_COMMIT_HOOKS_CHECK and scope and scope.kind == "repo"
         ),
+        names=True,
     )
     muted = set(mutes)
     unmuted = filter_unmuted_issues(results, muted)
@@ -1409,7 +1419,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         if report:
             print(report)
         return 1 if unmuted else 0
-        names=True,
 
     print(format_results(results, show_all=getattr(args, "all", False), muted=muted))
     return 1 if unmuted else 0
@@ -1719,15 +1728,6 @@ def _cmd_projects_list(args: argparse.Namespace) -> int:
     return status
 
 
-def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
-    """Put the plain name that the stores use in place of --project, and say on stderr how to qualify a bare one. False when it
-    names no project whose records can be used: the reason is then on stderr."""
-    from cc_session_tools.lib import projects
-
-    text: str | None = getattr(args, "project", None)
-    if text is None:
-        return True
-    try:
 # ---------- names ----------
 
 
@@ -1784,6 +1784,15 @@ def _print_rewritten(result: names_rewrite.Result, verb: str) -> int:
     return 1 if result.failed else 0
 
 
+def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
+    """Put the plain name that the stores use in place of --project, and say on stderr how to qualify a bare one. False when it
+    names no project whose records can be used: the reason is then on stderr."""
+    from cc_session_tools.lib import projects
+
+    text: str | None = getattr(args, "project", None)
+    if text is None:
+        return True
+    try:
         named = projects.record_name(
             text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
             may_be_new=args.verb in ("add", "init"),
@@ -2376,7 +2385,7 @@ def _cmd_pdata_init(args: argparse.Namespace) -> int:
             # doc-update-reminders below would be actively misleading (they read as if nothing
             # happened, or that something went wrong, rather than "adoption succeeded").
             print(write_result.report)
-            print(f"\nVerify: ccst pdata verify --project {args.project} --full")
+            print(f"\nVerify: ccst pdata verify --project {project_arg(args.project)} --full")
             print("SUCCESS")
             return 0
 
@@ -2389,7 +2398,7 @@ def _cmd_pdata_init(args: argparse.Namespace) -> int:
             print(f"  cut over: {path}")
         print()
         print(write_result.report)  # spec §7.1 step 4's diff report, for review
-        print(f"\nVerify: ccst pdata verify --project {args.project} --full")
+        print(f"\nVerify: ccst pdata verify --project {project_arg(args.project)} --full")
         _print_post_migration_skill_reminders(
             project_root,
             ("Update project docs", "pm-pdata-do-update-project-docs"),
@@ -2704,7 +2713,7 @@ def _cmd_pdata_dump(args: argparse.Namespace) -> int:
             print(
                 f"ccst pdata dump --all-projects: published {published}, refused {refused} "
                 f"(unresolved fork), errors {errors} of {len(projects)} project(s) - see "
-                f"`ccst pdata resolve --project NAME` for each"
+                f"`ccst pdata resolve --project project:NAME` for each"
             )
         else:
             print(
@@ -4879,15 +4888,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     projects_list_parser.add_argument("--json", action="store_true", help="ref, kind, name, folder and has_store, for programs")
 
-    # ---- pdata ----
-    pdata_parser = sub.add_parser("pdata", help="Per-project SQLite data store commands")
-    pdata_sub = pdata_parser.add_subparsers(dest="verb", metavar="<verb>")
-    pdata_sub.required = True
-
-    pdata_add_parser = pdata_sub.add_parser("add", help="Insert a new record")
-    pdata_add_parser.add_argument("--project", required=True, metavar="project:NAME")
-    pdata_add_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
-    pdata_add_parser.add_argument("--content", required=True)
     # ---- names ----
     names_parser = sub.add_parser("names", help="Get ready for 7.0.0, which refuses names without project: or repo:")
     names_sub = names_parser.add_subparsers(dest="verb", metavar="<verb>")
@@ -4905,6 +4905,15 @@ def _build_parser() -> argparse.ArgumentParser:
     names_rewrite_mode.add_argument("--write", action="store_true", help="Change the files, after saving a copy of each")
     names_rewrite_mode.add_argument("--undo", metavar="TIME", help="Put back what the run of that time changed")
 
+    # ---- pdata ----
+    pdata_parser = sub.add_parser("pdata", help="Per-project SQLite data store commands")
+    pdata_sub = pdata_parser.add_subparsers(dest="verb", metavar="<verb>")
+    pdata_sub.required = True
+
+    pdata_add_parser = pdata_sub.add_parser("add", help="Insert a new record")
+    pdata_add_parser.add_argument("--project", required=True, metavar="project:NAME")
+    pdata_add_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
+    pdata_add_parser.add_argument("--content", required=True)
     pdata_add_parser.add_argument("--file", default=None, metavar="PATH",
                                    help="Relative sibling/source file path")
     pdata_add_parser.add_argument(
@@ -5009,7 +5018,7 @@ def _build_parser() -> argparse.ArgumentParser:
         epilog=(
             "example: every note or letter mentioning alice since February, newest\n"
             "first, with 40 characters of context:\n"
-            "  ccst pdata search --project example --group notes --group letters \\\n"
+            "  ccst pdata search --project project:example --group notes --group letters \\\n"
             "    --text alice --date-field created_at --since 2026-02-01 \\\n"
             "    --sort created_at --desc --select content --snippet 40"
         ),
@@ -5930,6 +5939,9 @@ def main() -> None:
     if args.noun == "projects":
         sys.exit(_cmd_projects_list(args))
 
+    if args.noun == "names":
+        sys.exit(_cmd_names_check() if args.verb == "check" else _cmd_names_rewrite(args))
+
     if args.noun == "pm":
         sys.exit(_cmd_pm(args))
 
@@ -5939,9 +5951,6 @@ def main() -> None:
     if args.noun == "machine-identity":
         if args.verb == "show":
             sys.exit(_cmd_machine_identity_show(args))
-    if args.noun == "names":
-        sys.exit(_cmd_names_check() if args.verb == "check" else _cmd_names_rewrite(args))
-
         if args.verb == "confirm":
             sys.exit(_cmd_machine_identity_confirm(args))
 

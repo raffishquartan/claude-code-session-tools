@@ -84,7 +84,7 @@ def test_format_gate_reports_a_missing_database_beside_a_format3_dump(
         assert pending.dump_format == formats.PDATA_FORMAT_INTEGER_IDS
         detail = rehydrate.migration_pending_detail(pending, project=PROJECT)
         assert "no database" in detail
-        assert f"{formats.MIGRATE_COMMAND} --project {PROJECT}" in detail
+        assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT}" in detail
 
 
 def test_rehydrate_creates_no_database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -200,7 +200,7 @@ def test_cli_verbs_refuse_to_create_the_database(
     r = _run(machine_b_env, "pdata", *argv)
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert f"{PROJECT}: this machine has no database" in r.stderr
-    assert f"{formats.MIGRATE_COMMAND} --project {PROJECT}" in r.stderr
+    assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT}" in r.stderr
     assert not (tmp_path / "machine-b" / "project-db" / f"{PROJECT}.db").exists()
     assert not (tmp_path / "projects" / PROJECT / dump.DUMP_ROOT_DIR_NAME / "v4").exists()
 

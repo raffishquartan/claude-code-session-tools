@@ -164,7 +164,7 @@ def test_dump_refuses_on_fork_without_force(base_env):
     r = _run(base_env, "pdata", "dump", "--project", "proj")
 
     assert r.returncode == 1
-    assert "ccst pdata resolve --project proj" in r.stderr
+    assert "ccst pdata resolve --project project:proj" in r.stderr
     # nothing was overwritten - the dump on disk is still the remote one.
     info = dump.read_latest(project_root)
     assert info.machine_id == "machine-b"
@@ -189,7 +189,7 @@ def test_dump_refuses_when_dump_dominates_without_force(base_env):
     r = _run(base_env, "pdata", "dump", "--project", "proj")
 
     assert r.returncode == 1
-    assert "ccst pdata resolve --project proj" in r.stderr
+    assert "ccst pdata resolve --project project:proj" in r.stderr
 
 
 def test_dump_force_overwrites_a_fork(base_env):
@@ -298,7 +298,7 @@ def test_rehydrate_conflict_prints_resolve_message(base_env):
     r = _run(base_env, "pdata", "rehydrate", "--project", "proj")
 
     assert r.returncode == 1
-    assert "ccst pdata resolve --project proj" in r.stderr
+    assert "ccst pdata resolve --project project:proj" in r.stderr
     assert "machine-b" in r.stderr
 
 
@@ -726,7 +726,7 @@ def test_sync_check_reports_a_fork_as_a_conflict(base_env):
     r = _run(base_env, "pdata", "sync-check", "--project", "proj")
 
     assert r.returncode == 1
-    assert "ccst pdata resolve --project proj" in r.stderr
+    assert "ccst pdata resolve --project project:proj" in r.stderr
     # nothing was overwritten - the dump on disk is still the remote one.
     assert dump.read_latest(project_root).machine_id == "machine-b"
     rows = ledger.read_recent(job_id="pdata-sync:proj")

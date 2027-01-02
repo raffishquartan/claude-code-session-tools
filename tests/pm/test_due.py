@@ -113,7 +113,7 @@ def test_hook_reports_counts_and_five_nearest(tmp_path: Path, monkeypatch: pytes
         _deadline(f"item-{n}", f"2000-01-0{n}")
     text = _hook(tmp_path / "projects" / "project-alpha" / "sub", monkeypatch, capsys)
     assert "7 overdue" in text and "item-7" in text and "item-2" not in text
-    assert "ccst pm due --project project-alpha" in text
+    assert "ccst pm due --project project:project-alpha" in text
 
 
 def test_hook_is_silent_outside_projects_and_without_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

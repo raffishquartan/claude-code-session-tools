@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from cc_session_tools.lib import machine_identity
 from cc_session_tools.lib.pdata import naming, repository, store, vector_clock_store
 from cc_session_tools.lib.pm import standard
+from cc_session_tools.lib.projects import project_arg
 
 # op is deliberately \S+ here (not the literal alternation of valid ops) — matching only a
 # literal alternation would make an invalid op (e.g. "~=") fail to match the whole regex at all,
@@ -109,7 +110,7 @@ def _unregistered_fields_error(
             f"group {record_group!r} does not exist; existing groups: "
             f"{', '.join(groups) or '(none)'}"
         )
-        lines.append(f"see: ccst pdata schema list --project {project}")
+        lines.append(f"see: ccst pdata schema list --project {project_arg(project)}")
         return ValueError("\n".join(lines))
 
     registered = [
@@ -118,7 +119,7 @@ def _unregistered_fields_error(
         if column["source"] == "extension"
     ]
     lines.append(f"registered fields: {', '.join(registered) or '(none)'}")
-    lines.append(f"see: ccst pdata schema show --project {project} --group {record_group}")
+    lines.append(f"see: ccst pdata schema show --project {project_arg(project)} --group {record_group}")
     registrable = False
     for name in names:
         if name in naming.BASE_RECORD_COLUMNS:
@@ -135,7 +136,7 @@ def _unregistered_fields_error(
             registrable = True
     if registrable:
         lines.append(
-            f"register: ccst pdata schema add-field --project {project} "
+            f"register: ccst pdata schema add-field --project {project_arg(project)} "
             f"--group {record_group} --field NAME:TYPE"
         )
     return ValueError("\n".join(lines))

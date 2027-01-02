@@ -125,7 +125,7 @@ def test_fork_is_reported_as_a_conflict_and_never_dump_checked(notified):
 
     assert result.outcome is sync_check.SyncOutcome.CONFLICT
     assert result.conflict_outcome == "fork"
-    assert "ccst pdata resolve --project proj" in (result.detail or "")
+    assert "ccst pdata resolve --project project:proj" in (result.detail or "")
     assert [c[0] for c in notified] == ["proj"]
     assert notified[0][1] == "fork"
     assert dump.latest_path(project_root).read_text() == before
@@ -415,7 +415,7 @@ def test_a_format3_database_meeting_a_format4_dump_is_migration_pending(notified
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.detail is not None
     assert "format 3" in result.detail and "format 4" in result.detail
-    assert "ccst pdata migrate-uuid --project proj" in result.detail
+    assert "ccst pdata migrate-uuid --project project:proj" in result.detail
     assert _snapshot("proj") == before  # loaded nothing, published nothing
     assert notified == []  # not a conflict, not a fork
 

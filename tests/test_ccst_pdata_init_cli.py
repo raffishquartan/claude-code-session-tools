@@ -222,7 +222,7 @@ def test_pdata_init_write_success_ends_with_success_sentinel_and_verify_command(
     r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
-    assert "ccst pdata verify --project demo --full" in r_write.stdout
+    assert "ccst pdata verify --project project:demo --full" in r_write.stdout
     assert "pm-pdata-do-update-project-docs" in r_write.stdout
     assert "pm-pdata-do-update-consuming-skills" in r_write.stdout
     assert r_write.stdout.index("pm-pdata-do-update-project-docs") < r_write.stdout.index(
@@ -465,7 +465,7 @@ def _assert_mismatch_refusal(r: subprocess.CompletedProcess[str]) -> None:
     assert r.returncode == 2, (r.stdout, r.stderr)
     assert "published dump is format 3" in r.stderr
     assert "format 4" in r.stderr
-    assert "ccst pdata migrate-uuid --project demo" in r.stderr
+    assert "ccst pdata migrate-uuid --project project:demo" in r.stderr
     assert "Adopting existing pdata" not in r.stdout
 
 

@@ -64,6 +64,7 @@ from cc_session_tools.lib.pdata.init_paths import (
 from cc_session_tools.lib.text_wrap import wrap_block
 from cc_session_tools.lib.timefmt import format_utc, format_utc_epoch
 from cc_session_tools.lib import approval_service
+from cc_session_tools.lib.projects import project_arg
 from hooks import bash_security_review, remote_approval, review_policy
 
 if TYPE_CHECKING:
@@ -103,10 +104,10 @@ _ROOT_ENV_EXAMPLES = {
 # ---------- individual checks ----------
 
 GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
-PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 NAMES_NO_FOLDER_CHECK = "names:no-folder"
 NAMES_CASE_CHECK = "names:case"
 NAMES_TEXTS_CHECK = "names:stale-texts"
+PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
 PDATA_STORE_NAMES_CHECK = "pdata:store-names"
@@ -1411,7 +1412,6 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
     ] or [CheckResult(name=PDATA_STORE_NAMES_CHECK, status=Status.OK, reason="every store and project folder has a usable name")]
 
 
-def _fmt_epoch(epoch: int) -> str:
 def check_names() -> list[CheckResult]:
     """WARN for what ``ccst names check`` finds in folders and instruction files. Opens no store."""
     from cc_session_tools.lib import names_check
@@ -1433,6 +1433,7 @@ def check_names() -> list[CheckResult]:
     return [*results, *(CheckResult(name, Status.OK, reason) for name, reason in fine.items() if name not in warned)]
 
 
+def _fmt_epoch(epoch: int) -> str:
     return format_utc_epoch(epoch)
 
 
@@ -1473,7 +1474,7 @@ def check_pdata_verify(projects: list[str]) -> list[CheckResult]:
                 PDATA_VERIFY_CHECK, project, status, (
                     f"last run {_fmt_epoch(summary.run_at)}: {len(summary.issues)} "
                     f"issue(s), worst={summary.status} — run 'ccst pdata verify "
-                    f"--project {project}' for details"
+                    f"--project {project_arg(project)}' for details"
                 ),
             ))
     return results
@@ -1485,8 +1486,8 @@ def pdata_uuid_migration_remedy(project: str) -> str:
     from cc_session_tools.lib.pdata import formats
 
     return (
-        f"run `{formats.MIGRATE_COMMAND} --project {project}` (dry run), then "
-        f"`{formats.MIGRATE_COMMAND} --write --project {project}`, from a plain terminal with "
+        f"run `{formats.MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then "
+        f"`{formats.MIGRATE_COMMAND} --write --project {project_arg(project)}`, from a plain terminal with "
         f"no `claude` session running; follow {formats.RUNBOOK_PATH} in the claude-code-session-tools "
         f"repository (every machine sharing the project must be converged first)"
     )
@@ -1511,7 +1512,7 @@ def check_pm_records(projects: list[str]) -> list[CheckResult]:
         if broken:
             results.append(_project_result(
                 PM_RECORDS_CHECK, project, Status.WARN,
-                f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project}`",
+                f"{len(broken)} record(s) break the standard: run `ccst pm status --project {project_arg(project)}`",
             ))
     return results or [CheckResult(name=PM_RECORDS_CHECK, status=Status.OK, reason="no record problems")]
 
@@ -1574,7 +1575,7 @@ def check_pdata_uuid_migration(projects: list[str]) -> list[CheckResult]:
                     "database is format 4 but the "
                     f"{formats.UUID_IDS_MIGRATION} marker is missing - an earlier "
                     f"`{formats.MIGRATE_COMMAND} --write` stopped before finishing; re-run "
-                    f"`{formats.MIGRATE_COMMAND} --write --project {project}` from a plain "
+                    f"`{formats.MIGRATE_COMMAND} --write --project {project_arg(project)}` from a plain "
                     "terminal to finish it"
                 ),
             ))
@@ -1773,8 +1774,8 @@ def run_all_checks(
     self_improvement_backlog: Path | None = None,
     git_directory: Path | None = None,
     muted_repos: frozenset[Path] = frozenset(),
-) -> list[CheckResult]:
     names: bool = False,
+) -> list[CheckResult]:
     """Run the full doctor suite and return results.
 
     Parameters
@@ -1827,9 +1828,9 @@ def run_all_checks(
         and on the global ignore file are skipped.
     muted_repos:
         Repositories the check on commit hooks is muted for: it reports them apart from the others.
-    """
     names:
         Whether to check names in folders and in the instruction files of the user's home and session roots.
+    """
     results: list[CheckResult] = []
 
     # CLI presence
@@ -1941,9 +1942,9 @@ def run_all_checks(
         results.extend(check_pending_pdata_migration(projects_roots))
         results.extend(check_pdata_projects_root(projects_roots))
         results.extend(check_pdata_store_names(projects_roots))
-
     if names:
         results.extend(check_names())
+
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
     # (spec §8.2) - the migration check first, since record verbs refuse until it is OK.
     if pdata_verify_projects is not None:

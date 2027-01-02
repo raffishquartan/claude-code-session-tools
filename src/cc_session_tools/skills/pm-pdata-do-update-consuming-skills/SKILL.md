@@ -75,16 +75,16 @@ one-line description.
 
 For each direct read/write, rewrite the file I/O to use the equivalent `ccst pdata` command:
 
-- Reading to list or browse records: `ccst pdata list --project <name> --group <record_group>
+- Reading to list or browse records: `ccst pdata list --project project:<name> --group <record_group>
   [--format json]`.
-- Reading one record: `ccst pdata get --project <name> --id <uuid>` (record ids are UUIDs, so a
+- Reading one record: `ccst pdata get --project project:<name> --id <uuid>` (record ids are UUIDs, so a
   skill that needs one record finds its id with `list`/`query` first; never hard-code an id).
   Where the skill parses what `get` or `schema show` prints, pass `--format json` (`get` gives a
   one-element array).
-- Filtering on field values: `ccst pdata query --project <name> --group <record_group> --where
+- Filtering on field values: `ccst pdata query --project project:<name> --group <record_group> --where
   '<field> <op> <value>'`.
 - Searching text (a name or phrase inside long-text records, across one or more groups):
-  `ccst pdata search --project <name> --group <record_group> --text '<substring>'` (or
+  `ccst pdata search --project project:<name> --group <record_group> --text '<substring>'` (or
   `--regex`; add `--select`, `--snippet N`, `--date-field F --since yyyy-MM-dd`, `--count-only`
   as needed - see `ccst pdata search --help`). Never dump a whole group as JSON to grep it.
 - Appending a record: `ccst pdata add` (check `ccst pdata add --help` for the record shape the
@@ -98,7 +98,7 @@ drop off. For the latest records only, use `--newest N`.
 Keep the rewrite mechanical and narrow: change the I/O call to go through `ccst pdata`, and do not
 otherwise restructure the skill's logic or prose beyond what reflects the new access path. If the
 skill's script parsed CSV columns or JSON keys directly, map them to the pdata record fields using
-`ccst pdata schema show --project <name> --group <record_group>` (it lists the group's registered
+`ccst pdata schema show --project project:<name> --group <record_group>` (it lists the group's registered
 extension fields) rather than guessing field names.
 
 Do not touch skills unrelated to this project. A match that on closer reading references a

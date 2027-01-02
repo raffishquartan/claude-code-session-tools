@@ -73,7 +73,7 @@ def test_format_gate_holds_an_unfinished_migration(unfinished: Path) -> None:
     assert pending.unfinished_migration
     detail = rehydrate.migration_pending_detail(pending, project=PROJECT)
     assert "did not finish" in detail
-    assert f"{formats.MIGRATE_COMMAND} --project {PROJECT} --write" in detail
+    assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in detail
 
 
 def test_sync_check_publishes_nothing_until_the_marker_is_recorded(unfinished: Path) -> None:
@@ -122,7 +122,7 @@ def test_cli_dump_refuses_and_migrate_uuid_finishes(unfinished: Path, tmp_path: 
     r = _run(env, "pdata", "dump", "--project", PROJECT)
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert f"{PROJECT}: the database was converted to format 4" in r.stderr
-    assert f"{formats.MIGRATE_COMMAND} --project {PROJECT} --write" in r.stderr
+    assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in r.stderr
     assert not dump.latest_path(store.project_root(PROJECT)).exists()
 
     r = _run(env, "pdata", "migrate-uuid", "--project", PROJECT, "--write")

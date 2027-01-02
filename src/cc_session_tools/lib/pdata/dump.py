@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Final
 
 from cc_session_tools.lib.pdata import formats, vector_clock, vector_clock_store
+from cc_session_tools.lib.projects import project_arg
 
 _ARCHIVE_KEEP = 24
 
@@ -391,7 +392,7 @@ def refusal_detail(project: str) -> str:
     one place so the CLI and the hook can never describe the same conflict differently."""
     return (
         f"refusing to publish - local diverges from the published dump (run "
-        f"`ccst pdata resolve --project {project}` to resolve, or pass --force "
+        f"`ccst pdata resolve --project {project_arg(project)}` to resolve, or pass --force "
         f"to publish local as the winner anyway)"
     )
 

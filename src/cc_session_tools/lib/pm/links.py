@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 from cc_session_tools.lib.pdata import ids, repository, service
 from cc_session_tools.lib.pm import standard
 from cc_session_tools.lib.pdata.store import project_root
+from cc_session_tools.lib.projects import project_arg
 
 
 def _link_id(project: str, ws_id: str, target: str) -> str:
@@ -29,7 +30,7 @@ def _require_links(project: str) -> None:
     """Checked before any store is opened for writing, which would create a missing one."""
     if not standard.is_adopted(project) or not standard.fields_registered(project, standard.LINKS):
         raise standard.StandardError(
-            f"{project} cannot take links yet: run `ccst pm adopt --project {project} --write`"
+            f"{project} cannot take links yet: run `ccst pm adopt --project {project_arg(project)} --write`"
         )
 
 

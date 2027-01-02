@@ -65,7 +65,7 @@ def discover_projects_with_sessions() -> list[tuple[str, Path]]:
 
 def find_project_root(project: str) -> Path | None:
     """The configured session root's copy of <project>, if it has a cc-sessions/ directory.
-    Used by the single-project (--project NAME) CLI path; --all-projects uses
+    Used by the single-project (--project project:NAME) CLI path; --all-projects uses
     discover_projects_with_sessions() directly. Raises roots.RootsConfigError under the same
     conditions as discover_projects_with_sessions()."""
     for name, root in discover_projects_with_sessions():
@@ -201,7 +201,7 @@ def get_watermark(project: str) -> int:
 def set_watermark(project: str, epoch: int) -> None:
     """Create-or-update the single session-output-watermark row for this project (spec §4.3
     singleton-state pattern). On a version conflict (a concurrent writer, e.g. a manual
-    `ccst pdata reconcile-session-output --project <name>` run landing at the same moment as the
+    `ccst pdata reconcile-session-output --project project:<name>` run landing at the same moment as the
     scheduled job's own `--all-projects` sweep; the pm-update-central-files skill's AUTO item
     never calls this function at all), refetch and retry exactly once; a conflict that persists
     after the retry propagates rather than being silently discarded."""

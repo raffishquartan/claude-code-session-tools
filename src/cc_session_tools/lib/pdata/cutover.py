@@ -11,6 +11,7 @@ from cc_session_tools.lib.pdata.init_paths import (
     MIGRATED_MANIFEST_FILENAME,
 )
 from cc_session_tools.lib.pdata.manifest import ManifestEntry
+from cc_session_tools.lib.projects import project_arg
 from cc_session_tools.lib.timefmt import format_utc_epoch
 
 
@@ -46,7 +47,7 @@ def _pointer_file_content(*, project: str, entry: ManifestEntry) -> str:
         "## Example query",
         "",
         "```sh",
-        f"ccst pdata list --project {project} --group {entry.db_group()}",
+        f"ccst pdata list --project {project_arg(project)} --group {entry.db_group()}",
         "```",
     ]
     if entry.preface_text:

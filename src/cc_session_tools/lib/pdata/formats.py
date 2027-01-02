@@ -12,6 +12,7 @@ FORMAT_GATE_EXEMPT_VERBS for the ones that do not).
 """
 from __future__ import annotations
 
+import shlex
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Final
 
 from cc_session_tools.lib import db
 from cc_session_tools.lib.pdata import store
+from cc_session_tools.lib.projects import project_arg
 
 PDATA_FORMAT_INTEGER_IDS: Final = 3
 PDATA_FORMAT_UUID_IDS: Final = 4
@@ -117,6 +119,11 @@ def projects_needing_migration(projects: Iterable[str]) -> list[str]:
     ]
 
 
+def format3_project_arg(project: str) -> str:
+    """*project* for a command of the last format 3 release, which takes the plain name only."""
+    return shlex.quote(project)
+
+
 def swap_to_format3_instructions() -> str:
     """The one wording of how to get the last format 3 release installed, for every message that needs it."""
     return (
@@ -131,7 +138,7 @@ def swap_to_format3_instructions() -> str:
 def _migrate_instructions(project: str) -> str:
     return (
         f"From a plain terminal with no `claude` session running, run "
-        f"`{MIGRATE_COMMAND} --project {project}` (dry run), then the same with --write. See "
+        f"`{MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then the same with --write. See "
         f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
@@ -149,10 +156,10 @@ def _format3_only_explanation(project: str) -> str:
         f"the project's only published dump is format {PDATA_FORMAT_INTEGER_IDS} (integer "
         f"record ids), so this ccst creates nothing for it until that data is migrated. On a "
         f"machine that holds {project}'s format {PDATA_FORMAT_INTEGER_IDS} database, from a "
-        f"plain terminal, run `{MIGRATE_COMMAND} --project {project}` (dry run), then the same "
+        f"plain terminal, run `{MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then the same "
         f"with --write; this machine then loads the format {CURRENT_PDATA_FORMAT} dump on its "
         f"next sync. If no machine holds that database any more, swap to "
-        f"{LAST_FORMAT3_RELEASE} ({swap_to_format3_instructions()}), run `ccst pdata rehydrate --project {project}` to load the "
+        f"{LAST_FORMAT3_RELEASE} ({swap_to_format3_instructions()}), run `ccst pdata rehydrate --project {format3_project_arg(project)}` to load the "
         f"format {PDATA_FORMAT_INTEGER_IDS} dump, then upgrade and migrate here. See "
         f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
@@ -169,7 +176,7 @@ def _unfinished_explanation(project: str) -> str:
         f"the database was converted to format {CURRENT_PDATA_FORMAT} by `{MIGRATE_COMMAND}`, "
         f"but that run did not finish (its {UUID_IDS_MIGRATION} marker is not recorded), so it "
         f"is not verified yet and nothing reads, publishes or syncs it. From a plain terminal "
-        f"with no `claude` session running, run `{MIGRATE_COMMAND} --project {project} --write` "
+        f"with no `claude` session running, run `{MIGRATE_COMMAND} --project {project_arg(project)} --write` "
         f"to finish it. See {RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 

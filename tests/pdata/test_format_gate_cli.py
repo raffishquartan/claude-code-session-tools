@@ -68,7 +68,7 @@ def test_record_verbs_refuse_on_a_format_3_database_and_write_nothing(legacy, ar
     r = _run(env, "pdata", *argv)
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert "old: database is format 3" in r.stderr
-    assert "ccst pdata migrate-uuid --project old" in r.stderr
+    assert "ccst pdata migrate-uuid --project project:old" in r.stderr
     assert snapshot_dir(tmp_path) == before
 
 
@@ -152,7 +152,7 @@ def test_sync_check_on_a_format_3_database_reports_status_only(legacy):
     assert r.stdout.startswith(
         "ccst pdata sync-check: old: migration pending (format 3 dump: not_published) - "
     ), r.stdout
-    assert "ccst pdata migrate-uuid --project old" in r.stdout
+    assert "ccst pdata migrate-uuid --project project:old" in r.stdout
     assert snapshot_dir(tmp_path) == before
 
 
@@ -210,7 +210,7 @@ def test_rehydrate_reports_a_format_mismatched_dump_as_a_pending_migration(legac
         assert r.returncode == 0, (r.stdout, r.stderr)
         assert r.stdout.startswith("ccst pdata rehydrate: new: migration pending - "), r.stdout
         assert "published dump is format 3" in r.stdout
-        assert "ccst pdata migrate-uuid --project new" in r.stdout
+        assert "ccst pdata migrate-uuid --project project:new" in r.stdout
         assert files() == before
 
 

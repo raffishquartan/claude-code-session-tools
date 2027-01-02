@@ -52,7 +52,7 @@ audit pass would.
    checks for. If a manifest exists, use this pass to spot-check a sample of its claims rather
    than skipping it entirely - a stale or partially-wrong manifest is worse than no manifest if
    trusted blindly.
-3. Check the project's current pdata state: `ccst pdata list --project <project> --group <group>`
+3. Check the project's current pdata state: `ccst pdata list --project project:<project> --group <group>`
    for anything that may already be migrated (e.g. a `session-output` group from
    `pm-update-central-files`'s own bookkeeping is unrelated and should be left alone), and
    `ccst pdata schema` to see what record groups, if any, already exist.

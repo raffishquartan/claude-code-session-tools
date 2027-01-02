@@ -337,7 +337,7 @@ def prompt_state(project_dir: Path) -> PromptState:
         return PromptState(
             "invalid",
             f"{shown} {ERROR_FRAGMENTS['prompt_empty']}; write the profile in it or run "
-            f"ccp init {project_dir.name} --force",
+            f"ccp init {projects.project_arg(project_dir.name)} --force",
         )
     return PromptState("present")
 
@@ -350,7 +350,10 @@ def has_own_prompt(project_dir: Path) -> bool:
         found = prompt_path(project_dir).read_bytes().replace(b"\r\n", b"\n")
     except OSError:
         return True
-    return found != default_prompt_text(project_dir.name).encode()
+    name = project_dir.name
+    default = default_prompt_text(name)
+    # An earlier version wrote the default with the plain name in its command.
+    return found not in (default.encode(), default.replace(f"project:{name}", name).encode())
 
 
 def is_first_run(project_dir: Path) -> bool:
@@ -373,7 +376,7 @@ def draft_notice(project_dir: Path) -> str | None:
     if not has_draft(project_dir):
         return None
     return (
-        f"{project_dir.name} has {DRAFT_RELPATH}, written by an unattended run and not reviewed. Start ccp {project_dir.name} in a "
+        f"{project_dir.name} has {DRAFT_RELPATH}, written by an unattended run and not reviewed. Start ccp {projects.project_arg(project_dir.name)} in a "
         "terminal to go through it"
     )
 
@@ -619,7 +622,7 @@ def run_init(arg: str | None, *, force: bool, io: IO, prog: str) -> int:
     result = init_prompt(root / name, force=force, now=io.now(), prog=prog)
     shown = f"{name}/{PROMPT_RELPATH}"
     if result.action == "created":
-        print(f"{prog}: wrote {shown}; edit it, then run: ccp {name}", file=io.out)
+        print(f"{prog}: wrote {shown}; edit it, then run: ccp {projects.project_arg(name)}", file=io.out)
     elif result.action == "replaced":
         print(f"{prog}: replaced {shown} with the default; the old file is saved as {result.backup}", file=io.out)
     elif result.action == "unchanged":
@@ -686,8 +689,8 @@ def run_unattended(arg: str, *, dry_run: bool, as_json: bool, io: IO, prog: str)
         "daily-limit": f"{name} has had its runs for today ({orch_run.PER_DAY_ENV}), nothing started",
     }
     if run is not None:
-        texts["started"] = f"started {run.session} with {len(run.messages)} message(s); see: ccp status {name}"
-        texts["already-running"] = f"{run.session} is still running, nothing started; end it with: ccp stop {name}"
+        texts["started"] = f"started {run.session} with {len(run.messages)} message(s); see: ccp status {projects.project_arg(name)}"
+        texts["already-running"] = f"{run.session} is still running, nothing started; end it with: ccp stop {projects.project_arg(name)}"
     print(f"{prog}: {texts.get(result.reason, 'another run has just ended, nothing started')}", file=io.out)
     if answer["notice"]:
         print(f"{prog}: {answer['notice']}", file=io.out)

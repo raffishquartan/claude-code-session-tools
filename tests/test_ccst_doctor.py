@@ -2357,7 +2357,7 @@ def test_check_pdata_uuid_migration_fails_on_format3_naming_command_and_runbook(
     [result] = check_pdata_uuid_migration(["p"])
     assert result.name == "migration-to-4.0.0:pdata-uuid:p"
     assert result.status is Status.FAIL
-    assert "ccst pdata migrate-uuid --write --project p" in result.reason
+    assert "ccst pdata migrate-uuid --write --project project:p" in result.reason
     assert "plain terminal" in result.reason
     assert formats.RUNBOOK_PATH in result.reason
     assert formats.RUNBOOK_PATH == "docs/pdata-uuid-migration-runbook.md"
@@ -2390,7 +2390,7 @@ def test_check_pdata_uuid_migration_fails_when_format4_lacks_the_marker(
     [result] = check_pdata_uuid_migration(["p"])
     assert result.status is Status.FAIL
     assert "marker" in result.reason
-    assert "ccst pdata migrate-uuid --write --project p" in result.reason
+    assert "ccst pdata migrate-uuid --write --project project:p" in result.reason
 
 
 def test_check_pdata_uuid_migration_fails_on_an_unreadable_database(

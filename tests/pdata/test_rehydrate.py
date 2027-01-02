@@ -265,7 +265,7 @@ def test_a_format3_database_meeting_a_format4_dump_is_a_pending_migration(
     assert db_path.read_bytes() == before
     detail = rehydrate.migration_pending_detail(result, project="proj")
     assert "format 3" in detail and "format 4" in detail
-    assert "ccst pdata migrate-uuid --project proj" in detail
+    assert "ccst pdata migrate-uuid --project project:proj" in detail
     assert "fork" not in detail.replace("not a fork", "")
 
 

@@ -13,6 +13,7 @@ import sys
 
 from cc_session_tools.lib.pm import standard
 from cc_session_tools.lib.pm.project import project_of
+from cc_session_tools.lib.projects import project_arg
 
 
 def _log_failure(reason: str) -> None:
@@ -25,7 +26,7 @@ def _log_failure(reason: str) -> None:
 
 def _reason(project: str, title: str, workstreams: list[tuple[str, str]]) -> str:
     command = shlex.join([
-        "ccst", "pdata", "add", "--project", project, "--group", "actions", f"--content={title}",
+        "ccst", "pdata", "add", "--project", f"project:{project}", "--group", "actions", f"--content={title}",
         "--field", f"title={title}", "--field", "state=open", "--field", "owner=user",
         "--field", "workstream_id=WS-NN",
     ])
@@ -55,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         reason = _reason(project, " ".join(str(subject or "title").split()),
                          standard.open_workstreams(project))
         if not standard.fields_registered(project, standard.ACTIONS):
-            reason = f"First run: ccst pm adopt --project {shlex.quote(project)} --write\n{reason}"
+            reason = f"First run: ccst pm adopt --project {project_arg(project)} --write\n{reason}"
     except (OSError, sqlite3.Error, ValueError) as exc:
         _log_failure(type(exc).__name__)
         return 0

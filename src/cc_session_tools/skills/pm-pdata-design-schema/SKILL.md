@@ -13,7 +13,7 @@ is entirely about **how to use it well** for a new kind of data, not how to exte
 ## Before doing anything: check what already exists
 
 ```sh
-ccst pdata schema list --project <name>
+ccst pdata schema list --project project:<name>
 ```
 
 This lists every `record_group` already in the project's store, its row count, whether it has an
@@ -21,7 +21,7 @@ extension table, and when it was last updated. **Always run this before inventin
 new "idea" for a group that's actually just `ccst-ideas` again, spelled differently, is the exact
 failure this skill exists to prevent.
 
-If a plausible existing group turns up, run `ccst pdata schema show --project <name> --group
+If a plausible existing group turns up, run `ccst pdata schema show --project project:<name> --group
 <group>` to see its extension columns (with descriptions) before deciding whether the new data
 fits there as-is, fits with one new field (`schema add-field`), or is different enough to warrant
 its own group.
@@ -57,7 +57,7 @@ mislead them?
 
 ## Decision 3: does it need an extension table, or does free-text `content` suffice?
 
-Needs an extension table (`ccst pdata schema add-field --project <name> --group <group> --field
+Needs an extension table (`ccst pdata schema add-field --project project:<name> --group <group> --field
 <name>:<TYPE> [--description "..."]`) when a caller will realistically need to **query or filter**
 on a specific field later - `WHERE sender = ?`, `WHERE due_date < ?`, `WHERE is_read = 0`. That's
 what real typed/indexed columns are for (spec §4.3's rejection of a generic EAV table applies here
@@ -110,7 +110,7 @@ Numeric (`INTEGER`/`REAL`) fields are not checked.
 
 | Question | Where the answer comes from |
 |---|---|
-| What groups exist already? | `ccst pdata schema list --project <name>` |
-| What fields does a group have? | `ccst pdata schema show --project <name> --group <group>` |
-| Add a field to an existing group | `ccst pdata schema add-field --project <name> --group <group> --field <name>:<TYPE> --description "..."` |
+| What groups exist already? | `ccst pdata schema list --project project:<name>` |
+| What fields does a group have? | `ccst pdata schema show --project project:<name> --group <group>` |
+| Add a field to an existing group | `ccst pdata schema add-field --project project:<name> --group <group> --field <name>:<TYPE> --description "..."` |
 | Which content-modelling shape? | append-only log / edit-in-place current-state / stacked dated snapshots (spec §4.3) |
