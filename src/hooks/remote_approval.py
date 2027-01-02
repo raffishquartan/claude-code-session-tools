@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.parse
 from collections.abc import Mapping
@@ -25,10 +26,13 @@ TOKEN_FILE_ENV_VAR = "CCST_GATE_BROKER_TOKEN_FILE"
 KEY_ENV_VAR = "CCST_GATE_BROKER_KEY"
 TYPED_ENV_VAR = "CCST_GATE_TYPED_CODES"
 ENV_VARS = (URL_ENV_VAR, TOKEN_FILE_ENV_VAR, KEY_ENV_VAR)
+DEFAULT_TOKEN_FILE = "~/.config/ccst/ccst-gate-broker-token-file"
 
 SIGNATURE_NAMESPACE = "ccst-approval"
 LIMIT = datetime.timedelta(minutes=30)  # between the offer and the answer
-STATES = ("approved", "declined", "expired")
+MAX_CALLS = 10  # in one request to the service
+# The final ones. Only "approved" approves. The client itself can bring about the last two.
+STATES = ("approved", "declined", "expired", "cancelled", "approved_via_terminal")
 _SIGNER = "approval-service"
 # Fixed paths: a session can change PATH for what it starts, but not replace these.
 _SSH_KEYGEN = (Path("/usr/bin/ssh-keygen"), Path("/bin/ssh-keygen"))
@@ -55,7 +59,7 @@ class Settings:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Answer:
-    """*actions*: the identifiers of the calls the service showed the user."""
+    """*actions*: the identifiers of the calls the service asked the user about."""
 
     state: str
     decided_at: datetime.datetime
@@ -72,13 +76,13 @@ def parse_settings(env: Mapping[str, str]) -> Settings:
         # Whoever set it meant to change something, so the strict reading is the safe one.
         return Settings(None, f"{TYPED_ENV_VAR} must be on or off", False)
     typed = wanted != "off"
-    values = {name: env.get(name, "").strip() for name in ENV_VARS}
+    values = {name: env.get(name, "").strip() for name in (URL_ENV_VAR, KEY_ENV_VAR)}
     if not any(values.values()):
         problem = "" if typed else f"{TYPED_ENV_VAR} is off but no approval service is set"
         return Settings(None, problem, typed)
     if missing := [name for name, value in values.items() if not value]:
         return Settings(None, f"{', '.join(missing)} not set", typed)
-    if problem := _url_problem(values[URL_ENV_VAR]):
+    if problem := url_problem(values[URL_ENV_VAR]):
         return Settings(None, f"{URL_ENV_VAR} {problem}", typed)
     # A comment after the key is usual in a .pub file, and is dropped.
     key = " ".join(values[KEY_ENV_VAR].split()[:2])
@@ -87,10 +91,12 @@ def parse_settings(env: Mapping[str, str]) -> Settings:
     if ssh_keygen() is None:
         return Settings(None, "ssh-keygen is not installed in /usr/bin, so no answer can be checked", typed)
     url = values[URL_ENV_VAR].rstrip("/")
-    return Settings(Service(url, Path(values[TOKEN_FILE_ENV_VAR]).expanduser(), key), "", typed)
+    token_file = Path(env.get(TOKEN_FILE_ENV_VAR, "").strip() or DEFAULT_TOKEN_FILE).expanduser()
+    return Settings(Service(url, token_file, key), "", typed)
 
 
-def _url_problem(url: str) -> str:
+def url_problem(url: str) -> str:
+    """Why *url* is no address of a service, or an empty string."""
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port
@@ -156,6 +162,16 @@ def _signature_holds(key: str, payload: str, signature: str) -> bool:
     finally:
         os.close(signers)
     return done.returncode == 0
+
+
+def report_typed(ref: str, code: str) -> None:
+    """Start a process that tells the service the code was typed, and do not wait for it: the gate
+    makes no network call itself. Isolated mode (-I) keeps the current folder and PYTHONPATH out of it."""
+    subprocess.Popen(
+        [sys.executable, "-I", "-m", "cc_session_tools.lib.approval_service", ref, code],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        cwd="/",
+    )
 
 
 def stored_answer(service: Service, *, ref: str, code: str) -> Answer | None:

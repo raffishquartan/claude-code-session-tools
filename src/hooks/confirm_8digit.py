@@ -46,6 +46,7 @@ import functools
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import time
 from collections.abc import Sequence
@@ -247,7 +248,7 @@ def _find_signed_approval(
     if answer.state != "approved":
         return None, [f"the answer for code {code} is {answer.state}"]
     if line_id(line) not in answer.actions:
-        return None, [f"the user was not shown this call when approving code {code}"]
+        return None, [f"the user was not asked about this call when approving code {code}"]
     offered = _parse_iso(offer.timestamp)
     if offered is None or not remote_approval.in_time(offered, answer):
         return None, [f"code {code} was not approved within 30 minutes after the offer"]
@@ -329,6 +330,8 @@ def _notify(tool_name: str, outcome: str) -> None:
 
 _SHELL_TOOLS = frozenset({"Bash", "Monitor"})
 _FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+
+_GATE_FIELDS = frozenset({"does", "REPLACES", "content_now", "folder", "script"})
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -442,6 +445,8 @@ def _shell_request(
     from hooks import shell_actions
 
     if tool_name in _FILE_TOOLS:
+        # No file tool has these fields, and on the approval line they are the gate's own words.
+        tool_input = {key: value for key, value in tool_input.items() if key not in _GATE_FIELDS}
         try:
             return _file_request(tool_name, tool_input, folder, kinds, session_id)
         except Exception as e:  # noqa: BLE001 - a code can still approve it
@@ -626,11 +631,38 @@ def verify(
             gate_ledger.record_writes(session_id, need.writes)
             for digest in need.tf_digests:
                 gate_ledger.record_tf_approval(session_id, digest, _now().isoformat())
+            _close_phone_request(session_id, code)
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 
+    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_for(need, hook_input)}")
+
+
+def _close_phone_request(session_id: str, code: str) -> None:
+    """Take back what the user was asked on the phone about *code*, now that it was typed. The call is
+    approved by then, so no failure here may stop it: the request then stays open until it expires."""
+    if remote_approval.parse_settings(os.environ).service is None:
+        return
+    try:
+        # None when nothing was asked, or the phone's answer is what approved the call.
+        ref = gate_ledger.close_request(session_id, code, _now().isoformat())
+        if ref is not None:
+            remote_approval.report_typed(ref, code)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"[8digit-warn] the request on the phone was not closed ({type(exc).__name__})", file=sys.stderr)
+
+
+def offer_for(need: NeedsCode, hook_input: dict[str, object]) -> str:
+    """The offer for a call, after keeping the call for ``ccst gate wait`` to sum up for the phone."""
     settings = remote_approval.parse_settings(os.environ)
-    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_text([line], settings)}")
+    if settings.service is not None:
+        call = json.dumps({key: hook_input.get(key) for key in ("tool_name", "tool_input", "cwd")})
+        try:
+            gate_ledger.record_call(line_id(need.line), call, _now())
+        except sqlite3.Error as exc:
+            # The offer still serves for a typed code, and `ccst gate wait` says what is missing.
+            print(f"[8digit-warn] the call was not kept for the phone ({type(exc).__name__})", file=sys.stderr)
+    return offer_text([need.line], settings)
 
 
 def offer_text(lines: Sequence[str], settings: remote_approval.Settings) -> str:
@@ -646,8 +678,10 @@ def offer_text(lines: Sequence[str], settings: remote_approval.Settings) -> str:
     ]
     if settings.service is not None:
         steps.append(
-            f"Then run `ccst gate wait {code}` in the background: it asks the user on their phone. "
-            "Make the call again when it reports the approval."
+            f"Then run `ccst gate wait {code} --context 'why this is needed'` in the background: it asks the user on "
+            "their phone, where they see the session's name, what the gate says the calls do, and that reason. Put "
+            f"nothing secret in it. One message can ask for at most {remote_approval.MAX_CALLS} calls this way. Make "
+            "the call again when it reports the approval."
         )
     if settings.typed_codes:
         steps.append("Proceed only if the user's next message is those digits."

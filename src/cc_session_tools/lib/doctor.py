@@ -456,7 +456,11 @@ def check_confirm_gate_remote_approval(
             name, Status.WARN,
             f"on, but a session can replace the service's key: add gate-config to {GATE_SHELL_ACTIONS_ENV_VAR}; {typed}",
         )
-    return CheckResult(name, Status.OK, f"on, through {parsed.service.url}; {typed}")
+    return CheckResult(
+        name, Status.OK,
+        f"on, through {parsed.service.url}, token in {parsed.service.token_file}; the phone shows the session's name, "
+        f"a summary of the calls and the code; {typed}",
+    )
 
 
 def check_confirm_gate_tools(settings: dict[str, Any], process_value: str | None) -> CheckResult:

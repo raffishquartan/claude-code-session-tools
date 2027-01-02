@@ -856,6 +856,9 @@ Only messages the transcript marks as yours count. Three kinds of prompt look di
 
 The last row means a session could approve its own calls through another session. To close that, and to approve calls made in the
 second and third rows, have codes approved outside the conversation: [docs/approve-from-your-phone.md](docs/approve-from-your-phone.md).
+With an approval service of your own, `ccst gate setup-phone` in a terminal sets that up and tests it.
+Your phone then gets the session's name, a summary of the calls that the gate writes (with recipients and the start of texts), the
+session's reason and the code; `ccst gate log --asked` lists what was sent.
 
 **Checking it stays that way.** List the actions that must need a code in `~/.config/ccst/gate-required.json`
 (or the file named by `CCST_GATE_REQUIRED_FILE`), then run `ccst gate verify`:
@@ -1345,7 +1348,7 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
-| `upgrade`            | finish an upgrade: records, messages, names in your files, jobs, health check (`--dry-run`) |
+| `upgrade`            | finish an upgrade: records, messages, names in your files and jobs, task lists, health check. Asks before each change (`--dry-run`) |
 | `names`              | `check`: what still has names without their kind; `rewrite`: qualify the names in your instruction files; `migrate`, `rollback`: the records of 6.x |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
@@ -1413,10 +1416,10 @@ requests to mirror a project (`mirror_requests`): they are forgotten after an ho
    `No file to change.` It never commits: see `git diff` in your repositories.
    It refuses while your records wait for `ccst upgrade`, or while a `ccst` older than 6.24.0 is on your PATH.
 4. Change by hand what it lists under `Not changed` and `To change by hand`. It never edits your global `~/.claude/CLAUDE.md`, the files that one imports, or
-   copies of them. Check: `ccst names check` lists no instruction file any more.
+   copies of them: `ccst upgrade` in a terminal asks about each of these, and about jobs. Check: `ccst names check` lists no instruction file any more.
 5. To go back: `ccst names rewrite --undo <time>`, with the time that step 3 printed. Check: it prints `put back:` for each file.
 
-It changes a name only in a command in a code block or between backticks, and only when exactly one of your roots has a folder of that name. It never changes
+It changes a name only in a command in a code block or between backticks, and only when exactly one of your roots has a folder of that name (where a command takes only projects, a repo of that name does not count). It never changes
 prose, or a file in a folder of evidence, correspondence, meeting notes, sessions, dumps or archives. The copies are in
 `~/.local/share/claude/migration-backups/`.
 
@@ -1437,7 +1440,7 @@ prose, or a file in a folder of evidence, correspondence, meeting notes, session
 | `is read-only`, `cannot be read`, `cannot be looked into` | Correct the permissions of the file or folder, then run it again |
 | `there is no run of ...` (exit 2) | Use one of the times that the message gives |
 | `the list ... is damaged` (`--undo`, exit 2) | Nothing was put back. Copy the old texts back from the folder that the message names |
-| `the job ... gives the bare name ...` | Edit the job as the message says. A job fails in 7.0.0 with nobody watching |
+| `the job ... gives the bare name ...` | `ccst upgrade` in a terminal changes it after a yes when the name is certain. Otherwise edit the job as the message says. A job fails in 7.0.0 with nobody watching |
 | `the job ... fills in a name ...` | Look where the variable gets its value, and put `project:` or `repo:` there |
 | `has a name that no command can use` | The file is no store that CCST made, for example a `._` file of macOS. Move it out of the folder |
 | `could not be checked: its last changes are still in the -wal file` | Run any `ccst pdata` command on that project once, then check again |
@@ -1472,7 +1475,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |
-| `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_TOKEN_FILE`, `CCST_GATE_BROKER_KEY` | the service that lets you [approve codes from your phone](docs/approve-from-your-phone.md) (off unless all are set) |
+| `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_KEY` | the service that lets you [approve codes from your phone](docs/approve-from-your-phone.md) (off unless both are set) |
+| `CCST_GATE_BROKER_TOKEN_FILE`            | the file with that service's token (default `~/.config/ccst/ccst-gate-broker-token-file`) |
 | `CCST_GATE_TYPED_CODES`                  | `off`: only that service approves; a code typed in the conversation does not (default: typed codes approve) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by `>lss` ([`last-screenshot`](#other-hooks)) |
@@ -1548,7 +1552,7 @@ when a new model ships, so the skill records the models it was written for.
 - **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run
   `ccst install-everything` (dry run) any time to preview what it would change.
-- **From 6.x to 7.0.0**: after the installation run `ccst upgrade`. It moves your records and messages, shows the names to correct in your files and asks before it
+- **From 6.x to 7.0.0**: after the installation run `ccst upgrade`. It moves your records and messages, shows the names to correct in your files and jobs and asks before it
   changes them, and says what is left. [Upgrade from 6.x to 7.0.0](docs/upgrade-to-7.0.0.md) has the steps, the way back and the errors.
 - **Data migrations**: a major version that changes on-disk data ships a `ccst doctor` FAIL
   and a one-shot `ccst migrate ...` command, and a SessionStart hook surfaces it. See

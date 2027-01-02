@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.0] - 2027-01-02
+
+`ccst upgrade` does what it left to you, and [approval from your phone](docs/approve-from-your-phone.md) has a setup command and a summary that the gate writes. While
+approval from the phone is off, nothing about codes changes.
+
+### Upgrading
+
+`uv tool upgrade claude-code-session-tools`, then `ccst upgrade` in a terminal of your own, from any 6.x or 7.0.0. It asks before each change of your files and jobs. Nothing else has to
+be typed, and no job has to be paused. [docs/upgrade-to-7.0.0.md](docs/upgrade-to-7.0.0.md) begins with the short path and says what is left for you, and why.
+
+### Changed - `ccst upgrade`
+
+- In a terminal it asks about each line of your global `CLAUDE.md`, of the files it imports and of copies, about each scheduled job with a bare name, and whose a shared task
+  list is, and then makes the change. Until now it only listed them. Copies are kept. In a session or job it asks nothing and lists them as before.
+- It turns on again a job that was suspended because the records waited.
+- A skill that quotes the marks of a managed `CLAUDE.md` block is corrected with the other files. It was taken for a copy of the global `CLAUDE.md`.
+- A name that is both a project and a repo is corrected to the project in a command that takes only projects, also by `ccst names rewrite`.
+
+### Changed - approval from the phone
+
+- **More reaches your phone.** Up to 7.0.0 recipients, message text and commands were never sent. A request now holds the session's name, a summary of
+  what the calls do, the session's own reason and the code. The gate writes the summary itself, from the calls, in at most 200 characters, and it can hold
+  a recipient, an amount, a subject, a command and the start of a text. Text from the call is in double quotes; only the rest is the gate's. The phone no
+  longer shows an identifier to compare.
+- **The service must speak the new interface**: `request_approval` takes `ref`, `digits`, `session`, `summary`, `context` and `actions`. `code`, `project` and
+  `tools` are gone. Update the service first: an older one refuses the request, and a typed code still works.
+- At most 10 calls can be approved on the phone with one code. `ccst gate wait` refuses more, and a line that the gate does not come to again from the
+  call itself. The call is kept in `gate.db` for a day, and dropped when the gate is next used after that.
+- `ccst gate wait` takes the gate's variables from `~/.claude/settings.json` and managed settings only. If yours are set in the shell or a project, move them.
+- With the `gate-config` kind on, these need a code too: `ccst gate` with a variable of the gate, `HOME` or `PATH` set on the same line, and Python on the
+  command line that changes the gate's records.
+- `ccst gate offer` refuses a tool name with other characters than letters, digits, `_`, `.` and `-`.
+- The token is read from `~/.config/ccst/ccst-gate-broker-token-file` when `CCST_GATE_BROKER_TOKEN_FILE` is not set. Only the URL and the key turn the service on.
+
+### Added
+
+- `ccst gate setup-phone`: asks for the address and public key of your approval service, checks them and the token file, shows the change of `~/.claude/settings.json`, and sends a
+  test request. `ccst upgrade` offers it until you set it up or answer `n`. It is optional, and runs only in a local terminal that Claude Code did not start, not over SSH.
+- With the `gate-config` kind on, a session needs a code to run that setup, and to give it or `ccst upgrade` to a program that does more than read, such as `ssh`, a terminal app or `uv run`.
+- `ccst gate wait --context TEXT`: why the calls are needed. The phone shows it after `Session says:`.
+- A code typed in the conversation closes the request on the phone. A request is also withdrawn when you say something else after the offer, or do not answer.
+- The final states `cancelled` and `approved_via_terminal`. Neither approves anything.
+- `ccst gate log --asked` lists what was sent to the service.
+
 ## [7.0.0] - 2027-01-02
 
 ### Breaking - what to do

@@ -5,6 +5,7 @@ subagent cannot reuse what the main session used.
 """
 from __future__ import annotations
 
+import datetime
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
@@ -44,13 +45,31 @@ CREATE TABLE IF NOT EXISTS answers (
     signature TEXT NOT NULL,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS offered_calls (
+    action_id TEXT PRIMARY KEY,
+    call TEXT NOT NULL,
+    offered_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS requests (
+    ref TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    words TEXT NOT NULL,
+    asked_at TEXT NOT NULL,
+    closed_at TEXT
+);
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
+_KEEP_CALLS = datetime.timedelta(days=1)
 
 
 def ledger_path() -> Path:
     return data_home() / "gate.db"
+
+
+def _drop_old_calls(conn: sqlite3.Connection, now: datetime.datetime) -> None:
+    conn.execute("DELETE FROM offered_calls WHERE offered_at < ?", ((now - _KEEP_CALLS).isoformat(),))
 
 
 def record_use(code: str, action_id: str, session_id: str, line: str, used_at: str) -> bool:
@@ -58,6 +77,7 @@ def record_use(code: str, action_id: str, session_id: str, line: str, used_at: s
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         with conn:
+            _drop_old_calls(conn, datetime.datetime.fromisoformat(used_at))
             conn.execute(
                 "INSERT INTO uses (code, action_id, session_id, line, used_at) VALUES (?, ?, ?, ?, ?)",
                 (code, action_id, session_id, line, used_at),
@@ -160,6 +180,103 @@ def recent_answers(limit: int) -> list[sqlite3.Row]:
     try:
         return conn.execute(
             "SELECT received_at, code, payload FROM answers ORDER BY received_at DESC, rowid DESC LIMIT ?", (limit,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def record_call(action_id: str, call: str, now: datetime.datetime) -> None:
+    """Keep the *call* (JSON) an offer was made for, so that its approval line can be made again. A
+    session can write this row, so the line made from it must equal the one in the offer. One older
+    than a day is dropped whenever the gate next keeps, reads or uses something, since a call can hold private text."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            _drop_old_calls(conn, now)
+            conn.execute(
+                "INSERT OR REPLACE INTO offered_calls (action_id, call, offered_at) VALUES (?, ?, ?)",
+                (action_id, call, now.isoformat()),
+            )
+    finally:
+        conn.close()
+
+
+def offered_call(action_id: str, now: datetime.datetime) -> str | None:
+    """The call kept for *action_id* in the last day, as JSON."""
+    if not ledger_path().exists():
+        return None
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            _drop_old_calls(conn, now)
+        row = conn.execute("SELECT call FROM offered_calls WHERE action_id = ?", (action_id,)).fetchone()
+    finally:
+        conn.close()
+    return str(row[0]) if row else None
+
+
+def record_request(ref: str, session_id: str, code: str, words: str, asked_at: str) -> tuple[str, bool]:
+    """Note that the approval service is asked about the offer *ref*. Returns the session's words (JSON) of
+    the first time, since the service takes no others for one *ref*, and whether this is the first time.
+    A session can write this row: nothing in it may be passed on as the gate's."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            added = conn.execute(
+                "INSERT OR IGNORE INTO requests (ref, session_id, code, words, asked_at) VALUES (?, ?, ?, ?, ?)",
+                (ref, session_id, code, words, asked_at),
+            ).rowcount == 1
+            first = conn.execute("SELECT words FROM requests WHERE ref = ?", (ref,)).fetchone()
+            return str(first[0]), added
+    finally:
+        conn.close()
+
+
+def forget_request(ref: str) -> None:
+    """Drop the request for *ref*: the service refused it, so the user was not asked."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            conn.execute("DELETE FROM requests WHERE ref = ?", (ref,))
+    finally:
+        conn.close()
+
+
+def close_request(session_id: str, code: str, closed_at: str) -> str | None:
+    """Close the unanswered request for *code* in *session_id*. Returns its ref, or None when there is
+    none to close."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        with conn:
+            closed = conn.execute(
+                "UPDATE requests SET closed_at = ? WHERE session_id = ? AND code = ? AND closed_at IS NULL"
+                " AND ref NOT IN (SELECT ref FROM answers) RETURNING ref",
+                (closed_at, session_id, code),
+            ).fetchall()
+    finally:
+        conn.close()
+    return str(closed[0][0]) if closed else None
+
+
+def request_closed(ref: str) -> bool:
+    """True if the gate closed the request for *ref* because the code was typed."""
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT 1 FROM requests WHERE ref = ? AND closed_at IS NOT NULL", (ref,)
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def recent_requests(limit: int) -> list[sqlite3.Row]:
+    """The latest requests to the approval service, newest first."""
+    if not ledger_path().exists():
+        return []
+    conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
+    try:
+        return conn.execute(
+            "SELECT asked_at, code, words FROM requests ORDER BY asked_at DESC, rowid DESC LIMIT ?", (limit,),
         ).fetchall()
     finally:
         conn.close()

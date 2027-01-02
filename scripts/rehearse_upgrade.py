@@ -21,12 +21,15 @@ import hashlib
 import io
 import json
 import os
+import pty
+import select
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,6 +101,40 @@ class Rehearsal:
             [str(found), *command[1:]], env=self.environment(program, **more), cwd=cwd or self.home, input=text or "", capture_output=True, text=True,
             timeout=300, check=False,
         )
+
+    def answer(self, program: str, *command: str, answers: dict[str, str], limit_s: float = 300) -> tuple[int, str]:
+        """Run *command* in a terminal and give each answer when its question is on the screen. Returns the exit code and the screen. A
+        question without an answer here runs into the limit."""
+        found = self.base / program / "bin" / command[0]
+        main_end, command_end = pty.openpty()
+        process = subprocess.Popen(
+            [str(found), *command[1:]], env=self.environment(program), cwd=self.home, stdin=command_end, stdout=command_end, stderr=command_end,
+            start_new_session=True,
+        )
+        os.close(command_end)
+        screen, looked_at, deadline = "", 0, time.monotonic() + limit_s
+        try:
+            while time.monotonic() < deadline:
+                if not select.select([main_end], [], [], 1)[0]:
+                    continue
+                try:
+                    part = os.read(main_end, 65536)
+                except OSError:  # how Linux says that the other end is closed
+                    break
+                if not part:
+                    break
+                screen += part.decode(errors="replace").replace("\r\n", "\n")
+                for question, given in answers.items():
+                    if (at := screen.find(question, looked_at)) >= 0:
+                        looked_at = at + len(question)
+                        os.write(main_end, f"{given}\n".encode())
+                        break
+            else:
+                process.kill()
+                raise Stop(f"{program}: {' '.join(command)} waits for an answer:\n{screen}")
+            return process.wait(timeout=60), screen
+        finally:
+            os.close(main_end)
 
     def must(self, program: str, *command: str, cwd: Path | None = None, text: str | None = None, **more: str) -> str:
         done = self.run(program, *command, cwd=cwd, text=text, **more)
@@ -205,6 +242,8 @@ def _make_data(rehearsal: Rehearsal) -> dict[str, str]:
         rehearsal.must("old", "ccst", "doctor", "--mute", name)
     rehearsal.must("old", "ccsched", "add", "--id", "check-alpha", "--cadence", "every:1d", "--command", "ccst", "pdata", "verify", "--project", ALPHA)
     (home / "cc" / ALPHA / "CLAUDE.md").write_text(f"List them: `ccst pdata list --project {ALPHA} --group actions`\n")
+    with (home / ".claude" / "CLAUDE.md").open("a") as file:
+        file.write(f"\nMine: `ccst pdata list --project {ALPHA} --group notes`\n")
     for name in (ALPHA, BOTH, DOTTED.replace(".", "-")):
         tasks = home / ".claude" / "tasks" / name
         tasks.mkdir(parents=True)
@@ -313,16 +352,22 @@ def rehearse(rehearsal: Rehearsal, revision: str) -> None:
     done = rehearsal.run("upgraded", "ccst", "upgrade", "--write-texts")
     text = (rehearsal.home / "cc" / ALPHA / "CLAUDE.md").read_text()
     rehearsal.check("`ccst upgrade --write-texts` corrects the text", f"--project project:{ALPHA} " in text, done.stdout + done.stderr)
-    rehearsal.check("it names the job that the user must change", "check-alpha" in done.stdout[done.stdout.find("Left to do"):], done.stdout)
+    rehearsal.check("it names the job with a bare name", "check-alpha" in done.stdout[done.stdout.find("Left to do"):], done.stdout)
     shared, given = lists / BOTH, lists / f"project--{BOTH}"
     rehearsal.check("it asks whose the shared task list is", f"mv {shared} {given}" in done.stdout[done.stdout.find("Left to do"):], done.stdout)
     rehearsal.check("no task list moved yet", _files(lists) == tasks)
-    shared.rename(given)
-    rehearsal.must("upgraded", "ccsched", "edit", "check-alpha", "--command", "ccst", "pdata", "verify", "--project", f"project:{ALPHA}")
-    done = rehearsal.run("upgraded", "ccst", "upgrade")
-    left = done.stdout[done.stdout.find("== Left to do"):]
-    rehearsal.check("then only the health check can be left", "- " not in left.replace("- the health check", ""), done.stdout)
-    rehearsal.check("doctor has nothing against the move", "migration-to-7.0.0" not in done.stdout, done.stdout)
+    mine = rehearsal.home / ".claude" / "CLAUDE.md"
+    rehearsal.check("without a question the global CLAUDE.md stays", f"Mine: `ccst pdata list --project {ALPHA} " in mine.read_text())
+    _, screen = rehearsal.answer("upgraded", "ccst", "upgrade", answers={
+        "Change this file as shown?": "y", "Change this job as shown?": "y", "Whose is it?": "1",
+    })
+    left = screen[screen.find("== Left to do"):]
+    rehearsal.check("after the questions only the health check can be left", "- " not in left.replace("- the health check", ""), screen)
+    rehearsal.check("the global CLAUDE.md is corrected", f"Mine: `ccst pdata list --project project:{ALPHA} " in mine.read_text(), screen)
+    job = rehearsal.must("upgraded", "ccsched", "show", "check-alpha")
+    rehearsal.check("the job is corrected", f"project:{ALPHA}" in job, job)
+    rehearsal.check("the shared task list has its owner", given.is_dir() and not shared.exists(), screen)
+    rehearsal.check("doctor has nothing against the move", "migration-to-7.0.0" not in screen, screen)
     for folder, was in ((f"cc/{ALPHA}", ALPHA), (f"cc/{DOTTED}", DOTTED.replace(".", "-")), (f"cc/{BOTH}", BOTH)):
         found = _task_list(rehearsal, "upgraded", folder)
         moved = {f"{was}/{name}": digest for name, digest in _files(lists / found).items()}

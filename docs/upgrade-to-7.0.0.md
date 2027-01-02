@@ -1,111 +1,85 @@
-# Upgrade from 6.x to 7.0.0
+# Upgrade from 6.x to 7.0.0 or later
 
-7.0.0 wants to know of every name whether it is a project or a repo: `project:<name>` or `repo:<name>`. So it keeps records and messages in another
-form, and refuses names without their kind. One command does the work: `ccst upgrade`. Any 6.x can go straight to 7.0.0 or later.
+Two commands, in your own terminal and not in a Claude Code session:
 
-What changes, and who changes it:
+```sh
+uv tool upgrade claude-code-session-tools
+ccst upgrade
+```
 
-| What | Changed by |
+The second one does the rest and asks before it changes anything of yours. Answer its questions; Enter always means "not now". When it ends with `Nothing.`, you
+are done. Otherwise `Left to do` has one line for each thing, and you can run `ccst upgrade` again as often as you like: it goes on where it stopped.
+
+Any 6.x can go straight to the newest version. With an older one, follow the major versions in [CHANGELOG.md](../CHANGELOG.md) first. Installed from a clone of the
+repository: `uv tool install --reinstall <clone>` instead of the first command. To look first: `ccst upgrade --dry-run`.
+
+7.0.0 wants to know of every name whether it is a project or a repo: `project:<name>` or `repo:<name>`. So it keeps records and messages in another form, and refuses
+names without their kind.
+
+## What is done, and by whom
+
+| What | Done by |
 | --- | --- |
-| Record stores: `project-db/<name>.db` becomes `project-db/projects/<name>.db` | the first `ccst`, `ccp`, `ccd` or `ccr` after the installation, or `ccst upgrade` |
+| Skills, hooks and the managed sections of `CLAUDE.md` | the first `ccst` command after the installation |
+| A backup, and the move of record stores: `project-db/<name>.db` becomes `project-db/projects/<name>.db` | the first `ccst`, `ccp`, `ccd` or `ccr`, or `ccst upgrade` |
 | Recipient and sender of messages, mutes of `ccst doctor` for one project | the same |
-| Names in your `CLAUDE.md` files, prompts and skills | `ccst upgrade`, after you said yes to the diff |
-| Names in your global `~/.claude/CLAUDE.md` and in scheduled jobs | you; `ccst upgrade` gives each line |
-| Task lists of Claude Code: `~/.claude/tasks/<name>` becomes `project--<name>` or `repo--<name>` there | the next `ccd` or `ccr` in that folder, when no session is open there |
-| A task list that a project and a repo of one name shared | you; `ccst upgrade` gives the command for each of the two |
+| Scheduled jobs that were suspended because the records waited | `ccst upgrade` turns them on again |
+| Names in your `CLAUDE.md` files, prompts and skills | `ccst upgrade`, after one yes for all of them |
+| Names in your global `~/.claude/CLAUDE.md`, in files it imports, and in copies of them | `ccst upgrade`, after a yes for each file |
+| Names in scheduled jobs | `ccst upgrade`, after a yes for each job |
+| A task list that a project and a repo of one name shared | `ccst upgrade`, after you say whose it is |
+| Other task lists: `~/.claude/tasks/<name>` becomes `project--<name>` or `repo--<name>` there | the next `ccd` or `ccr` in that folder, when no session is open there |
+| Approval of 8-digit codes from your phone | optional: `ccst upgrade` offers it. See [the guide](approve-from-your-phone.md) |
 
-Records, their ids, published dumps and message folders do not change, so a machine that still has 6.x goes on sharing them.
+A copy is kept of everything that is changed. Records, their ids, published dumps and message folders do not change, so a machine that still has 6.x goes on sharing them.
 
 A message only gets `project:` or `repo:` before the names that it has. Where the kind is not certain, the name stays and a sender is shown as
 `<name> (kind not recorded)`. That can be a name that both a project and a repo have, or neither, such as the one of a subfolder that a message was sent from. To answer such a message, send to its session:
 `ccmsg read <id>` shows it as `from_uuid`, for `ccmsg send --to-session <from_uuid>`.
 
-You need not close your sessions. A command that runs in an old version at that moment writes before its store moves, and is copied, or gets an error.
+You need not close your sessions or pause a job. A command that runs in an old version at that moment writes before its store moves, and is copied, or gets an error. A
+sync and the move wait for each other.
 
-## Steps
+## What is left for you
 
-### 1. Look at what you have
+| What | Why no program does it |
+| --- | --- |
+| A name that is both a project and a repo, in a command that takes both (`ccmsg send --to-project`) | only you know which one is meant |
+| A name that no project or repo has, or only a repo where a project is needed | the right name is not known |
+| `<name>` or `$NAME` in place of a name | what is filled in must start with `project:` or `repo:` |
+| A second, older `ccst` on your PATH | it is another installation of yours |
+| Two stores or two task lists for one name | somebody has to look which is right |
+| Files that are not looked for: `.claude/commands`, `.claude/agents`, `.claude/rules`, scripts | name them: `ccst names rewrite <file>` |
+| The two root variables in your shell profile, when you have both kinds of folder | `CLAUDE_SESSION_TOOLS_PROJ_ROOT` and `CLAUDE_SESSION_TOOLS_REPO_ROOT`: a shared task list is only seen as shared when both are set |
+| Removing the backups | see [Later](#later) |
 
-```sh
-ccst --version
-ccst doctor
-ccsched disable pdata-sync-hourly
-```
+A FAIL of `ccst doctor` counts as left to do too, also one that has nothing to do with the upgrade. Names that are perhaps in no command, for example in a comment, are shown
+and do not count.
 
-Check: the version is 6.0.0 or later. With an older one, follow the major versions in [CHANGELOG.md](../CHANGELOG.md) first. Solve what `ccst doctor` FAILs. The last command
-keeps an old version from loading published records while they move; `ccsched list` shows the job as disabled.
+In a session, a job or a pipe `ccst upgrade` asks nothing. It moves the records, shows the changes and lists them as left. `ccst upgrade --write-texts` changes your
+instruction files without a question, but never the global `CLAUDE.md` or a job.
 
-If your version has `ccp run` (6.22.0 or later), no unattended run may be under way in a project where you start them: `ccp status project:<name>` shows
-`last run: ..., running` for one. Wait for its end, or `ccp stop project:<name>` (before 6.24.0, both take the name without `project:`). The upgrade looks at all projects itself and refuses while there is one.
+## If you want to go step by step
 
-### 2. Install
+| Step | Do | Check |
+| --- | --- | --- |
+| 1 | `ccst --version` and `ccst doctor` | 6.0.0 or later. Solve what FAILs |
+| 2 | Let unattended runs end: `ccp status project:<name>` (6.22.0 or later; before 6.24.0 without `project:`), or `ccp stop ...` | none is `running`. The upgrade refuses while there is one |
+| 3 | Install, as above | `ccst --version` says 7.0.0 or later. Nothing moved yet, but the next `ccst`, `ccp`, `ccd` or `ccr` moves the records, also one that a session or a job starts |
+| 4 | `ccst upgrade --dry-run` | no line starts with `In the way of 7.0.0`; else see [Errors](#errors). Each change of a file is the word `project:` or `repo:` and nothing else |
+| 5 | `ccst upgrade` | it names the backup, and as many stores as `ccst projects list` shows with records. When another command moved them before, it says `in the form of 7.0.0 already` |
+| 6 | Close the sessions of a project once, then start with `ccd` or `ccr` | it prints `the task list of project:<name> is now ...` with the place of a copy, and the session lists its tasks |
 
-```sh
-uv tool upgrade claude-code-session-tools                 # installed from a package index
-uv tool install --reinstall <clone>                       # installed from a clone of the repository
-ccst --version
-```
+If a file is shared with another machine, that machine needs 6.24.0 or later before you say yes: an older one takes `project:<name>` for the name of a new project.
 
-Give the one of the first two that fits. Check: it says 7.0.0 or later.
+To take a change back, use the command that `ccst upgrade` printed beside it: `ccst names rewrite --undo <time>` for files, `ccsched edit ...` for a job.
 
-This moves nothing yet, but the next `ccst`, `ccp`, `ccd` or `ccr` does, also one that an open session or a job starts. So the records can have moved by the
-time you come to step 3 or 4. That is fine: nothing is left out, and both steps say so.
-
-### 3. See what will be done
-
-```sh
-ccst upgrade --dry-run
-```
-
-Check: below "Records and messages", no line starts with `In the way of 7.0.0`. If one does, see the table of errors: `ccst upgrade` would refuse for the
-same reason. Below "Names in your instruction files", each change is the word `project:` or `repo:` and nothing else. Nothing was changed.
-
-If a file there is shared with another machine, that machine needs 6.24.0 or later first: an older one takes `project:<name>` for the name of a new project.
-
-### 4. Upgrade
-
-```sh
-ccst upgrade
-```
-
-It makes a backup, moves the records and messages, shows the changes of your files and asks. `y` changes them and keeps a copy of each; anything else leaves
-them. Then it lists jobs with names to correct and the task lists that will move, runs the health check, and says what is left.
-
-Check: it names the backup, and the stores that moved are as many as `ccst projects list` shows with records. When another command moved them before, it
-says `in the form of 7.0.0 already` and names the backup of that run.
-
-Then turn the job on again, and check with `ccsched list`:
-
-```sh
-ccsched enable pdata-sync-hourly
-```
-
-### 5. Do what is left
-
-`Left to do` at the end has one line for each thing: a line of your global `CLAUDE.md`, a job (`ccsched edit <job> --command ...`), a finding of the health check.
-When you have done them:
-
-```sh
-ccst upgrade
-```
-
-Check: it ends with `Nothing.` and exit code 0. A FAIL of `ccst doctor` counts as left to do too, also one that has nothing to do with the upgrade. You can run it as often as you like. Names that are perhaps in no command, for example in a
-comment, are shown and do not count as left to do.
-
-### 6. Start your sessions again
-
-Set both `CLAUDE_SESSION_TOOLS_PROJ_ROOT` and `CLAUDE_SESSION_TOOLS_REPO_ROOT` first, if you have both kinds of folder: a list that a project shared with a repo is
-only seen as shared when both are set.
-
-An open session keeps the task list that it began with, and a second one beside it gets the same. So close the sessions of a project once, then start with `ccd` or
-`ccr`. Check: it prints `the task list of project:<name> is now ...` with the place of a copy, and the session still lists its tasks. Later,
-`ccst upgrade` says below "Task lists" which ones have yet to move; they do not count as left to do.
-
-### 7. Later
+## Later
 
 The backup is in `~/.local/share/claude/project-db/migration-backups/names-7.0.0-<time>/`, with a list of its content in `manifest.json`. A run that was
 interrupted leaves one of its own, whose name ends with `.unfinished` when it was not complete; `ccst upgrade` says how many there are. Nothing removes them. Remove them when
-you have worked with 7.0.0 for some weeks. The copies of task lists are beside it, in `task-lists/`. Leave the small `.db` files directly in `project-db/`: each keeps an older ccst from beginning an empty
+you have worked with 7.0.0 for some weeks. The copies of task lists are beside it, in `task-lists/`; those of files and job commands are in
+`~/.local/share/claude/migration-backups/`. Leave the small `.db` files directly in `project-db/`: each keeps an older ccst from beginning an empty
 store there.
 
 ## Go back to 6.x
@@ -161,8 +135,10 @@ Your files can stay as they are. If you want their old text, `ccst names rewrite
 | `... is no store of a project: a sync ... left it` | Nothing to solve. Remove the file when no ccst runs, if you like |
 | `messages do not have the kind of their recipient` | The first run was in a session without `CLAUDE_SESSION_TOOLS_PROJ_ROOT` or `CLAUDE_SESSION_TOOLS_REPO_ROOT`. `ccst upgrade` in a terminal where they are set |
 | `pdata-sync-hourly` or `pdata-verify-all` FAILED with `ccst upgrade` in its text | The job could do nothing, or not all, because records wait (exit 4). `ccst upgrade` |
-| A scheduled job is suspended | Its command failed while the records waited. When `ccst upgrade` is done: `ccsched list`, then `ccsched enable <job>` |
-| `... had one task list, .... Say whose it is` | Two folders had the same list in 6.x. Close the sessions of both, then give the command for the owner. The other one begins a list of its own |
+| A scheduled job is suspended | Its command failed while the records waited. `ccst upgrade` turns it on again. One that failed for another reason stays: `ccsched enable <job>` |
+| `... had one task list, .... Say whose it is` | Two folders had the same list in 6.x. Close the sessions of both, then run `ccst upgrade` in a terminal and give the number of the owner, or give the command in the line. The other one begins a list of its own |
+| `The task list stays as it is: a session is open in ...` | Close it, and run `ccst upgrade` again |
+| `The job ... was not changed: ...` | Somebody edited the job meanwhile. Run `ccst upgrade` again |
 | `... both hold a task list of ...` | An older `ccd`, or a session that was still open, made the old list again. Sessions use the one with the kind. Look at both, add what is missing in a session, and move the old one away |
 | `the old task list of ... keeps its name while ... cannot be read` | Another folder can have the same list, and its root is closed or not there. Give access to it, mount its drive, or correct the variable. Sessions have their tasks until then |
 | `this session uses the task list ..., which has the tasks` | A session was open in the folder, and the list with the new name was empty. Close every session there, then start again: the list moves |
@@ -174,4 +150,4 @@ Your files can stay as they are. If you want their old text, `ccst names rewrite
 ## For developers: rehearse it
 
 `python3 scripts/rehearse_upgrade.py` installs 6.14.1 in a temporary folder, makes data, upgrades it to this checkout, compares everything, and runs 6.14.1 against the
-result. It uses nothing outside that folder. Check: the last line is `every check passed`. `tests/test_rehearse_upgrade.py` runs it with the other tests.
+result. It answers the questions of `ccst upgrade` in a terminal of its own. It uses nothing outside that folder. Check: the last line is `every check passed`. `tests/test_rehearse_upgrade.py` runs it with the other tests.

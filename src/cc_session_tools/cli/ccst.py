@@ -105,6 +105,8 @@ Current subcommands:
                                  — the delete steps are blocked by bash-hard-deny.
   gate log                       List the 8-digit approvals that have been used.
   gate verify                    Check that every action on the required list still needs a code.
+  gate setup-phone               Set up approval of 8-digit codes from your phone, with questions.
+                                 Only in your own terminal, not in a session.
   gate install-hooks             Add the git hooks that keep sessions off protected branches to
                                  your repositories (dry run without --apply); uninstall-hooks
                                  removes them.
@@ -145,7 +147,9 @@ import importlib
 import json
 import math
 import os
+import re
 import shlex
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -496,13 +500,15 @@ def _gate_offer_call(args: argparse.Namespace) -> dict[str, object]:
         and isinstance(call["tool_input"], dict)
     ):
         raise ValueError('the call must be a JSON object with "tool_name" and an object "tool_input"')
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", call["tool_name"]) is None:
+        raise ValueError(f"{call['tool_name']!r} is not the name of a tool")
     # The hook is given the folder without links, and the folder is part of the approval line.
     folder = os.path.realpath(args.folder or os.getcwd())
     return {**call, "cwd": folder, "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
 
 
 def _cmd_gate_offer(args: argparse.Namespace) -> int:
-    from hooks import confirm_8digit, remote_approval
+    from hooks import confirm_8digit
 
     try:
         call = _gate_offer_call(args)
@@ -516,29 +522,40 @@ def _cmd_gate_offer(args: argparse.Namespace) -> int:
     if isinstance(need, confirm_8digit.Refused):
         print(f"No code unlocks this call: {need.detail}", file=sys.stderr)
         return 1
-    print(confirm_8digit.offer_text([need.line], remote_approval.parse_settings(os.environ)))
+    print(confirm_8digit.offer_for(need, call))
     return 0
 
 
 def _cmd_gate_wait(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import approval_service, gate_settings
+
+    try:
+        with gate_settings.applied():
+            return _gate_wait(args)
+    except gate_settings.Unusable as exc:
+        print(f"ccst gate wait: nothing was asked: {exc}", file=sys.stderr)
+        return approval_service.COULD_NOT_ASK
+
+
+def _gate_wait(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import approval_service
     from hooks import remote_approval
-    from hooks.transcript import session_folder
+    from hooks.transcript import session_name
 
     settings = remote_approval.parse_settings(os.environ)
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if settings.service is None:
-        reason = settings.problem or "no approval service is set"
+        reason = settings.problem or "no approval service is set in ~/.claude/settings.json or a managed-settings.json file"
         print(f"ccst gate wait: {reason}. See docs/approve-from-your-phone.md.", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
     try:
-        request = approval_service.find_request(session_id, args.code)
-        project = os.path.basename(session_folder(session_id) or os.getcwd())
+        request = approval_service.find_request(session_id, args.code, typed_codes=settings.typed_codes)
+        name = session_name(session_id)
         call = approval_service.http_call(settings.service)
-    except (ValueError, approval_service.ServiceError) as exc:
+    except (ValueError, approval_service.ServiceError, sqlite3.Error) as exc:
         print(f"ccst gate wait: nothing was asked: {exc}", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
-    code = approval_service.wait(request, project, settings.service, call)
+    code = approval_service.wait(request, name, args.context, settings.service, call)
     if code == approval_service.COULD_NOT_ASK and settings.typed_codes:
         print("The user can still approve by typing the code in this conversation, in a terminal session.")
     return code
@@ -561,11 +578,26 @@ def _cmd_gate_answers(limit: int) -> int:
     return 0
 
 
+def _cmd_gate_asked(limit: int) -> int:
+    from cc_session_tools.lib.approval_service import asked_text
+    from hooks.gate_ledger import recent_requests
+
+    requests = recent_requests(limit)
+    if not requests:
+        print("An approval service has not been asked anything.")
+        return 0
+    for row in requests:
+        print(f"{row['asked_at'][:19]}  {row['code']}  {asked_text(row['words'])}")
+    return 0
+
+
 def _cmd_gate_log(args: argparse.Namespace) -> int:
     from hooks.gate_ledger import recent_uses
 
     if args.answers:
         return _cmd_gate_answers(args.limit)
+    if args.asked:
+        return _cmd_gate_asked(args.limit)
     uses = recent_uses(args.limit)
     if not uses:
         print("No approvals have been used.")
@@ -1402,7 +1434,11 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         print(format_results(results, muted=set(mutes)))
         return any(result.status is Status.FAIL for result in filter_unmuted_issues(results, set(mutes)))
 
-    return upgrade.run(dry_run=args.dry_run, write_texts=args.write_texts, doctor=doctor)
+    try:
+        return upgrade.run(dry_run=args.dry_run, write_texts=args.write_texts, doctor=doctor)
+    except KeyboardInterrupt:
+        print("\nStopped. What is done stays done; `ccst upgrade` goes on with the rest.", file=sys.stderr)
+        return 1
 
 
 # ---------- shell install / uninstall ----------
@@ -4581,8 +4617,11 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_sub.required = True
     gate_log_parser = gate_sub.add_parser("log", help="List the approvals that have been used, newest first")
     gate_log_parser.add_argument("--limit", type=int, default=20, metavar="N", help="Rows to show (default 20)")
-    gate_log_parser.add_argument("--answers", action="store_true",
-                                 help="List the approval service's answers instead (the gate checks their signatures)")
+    gate_log_kind = gate_log_parser.add_mutually_exclusive_group()
+    gate_log_kind.add_argument("--answers", action="store_true",
+                               help="List the approval service's answers instead (the gate checks their signatures)")
+    gate_log_kind.add_argument("--asked", action="store_true",
+                               help="List what the approval service was asked instead: session, summary and context")
     gate_log_parser.set_defaults(func=_cmd_gate_log)
     gate_offer_parser = gate_sub.add_parser(
         "offer", help="Print the message that asks the user to approve a call, before trying it. Runs nothing",
@@ -4596,6 +4635,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "wait", help="Ask the approval service about an offered code and wait up to 30 minutes for the answer",
     )
     gate_wait_parser.add_argument("code", metavar="CODE", help="The code in the offer just sent to the user")
+    gate_wait_parser.add_argument(
+        "--context", default="", metavar="TEXT",
+        help="Why the calls are needed, in the session's words. Shown after the gate's own summary, as what the session says",
+    )
     gate_verify_parser = gate_sub.add_parser(
         "verify", help="Check that every action on your required list is still blocked without a code",
     )
@@ -4604,6 +4647,11 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_verify_parser.add_argument("--if-configured", action="store_true",
                                     help="Succeed quietly when there is no required list")
 
+    gate_sub.add_parser(
+        "setup-phone", help="Set up approval of codes from your phone: asks, checks, shows the change, and sends a test request",
+        description="Needs an approval service of your own, see docs/approve-from-your-phone.md. Writes ~/.claude/settings.json only after you say "
+        "yes to the change, and keeps a copy. Runs only in a terminal that Claude Code did not start.",
+    )
     gate_push_parser = gate_sub.add_parser(
         "pre-push", help="Run as a git pre-push hook: refuse an unapproved push by a session",
     )
@@ -4908,7 +4956,8 @@ def _build_parser() -> argparse.ArgumentParser:
     upgrade_parser = sub.add_parser(
         "upgrade", help="Finish an upgrade: records, messages, the names in your files, jobs, task lists and a health check",
         description="Does what an upgrade from 6.x to 7.0.0 needs, in the right order, and says what is left. Safe to run again. "
-        "Your files are changed only after you say yes to the diff, or with --write-texts.",
+        "In a terminal it asks before each change of your files, jobs and shared task lists, and keeps copies. --write-texts changes your "
+        "instruction files without a question, and asks nothing else.",
     )
     upgrade_mode = upgrade_parser.add_mutually_exclusive_group()
     upgrade_mode.add_argument("--dry-run", action="store_true", help="Only show what would be done")
@@ -5956,6 +6005,10 @@ def main() -> None:
             sys.exit(_cmd_gate_wait(args))
         if args.verb == "verify":
             sys.exit(_cmd_gate_verify(args))
+        if args.verb == "setup-phone":
+            from cc_session_tools.lib import phone_setup
+
+            sys.exit(phone_setup.main())
         if args.verb == "pre-push":
             sys.exit(_cmd_gate_pre_push(args))
         if args.verb == "pre-commit":
