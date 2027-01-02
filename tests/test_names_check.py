@@ -163,6 +163,42 @@ def test_an_unfinished_migration_is_in_the_way(home: Path) -> None:
     assert any("not verified" in text for text in _texts(Weight.BLOCKS))
 
 
+def test_the_remedies_name_the_project(home: Path) -> None:
+    path = home / "db" / "project-alpha.db"
+    conn = db.connect(path)
+    conn.execute("DELETE FROM migrations")
+    conn.execute("INSERT INTO pdata_migrated_from (pdata_format) VALUES (3)")
+    conn.commit()
+    conn.close()
+    assert any("migrate-uuid --project project:project-alpha --write`" in text for text in _texts(Weight.BLOCKS))
+    with sqlite3.connect(":memory:") as memory:
+        damaged = names_check._store_problem(_Damaged(memory), "project-alpha")  # type: ignore[arg-type]
+    assert damaged and "rehydrate --project project:project-alpha --force`" in damaged
+
+
+class _Damaged:
+    """A store in which SQLite finds a fault."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn = conn
+
+    def execute(self, _: str) -> sqlite3.Cursor:
+        return self.conn.execute("SELECT 'page 3 is missing'")
+
+
+@pytest.mark.parametrize("stem", [".hidden", "._project-alpha", "a\x01b"])
+def test_a_store_name_that_no_command_takes_is_named(home: Path, run: Run, stem: str) -> None:
+    (home / "db" / f"{stem}.db").write_bytes(b"x")
+    code, out = run()
+    assert code == 1 and "has a name that no command can use" in out and "project:project-alpha" not in out
+    assert _doctor()["names:no-folder"].status is doctor.Status.OK
+
+
+def test_a_store_that_is_a_dangling_link_is_in_the_way(home: Path) -> None:
+    (home / "db" / "project-charlie.db").symlink_to(home / "gone.db")
+    assert any("project-charlie.db is a link to a file that is not there" in text for text in _texts(Weight.BLOCKS))
+
+
 def test_a_taken_place_is_in_the_way(home: Path) -> None:
     (home / "db" / "projects").mkdir()
     (home / "db" / "projects" / "project-alpha.db").touch()
@@ -198,6 +234,16 @@ def test_a_name_in_both_roots_is_told_only(home: Path, run: Run) -> None:
 @unreadable
 def test_a_store_folder_that_cannot_be_read_is_in_the_way(home: Path, run: Run) -> None:
     (home / "db").chmod(0)
+    try:
+        code, out = run()
+    finally:
+        (home / "db").chmod(0o755)
+    assert code == 1 and "record stores could not be checked" in out
+
+
+@unreadable
+def test_a_store_folder_that_can_only_be_listed_is_in_the_way(home: Path, run: Run) -> None:
+    (home / "db").chmod(0o444)
     try:
         code, out = run()
     finally:
@@ -249,11 +295,53 @@ def test_mutes_with_a_bare_name_are_counted(home: Path) -> None:
 @pytest.mark.parametrize("command", [
     ("ccst", "pdata", "verify", "--project", "project-alpha"), ("ccst", "pdata", "verify", "--project=project-alpha"), ("ccp", "run", "project-alpha"),
     ("bash", "-lc", "cd /tmp && ccst pdata verify --project project-alpha"),
+    ("timeout", "60", "ccst", "pdata", "verify", "--project", "project-alpha"),
+    ("caffeinate", "-i", "/usr/local/bin/ccst", "pdata", "verify", "--project", "project-alpha"),
+    ("python3", "-m", "cc_session_tools.cli.ccst", "pdata", "verify", "--project", "project-alpha"),
+    ("python3", "-m", "claude_code_usage.cli", "query", "--project", "project-alpha"),
+    ("bash", "-c", "timeout 60 ccst pdata verify --project project-alpha"),
+    ("bash", "-c", 'x="$(ccst pdata verify --project project-alpha)"'),
+    ("bash", "-c", "timeout 60 ccst pdata verify --p project-alpha"),
 ])
 def test_a_job_with_a_bare_name_is_in_the_way(home: Path, run: Run, command: tuple[str, ...]) -> None:
     _job("nightly", *command)
     code, out = run()
     assert code == 1 and "the job nightly gives the bare name project-alpha. Write project:project-alpha" in out
+
+
+@pytest.mark.parametrize(("command", "says"), [
+    (("ccst", "pdata", "verify", "--project", "project-stored"), "Write project:project-stored"),
+    (("ccst", "pdata", "verify", "--project", "Project-Alpha"), "Did you mean project:project-alpha"),
+    (("ccp", "run", "project-al"), "Did you mean project:project-alpha"),
+    (("bash", "-c", "timeout 60 ccp run project-al"), "Did you mean project:project-alpha"),
+    (("ccst", "pdata", "verify", "--project", "gone"), "no project and no repo has this name"),
+    (("ccst", "pdata", "verify", "--project", "a:b"), "no project and no repo has this name"),
+])
+def test_a_job_whose_name_is_no_folder_is_in_the_way(home: Path, run: Run, command: tuple[str, ...], says: str) -> None:
+    _store("project-stored")
+    _job("nightly", *command)
+    code, out = run()
+    assert code == 1 and "the job nightly gives the bare name" in out and says in out
+
+
+@pytest.mark.parametrize("command", [
+    ("ccst", "pdata", "verify", "--project", "project:project-alpha"), ("timeout", "5", "gcloud", "--project", "project-alpha"),
+    ("claude", "-p", "Use ccp to start the project. Then run ccst doctor."), ("ccmsg", "send", "--to-project", "/x/project-alpha"),
+])
+def test_a_job_without_a_bare_name_passes(home: Path, run: Run, command: tuple[str, ...]) -> None:
+    _job("nightly", *command)
+    code, out = run()
+    assert code == 0 and "nightly" not in out
+
+
+def test_a_job_with_a_variable_is_told(home: Path) -> None:
+    _job("nightly", "bash", "-c", 'for p in a b; do ccst pdata verify --project "$p"; done')
+    assert any("the job nightly fills in a name" in text for text in _texts(Weight.NOTE))
+
+
+def test_it_says_which_files_it_does_not_read(run: Run, home: Path) -> None:
+    out = run()[1]
+    assert ".claude/commands" in out and out.rstrip().endswith("Nothing is in the way of 7.0.0.")
 
 
 def test_a_text_with_a_bare_name_is_in_the_way(home: Path, run: Run) -> None:
@@ -293,7 +381,21 @@ def test_doctor_warns_from_the_same_findings(home: Path) -> None:
 
 def test_doctor_says_when_a_root_is_missing(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(home / "not-mounted"))
-    assert "not-mounted" in _doctor()["names:no-folder"].reason
+    for name, result in _doctor().items():
+        assert result.status is doctor.Status.WARN and "could not be checked" in result.reason and "not-mounted" in result.reason, name
+
+
+@unreadable
+def test_doctor_names_a_text_that_cannot_be_read_and_no_kept_one(home: Path) -> None:
+    file, letter = home / "cc/project-alpha/CLAUDE.md", home / "cc/project-alpha/evidence/a.md"
+    file.write_text("x")
+    file.chmod(0)
+    letter.parent.mkdir()
+    letter.write_text("x")
+    (home / "repos/project-bravo/CLAUDE.md").symlink_to(letter)
+    texts = [result.reason for result in doctor.check_names() if result.name == "names:stale-texts"]
+    file.chmod(0o644)
+    assert len(texts) == 1 and str(file) in texts[0]
 
 
 def test_ccst_doctor_runs_the_checks(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

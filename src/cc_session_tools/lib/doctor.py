@@ -1424,10 +1424,10 @@ def check_names() -> list[CheckResult]:
     fine = {
         NAMES_NO_FOLDER_CHECK: "every record store has its project folder",
         NAMES_CASE_CHECK: "no two names differ only in case",
-        NAMES_TEXTS_CHECK: "no instruction file gives a bare name in a command",
+        NAMES_TEXTS_CHECK: "no instruction file that `ccst names rewrite` reads gives a bare name in a command",
     }
     results = [
-        CheckResult(NAMES_NO_FOLDER_CHECK, Status.WARN, f"could not be checked: {finding.text}") for finding in names_check.root_findings()
+        CheckResult(name, Status.WARN, f"could not be checked: {finding.text}") for finding in names_check.root_findings() for name in fine
     ]
     for finding in (*names_check.folder_findings(), *names_check.text_findings()):
         if finding.about is names_check.About.NO_FOLDER and finding.project is not None:

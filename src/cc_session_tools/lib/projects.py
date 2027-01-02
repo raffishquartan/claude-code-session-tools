@@ -117,7 +117,7 @@ def _exact(kind: Kind, name: str) -> Path | None:
 
 
 def _stores() -> list[str]:
-    return sorted(path.stem for path in store.project_db_dir().glob("*.db") if store.is_project_name(path.stem))
+    return sorted(path.stem for path in store.project_db_dir().glob("*.db") if store.is_project_name(path.stem) and not _name_problem(path.stem))
 
 
 @dataclass(frozen=True, slots=True)
