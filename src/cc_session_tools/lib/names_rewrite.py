@@ -221,7 +221,7 @@ def show(found: Plan) -> str:
     parts = ["".join(_diff(change)) for change in writable]
     if by_hand:
         shown = "".join(text for change in by_hand for text in _replacements(change))
-        parts.append(f"To change by hand, because ccst never edits the global CLAUDE.md, what it imports, or a copy of it:\n{shown}")
+        parts.append(f"To change by hand, or with a question for each in a terminal (ccst upgrade): the global CLAUDE.md, what it imports, and copies of it:\n{shown}")
     if found.listed:
         parts.append("Not changed:\n" + "".join(_listing(found.listed)))
     if found.refused:

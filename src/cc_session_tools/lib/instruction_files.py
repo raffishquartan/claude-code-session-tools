@@ -30,6 +30,7 @@ _ARCHIVE = re.compile(r"(?:.*[-_. ])?archived?s?")
 _NOT_WALKED = frozenset({"node_modules", "venv", "__pycache__"})
 _IMPORT = re.compile(r"(?<!\S)@([^\s`]+)")
 _MAX_IMPORTS = 5  # as deep as Claude Code follows them
+_KIND = re.compile(rb"\b(?:project|repo):")
 _MANAGED_BLOCK = re.compile(rb"<!-- CCST:[\w-]+ START -->")
 
 
@@ -143,14 +144,23 @@ class GlobalFiles:
 
     @cached_property
     def _contents(self) -> list[bytes]:
-        return [content for path in self.paths if (content := _content(path))]
+        return [_without_kinds(content) for path in self.paths if (content := _content(path))]
 
     def include(self, path: Path, content: bytes) -> bool:
-        """Whether *path* is one of them or a copy of one, which a sync would put in its place. A skill can quote the marks of a managed
-        block and is no copy."""
+        """Whether *path* is one of them or a copy of one, which a sync would put in its place. A copy stays one when only the other has
+        names with their kind by now. A skill can quote the marks of a managed block and is no copy."""
         same = any(path.samefile(other) for other in self.paths)
-        managed = "skills" not in path.parts and _MANAGED_BLOCK.search(content) is not None
-        return same or content in self._contents or managed
+        managed = not _of_a_skill(path) and _MANAGED_BLOCK.search(content) is not None
+        return same or _without_kinds(content) in self._contents or managed
+
+
+def _of_a_skill(path: Path) -> bool:
+    installed = (".claude", "skills") in zip(path.parts, path.parts[1:])
+    return path.name == "SKILL.md" or installed and path.name not in _MEMORY_FILES
+
+
+def _without_kinds(content: bytes) -> bytes:
+    return _KIND.sub(b"", content)
 
 
 def _content(path: Path) -> bytes:

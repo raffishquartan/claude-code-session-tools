@@ -70,13 +70,15 @@ def write(change: JobChange) -> None:
 
 
 def resume_stopped(reason: str) -> list[str]:
-    """Turn on again the jobs that were suspended because their last runs failed with *reason* in their text. Returns their ids."""
+    """Turn on again the jobs that were suspended because their last runs failed with *reason* in their text. Returns the ids of those
+    that run again: one that the user disabled stays off."""
     if not store.db_path().exists():
         return []
+    enabled = {spec.job_id for spec in registry.load_registry() if spec.enabled}
     found = []
     for job_id, known in state.load_all_state().items():
         if known.suspended:
             failed = [entry for entry in ledger.read_recent(job_id) if entry["event"] == ledger.LedgerEvent.FAIL.value]
-            if failed and reason in str(failed[-1]["error"]) and state.clear_suspended(job_id):
+            if failed and reason in str(failed[-1]["error"]) and state.clear_suspended(job_id) and job_id in enabled:
                 found.append(job_id)
     return found

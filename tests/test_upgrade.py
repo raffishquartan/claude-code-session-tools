@@ -12,7 +12,7 @@ import pytest
 from test_names_check import _job, _store, home  # noqa: F401  (home is a fixture)
 
 from cc_session_tools.cli import ccd, ccp, ccst, upgrade
-from cc_session_tools.lib import install_sync, names_migration, names_rewrite, phone_setup, tasklist
+from cc_session_tools.lib import install_sync, job_names, names_migration, names_rewrite, phone_setup, tasklist
 from cc_session_tools.lib.doctor import NAMES_MIGRATION_CHECK, Status, check_names_migration
 from cc_session_tools.lib.pdata import service as records, store
 from cc_session_tools.lib.refs import Ref
@@ -591,6 +591,33 @@ def test_a_job_that_was_suspended_because_records_waited_goes_on(
     _, out = _upgrade(capsys)
     known = state.get_state("daily")
     assert known is not None and known.suspended is not on and ("The job daily was suspended" in out) is on
+
+
+def test_a_disabled_job_is_not_said_to_be_on_again(
+    home: Path, installed: None, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    test_a_job_that_was_suspended_because_records_waited_goes_on(home, installed, capsys, "disk full", False)
+    spec = registry.load_registry()[0]
+    registry.replace_job(dataclasses.replace(spec, enabled=False))
+    assert job_names.resume_stopped("disk full") == [] and not registry.load_registry()[0].enabled
+
+
+@pytest.mark.parametrize("folder", ["config", "skills"])
+@pytest.mark.parametrize("block", ["", "<!-- CCST:x START -->\nold\n<!-- CCST:x END -->\n"])
+def test_a_declined_copy_stays_when_the_global_file_has_changed(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], block: str, folder: str,  # noqa: F811
+) -> None:
+    mine, copy = home / ".claude" / "CLAUDE.md", home / "repos" / folder / "CLAUDE.md"
+    copy.parent.mkdir()
+    for path in (mine, copy):
+        path.write_text(f"mine\n{block}{OLD_LINE}")
+    _terminal(monkeypatch, "")
+    answers = iter("yn")
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    _upgrade(capsys)
+    assert NEW_LINE in mine.read_text() and OLD_LINE in copy.read_text()
+    _upgrade(capsys, write_texts=True)
+    assert OLD_LINE in copy.read_text()
 
 
 @pytest.fixture
