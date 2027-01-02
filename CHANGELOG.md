@@ -9,9 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [7.1.0] - 2027-01-02
 
-Only for those who [approve codes from their phone](docs/approve-from-your-phone.md). Nothing changes while that is off.
+`ccst upgrade` does what it left to you, and [approval from your phone](docs/approve-from-your-phone.md) has a setup command and a summary that the gate writes. While
+approval from the phone is off, nothing about codes changes.
 
-### Changed
+### Upgrading
+
+`uv tool upgrade claude-code-session-tools`, then `ccst upgrade` in a terminal of your own, from any 6.x or 7.0.0. It asks before each change of your files and jobs. Nothing else has to
+be typed, and no job has to be paused. [docs/upgrade-to-7.0.0.md](docs/upgrade-to-7.0.0.md) begins with the short path and says what is left for you, and why.
+
+### Changed - `ccst upgrade`
+
+- In a terminal it asks about each line of your global `CLAUDE.md`, of the files it imports and of copies, about each scheduled job with a bare name, and whose a shared task
+  list is, and then makes the change. Until now it only listed them. Copies are kept. In a session or job it asks nothing and lists them as before.
+- It turns on again a job that was suspended because the records waited.
+- A skill that quotes the marks of a managed `CLAUDE.md` block is corrected with the other files. It was taken for a copy of the global `CLAUDE.md`.
+- A name that is both a project and a repo is corrected to the project in a command that takes only projects, also by `ccst names rewrite`.
+
+### Changed - approval from the phone
 
 - **More reaches your phone.** Up to 7.0.0 recipients, message text and commands were never sent. A request now holds the session's name, a summary of
   what the calls do, the session's own reason and the code. The gate writes the summary itself, from the calls, in at most 200 characters, and it can hold
@@ -29,6 +43,9 @@ Only for those who [approve codes from their phone](docs/approve-from-your-phone
 
 ### Added
 
+- `ccst gate setup-phone`: asks for the address and public key of your approval service, checks them and the token file, shows the change of `~/.claude/settings.json`, and sends a
+  test request. `ccst upgrade` offers it until you set it up or answer `n`. It is optional, and runs only in a terminal that Claude Code did not start.
+- With the `gate-config` kind on, a session needs a code to run that setup, or `ccst upgrade` in a terminal that the command makes.
 - `ccst gate wait --context TEXT`: why the calls are needed. The phone shows it after `Session says:`.
 - A code typed in the conversation closes the request on the phone. A request is also withdrawn when you say something else after the offer, or do not answer.
 - The final states `cancelled` and `approved_via_terminal`. Neither approves anything.

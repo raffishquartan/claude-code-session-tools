@@ -105,6 +105,8 @@ Current subcommands:
                                  — the delete steps are blocked by bash-hard-deny.
   gate log                       List the 8-digit approvals that have been used.
   gate verify                    Check that every action on the required list still needs a code.
+  gate setup-phone               Set up approval of 8-digit codes from your phone, with questions.
+                                 Only in your own terminal, not in a session.
   gate install-hooks             Add the git hooks that keep sessions off protected branches to
                                  your repositories (dry run without --apply); uninstall-hooks
                                  removes them.
@@ -1432,7 +1434,11 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         print(format_results(results, muted=set(mutes)))
         return any(result.status is Status.FAIL for result in filter_unmuted_issues(results, set(mutes)))
 
-    return upgrade.run(dry_run=args.dry_run, write_texts=args.write_texts, doctor=doctor)
+    try:
+        return upgrade.run(dry_run=args.dry_run, write_texts=args.write_texts, doctor=doctor)
+    except KeyboardInterrupt:
+        print("\nStopped. What is done stays done; `ccst upgrade` goes on with the rest.", file=sys.stderr)
+        return 1
 
 
 # ---------- shell install / uninstall ----------
@@ -4641,6 +4647,11 @@ def _build_parser() -> argparse.ArgumentParser:
     gate_verify_parser.add_argument("--if-configured", action="store_true",
                                     help="Succeed quietly when there is no required list")
 
+    gate_sub.add_parser(
+        "setup-phone", help="Set up approval of codes from your phone: asks, checks, shows the change, and sends a test request",
+        description="Needs an approval service of your own, see docs/approve-from-your-phone.md. Writes ~/.claude/settings.json only after you say "
+        "yes to the change, and keeps a copy. Runs only in a terminal that Claude Code did not start.",
+    )
     gate_push_parser = gate_sub.add_parser(
         "pre-push", help="Run as a git pre-push hook: refuse an unapproved push by a session",
     )
@@ -4945,7 +4956,8 @@ def _build_parser() -> argparse.ArgumentParser:
     upgrade_parser = sub.add_parser(
         "upgrade", help="Finish an upgrade: records, messages, the names in your files, jobs, task lists and a health check",
         description="Does what an upgrade from 6.x to 7.0.0 needs, in the right order, and says what is left. Safe to run again. "
-        "Your files are changed only after you say yes to the diff, or with --write-texts.",
+        "In a terminal it asks before each change of your files, jobs and shared task lists, and keeps copies. --write-texts changes your "
+        "instruction files without a question, and asks nothing else.",
     )
     upgrade_mode = upgrade_parser.add_mutually_exclusive_group()
     upgrade_mode.add_argument("--dry-run", action="store_true", help="Only show what would be done")
@@ -5993,6 +6005,10 @@ def main() -> None:
             sys.exit(_cmd_gate_wait(args))
         if args.verb == "verify":
             sys.exit(_cmd_gate_verify(args))
+        if args.verb == "setup-phone":
+            from cc_session_tools.lib import phone_setup
+
+            sys.exit(phone_setup.main())
         if args.verb == "pre-push":
             sys.exit(_cmd_gate_pre_push(args))
         if args.verb == "pre-commit":

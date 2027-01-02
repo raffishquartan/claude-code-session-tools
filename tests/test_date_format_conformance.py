@@ -29,7 +29,9 @@ _HUMAN = "%Y-%m-%d %H:%M"
 _BACKUP_UTC = "%Y%m%dT%H%M%SZ"
 
 ALLOWED: dict[tuple[str, str], str] = {
+    ("cc_session_tools/lib/job_names.py", "%Y.%m.%d-%H%M%S-%f"): "backup-stamp",
     ("cc_session_tools/lib/names_migration.py", "%Y.%m.%d-%H%M%S"): "backup-stamp",
+    ("cc_session_tools/lib/phone_setup.py", "%Y.%m.%d-%H%M%S-%f"): "backup-stamp",
     ("cc_session_tools/lib/names_rewrite.py", "%Y.%m.%d-%H%M%S"): "backup-stamp",
     ("cc_session_tools/lib/tasklist.py", "%Y.%m.%d-%H%M%S-%f"): "backup-stamp",
     ("cc_session_tools/cli/ccd.py", "%Y%m%d"): "identifier",

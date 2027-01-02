@@ -12,11 +12,11 @@ import pytest
 from test_names_check import _job, _store, home  # noqa: F401  (home is a fixture)
 
 from cc_session_tools.cli import ccd, ccp, ccst, upgrade
-from cc_session_tools.lib import install_sync, names_migration, names_rewrite
+from cc_session_tools.lib import install_sync, names_migration, names_rewrite, phone_setup, tasklist
 from cc_session_tools.lib.doctor import NAMES_MIGRATION_CHECK, Status, check_names_migration
 from cc_session_tools.lib.pdata import service as records, store
 from cc_session_tools.lib.refs import Ref
-from cc_session_tools.lib.scheduler import worker
+from cc_session_tools.lib.scheduler import registry, state, worker
 from cc_session_tools.lib.scheduler.bundled_jobs import BUNDLED_CCSCHED_JOBS, BundledJob
 from cc_session_tools.lib.scheduler.digest import Outcome
 from cc_session_tools.lib.scheduler.jobspec import validate_job_fields
@@ -292,7 +292,9 @@ def _upgrade(capsys: pytest.CaptureFixture[str], *, dry_run: bool = False, write
 
 
 def _terminal(monkeypatch: pytest.MonkeyPatch, answer: str | None) -> list[str]:
-    """Stands for a terminal where the user gives *answer*. Returns the questions."""
+    """Stands for a terminal where the user gives *answer*. Returns the questions. Approval from the phone is not offered."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(phone_setup, "to_offer", lambda: False)
     asked: list[str] = []
 
     def ask(question: str) -> str:
@@ -407,7 +409,7 @@ def test_a_name_that_is_perhaps_in_no_command_is_shown_and_not_left_to_do(
     code, out = _upgrade(capsys)
     assert code == 0 and "1 name(s) listed above are perhaps in no command" in out
     both.mkdir()
-    text.write_text(OLD_LINE)
+    text.write_text("`ccmsg send --to-project project-alpha --body x`\n")
     code, out = _upgrade(capsys)
     assert code == 1 and f"look at line 1 of {text}" in out[out.index("== Left to do"):]
 
@@ -454,3 +456,190 @@ def test_a_dry_run_does_not_start_the_automatic_install(
     assert synced == [] and not _moved()
     run("upgrade")
     assert synced == ["upgrade"] and _moved()
+
+
+# ---------- what is asked one by one ----------
+
+
+def test_the_global_file_and_its_imports_change_after_a_yes_each(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    mine, part = home / ".claude" / "CLAUDE.md", home / ".claude" / "part.md"
+    mine.write_text(f"@part.md\n{OLD_LINE}")
+    part.write_text(OLD_LINE)
+    asked = _terminal(monkeypatch, "y")
+    code, out = _upgrade(capsys)
+    assert code == 0 and len(asked) == 2, out
+    assert mine.read_text() == f"@part.md\n{NEW_LINE}" and part.read_text() == NEW_LINE
+    assert f"{mine}:2" in out and f"- {OLD_LINE.strip()}" in out and f"+ {NEW_LINE.strip()}" in out and "never edits" not in out
+    time = out.split("--undo ")[1].split()[0]
+    assert sorted(map(str, names_rewrite.undo(time).done)) == sorted(map(str, (mine, part))) and part.read_text() == OLD_LINE
+
+
+@pytest.mark.parametrize("answer", ["", "n", None])
+def test_without_a_yes_the_global_file_stays_and_is_left_to_do(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str | None,  # noqa: F811
+) -> None:
+    mine = home / ".claude" / "CLAUDE.md"
+    mine.write_text(OLD_LINE)
+    _terminal(monkeypatch, answer)
+    code, out = _upgrade(capsys)
+    assert code == 1 and mine.read_text() == OLD_LINE and str(mine) in out[out.index("== Left to do"):]
+
+
+def test_a_session_is_asked_nothing_also_in_a_terminal(
+    text: Path, installed: None, home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    (home / ".claude" / "CLAUDE.md").write_text(OLD_LINE)
+    _job("daily", "ccst", "pdata", "verify", "--project", "project-alpha")
+    asked = _terminal(monkeypatch, "y")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _ = _upgrade(capsys)
+    assert code == 1 and asked == [] and text.read_text() == OLD_LINE and registry.load_registry()[0].command[-1] == "project-alpha"
+
+
+def test_a_skill_that_quotes_a_managed_block_is_changed_with_the_others(
+    home: Path, installed: None, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    skill = home / ".claude" / "skills" / "mine" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    quoted = "The block starts with `<!-- CCST:messaging START -->`.\n"
+    skill.write_text(quoted + OLD_LINE)
+    code, out = _upgrade(capsys, write_texts=True)
+    assert code == 0 and skill.read_text() == quoted + NEW_LINE, out
+
+
+@pytest.mark.parametrize(("command", "expected"), [
+    (("ccst", "pdata", "verify", "--project", "project-alpha"), ("ccst", "pdata", "verify", "--project", "project:project-alpha")),
+    (("/opt/bin/ccst", "pdata", "dump", "--project=project-alpha"), ("/opt/bin/ccst", "pdata", "dump", "--project=project:project-alpha")),
+    (("sh", "-c", "cd /tmp; ccmsg send --to-project project-bravo --body x"), ("sh", "-c", "cd /tmp; ccmsg send --to-project repo:project-bravo --body x")),
+    (("ccst", "pdata", "verify", "--project", "project-gone"), ("ccst", "pdata", "verify", "--project", "project:project-gone")),
+])
+def test_a_job_is_changed_after_a_yes(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811
+    command: tuple[str, ...], expected: tuple[str, ...],
+) -> None:
+    _store("project-gone")  # records without a folder
+    _job("daily", *command)
+    before = registry.load_registry()[0]
+    asked = _terminal(monkeypatch, "y")
+    code, out = _upgrade(capsys)
+    after = registry.load_registry()[0]
+    assert code == 0 and len(asked) == 1 and after == dataclasses.replace(before, command=expected, version=after.version), out
+    assert "ccsched edit daily --command" in out
+    copy = next((home / "data" / "migration-backups").glob("jobs-*.json"))
+    assert json.loads(copy.read_text()) == {"daily": list(command)}
+
+
+@pytest.mark.parametrize("command", [
+    ("ccst", "pdata", "verify", "--project", "project-nowhere"),  # nothing has the name
+    ("ccst", "pdata", "verify", "--project", "project-bravo"),  # only a repo has it
+    ("sh", "-c", "# ccst pdata verify --project project-alpha"),
+])
+def test_an_uncertain_job_is_not_asked_about(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: tuple[str, ...],  # noqa: F811
+) -> None:
+    _job("daily", *command)
+    asked = _terminal(monkeypatch, "y")
+    code, out = _upgrade(capsys)
+    assert code == 1 and asked == [] and registry.load_registry()[0].command == command and "the job daily" in out
+
+
+@pytest.mark.parametrize("how", ["no", "no terminal", "dry run", "write texts"])
+def test_a_job_stays_without_a_yes(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], how: str,  # noqa: F811
+) -> None:
+    _job("daily", "ccst", "pdata", "verify", "--project", "project-alpha")
+    if how != "no terminal":
+        _terminal(monkeypatch, "n" if how == "no" else "y")
+    code, out = _upgrade(capsys, dry_run=how == "dry run", write_texts=how == "write texts")
+    assert code == 1 and registry.load_registry()[0].command[-1] == "project-alpha"
+    assert "+ ccst pdata verify --project project:project-alpha" in out and "the job daily" in out[out.index("== Left to do"):]
+
+
+def test_a_job_edited_during_the_question_stays(
+    home: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    _job("daily", "ccst", "pdata", "verify", "--project", "project-alpha")
+    _terminal(monkeypatch, "y")
+
+    def ask(_: str) -> str:
+        spec = registry.load_registry()[0]
+        registry.replace_job(dataclasses.replace(spec, command=("ccst", "pdata", "dump", "--project", "project-alpha")))
+        return "y"
+
+    monkeypatch.setattr("builtins.input", ask)
+    code, out = _upgrade(capsys)
+    assert code == 1 and "was not changed" in out and registry.load_registry()[0].command[2] == "dump"
+
+
+@pytest.mark.parametrize(("reason", "on"), [("the records wait. Run: ccst upgrade", True), ("disk full", False)])
+def test_a_job_that_was_suspended_because_records_waited_goes_on(
+    home: Path, installed: None, capsys: pytest.CaptureFixture[str], reason: str, on: bool,  # noqa: F811
+) -> None:
+    import datetime
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    _job("daily", "ccst", "pdata", "verify", "--all-projects")
+    for _ in range(worker.DEFAULT_SUSPEND_THRESHOLD):
+        worker.run_job(
+            "daily", instants=1, now=now, runner=lambda *_: RunOutcome(exit_code=4, stdout="", stderr=reason, duration_ms=1, timed_out=False),
+            notify_suspended=lambda *_: True, notify_push=lambda *_a, **_k: True,
+        )
+    known = state.get_state("daily")
+    assert known is not None and known.suspended
+    _, out = _upgrade(capsys)
+    known = state.get_state("daily")
+    assert known is not None and known.suspended is not on and ("The job daily was suspended" in out) is on
+
+
+@pytest.fixture
+def shared_list(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:  # noqa: F811
+    (home / "repos" / "project-alpha").mkdir()
+    tasks = home / ".claude" / "tasks" / "project-alpha"
+    tasks.mkdir(parents=True)
+    (tasks / "1.json").write_text("{}")
+    monkeypatch.setattr(tasklist, "is_occupied", lambda *_a, **_k: False)
+    return tasks
+
+
+@pytest.mark.parametrize(("answer", "owner"), [("1", "project"), ("2", "repo"), ("", None), ("3", None)])
+def test_the_user_says_whose_a_shared_task_list_is(
+    shared_list: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str, owner: str | None,
+) -> None:
+    asked = _terminal(monkeypatch, answer)
+    code, out = _upgrade(capsys)
+    assert len(asked) == 1 and shared_list.exists() is (owner is None) and code == (1 if owner is None else 0), out
+    if owner:
+        assert (shared_list.parent / f"{owner}--project-alpha" / "1.json").exists() and "Copy of what it was" in out
+
+
+def test_a_shared_task_list_stays_while_a_session_is_open(
+    shared_list: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _terminal(monkeypatch, "1")
+    monkeypatch.setattr(tasklist, "is_occupied", lambda *_a, **_k: True)
+    code, out = _upgrade(capsys)
+    assert code == 1 and shared_list.exists() and "a session is open in" in out
+
+
+def test_ctrl_c_ends_the_upgrade_without_a_traceback(
+    text: Path, installed: None, run: Run, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _terminal(monkeypatch, "y")
+
+    def stop(_: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", stop)
+    code, _, err = run("upgrade")
+    assert code == 1 and "goes on with the rest" in err and text.read_text() == OLD_LINE and _moved()
+
+
+def test_a_sync_and_the_move_exclude_each_other(home: Path, installed: None) -> None:  # noqa: F811
+    """Why no job has to be paused: both hold one lock, and a load that waits for it changes nothing."""
+    from cc_session_tools.lib.pdata import move_lock
+    from cc_session_tools.lib.proc_lock import LockHeld
+
+    with names_migration._lock(), pytest.raises(LockHeld), move_lock.held(wait_s=0):
+        pass

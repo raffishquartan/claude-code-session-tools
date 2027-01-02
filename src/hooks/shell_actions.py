@@ -755,6 +755,34 @@ _GATE_VARIABLE_RE = re.compile(
 )
 
 
+# The setup that names whom the gate believes. It asks in a terminal, and a program can make one and give the answers.
+_PHONE_SETUP = "setup-phone"
+_PHONE_SETUP_CODE_RE = re.compile(r"\bphone_setup\b|\bsetup-phone\b")
+_UPGRADE_RE = re.compile(r"\bccst\b[\s\"',\\]+upgrade\b")
+_OWN_TERMINAL_RE = re.compile(
+    r"\b(?:script|expect|pexpect|unbuffer|pty|tmux|screen|zellij|dtach|abduco|socat|osascript|launchctl|systemd-run|setsid|CLAUDECODE)\b"
+    r"|\benv\s+(?:-\S+\s+)*-(?:i|u|-ignore|-unset)"
+)
+_READERS = frozenset({"echo", "printf", "grep", "rg", "git", "gh", "man", "which", "cat", "ls", "ccmsg"})
+
+
+def _sets_up_phone(argvs: Sequence[tuple[str, tuple[Word, ...], bool]], code: Sequence[str], command: str) -> bool:
+    """True if the line runs the setup of phone approval, or `ccst upgrade`, which offers it, in a terminal of the line's own."""
+    for name, args, _ in argvs:
+        values = [w.value for w in args]
+        if name not in _READERS and _PHONE_SETUP in values and not {"-h", "--help"} & set(values):
+            return True
+    if any(map(_PHONE_SETUP_CODE_RE.search, code)):
+        return True
+    if not (_PHONE_SETUP in command or _UPGRADE_RE.search(command)) or not _OWN_TERMINAL_RE.search(command):
+        return False
+    # Only when a program does it, and not in a commit message or a search that names both.
+    return any(
+        name == "ccst" or name not in _READERS and _OWN_TERMINAL_RE.search(" ".join([name, *(w.value for w in args)]))
+        for name, args, _ in argvs
+    )
+
+
 def _starts_claude_without_gate(name: str, values: list[str], command: str) -> bool:
     program = name.split("@")[0]
     return (program in _CLAUDE_COMMANDS or _CLAUDE_VERSION_RE.fullmatch(program) is not None) and (
@@ -1314,6 +1342,9 @@ def _actions(
             yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")
         nested += filter(None, [_nested_command(name, values)])
 
+    unread = scan.runs_code or scan.opaque or scan.unreadable
+    if _sets_up_phone(scan.argvs, (command if unread else "", *scan.python_code, *scan.python_files), command):
+        yield Action(GATE_CONFIG, "can name another service that the gate believes")
     if _writes_gate_config(scan.redirect_targets, folder, scan):
         yield Action(GATE_CONFIG, "writes to the gate's settings, hooks or records")
     if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):

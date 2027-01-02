@@ -82,7 +82,7 @@ def parse_settings(env: Mapping[str, str]) -> Settings:
         return Settings(None, problem, typed)
     if missing := [name for name, value in values.items() if not value]:
         return Settings(None, f"{', '.join(missing)} not set", typed)
-    if problem := _url_problem(values[URL_ENV_VAR]):
+    if problem := url_problem(values[URL_ENV_VAR]):
         return Settings(None, f"{URL_ENV_VAR} {problem}", typed)
     # A comment after the key is usual in a .pub file, and is dropped.
     key = " ".join(values[KEY_ENV_VAR].split()[:2])
@@ -95,7 +95,8 @@ def parse_settings(env: Mapping[str, str]) -> Settings:
     return Settings(Service(url, token_file, key), "", typed)
 
 
-def _url_problem(url: str) -> str:
+def url_problem(url: str) -> str:
+    """Why *url* is no address of a service, or an empty string."""
     try:
         parts = urllib.parse.urlsplit(url)
         port = parts.port

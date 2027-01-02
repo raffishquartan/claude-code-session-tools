@@ -49,17 +49,32 @@ How to read a summary:
 
 ## Set it up
 
+You need a service first: steps 1 and 2. Then `ccst gate setup-phone` does the rest.
+
 | Step | Do | Check |
 |---|---|---|
 | 1 | Create a key for the service, where sessions cannot read the private half: `ssh-keygen -t ed25519 -N "" -f approval-key`, run as the service's own user | `approval-key.pub` starts with `ssh-ed25519` |
 | 2 | Give the service the private key, its phone account, and a token for CCST. Save the token in `~/.config/ccst/ccst-gate-broker-token-file`, readable by you only (`chmod 600`) | the service starts |
-| 3 | In the `env` block of `~/.claude/settings.json`, set the two variables below | `ccst doctor --all` shows `confirm-8digit:remote-approval` as `on` |
+| 3 | In a terminal of your own, not in a session: `ccst gate setup-phone`, and answer its questions | it says `The test worked`, and `ccst doctor --all` shows `confirm-8digit:remote-approval` as `on` |
 | 4 | Start a new session, have it make a gated call, and answer on your phone | `ccst gate log --answers` lists the answer, `ccst gate log` the call |
 | 5 | Optional: set `CCST_GATE_TYPED_CODES` to `off`, so that only your phone approves | doctor says `typed codes are off` |
+
+`ccst gate setup-phone`:
+
+1. asks for the service's address and its public key (the line in `approval-key.pub`, or the path of that file), and refuses what cannot work
+2. looks whether the token file is there and only you can read it. It never prints or copies the token
+3. shows what it adds to the `env` block of `~/.claude/settings.json`, and asks. It adds the kind `gate-config` to `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS` when that is
+   not on. Nothing else in the file changes, and a copy is kept in `~/.local/share/claude/settings-backups/`
+4. sends a test request to your phone. Approve or decline it: either shows that address, token and key are right. It approves nothing
+
+Run it again to test or change the setup. `ccst upgrade` offers it until you set it up or answer `n`.
+
+By hand, the same settings are:
 
 ```json
 {
   "env": {
+    "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS": "gate-config",
     "CCST_GATE_BROKER_URL": "http://127.0.0.1:8765",
     "CCST_GATE_BROKER_KEY": "ssh-ed25519 AAAA... "
   }
@@ -71,8 +86,8 @@ To keep the token in another file, name it in `CCST_GATE_BROKER_TOKEN_FILE`.
 `ccst gate wait` takes the gate's variables only from this file and from Claude Code's managed settings, not from the shell or a project's
 settings: a session can set those. That holds for `CCST_DATA_HOME` and the list of gated tools too.
 
-Edit this file yourself. With the `gate-config` kind of shell action on, a session needs a code to change it, or to start another
-session with other settings. Keep that kind on: without it a session could put its own key there. For a firmer hold, set the same
+Change this yourself, with the command above or an editor. The setup refuses to run in a session, or in a terminal below one. With the
+`gate-config` kind of shell action on, a session needs a code to change the file, to run the setup, or to start another session with other settings. Keep that kind on: without it a session could put its own key there. For a firmer hold, set the same
 variables in Claude Code's managed settings, which need an administrator to change and which nothing on a command line overrides.
 
 With typed codes off and the service down, no gated call can run. Remove `CCST_GATE_TYPED_CODES` by hand to go back.
@@ -89,6 +104,8 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
   gate does not read. That does not change a summary that `ccst gate wait` sends: it classifies each call again, and sends nothing unless that
   gives the very line in the offer. The gate refuses a code that also appears in another session's transcript of the last day, unless that
   transcript is edited too.
+- **A session that runs a program which the gate does not read.** A Python script in a file can write `~/.claude/settings.json`, or start the setup
+  outside the session and answer its questions. Managed settings, as above, are not changed that way.
 - **A private key that a session can read.** A service that runs as your own user, with the key in a file you own, gives less protection
   than one with its own user.
 - **Anything the gate does not see.** See [What a code approves](../README.md#what-a-code-approves).
@@ -97,6 +114,12 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 
 | Message | Fix |
 |---|---|
+| `Not done: only you can set this up, in a terminal that Claude Code did not start` | open a terminal window yourself and run `ccst gate setup-phone` there. One that an editor opened from a session counts as the session's |
+| `there is no token that can be used in ...` | save the service's token there and `chmod 600` it, then run the setup again |
+| `Not usable: the key is damaged or not complete` | give the whole line of the `.pub` file, or the path of that file |
+| `... names ... twice`, `... is not JSON` | correct `~/.claude/settings.json` in an editor: it stays as it is until then |
+| `the public key and the service's private key are not a pair` | run the setup again with the `.pub` file of the key that the service has |
+| `No answer came` | the service took the request, but you did not answer within 5 minutes: look whether it can reach your phone |
 | `... not set` | set both the URL and the key, or neither |
 | `cannot read .../ccst-gate-broker-token-file` | save the token there, or name its file in `CCST_GATE_BROKER_TOKEN_FILE` |
 | `CCST_GATE_BROKER_URL must be http://127.0.0.1:PORT` | the service must run on this machine; use the number, not `localhost` |

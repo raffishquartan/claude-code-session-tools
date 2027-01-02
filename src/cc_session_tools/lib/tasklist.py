@@ -28,6 +28,10 @@ _UNFINISHED = ".unfinished"  # the end of the name of a copy in the making
 _PREFIXES = tuple(f"{kind}--" for kind in KINDS)
 
 
+class Problem(Exception):
+    """Why a list was not given to its owner, as a sentence for the user."""
+
+
 def list_id(ref: Ref) -> str:
     """Only letters, digits and dashes: which other characters Claude Code replaces in the name of the folder is not certain. The hash
     keeps ``a.b``, ``a_b`` and ``a-b`` apart."""
@@ -238,6 +242,42 @@ def overview() -> Overview:
         found.decide.append(_unsure_text(found.moving, closed))
         found.moving = []
     return found
+
+
+# ---------- whose a shared list is ----------
+
+
+@dataclass(frozen=True, slots=True)
+class Shared:
+    """A list that several folders used and that is still to be given to one of them."""
+
+    place: Path
+    owners: list[Ref]  # those who have no list of their own yet
+
+
+def shared() -> list[Shared]:
+    """Raises OSError when the lists cannot be read."""
+    if projects.unseen_roots():
+        return []
+    known, found = projects.all_refs(), []
+    for ref in known:
+        lists = _look(ref, known)
+        if lists.shared and lists.old is not None:
+            one = Shared(lists.old, [owner for owner in lists.owners if not _files(_place(list_id(owner)))])
+            if one.owners and one not in found:
+                found.append(one)
+    return found
+
+
+def give(one: Shared, owner: Ref) -> list[str]:
+    """Make the shared list that of *owner*, after a copy. Raises Problem while a session that can use it is open, and OSError."""
+    known = projects.all_refs()
+    lists = _look(owner, known)
+    if lists.old is None or not lists.old.samefile(one.place) or lists.new_used:
+        raise Problem("it was changed meanwhile")
+    if busy := [folder for ref in lists.owners if (folder := known.get(ref)) is not None and _open(folder)]:
+        raise Problem(f"a session is open in {' and '.join(map(str, busy))}. Close it first")
+    return _move(lists)
 
 
 # ---------- the way back ----------
