@@ -20,7 +20,9 @@ each function guesses, and stores, messages and limits still hold the bare name,
 This is the first of four parts that are merged and released together as 7.0.0. **With this part alone, record stores that exist are not found**: they stay
 untouched at `project-db/<name>.db`, and commands answer as for a project without records. A bare recipient in the `_global` partition is not delivered, and a
 mute of one result by its full name (`pm:records:alpha`) no longer matches. The second part moves and rewrites all of these, and refuses every command while
-that is pending. Its places are `repository.connect` and `standard.readonly`, through which every record command opens a store. Never release this part alone.
+that is pending. Its places are `repository.connect` and `standard.readonly`, through which the records of a store are read and written. Code that looks first
+whether the file of a store exists (`search`, the session index, `verify`, the sync hook) says "no store" before it gets there, so the command line has to
+ask too. Without the gate, a first `ccst pdata add` would start an empty store beside the old one. Never release this part alone.
 Task lists, the runbook and the rehearsal are parts three and four.
 
 ## Capabilities
