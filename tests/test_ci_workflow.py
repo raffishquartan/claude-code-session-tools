@@ -68,4 +68,4 @@ def test_only_runs_that_run_jobs_for_one_pull_request_share_a_concurrency_group(
 
 def test_every_job_has_a_time_limit() -> None:
     limits = {name: job.get("timeout-minutes") for name, job in _workflow()["jobs"].items()}
-    assert limits == {"test": 15, "install-check": 5}
+    assert limits == {"test": 30, "install-check": 5}
