@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
-from cc_session_tools.lib import db, machine_identity, occupancy
+from cc_session_tools.lib import db, machine_identity, occupancy, projects
 from cc_session_tools.lib.pdata import (
     dump,
     formats,
@@ -182,6 +182,7 @@ def _plan(
     else:
         path = MigrationPath.REWRITE
         preconditions.append(_converged_precondition(project, project_root=project_root))
+    preconditions.append(_folder_precondition(project, project_root=project_root))
     preconditions.extend(_quiet_preconditions(db_path, project_root=project_root))
     return MigrationPlan(
         project=project, db_path=db_path, path=path, group_counts=group_counts,
@@ -285,6 +286,19 @@ def _ids_missing_from_dump(project: str, *, project_root: Path, old_ids: list[in
     return sorted(
         i for i in old_ids if ids.deterministic_record_id(project, str(i)) not in dump_ids
     )
+
+
+def _folder_precondition(project: str, *, project_root: Path) -> Precondition:
+    """Publishing makes the project's folder, which must not happen for a store that an older version made for a repo."""
+    no_folder = projects.no_folder(project)
+    if no_folder is not None and no_folder.closed:
+        return Precondition("the project has a folder", False, f"{no_folder.reason}; make the root readable, then re-run")
+    if no_folder is not None:
+        return Precondition(
+            "the project has a folder", False,
+            f"there is no folder {project_root}, and repo:{project} has the name; if it is a project, make that folder first",
+        )
+    return Precondition("the project has a folder, or its name is free", True)
 
 
 def _quiet_preconditions(db_path: Path, *, project_root: Path) -> list[Precondition]:
@@ -758,6 +772,7 @@ def _resume(project: str, *, db_path: Path, project_root: Path, write: bool) -> 
 
     preconditions = (
         Precondition("database is format 4 (converted by an earlier run)", True),
+        _folder_precondition(project, project_root=project_root),
         *_quiet_preconditions(db_path, project_root=project_root),
     )
     plan = MigrationPlan(

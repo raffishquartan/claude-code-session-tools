@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.24.0] - 2027-01-01
+
+### Added
+
+- **Every command with a project argument takes `project:<name>` and `repo:<name>`**, so a project and a repo may have the same name. `ccmsg` and
+  `ccst doctor --repo` still take paths. See "Names of projects and repos" in the README.
+- `ccst projects list [--json]` shows every project and repo with its qualified name, its folder and whether it has records.
+- JSON output of `ccst pm due`, `ccst pm overview`, `ccp run` and `ccp status` has the new fields `ref`, `kind` and `name`.
+- `ccst doctor` reports stores and project folders with `:` in their name (`pdata:store-names`).
+
+### Changed
+
+- A name without its kind works as before, and the command prints one line on stderr with the qualified command. A later major version will refuse such names.
+  Commands that hooks, `ccst doctor`, messages and skills show still have bare names; they work in this version.
+- `claude-code-usage query --project <name>` counts every folder of that name, as before, and now says so. `project:<name>` and `repo:<name>` count one.
+- `ccmsg send --to-project` refuses a name that is in neither root. It used to store the message where no session would get it.
+  `--to-partition` still sends without a folder. With missing or wrong session roots a name is refused too, as a path already was.
+  A bare name is also refused when the projects root cannot be read: the message used to go to a repo of that name.
+- `ccst pdata` makes no store or folder for a name that nothing has while the projects root or the repos root cannot be read, or the repos root is set and
+  missing: it may be a repo's name. Commands that only read, and projects that have their folder, work as before.
+
+### Fixed
+
+- `ccst pdata` and `ccst pm` no longer make a store or a folder for a name that only a repo has. They say that repos get records in a later release, and
+  `ccst pm status` answers `not adopted`. `sync-check`, `dump` and `migrate-uuid` make no folder for such a store that an older version left; the summary of
+  `sync-check --all-projects` then has the count `name-of-a-repo`, or `root-unreadable` when a root cannot be read.
+- A store or folder can no longer be called `project:<name>`: `:` is refused in project names.
+- `ccmsg` uses the folder's exact spelling, so a name typed in another case reaches its sessions.
+- A projects root that cannot be read no longer ends `ccp`, `ccst doctor`, `ccst pm` and `ccst pdata` with a traceback. They name the folder, and
+  `ccst doctor` warns (`pdata:projects-root`) that the projects in it were not checked.
+
 ## [6.23.1] - 2027-01-01
 
 ### Fixed

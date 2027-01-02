@@ -34,6 +34,7 @@ from typing import Any
 
 from cc_session_tools.lib import run_limits, run_store, sessions_db
 from cc_session_tools.lib.messaging import repository, store
+from cc_session_tools.lib.messaging.addressing import project_labels
 from cc_session_tools.lib.messaging.message import Message
 from cc_session_tools.lib.orch import (
     ERROR_FRAGMENTS, PROMPT_RELPATH, OrchError, default_prompt_text, find_other_profile, has_draft, has_own_prompt,
@@ -124,9 +125,8 @@ def limits() -> Limits:
 def _waiting(project_dir: Path) -> list[Message]:
     """Messages to the project that nobody has dealt with, oldest first."""
     partitions = [store.partition_for_cwd(project_dir), store.GLOBAL_PARTITION]
-    found = repository.unhandled_read(partitions, "", project_dir.name) + repository.unread_for_recipient(
-        partitions, "", project_dir.name
-    )
+    labels = project_labels(project_dir.name, partitions[0])
+    found = repository.unhandled_read(partitions, "", labels) + repository.unread_for_recipient(partitions, "", labels)
     return sorted((m for m in found if m.to_kind == "project"), key=lambda m: m.id)
 
 

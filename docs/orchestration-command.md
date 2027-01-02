@@ -28,6 +28,9 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 `ccst orch ...` takes the same arguments. A project that is literally named `init`, `status`,
 `start`, `run` or `stop` is reached as `ccp start init`.
 
+`PROJECT` is best written `project:<name>`, the exact name. Without `project:` it works too, and one line on stderr shows the
+command to use instead. `repo:<name>` is refused: `ccp` takes repos in a later release.
+
 ## Setup
 
 ### 1. Install or upgrade the package
@@ -212,6 +215,7 @@ less than one run per day. Other variables of that program do not reach the run,
 - `reason`: `started`; `already-running` (`run` is the one that goes on, or `null` when it has just ended); `nothing-waiting`; `daily-limit`; `error`
   (with `error`, exit code 1 or 2).
 - The other reasons exit 0, so read `started`, not the exit code.
+- `ref`, `kind` and `name` say which project it is, as `project:<name>`, `project` and the name. They are `null` when none was found.
 - `--dry-run` always prints JSON, with the reason `dry-run` and, in place of `run`: `would` (the reason a start would give), `messages` (ids),
   `session_dir`, `limits` and `command`.
 - `notice`: text to show the user, or `null`. At present only that a draft prompt waits for review.
@@ -221,6 +225,7 @@ less than one run per day. Other variables of that program do not reach the run,
 | Field | Meaning |
 | --- | --- |
 | `project` | Its name |
+| `ref`, `kind`, `name` | `project:<name>`, `project` and the name |
 | `running` | Whether a run goes on |
 | `messages_waiting` | Messages that runs can take; one run gets 20 at most |
 | `messages_for_user` | Messages that wait for you |
@@ -252,6 +257,7 @@ argument errors with `usage:`.
 | `[CST-ROOTS-CONFIG-ERROR]` | `CLAUDE_SESSION_TOOLS_PROJ_ROOT` unset, missing or a file | Set it to your projects directory (README, "Tell CCST where your projects live"). |
 | `has no projects` | The root holds no folder `ccd` accepts | Create a project folder with a lower-case dashed name. |
 | `is not a project` | Unknown name; also upper case, a path, a symlink out of the root or to another project, or shell characters | Pick from the list shown; the message names close names and where a link resolves. Names are lower-case. |
+| `takes repos in a later release` | `repo:<name>`, or a name that only a repo has | Start a normal session in the repo with `ccd`. |
 | `matches more than one project` | The prefix fits several projects | Type more of the name or pick by number. |
 | `pick a project by name` | A choice is needed and there is no terminal (exit 2) | Name the project: `ccp project-alpha`. |
 | `no valid answer` | Three unrecognised answers at the list (exit 2) | Run again and type a number, a name or `q`. |

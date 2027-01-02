@@ -146,7 +146,7 @@ def test_verify_still_runs_on_a_format_3_database(legacy):
 def test_sync_check_on_a_format_3_database_reports_status_only(legacy):
     env, tmp_path = legacy
     before = snapshot_dir(tmp_path)
-    r = _run(env, "pdata", "sync-check", "--project", "old")
+    r = _run(env, "pdata", "sync-check", "--project", "project:old")
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert r.stderr == ""
     assert r.stdout.startswith(

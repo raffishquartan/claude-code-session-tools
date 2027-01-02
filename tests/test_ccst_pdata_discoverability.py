@@ -44,7 +44,7 @@ def record(env) -> service.Record:
 def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "cc_session_tools.cli.ccst", "pdata", *args,
-         "--project", _PROJECT],
+         "--project", f"project:{_PROJECT}"],
         capture_output=True, text=True, cwd=str(Path(__file__).parent), env=env,
     )
 

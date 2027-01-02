@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -63,18 +64,27 @@ def require_proj_root() -> Path:
             f"direct children are your projects (typical value: $HOME/cc)."
         )
     p = Path(raw).expanduser()
-    if not p.exists():
+    if not os.path.exists(p):
         raise RootsConfigError(
             f"{_MARKER} ${PROJ_ROOT_ENV} is set to '{raw}' but that path does not exist. "
             f"Either create the directory, point the env var at an existing directory, or "
             f"unset the env var."
         )
-    if not p.is_dir():
+    if not os.path.isdir(p):
         raise RootsConfigError(
             f"{_MARKER} ${PROJ_ROOT_ENV} is set to '{raw}' but that path is a file, not a "
             f"directory. Point the env var at a directory or unset it."
         )
     return p.resolve()
+
+
+def require_readable_proj_root() -> Path:
+    """``require_proj_root()`` for a caller that lists the projects. Raises RootsConfigError too when they cannot be listed: that is
+    not the same as no projects."""
+    root = require_proj_root()
+    if not can_list(root):
+        raise RootsConfigError(f"{_MARKER} ${PROJ_ROOT_ENV} is set to {root}, which cannot be read. Give access to that folder.")
+    return root
 
 
 def load_session_roots() -> list[Path]:
@@ -105,13 +115,13 @@ def load_session_roots() -> list[Path]:
         if not raw:
             continue
         p = Path(raw).expanduser()
-        if not p.exists():
+        if not os.path.exists(p):
             raise RootsConfigError(
                 f"{_MARKER} ${env_name} is set to '{raw}' but that path does not "
                 f"exist. Either create the directory, point the env var at an "
                 f"existing directory, or unset the env var."
             )
-        if not p.is_dir():
+        if not os.path.isdir(p):
             raise RootsConfigError(
                 f"{_MARKER} ${env_name} is set to '{raw}' but that path is a file, "
                 f"not a directory. Point the env var at a directory or unset it."
@@ -129,6 +139,46 @@ def matched_session_root(cwd_abs: Path, roots: list[Path]) -> Path | None:
         if parent == r:
             return r
     return None
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether two file names are spelled the same, in whatever Unicode form an accented letter is written."""
+    return unicodedata.normalize("NFC", one) == unicodedata.normalize("NFC", other)
+
+
+def _entries(root: Path) -> list[str] | None:
+    """What *root* holds, or None when it is missing or cannot be read."""
+    try:
+        return os.listdir(root)
+    except OSError:
+        return None
+
+
+def can_list(root: Path) -> bool:
+    """Whether *root* is a folder whose entries can be read."""
+    return _entries(root) is not None
+
+
+def child_folders(root: Path) -> list[str]:
+    """The names of the folders directly under *root*, as they are spelled. Empty when *root* is missing or cannot be read: a
+    command that works on a folder of the other root must not stop for it. ``can_list`` tells."""
+    return [name for name in _entries(root) or [] if os.path.isdir(root / name)]
+
+
+def exact_child(root: Path, name: str) -> Path | None:
+    """The folder directly under *root* that is spelled *name*. ``is_dir()`` alone ignores case on some file systems. In a root
+    that opens its folders but cannot be listed, the spelling is taken as given."""
+    entries = _entries(root)
+    found = [name] if entries is None else [entry for entry in entries if same_name(entry, name)]
+    return next((root / entry for entry in found if os.path.isdir(root / entry)), None)
+
+
+def spelled_child(root: Path, name: str) -> Path | None:
+    """The folder that the file system finds under *root* for *name*, in its real spelling."""
+    exact = exact_child(root, name)
+    if exact is not None or not os.path.isdir(root / name):
+        return exact
+    return next((root / found for found in child_folders(root) if (root / found).samefile(root / name)), None)
 
 
 def is_valid_session_cwd(cwd_abs: Path, roots: list[Path]) -> bool:

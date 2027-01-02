@@ -26,8 +26,7 @@ from cc_session_tools.lib.roots import (
     is_strict_root,
     load_session_roots,
     matched_session_root,
-    proj_root,
-    repo_root,
+    spelled_child,
 )
 
 STORE_ROOT_ENV = "CCST_MESSAGES_ROOT"
@@ -80,7 +79,7 @@ def partition_for_cwd(cwd: Path) -> str:
     parent is a loose (REPO) root → ``repos/<name>``; anything else →
     ``other-paths/<slug>``. Reuses ``roots.py`` so project detection is not
     reinvented."""
-    cwd = cwd.resolve() if cwd.exists() else cwd
+    cwd = cwd.resolve() if os.path.exists(cwd) else cwd
     try:
         roots = load_session_roots()
     except RootsConfigError:
@@ -100,7 +99,7 @@ def project_dir_for_path(path: Path) -> Path | None:
     A project folder is a directory that ``partition_for_cwd`` maps to a project: a direct
     child of a configured session root. ``path`` (already ``~``-expanded) is resolved and it
     and its ancestors are tried nearest first, so a subfolder such as ``cc-sessions/<tag>``
-    resolves to the project that contains it. None when the path is outside every root, is a root itself, or names a project folder that does not
+    resolves to the project that contains it, in the folder's own spelling. None when the path is outside every root, is a root itself, or names a project folder that does not
     exist.
 
     Raises RootsConfigError when the session roots are unset or misconfigured: unlike
@@ -112,24 +111,5 @@ def project_dir_for_path(path: Path) -> Path | None:
         if candidate in roots:
             return None
         if matched_session_root(candidate, roots) is not None:
-            return candidate if candidate.is_dir() else None
+            return spelled_child(candidate.parent, candidate.name)
     return None
-
-
-def partition_for_project(name: str) -> str:
-    """Partition a project-addressed message routes to.
-
-    A session working in project ``name`` sweeps ``partition_for_cwd`` of its
-    cwd, so a project-addressed message must land in that same partition:
-    ``projects/<name>`` when ``name`` resolves under the strict (PROJ) root,
-    ``repos/<name>`` under the loose (REPO) root. When ``name`` cannot be
-    resolved locally, fall back to ``_global`` — every session sweeps it and
-    ``addressing.targets`` still matches on the project label, so the message is
-    delivered (just less selectively)."""
-    pr = proj_root()
-    if pr is not None and (pr / name).is_dir():
-        return partition_for_cwd(pr / name)
-    rr = repo_root()
-    if rr is not None and (rr / name).is_dir():
-        return partition_for_cwd(rr / name)
-    return GLOBAL_PARTITION

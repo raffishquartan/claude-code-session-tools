@@ -52,7 +52,7 @@ from cc_session_tools.lib.db import migration_applied as _migration_applied
 from cc_session_tools.lib.pdata import fixed_limits
 from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
-from cc_session_tools.lib.roots import covering_entry
+from cc_session_tools.lib.roots import can_list, child_folders, covering_entry
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
 from cc_session_tools.lib.pdata.init_paths import (
     LEGACY_PROPOSAL_FILENAME,
@@ -120,6 +120,7 @@ GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
 PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
+PDATA_STORE_NAMES_CHECK = "pdata:store-names"
 PDATA_VERIFY_CHECK = "pdata-verify"
 PDATA_UUID_MIGRATION_CHECK = f"migration-to-{FORMAT4_RELEASE}:pdata-uuid"
 PM_RECORDS_CHECK = "pm:records"
@@ -139,7 +140,8 @@ def _project_result(check: str, project: str, status: Status, reason: str) -> Ch
 
 
 def _project_folders(projects_roots: list[Path]) -> list[Path]:
-    return [p for root in projects_roots if root.is_dir() for p in sorted(root.iterdir()) if p.is_dir()]
+    """Those that can be seen; check_pdata_projects_root names a root that cannot be read."""
+    return [root / name for root in projects_roots for name in sorted(child_folders(root))]
 
 
 def check_pdata_fixed_limits(
@@ -158,7 +160,7 @@ def check_pdata_fixed_limits(
 
     results: list[CheckResult] = []
     for path, scope in files:
-        if not path.is_file():
+        if not os.path.isfile(path):
             continue
         name = f"{PDATA_FIXED_LIMIT_CHECK}:{path}"
         try:
@@ -1303,7 +1305,7 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
     pending: list[tuple[str, Path, int]] = []
     for project_dir in _project_folders(projects_roots):
         archive_dir = project_dir / MIGRATED_ARCHIVE_DIRNAME
-        if not archive_dir.is_dir():
+        if not os.path.isdir(archive_dir):
             continue
         remaining = [
             p for p in archive_dir.rglob("*")
@@ -1333,16 +1335,20 @@ def check_pending_pdata_migration(projects_roots: list[Path]) -> list[CheckResul
 
 def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
     """A project's pdata files in two projects folders: only the first folder's are used. FAIL
-    while the used one has no published dump, since the data may then be only in the other."""
+    while the used one has no published dump, since the data may then be only in the other. WARN for a folder that cannot be read:
+    no check of a project's files looked there."""
     name = PDATA_PROJECTS_ROOT_CHECK
     markers = (DUMP_ROOT_DIR_NAME, MIGRATED_ARCHIVE_DIRNAME, PROPOSAL_FILENAME, LEGACY_PROPOSAL_FILENAME)
-    results = []
+    results = [
+        CheckResult(name=name, status=Status.WARN, reason=f"{root} cannot be read, so the projects in it were not checked")
+        for root in roots if os.path.isdir(root) and not can_list(root)
+    ]
     for ignored_root in roots[1:]:
-        for ignored in sorted(ignored_root.iterdir()) if ignored_root.is_dir() else []:
+        for ignored in _project_folders([ignored_root]):
             used = roots[0] / ignored.name
-            if not used.is_dir() or used.resolve() == ignored.resolve():
+            if not os.path.isdir(used) or used.resolve() == ignored.resolve():
                 continue
-            if not any((ignored / marker).exists() for marker in markers):
+            if not any(os.path.exists(ignored / marker) for marker in markers):
                 continue
             published = any((used / DUMP_ROOT_DIR_NAME).rglob("latest.sql"))
             results.append(_project_result(
@@ -1354,6 +1360,22 @@ def check_pdata_projects_root(roots: list[Path]) -> list[CheckResult]:
                 ),
             ))
     return results or [CheckResult(name=name, status=Status.OK, reason=f"projects live in {roots[0]}")]
+
+
+def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
+    """FAIL for each store and project folder whose name holds ``:``. No command opens one: releases before 6.24.0 made them
+    from a qualified name (``project:<name>``), and records written there are missing from the real store."""
+    from cc_session_tools.lib.pdata import store
+
+    db_dir = store.project_db_dir()
+    found = [*(sorted(db_dir.glob("*:*.db")) if db_dir.is_dir() else []), *(p for p in _project_folders(roots) if ":" in p.name)]
+    return [
+        CheckResult(
+            name=PDATA_STORE_NAMES_CHECK, status=Status.FAIL,
+            reason=f"{path} cannot be used: a name cannot hold ':'. Move what it holds to the real project, or rename it",
+        )
+        for path in found
+    ] or [CheckResult(name=PDATA_STORE_NAMES_CHECK, status=Status.OK, reason="every store and project folder has a usable name")]
 
 
 def _fmt_epoch(epoch: int) -> str:
@@ -1860,6 +1882,7 @@ def run_all_checks(
     if projects_roots is not None:
         results.extend(check_pending_pdata_migration(projects_roots))
         results.extend(check_pdata_projects_root(projects_roots))
+        results.extend(check_pdata_store_names(projects_roots))
 
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
     # (spec §8.2) - the migration check first, since record verbs refuse until it is OK.

@@ -1063,14 +1063,47 @@ def _doctor_usage_error(message: str) -> NoReturn:
     raise SystemExit(2)
 
 
+def _read_scope_names(args: argparse.Namespace) -> str | None:
+    """Replace a qualified --repo or --project by what the option took before. --project repo:<name> is the same as --repo.
+    Returns the line to print for a bare name, once it turns out to name something."""
+    from cc_session_tools.lib import projects
+
+    option, text = ("--repo", args.repo) if args.repo is not None else ("--project", args.project)
+    if text is None or (option == "--repo" and ("/" in text or text in (".", "..", "~"))):
+        return None
+    if not projects.is_qualified(text):
+        try:
+            ref = projects.Ref("repo" if option == "--repo" else "project", text)
+        except projects.BadName:
+            return None  # the option refuses it in its own words
+        twin = projects.Ref("project" if ref.kind == "repo" else "repo", text)
+        named = projects.Named(text, ref, twin if twin in projects.all_refs() else None)
+        return f"ccst doctor: {projects.bare_note('ccst', sys.argv[1:], option, text, named)}"
+    try:
+        ref = projects.parse(text)
+    except projects.BadName as exc:
+        _doctor_usage_error(str(exc))
+    if option == "--repo" and ref.kind == "project":
+        _doctor_usage_error(f"--repo takes a repo, not {ref}")
+    args.repo, args.project = (ref.name, None) if ref.kind == "repo" else (None, ref.name)
+    return None
+
+
 def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
     """The repository or project that --repo or --project names, or None without either.
 
     *stored* holds the mutes there are, so that one for a repository that is gone can be un-muted."""
+    note = _read_scope_names(args)
+    scope = _named_scope(args, check, stored)
+    if note:
+        print(note, file=sys.stderr)
+    return scope
+
+
+def _named_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.doctor import SCOPED_CHECKS
     from cc_session_tools.lib.doctor_mutes import Scope
-    from cc_session_tools.lib.pdata import verify
-    from cc_session_tools.lib.pdata.store import project_folders_roots
 
     kind: ScopeKind
     if args.repo is not None:
@@ -1084,9 +1117,8 @@ def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scop
     unmuting = args.unmute is not None
     if kind == "repo":
         return _muted_repo(args.repo, check, stored) if unmuting else _repo_to_mute(args.repo, check)
-    known = {p.name for root in project_folders_roots() if root.is_dir() for p in root.iterdir() if p.is_dir()}
-    if not unmuting and args.project not in known.union(verify.discover_projects()):
-        _doctor_usage_error(f"there is no project {args.project!r}")
+    if not unmuting and (problem := projects.unknown_project(args.project)):
+        _doctor_usage_error(problem)
     return Scope("project", args.project)
 
 
@@ -1571,6 +1603,57 @@ def _cmd_gc_sweep_session_env(args: argparse.Namespace) -> int:
     return 1 if report.failed else 0
 
 
+# ---------- projects ----------
+
+
+def _cmd_projects_list(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import projects
+
+    rows = [
+        {**projects.fields(place.ref.kind, place.ref.name), "folder": str(place.folder) if place.folder else None, "has_store": place.has_store}
+        for place in projects.places()
+    ]
+    unreadable = projects.closed_roots(*projects.KINDS)
+    for root in unreadable:
+        print(f"ccst projects list: cannot read {root}, so its folders are missing here", file=sys.stderr)
+    status = 1 if unreadable else 0
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return status
+    if not rows:
+        print("no projects and no repos found")
+        return status
+    width = max(len(str(row["ref"])) for row in rows)
+    for row in rows:
+        records = "records" if row["has_store"] else "-"
+        print(f"{row['ref']:<{width}}  {records:<7}  {row['folder'] or '(no folder)'}")
+    return status
+
+
+def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
+    """Put the plain name that the stores use in place of --project, and say on stderr how to qualify a bare one. False when it
+    names no project whose records can be used: the reason is then on stderr."""
+    from cc_session_tools.lib import projects
+
+    text: str | None = getattr(args, "project", None)
+    if text is None:
+        return True
+    try:
+        named = projects.record_name(
+            text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
+            may_be_new=args.verb in ("add", "init"),
+            # ccst pm never starts a store, and these verbs of ccst pdata only report that there is none.
+            makes_store=args.noun == "pdata" and args.verb not in ("migrate-uuid", "verify", "readiness-scan"),
+        )
+    except (projects.BadName, OSError) as exc:
+        print(f"{program}: {exc}", file=sys.stderr)
+        return False
+    if named.ref is not None:
+        print(f"{program}: {projects.bare_note('ccst', sys.argv[1:], '--project', text, named)}", file=sys.stderr)
+    args.project = named.name
+    return True
+
+
 # ---------- pdata ----------
 
 
@@ -1715,6 +1798,8 @@ def _cmd_pdata(args: argparse.Namespace) -> int:
     verb on the rest, and exits 1 at the end when it skipped any and the verb itself succeeded."""
     from cc_session_tools.lib import run_limits
 
+    if not _read_project_argument(args, "ccst pdata"):
+        return 2
     try:
         run_limits.check_record_command(args)
     except run_limits.NotInARun as err:
@@ -2418,6 +2503,7 @@ def _cmd_pdata_verify(args: argparse.Namespace) -> int:
 
 def _cmd_pdata_dump(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import machine_identity
+    from cc_session_tools.lib import projects as projects_lib
     from cc_session_tools.lib.pdata import (
         dump, repository, store, sync_notify, vector_clock_store,
     )
@@ -2436,6 +2522,8 @@ def _cmd_pdata_dump(args: argparse.Namespace) -> int:
     for project in projects:
         try:
             project_root = store.project_root(project)
+            if (no_folder := projects_lib.no_folder(project)) is not None:
+                raise ValueError(f"not published: {no_folder.reason}")
             conn = repository.connect(project)
         except ValueError as exc:
             # Matches the sibling _cmd_pdata_rehydrate/_cmd_pdata_resolve handlers: record and
@@ -2740,6 +2828,7 @@ def _cmd_pdata_resolve(args: argparse.Namespace) -> int:
 
 
 def _cmd_pdata_readiness_scan(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import readiness, store
 
     try:
@@ -2747,11 +2836,9 @@ def _cmd_pdata_readiness_scan(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata readiness-scan: {exc}", file=sys.stderr)
         return 2
-    if not root.is_dir():
-        print(
-            f"ccst pdata readiness-scan: project directory does not exist: {root}",
-            file=sys.stderr,
-        )
+    if not os.path.isdir(root):
+        problem = projects.cannot_read("project") or f"project directory does not exist: {root}"
+        print(f"ccst pdata readiness-scan: {problem}", file=sys.stderr)
         return 2
     report = readiness.scan_project(root, path_prefix=args.path)
     if args.format == "json":
@@ -2818,10 +2905,14 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
                     f"ccst pdata sync-check: {project}: migration pending{status} - "
                     f"{result.detail}"
                 )
-        elif not compact:
+        elif not compact or result.outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE):
             print(f"ccst pdata sync-check: {project}: {_sync_check_line(result)}")
 
     if compact:
+        left_out = "".join(
+            f"{outcome.value.replace('_', '-')} {counts[outcome.value]}, "
+            for outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE) if counts[outcome.value]
+        )
         print(
             "ccst pdata sync-check --all-projects: "
             f"fast-forwarded {counts[sync_check.SyncOutcome.FAST_FORWARDED.value]}, "
@@ -2831,6 +2922,7 @@ def _cmd_pdata_sync_check(args: argparse.Namespace) -> int:
             f"deferred {counts[sync_check.SyncOutcome.DEFERRED.value]}, "
             f"occupied {counts[sync_check.SyncOutcome.OCCUPIED.value]}, "
             f"migration-pending {counts[sync_check.SyncOutcome.MIGRATION_PENDING.value]}, "
+            f"{left_out}"
             f"errors {errors} of {len(projects)} project(s)"
         )
 
@@ -2913,6 +3005,8 @@ def _sync_check_line(result: SyncCheckResult) -> str:
         return "unchanged - nothing new to publish"
     if result.outcome is sync_check.SyncOutcome.DEFERRED:
         return "another writer holds the lock - retry later"
+    if result.outcome in (sync_check.SyncOutcome.NAME_OF_A_REPO, sync_check.SyncOutcome.ROOT_UNREADABLE):
+        return result.detail or ""
     return "a live session is working in this project - skipped"
 
 
@@ -3826,24 +3920,31 @@ def _days_ahead(text: str) -> int:
     return days
 
 
-def _unknown_project_reason(project: str) -> str | None:
-    """Adopting a mistyped name (or another letter case of a real one) would create a new,
-    separate store, so the name must match an existing store or project folder exactly."""
-    from cc_session_tools.lib.pdata import verify
-    from cc_session_tools.lib.pdata.store import project_folders_roots
+def _repo_without_records(text: str) -> str | None:
+    """The name of the repo that *text* names, and why it has no records on stderr. None when *text* names a project or nothing."""
+    from cc_session_tools.lib import projects
 
-    known = set(verify.discover_projects())
-    for root in project_folders_roots():
-        if root.is_dir():
-            known.update(p.name for p in root.iterdir() if p.is_dir())
-    return None if project in known else f"no project named {project!r}"
+    try:
+        projects.record_name(text, makes_store=False)
+    except projects.RepoHasNoRecords as exc:
+        print(f"ccst pm status: {exc}", file=sys.stderr)
+        return exc.ref.name
+    except (projects.BadName, OSError):
+        return None
+    return None
 
 
 def _cmd_pm(args: argparse.Namespace) -> int:
     import sqlite3
 
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import service, store, verify
 
+    if args.verb == "status" and args.project is not None and (repo := _repo_without_records(args.project)):
+        print(f"{repo}: not adopted, 0 record(s) break the standard")
+        return 0
+    if not _read_project_argument(args, f"ccst pm {args.verb}"):
+        return 2
     if args.verb == "due":
         return _cmd_pm_due(args)
     project: str | None = args.project
@@ -3861,7 +3962,8 @@ def _cmd_pm(args: argparse.Namespace) -> int:
             return 2
     if args.verb in ("adopt", "unadopt"):
         assert project is not None  # --project is required by the parser
-        reason = _pdata_gate_reason(args.verb, project) or _unknown_project_reason(project)
+        # Adopting a mistyped name, or another letter case of a real one, would make a second store.
+        reason = _pdata_gate_reason(args.verb, project) or projects.unknown_project(project)
         if reason is not None:
             print(f"ccst pm {args.verb}: {reason}", file=sys.stderr)
             return 2
@@ -3901,6 +4003,7 @@ def _cmd_pm_overview(args: argparse.Namespace) -> int:
     from dataclasses import asdict
     from datetime import date
 
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import verify
     from cc_session_tools.lib.pm import due, overview
 
@@ -3919,7 +4022,7 @@ def _cmd_pm_overview(args: argparse.Namespace) -> int:
         if not (args.all_projects and one.empty):
             found.append(one)
     if args.format == "json":
-        print(json.dumps([asdict(one) for one in found], indent=2))
+        print(json.dumps([{**asdict(one), **projects.fields("project", one.project)} for one in found], indent=2))
     elif found:
         print("\n".join(overview.render(one) for one in found))
     elif status == 0:
@@ -3973,10 +4076,9 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
     from dataclasses import asdict
     from datetime import date
 
-    from cc_session_tools.lib.pdata import verify
+    from cc_session_tools.lib import projects as names
+    from cc_session_tools.lib.pdata import store, verify
     from cc_session_tools.lib.pm import due
-
-    from cc_session_tools.lib.pdata import store
 
     if args.project is not None:
         try:
@@ -4003,7 +4105,8 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
             reports.append(report)
 
     if args.format == "json":
-        print(json.dumps([asdict(r) for r in reports], default=date.isoformat, indent=2))
+        rows = [{**asdict(r), **names.fields("project", r.project)} for r in reports]
+        print(json.dumps(rows, default=date.isoformat, indent=2))
         return status
     for report in reports:
         print(f"{report.project}: {due.counts_line(report)}")
@@ -4223,11 +4326,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     doctor_scope = doctor_parser.add_mutually_exclusive_group()
     doctor_scope.add_argument(
-        "--repo", metavar="NAME|PATH", default=None,
+        "--repo", metavar="repo:NAME|PATH", default=None,
         help="With --mute or --unmute: this repository only (for git:commit-hooks)",
     )
     doctor_scope.add_argument(
-        "--project", metavar="NAME", default=None,
+        "--project", metavar="project:NAME", default=None,
         help="With --mute or --unmute: this project only (for checks that report per project)",
     )
     doctor_parser.add_argument(
@@ -4596,13 +4699,22 @@ def _build_parser() -> argparse.ArgumentParser:
         "--execute", action="store_true", help="Remove the directories (default: dry run)"
     )
 
+    # ---- projects ----
+    projects_parser = sub.add_parser("projects", help="Your projects and repos, by the names that commands take")
+    projects_sub = projects_parser.add_subparsers(dest="verb", metavar="<verb>")
+    projects_sub.required = True
+    projects_list_parser = projects_sub.add_parser(
+        "list", help="List every project:<name> and repo:<name> with its folder (read-only)",
+    )
+    projects_list_parser.add_argument("--json", action="store_true", help="ref, kind, name, folder and has_store, for programs")
+
     # ---- pdata ----
     pdata_parser = sub.add_parser("pdata", help="Per-project SQLite data store commands")
     pdata_sub = pdata_parser.add_subparsers(dest="verb", metavar="<verb>")
     pdata_sub.required = True
 
     pdata_add_parser = pdata_sub.add_parser("add", help="Insert a new record")
-    pdata_add_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_add_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_add_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_add_parser.add_argument("--content", required=True)
     pdata_add_parser.add_argument("--file", default=None, metavar="PATH",
@@ -4635,7 +4747,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "rejected with an error; add-field never changes an existing column's type."
         ),
     )
-    pdata_schema_add_field_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_schema_add_field_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_schema_add_field_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_schema_add_field_parser.add_argument(
         "--field", required=True, metavar="NAME:TYPE",
@@ -4647,7 +4759,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_schema_list_parser = pdata_schema_sub.add_parser(
         "list", help="List every record_group and whether it has an extension table",
     )
-    pdata_schema_list_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_schema_list_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_schema_list_parser.add_argument(
         "--format", choices=("table", "json", "csv"), default="table", help="Default: table",
     )
@@ -4655,14 +4767,14 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_schema_show_parser = pdata_schema_sub.add_parser(
         "show", help="Show base + extension columns for one record_group",
     )
-    pdata_schema_show_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_schema_show_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_schema_show_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_schema_show_parser.add_argument(
         "--format", choices=("table", "json", "csv"), default="table", help="Default: table",
     )
 
     pdata_get_parser = pdata_sub.add_parser("get", help="Fetch a single record by id")
-    pdata_get_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_get_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_get_parser.add_argument("--id", required=True, type=_record_id_arg, metavar="UUID")
     pdata_get_parser.add_argument("--include-deleted", action="store_true")
     pdata_get_parser.add_argument(
@@ -4670,7 +4782,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     pdata_list_parser = pdata_sub.add_parser("list", help="List records in one record_group")
-    pdata_list_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_list_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_list_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_list_parser.add_argument("--since", type=int, default=None, metavar="EPOCH")
     pdata_list_parser.add_argument("--until", type=int, default=None, metavar="EPOCH")
@@ -4683,7 +4795,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_query_parser = pdata_sub.add_parser(
         "query", help="Query records with structured --where filters",
     )
-    pdata_query_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_query_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_query_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_query_parser.add_argument(
         "--where", action="append", default=[], metavar="'<field> <op> <value>'",
@@ -4715,7 +4827,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    pdata_search_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_search_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_search_parser.add_argument(
         "--group", required=True, action="append", metavar="RECORD_GROUP",
         help="Group to search; repeat to search several in one call (each row names its group)",
@@ -4778,7 +4890,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     pdata_update_parser = pdata_sub.add_parser("update", help="Update a record (version-checked)")
-    pdata_update_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_update_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_update_parser.add_argument("--id", required=True, type=_record_id_arg, metavar="UUID")
     pdata_update_parser.add_argument("--version", required=True, type=int, dest="version",
                                       metavar="EXPECTED_VERSION")
@@ -4804,19 +4916,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     pdata_delete_parser = pdata_sub.add_parser("delete", help="Soft-delete a record (version-checked)")
-    pdata_delete_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_delete_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_delete_parser.add_argument("--id", required=True, type=_record_id_arg, metavar="UUID")
     pdata_delete_parser.add_argument("--version", required=True, type=int,
                                       metavar="EXPECTED_VERSION")
 
     pdata_restore_parser = pdata_sub.add_parser("restore", help="Clear a soft-delete")
-    pdata_restore_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_restore_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_restore_parser.add_argument("--id", required=True, type=_record_id_arg, metavar="UUID")
 
     pdata_init_parser = pdata_sub.add_parser(
         "init", help="Initialize/migrate a project's data store (spec §7)"
     )
-    pdata_init_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_init_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_init_parser.add_argument(
         "--rehearse", default=None, metavar="PATH",
         help="Run against a copy at PATH instead of the live project (spec §7.1 step 0)",
@@ -4841,7 +4953,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_reorganize_parser = pdata_sub.add_parser(
         "reorganize", help="Split a flat folder into a nested (by-year or by-year-month) structure"
     )
-    pdata_reorganize_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_reorganize_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_reorganize_parser.add_argument("--folder", required=True, metavar="RELATIVE_PATH")
     pdata_reorganize_parser.add_argument(
         "--strategy", required=True, choices=("by-year", "by-year-month"),
@@ -4856,7 +4968,7 @@ def _build_parser() -> argparse.ArgumentParser:
                               "its ext table, and any matching manifest entries). "
                               "--write first backs up the database and the manifest only"
     )
-    pdata_rename_group_parser.add_argument("--project", required=True, metavar="NAME")
+    pdata_rename_group_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_rename_group_parser.add_argument("--from", dest="from_", required=True, metavar="OLD")
     pdata_rename_group_parser.add_argument("--to", required=True, metavar="NEW")
     from cc_session_tools.lib.pdata.init_paths import PROPOSAL_FILENAME as _proposal_filename
@@ -4870,7 +4982,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Backfill the session-output index from cc-sessions/*/out/ on disk (idempotent)",
     )
     pdata_reconcile_target = pdata_reconcile_parser.add_mutually_exclusive_group(required=True)
-    pdata_reconcile_target.add_argument("--project", metavar="NAME")
+    pdata_reconcile_target.add_argument("--project", metavar="project:NAME")
     pdata_reconcile_target.add_argument("--all-projects", action="store_true")
     pdata_reconcile_parser.add_argument(
         "--dry-run", action="store_true",
@@ -4888,7 +5000,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "default; run from a plain terminal with no `claude` session running",
     )
     migrate_uuid_target = pdata_migrate_uuid_parser.add_mutually_exclusive_group(required=True)
-    migrate_uuid_target.add_argument("--project", metavar="NAME")
+    migrate_uuid_target.add_argument("--project", metavar="project:NAME")
     migrate_uuid_target.add_argument(
         "--all-projects", action="store_true",
         help="Migrate every project with a .db under project-db/",
@@ -4913,7 +5025,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify", help="Run the integrity-check backstop (spec §6.3/§8.2)"
     )
     verify_target = pdata_verify_parser.add_mutually_exclusive_group(required=True)
-    verify_target.add_argument("--project", metavar="NAME")
+    verify_target.add_argument("--project", metavar="project:NAME")
     verify_target.add_argument(
         "--all-projects", action="store_true",
         help="Verify every project with a .db under project-db/",
@@ -4932,7 +5044,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "readiness-scan",
         help="Scan a project's CSVs for pdata-migration blockers (read-only)",
     )
-    pdata_readiness_parser.add_argument("--project", metavar="NAME", required=True)
+    pdata_readiness_parser.add_argument("--project", metavar="project:NAME", required=True)
     pdata_readiness_parser.add_argument(
         "--format", choices=("markdown", "json"), default="markdown",
         help="Output format (default: markdown)",
@@ -4950,7 +5062,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "dump", help="Publish the current local DB state to .pdata-db-dump/v4/latest.sql"
     )
     dump_target = pdata_dump_parser.add_mutually_exclusive_group(required=True)
-    dump_target.add_argument("--project", metavar="NAME")
+    dump_target.add_argument("--project", metavar="project:NAME")
     dump_target.add_argument(
         "--all-projects", action="store_true",
         help="Dump every project with a .db under project-db/",
@@ -4965,7 +5077,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "rehydrate", help="Fast-forward the local DB from the published dump, if it's ahead"
     )
     rehydrate_target = pdata_rehydrate_parser.add_mutually_exclusive_group(required=True)
-    rehydrate_target.add_argument("--project", metavar="NAME")
+    rehydrate_target.add_argument("--project", metavar="project:NAME")
     rehydrate_target.add_argument(
         "--all-projects", action="store_true",
         help="Rehydrate every project with a .db under project-db/",
@@ -4981,7 +5093,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "cross-machine fork",
     )
     resolve_target = pdata_resolve_parser.add_mutually_exclusive_group(required=True)
-    resolve_target.add_argument("--project", metavar="NAME")
+    resolve_target.add_argument("--project", metavar="project:NAME")
     resolve_target.add_argument(
         "--all-projects", action="store_true",
         help="Diagnose every project with a .db under project-db/ (diagnostic mode only - "
@@ -4999,7 +5111,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "trigger behind the hourly pdata-sync-hourly ccsched job",
     )
     sync_check_target = pdata_sync_check_parser.add_mutually_exclusive_group(required=True)
-    sync_check_target.add_argument("--project", metavar="NAME")
+    sync_check_target.add_argument("--project", metavar="project:NAME")
     sync_check_target.add_argument(
         "--all-projects", action="store_true",
         help="Sync-check every project with a .db under project-db/",
@@ -5062,7 +5174,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "could not be read (the others are still listed).",
     )
     pm_due_target = pm_due_parser.add_mutually_exclusive_group(required=True)
-    pm_due_target.add_argument("--project", metavar="NAME")
+    pm_due_target.add_argument("--project", metavar="project:NAME")
     pm_due_target.add_argument("--all-projects", action="store_true")
     pm_due_parser.add_argument(
         "--days", type=_days_ahead, default=14, help="Look-ahead window, 0 to 3650 (default 14)",
@@ -5074,19 +5186,19 @@ def _build_parser() -> argparse.ArgumentParser:
         ("unadopt", "Stop checking a project's records. Dry run unless --write"),
     ):
         pm_adopt_parser = pm_sub.add_parser(verb, help=text, description=text + ".")
-        pm_adopt_parser.add_argument("--project", required=True, metavar="NAME")
+        pm_adopt_parser.add_argument("--project", required=True, metavar="project:NAME")
         pm_adopt_parser.add_argument("--write", action="store_true")
     pm_overview_parser = pm_sub.add_parser(
         "overview", help="Open workstreams, next actions and due counts, for one project or all",
     )
     pm_overview_target = pm_overview_parser.add_mutually_exclusive_group(required=True)
-    pm_overview_target.add_argument("--project", metavar="NAME")
+    pm_overview_target.add_argument("--project", metavar="project:NAME")
     pm_overview_target.add_argument("--all-projects", action="store_true")
     pm_overview_parser.add_argument("--format", choices=("table", "json"), default="table")
     pm_link_parser = pm_sub.add_parser(
         "link", help="Tag a record id or project-relative file with a workstream (adopted projects)",
     )
-    pm_link_parser.add_argument("--project", required=True, metavar="NAME")
+    pm_link_parser.add_argument("--project", required=True, metavar="project:NAME")
     pm_link_parser.add_argument("--workstream", required=True, metavar="WS_ID")
     pm_link_parser.add_argument("--target", required=True, metavar="RECORD_ID_OR_PATH")
     pm_link_parser.add_argument("--remove", action="store_true")
@@ -5094,13 +5206,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "show", help="Everything on one workstream: open deadlines and actions, links and files",
     )
     pm_show_parser.add_argument("ws_id", metavar="WS_ID")
-    pm_show_parser.add_argument("--project", required=True, metavar="NAME")
+    pm_show_parser.add_argument("--project", required=True, metavar="project:NAME")
     pm_show_parser.add_argument("--format", choices=("table", "json"), default="table")
     pm_status_parser = pm_sub.add_parser(
         "status", help="Say whether a project follows the standard and list records that break it",
     )
     pm_status_target = pm_status_parser.add_mutually_exclusive_group(required=True)
-    pm_status_target.add_argument("--project", metavar="NAME")
+    pm_status_target.add_argument("--project", metavar="project:NAME")
     pm_status_target.add_argument("--all-projects", action="store_true")
 
     # ---- sessions ----
@@ -5623,6 +5735,9 @@ def main() -> None:
             sys.exit(_cmd_gc_prune(args))
         if args.verb == "sweep-session-env":
             sys.exit(_cmd_gc_sweep_session_env(args))
+
+    if args.noun == "projects":
+        sys.exit(_cmd_projects_list(args))
 
     if args.noun == "pm":
         sys.exit(_cmd_pm(args))

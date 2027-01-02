@@ -255,7 +255,7 @@ def test_send_errors_without_session_uuid(tmp_path: Path) -> None:
     env.pop("CLAUDE_CODE_SESSION_ID", None)
     res = subprocess.run(
         [sys.executable, "-m", "cc_session_tools.cli.ccmsg", "send",
-         "--to-project", "alpha", "--subject", "Hi", "--body", "B"],
+         "--to-description", "whoever", "--subject", "Hi", "--body", "B"],
         capture_output=True, text=True, env=env, cwd=str(tmp_path),
     )
     assert res.returncode == 2

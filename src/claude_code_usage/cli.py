@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 import platformdirs
 
 from cc_session_tools.lib import paths as _paths
+from cc_session_tools.lib import projects as _projects
 
 from . import (
     __version__,
@@ -59,7 +60,7 @@ def _common_args(p: argparse.ArgumentParser) -> None:
 def _filter_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--since")
     p.add_argument("--until")
-    p.add_argument("--project")
+    p.add_argument("--project", metavar="project:NAME|repo:NAME", help="Only sessions started in this project or repo")
     p.add_argument("--session")
     p.add_argument("--model")
     p.add_argument("--mcp")
@@ -195,7 +196,23 @@ def _load_df_with_parents(args) -> "tuple[pd.DataFrame, dict[str, str]]":
 
 
 def _cmd_query(args) -> int:
+    project: str | None = args.project
+    folders: frozenset[str] | None = None
+    if project is not None and _projects.is_qualified(project):
+        try:
+            ref = _projects.parse(project)
+        except _projects.BadName as exc:
+            print(f"claude-code-usage: {exc}", file=sys.stderr)
+            return 2
+        folders, project = _projects.working_folders(ref), None
+    elif project is not None and (named := _projects.known_name(project)).ref is not None:
+        note = _projects.count_note("claude-code-usage", sys.argv[1:], "--project", project, named)
+        print(f"claude-code-usage: {note}", file=sys.stderr)
     df, name_map = _load_df_with_parents(args)
+    counted = folders is None or (not df.empty and df["project_cwd"].isin(folders).any())
+    if not counted and not _projects.exists(ref):
+        print(f"claude-code-usage: {_projects.not_found(ref)}", file=sys.stderr)
+        return 2
     if getattr(args, "exclude_hooks", False) and "initiation_type" in df.columns:
         df = df[df["initiation_type"] != "hook-security-review"]
     group_by = [s.strip() for s in args.group_by.split(",") if s.strip()]
@@ -203,7 +220,8 @@ def _cmd_query(args) -> int:
         df,
         since=args.since,
         until=args.until,
-        project=args.project,
+        project=project,
+        project_folders=folders,
         session=args.session,
         model=args.model,
         mcp=args.mcp,

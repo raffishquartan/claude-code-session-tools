@@ -122,7 +122,7 @@ def test_a_project_is_muted_by_name(home: Path, capsys: pytest.CaptureFixture[st
     (("--mute", HOOKS, "--repo", "no-such"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", "/tmp"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", ""), "not a repository directly under"),
-    (("--mute", "pm:records", "--project", "no-such"), "there is no project 'no-such'"),
+    (("--mute", "pm:records", "--project", "no-such"), "there is no project named 'no-such'"),
     (("--mute", HOOKS, "--repo", "~no-such-user/x"), "there is no such user"),
     (("--mute", HOOKS, "--unmute", "x", "--repo", "no-such"), "not allowed with"),
     (("--repo", "project-alpha"), "go with --mute or --unmute"),

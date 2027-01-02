@@ -14,6 +14,6 @@ def project_of(cwd: str) -> str | None:
     for base in bases:
         if base in path.parents:
             name = path.relative_to(base).parts[0]
-            if store.project_root(name).resolve() == base / name:
+            if store.is_project_name(name) and store.project_root(name).resolve() == base / name:
                 return name
     return None

@@ -76,8 +76,8 @@ def test_reconcile_ignores_repo_root(base_env, tmp_path):
 
     r = _run(base_env, "pdata", "reconcile-session-output", "--project", "repo-only")
 
-    assert r.returncode == 1
-    assert "repo-only" in r.stderr
+    assert r.returncode == 2
+    assert "repo:repo-only is a repo" in r.stderr
 
 
 def test_reconcile_all_projects(base_env, tmp_path):
