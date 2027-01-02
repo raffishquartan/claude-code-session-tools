@@ -146,9 +146,11 @@ class GlobalFiles:
         return [content for path in self.paths if (content := _content(path))]
 
     def include(self, path: Path, content: bytes) -> bool:
-        """Whether *path* is one of them or a copy of one, which a sync would put in its place."""
+        """Whether *path* is one of them or a copy of one, which a sync would put in its place. A skill can quote the marks of a managed
+        block and is no copy."""
         same = any(path.samefile(other) for other in self.paths)
-        return same or content in self._contents or _MANAGED_BLOCK.search(content) is not None
+        managed = "skills" not in path.parts and _MANAGED_BLOCK.search(content) is not None
+        return same or content in self._contents or managed
 
 
 def _content(path: Path) -> bytes:

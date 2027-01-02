@@ -714,18 +714,25 @@ def uses(text: str, *, shell: bool = False, other: bool = False) -> tuple[list[U
     return numbered, None if unread is None else text.count("\n", 0, unread) + 1
 
 
+BETWEEN_WORDS = "\0"  # no argument of a command can hold it
+
+
 def uses_in_command(argv: Sequence[str]) -> tuple[list[Use], bool]:
     """The same for a command that is given as a list of arguments, also when another program starts the tool. A text among them
-    is read as shell, and what may be no command there has its ``problem``. False when a limit kept one from being read."""
+    is read as shell, and what may be no command there has its ``problem``. False when a limit kept one from being read. The places are
+    those in the arguments joined with ``BETWEEN_WORDS``."""
     found: list[Use] = []
     complete = True
-    words = [_Word(0, word, [0] * len(word)) for word in argv]
+    words: list[_Word] = []
+    for word in argv:
+        begin = words[-1].start + len(words[-1].value) + len(BETWEEN_WORDS) if words else 0
+        words.append(_Word(begin, word, list(range(begin, begin + len(word)))))
     start = next((place for place, word in enumerate(argv) if _PROGRAM.fullmatch(word)), None)
     if start is not None and (program := _PROGRAM.fullmatch(argv[start])):
         found += _tool_uses(_tool(program.group(1)), words[start + 1:])
-    for word in argv:
-        if any(char.isspace() for char in word):
-            inside, unread = uses(word, shell=True)
-            found += inside
+    for place in words:
+        if any(char.isspace() for char in place.value):
+            inside, unread = uses(place.value, shell=True)
+            found += [replace(use, at=use.at + place.start) for use in inside]
             complete &= unread is None
     return [replace(use, line=1) for use in found], complete

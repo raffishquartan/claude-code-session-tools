@@ -142,9 +142,14 @@ def test_code_blocks_are_found_wherever_they_are(home: Path, text: str) -> None:
     assert _rewritten(home, text)[0] == text.replace("project-alpha", "project:project-alpha")
 
 
+def test_a_name_in_both_roots_is_the_project_where_a_command_takes_only_projects(home: Path) -> None:
+    for command in ("ccst pdata list --project ", "ccp "):
+        assert _rewritten(home, _fenced(f"{command}both"))[0] == _fenced(f"{command}project:both")
+
+
 # What stays, and the reason that is given. None: not worth a word.
 KEPT: dict[str, tuple[str, str | None]] = {
-    "both roots": (_fenced("ccst pdata list --project both"), "both project:both and repo:both exist"),
+    "both roots": (_fenced("ccmsg send --to-project both --body x"), "both project:both and repo:both exist"),
     "no root": (_fenced("ccst pdata list --project project-delta"), "no project and no repo has this name"),
     "typing error": (_fenced("ccst pdata list --project project-alpa"), "Did you mean project:project-alpha"),
     "only a repo": (_fenced("ccst pdata list --project project-bravo"), "only repo:project-bravo has this name"),

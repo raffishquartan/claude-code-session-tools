@@ -84,6 +84,8 @@ class Names:
             return None
         if self.unseen:
             return self.unsure()
+        if len(refs) > 1 and not use.problem and not use.takes_repos:
+            refs = [ref for ref in refs if ref.kind == "project"]  # such a command never meant the repo
         if len(refs) > 1:
             return f"both {' and '.join(map(str, refs))} exist: write the one that is meant"
         if use.problem:
@@ -205,6 +207,11 @@ def _listing(listed: list[Listed]) -> Iterator[str]:
             yield f"  {item.path}:{item.line}: {item.name}: {item.reason}\n"
     for (path, reason), lines in filled_in.items():
         yield f"  {path}: line {', '.join(map(str, dict.fromkeys(lines)))}: {reason}\n"
+
+
+def show_lines(change: FileChange) -> str:
+    """Each line of *change* before and after, for a terminal."""
+    return _printable("".join(_replacements(change)))
 
 
 def show(found: Plan) -> str:
