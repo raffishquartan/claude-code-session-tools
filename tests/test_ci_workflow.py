@@ -1,4 +1,4 @@
-"""The CI matrix: pull requests test macOS on the newest Python only; main tests everything."""
+"""The CI matrix: the suite is split between jobs; pull requests test fewer Pythons; main tests everything."""
 from __future__ import annotations
 
 import json
@@ -28,15 +28,24 @@ def _numeric(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def test_pull_requests_exclude_every_macos_python_but_the_newest() -> None:
+def test_pull_requests_test_the_newest_python_and_on_linux_the_oldest_too() -> None:
     matrix = _matrix()
     match = _EXCLUDE.fullmatch(matrix["exclude"])
     assert match, "exclude must apply to pull_request events only, and be empty otherwise"
-    older = sorted(matrix["python-version"], key=_numeric)[:-1]
-    assert "macos-latest" in matrix["os"]
+    oldest, *middle, _newest = sorted(matrix["python-version"], key=_numeric)
+    assert matrix["os"] == ["ubuntu-latest", "macos-latest"]
+    # Below 3.14 some file checks raise where 3.14 answers, so Linux keeps the oldest.
     assert json.loads(match["on_pr"]) == [
-        {"os": "macos-latest", "python-version": version} for version in older
+        *({"os": "ubuntu-latest", "python-version": version} for version in middle),
+        *({"os": "macos-latest", "python-version": version} for version in (oldest, *middle)),
     ]
+
+
+def test_the_shards_of_a_job_are_the_whole_suite() -> None:
+    shards = _matrix()["shard"]
+    assert shards == list(range(1, len(shards) + 1))
+    runs = [step.get("run", "") for step in _workflow()["jobs"]["test"]["steps"]]
+    assert f"uv run pytest -q -n auto --shard ${{{{ matrix.shard }}}}/{len(shards)}" in runs
 
 
 def test_the_matrix_tests_every_python_the_package_declares() -> None:
@@ -52,7 +61,7 @@ def test_the_matrix_tests_every_python_the_package_declares() -> None:
 
 def test_tests_run_in_parallel() -> None:
     runs = [step.get("run", "") for step in _workflow()["jobs"]["test"]["steps"]]
-    assert "uv run pytest -q -n auto" in runs
+    assert any(run.startswith("uv run pytest -q -n auto") for run in runs)
     dev = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["project"]["optional-dependencies"]["dev"]
     assert any(dependency.startswith("pytest-xdist") for dependency in dev)
 
