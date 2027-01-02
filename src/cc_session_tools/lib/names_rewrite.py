@@ -28,6 +28,7 @@ _LIST = "files.json"
 _SHELL_FILES = (".sh", ".bash", ".zsh", ".command")
 _MARKDOWN_FILES = ("", ".md", ".markdown", ".mdc")
 KEPT = "which is kept as it is"
+_MAYBE = "if it is a command"
 _SHELL_LINE = re.compile(r"#!.*\b(?:ba|z|da|k)?sh\b")
 SHARED = (
     "If a file here is shared with another machine, write only when every machine has CCST 6.24.0 or later: an older version takes "
@@ -51,6 +52,11 @@ class Listed:
     name: str
     reason: str
     known: bool  # a project or repo has the name, so a later version will refuse this command
+
+    @property
+    def certain(self) -> bool:
+        """Whether this is a command that will be refused, and not perhaps prose or a comment."""
+        return self.known and not self.reason.endswith(_MAYBE)
 
 
 class Names:
@@ -81,7 +87,7 @@ class Names:
         if len(refs) > 1:
             return f"both {' and '.join(map(str, refs))} exist: write the one that is meant"
         if use.problem:
-            return f"{use.problem}: write {refs[0]} if it is a command"
+            return f"{use.problem}: write {refs[0]} {_MAYBE}"
         if not refs:
             return "no project and no repo has this name" + projects.near(use.name)
         if refs[0].kind == "repo" and not use.takes_repos:

@@ -51,7 +51,9 @@ def _texts(*, dry_run: bool, write: bool) -> list[str]:
         print(shown)
     files = sum(1 for change in plan.changes if not change.by_hand)
     by_hand = [f"change by hand, as shown above: {change.path}" for change in plan.changes if change.by_hand]
-    by_hand += [f"look at line {item.line} of {item.path}, listed above" for item in plan.listed if item.known]
+    by_hand += [f"look at line {item.line} of {item.path}, listed above" for item in plan.listed if item.certain]
+    if maybe := sum(1 for item in plan.listed if item.known and not item.certain):
+        print(f"{maybe} name(s) listed above are perhaps in no command. Correct those that are.\n")
     if not files:
         print("No file to change." if not by_hand else "No other file to change.")
         return by_hand

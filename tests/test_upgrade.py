@@ -324,6 +324,19 @@ def test_what_only_the_user_can_change_is_left_to_do(text: Path, installed: None
     assert str(mine) in left and "the job daily" in left and "health check" in left
 
 
+def test_a_name_that_is_perhaps_in_no_command_is_shown_and_not_left_to_do(
+    text: Path, installed: None, home: Path, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
+    both = home / "repos" / "project-alpha"
+    text.write_text("```sh\n# ccst pm due --project project-alpha\n```\n")
+    code, out = _upgrade(capsys)
+    assert code == 0 and "1 name(s) listed above are perhaps in no command" in out
+    both.mkdir()
+    text.write_text(OLD_LINE)
+    code, out = _upgrade(capsys)
+    assert code == 1 and f"look at line 1 of {text}" in out[out.index("== Left to do"):]
+
+
 def test_the_upgrade_goes_on_after_a_run_that_failed(
     text: Path, installed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
