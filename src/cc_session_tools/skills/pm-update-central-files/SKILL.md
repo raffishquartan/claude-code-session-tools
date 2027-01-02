@@ -39,17 +39,17 @@ Do NOT use for:
    First, ensure the extension schema (and its file_path index — see `ccst pdata
    reconcile-session-output`'s `--schema-only`) exists (idempotent - safe to re-run every time):
    ```
-   ccst pdata reconcile-session-output --project <project> --schema-only
+   ccst pdata reconcile-session-output --project project:<project> --schema-only
    ```
    **If this command exits non-zero** (it fails with "no project `<project>` found with a cc-sessions/ directory under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`" for any project outside that root), stop here - skip the rest of this item entirely for this session, and say so in the report (e.g. "Session-output index: skipped - `<project>` is not under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`"). This is a legitimate, mandated skip, not a judgement call - it is not the same as the "nothing in out/ looks important" skip the Red Flags section below forbids.
 
    Otherwise, for each file `<name>` under `cc-sessions/<session>/out/`, check whether it is already registered:
    ```
-   ccst pdata query --project <project> --group session-output --where "file_path = cc-sessions/<session>/out/<name>" --limit 1
+   ccst pdata query --project project:<project> --group session-output --where "file_path = cc-sessions/<session>/out/<name>" --limit 1
    ```
    If that returns zero rows, register it:
    ```
-   ccst pdata add --project <project> --group session-output --content "<one-line description, or the filename if none is obvious>" --file "cc-sessions/<session>/out/<name>" --field session_tag=<session>
+   ccst pdata add --project project:<project> --group session-output --content "<one-line description, or the filename if none is obvious>" --file "cc-sessions/<session>/out/<name>" --field session_tag=<session>
    ```
    NEVER ask permission - like WORKLOG/memory, this is pure bookkeeping, not a judgement call (the only judgement involved - the one-line description - has a safe fallback: the filename). A 7-day `ccsched` job (`pm-session-output-reconcile`) backfills anything this step misses (a crashed or non-interactive session) - see `ccst pdata reconcile-session-output --help`. Do not overwrite an already-registered file's row; the reconciliation job's own semantics are also insert-if-missing, never update-on-every-run, so the two paths stay consistent.
 
@@ -105,8 +105,8 @@ Before doing anything, list:
 - Parent folder of working directory for central coordination files (files only, not just dir listing)
 - `git status` if a repo
 - `~/.claude/projects/<...>/memory/` to see what already exists
-- `ccst pdata schema list --project <project> --format json` for the groups and their last update (input to item 5), and the files the project `CLAUDE.md` names for update (item 6)
-- `ccst pdata list --project <project> --group session-output` to see what the index already has for this project (informs the session-output AUTO item - only new files need adding)
+- `ccst pdata schema list --project project:<project> --format json` for the groups and their last update (input to item 5), and the files the project `CLAUDE.md` names for update (item 6)
+- `ccst pdata list --project project:<project> --group session-output` to see what the index already has for this project (informs the session-output AUTO item - only new files need adding)
 
 ### Step 2: Mirror and check correspondence (projects with a `correspondence/` folder)
 

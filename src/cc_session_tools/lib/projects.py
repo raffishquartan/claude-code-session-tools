@@ -117,7 +117,7 @@ def _exact(kind: Kind, name: str) -> Path | None:
 
 
 def _stores() -> list[str]:
-    return sorted(path.stem for path in store.project_db_dir().glob("*.db") if store.is_project_name(path.stem))
+    return sorted(path.stem for path in store.project_db_dir().glob("*.db") if store.is_project_name(path.stem) and not _name_problem(path.stem))
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +194,24 @@ def not_found(ref: Ref, *, for_message: bool = False) -> str:
     closed = closed_roots(ref.kind)
     what = f"cannot find {ref}: {_closed_text(closed)}" if closed else f"there is no {ref}"
     return what + _suggestions(ref.name, (other for other in listed if other != ref))
+
+
+def unseen_roots() -> list[Path]:
+    """Every root that is configured and whose folders are unknown, a missing projects root included: no name is certain then."""
+    set_roots = [Path(value).expanduser() for name in (store.PROJECTS_ROOT_ENV, roots.PROJ_ROOT_ENV) if (value := os.environ.get(name))]
+    return list(dict.fromkeys([*closed_roots(*KINDS), *(root for root in set_roots if not os.path.isdir(root))]))
+
+
+def with_folder(name: str) -> list[Ref]:
+    """The project and the repo that have a folder of exactly that name."""
+    if _name_problem(name):
+        return []
+    return [ref for kind in KINDS if resolve(ref := Ref(kind, name)).folder is not None]
+
+
+def near(name: str) -> str:
+    """The refs that *name* may have meant, as the end of a sentence."""
+    return _suggestions(name, (place.ref for place in places()))
 
 
 def unknown_project(name: str) -> str | None:
@@ -410,6 +428,11 @@ def recipient(text: str) -> Recipient:
 
 
 # ---------- printing ----------
+
+
+def project_arg(name: str) -> str:
+    """The project *name* as a printed command gives it: qualified, and quoted where a shell needs that."""
+    return shlex.quote(f"project:{name}")
 
 
 def _qualified_command(program: str, argv: list[str], option: str | None, text: str, named: Named) -> str:

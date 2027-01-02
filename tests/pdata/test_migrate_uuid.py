@@ -753,7 +753,7 @@ def test_an_interrupted_publish_on_resume_leaves_no_format4_dump(
     text = "\n".join(migrate_uuid.render(result))
     assert result.outcome is migrate_uuid.Outcome.FAILED
     assert "unchanged" not in text
-    assert f"{formats.MIGRATE_COMMAND} --project {PROJECT} --write" in text
+    assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in text
     assert not dump.latest_path(project_root).exists()
     monkeypatch.setattr(migrate_uuid.dump, "write_latest", real)
     assert migrate_uuid.migrate_project(PROJECT, write=True).outcome is migrate_uuid.Outcome.RESUMED
@@ -1052,7 +1052,7 @@ def test_resume_reports_a_verify_failure_and_records_no_marker(
     text = _render(result)
     assert result.outcome is migrate_uuid.Outcome.FAILED
     assert "rows went missing" in text
-    assert f"{formats.MIGRATE_COMMAND} --project {PROJECT} --write" in text
+    assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in text
     conn = db.connect(path, readonly=True)
     try:
         assert not db.migration_applied(conn, formats.UUID_IDS_MIGRATION)

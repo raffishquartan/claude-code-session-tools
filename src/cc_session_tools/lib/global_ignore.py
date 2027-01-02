@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from cc_session_tools.lib import orch, projects
+from cc_session_tools.lib import orch, projects, safe_write
 from cc_session_tools.lib.git_hooks import run_git, turned_off
 from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, data_home
 from cc_session_tools.lib.pdata import init_paths
@@ -236,26 +236,11 @@ def _write(change: Change) -> Path | None:
     copy.parent.mkdir(parents=True, exist_ok=True)
     copy.write_bytes(change.old)
     shutil.copymode(target, copy)
-    if target.stat().st_nlink > 1:  # a new file would leave the other names with the old text
-        _check_unchanged(change)
-        target.write_bytes(change.new)
-        return copy
-    descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".ccst-new", dir=target.parent)
-    scratch = Path(name)
     try:
-        with os.fdopen(descriptor, "wb") as file:
-            file.write(change.new)
-        shutil.copymode(target, scratch)
-        _check_unchanged(change)
-        scratch.replace(target)
-    finally:
-        scratch.unlink(missing_ok=True)
+        safe_write.replace(target, change.old, change.new)
+    except safe_write.Changed as exc:
+        raise _Changed from exc
     return copy
-
-
-def _check_unchanged(change: Change) -> None:
-    if _read(change.path) != change.old:
-        raise _Changed
 
 
 # ---------- what it does in projects and repos ----------

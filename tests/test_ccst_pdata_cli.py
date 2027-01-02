@@ -433,4 +433,4 @@ def test_pdata_search_invalid_request_exits_2(base_env):
 def test_pdata_search_help_has_worked_example(base_env):
     r = _run(base_env, "pdata", "search", "--help")
     assert r.returncode == 0
-    assert "ccst pdata search --project example --group notes --group letters" in r.stdout
+    assert "ccst pdata search --project project:example --group notes --group letters" in r.stdout

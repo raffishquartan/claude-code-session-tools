@@ -18,6 +18,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock,
     vector_clock_store,
 )
+from cc_session_tools.lib.projects import project_arg
 
 
 class RehydrateOutcome(enum.Enum):
@@ -135,7 +136,7 @@ def conflict_detail(result: RehydrateResult, *, project: str) -> str:
     if result.outcome is RehydrateOutcome.FORK:
         return (
             f"unresolved fork with {result.from_machine} - run `ccst pdata resolve "
-            f"--project {project}`"
+            f"--project {project_arg(project)}`"
         )
     if result.outcome is RehydrateOutcome.CHECKSUM_INVALID:
         return (

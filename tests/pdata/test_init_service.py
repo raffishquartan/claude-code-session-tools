@@ -1311,7 +1311,7 @@ def test_write_keeps_the_real_md_reports_the_substitution_and_announces_it(
     assert result.failure is None
     assert (project_dir / "data/things.md").read_text() == REAL_NARRATIVE
     pointer = project_dir / "data/things.csv.pdata-pointer.md"
-    assert "ccst pdata list --project demo --group things" in pointer.read_text()
+    assert "ccst pdata list --project project:demo --group things" in pointer.read_text()
     assert "Pointer files" in result.report
     assert "data/things.md" in result.report
     assert any("data/things.md" in line and "untouched" in line for line in progress)

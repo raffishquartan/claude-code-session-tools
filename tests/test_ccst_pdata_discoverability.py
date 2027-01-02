@@ -178,9 +178,9 @@ def test_schema_show_csv(env, record):
 
 # ---------- field errors ----------
 
-_SEE = f"see: ccst pdata schema show --project {_PROJECT} --group notes"
+_SEE = f"see: ccst pdata schema show --project project:{_PROJECT} --group notes"
 _REGISTER = (
-    f"register: ccst pdata schema add-field --project {_PROJECT} --group notes --field NAME:TYPE"
+    f"register: ccst pdata schema add-field --project project:{_PROJECT} --group notes --field NAME:TYPE"
 )
 _REGISTERED = "registered fields: sender (TEXT), amount (INTEGER)"
 
@@ -245,7 +245,7 @@ def test_mistyped_group_is_reported_and_not_created(env, record):
     assert _fails(_add_fields(env, "noets", "sender=x")) == [
         "ccst pdata: unregistered field(s) for group 'noets': 'sender'",
         "group 'noets' does not exist; existing groups: notes",
-        f"see: ccst pdata schema list --project {_PROJECT}",
+        f"see: ccst pdata schema list --project project:{_PROJECT}",
     ]
     assert [g["record_group"] for g in service.schema_list(project=_PROJECT)] == ["notes"]
 

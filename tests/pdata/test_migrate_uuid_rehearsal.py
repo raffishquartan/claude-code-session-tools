@@ -243,7 +243,7 @@ def test_lineage_mismatch_recovery_moves_the_database_aside_and_rehydrates(
 
     out = _ccst(b, "pdata", "migrate-uuid", "--all-projects", "--write", expect=1)
     assert "[NO] this database is the format 3 state the format 4 dump came from" in out
-    assert f"ccst pdata rehydrate --project {PROJECT}" in out
+    assert f"ccst pdata rehydrate --project project:{PROJECT}" in out
 
     aside = tmp_path / "aside" / f"{PROJECT}.db"
     aside.parent.mkdir()

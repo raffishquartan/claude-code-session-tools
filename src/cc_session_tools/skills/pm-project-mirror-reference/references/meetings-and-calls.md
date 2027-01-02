@@ -33,7 +33,7 @@ Projects that already have equivalent fields under other names keep them; map ra
 
 ## Matching before add
 
-`recording_id`, else `recording_url`, else the project's exact start-time key (project-alpha `recording_key = recorder:<yyyyMMdd-HHmmss>`). Update a match (version-checked, filling `recording_id` and file paths) instead of adding. After writing, `ccst pdata query --project <p> --group <group in use> --where '<recording id field> = <id>'` must return exactly one row (`recording_id`).
+`recording_id`, else `recording_url`, else the project's exact start-time key (project-alpha `recording_key = recorder:<yyyyMMdd-HHmmss>`). Update a match (version-checked, filling `recording_id` and file paths) instead of adding. After writing, `ccst pdata query --project project:<p> --group <group in use> --where '<recording id field> = <id>'` must return exactly one row (`recording_id`).
 
 ## Relevance scale
 

@@ -31,7 +31,7 @@ move on to its next step with the write silently having failed.
    specific fields involved:
 
    ```sh
-   ccst pdata get --project <name> --id <uuid>  # confirm current state directly if useful
+   ccst pdata get --project project:<name> --id <uuid>  # confirm current state directly if useful
    # record ids are UUIDs, e.g. --id 3f2b8c1e-6d4a-4e9b-9a7c-2d5e8f1b0c64
    ```
 
@@ -77,7 +77,7 @@ way, so it makes no difference to the resolution which one caught it - but note 
 a fork is always a decision the user makes with `ccst pdata dump`/`rehydrate --force` by hand.
 The affected project shows a warning banner on
 every `ccst pdata` invocation ("unresolved sync conflict - see `ccst pdata resolve --project
-NAME`") until it's resolved. `ccst pdata resolve --project NAME` (Task 10) is what runs
+project:NAME`") until it's resolved. `ccst pdata resolve --project project:NAME` (Task 10) is what runs
 `resolve.diff_against_dump()`/`resolve.apply_resolution()` under the hood.
 
 ### What to do

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.26.0] - 2027-01-02
+
+### Added
+
+- `ccst names check` lists what is in the way of 7.0.0, which will refuse names without `project:` or `repo:`: record stores, free space, messages,
+  mutes, scheduled jobs and instruction files. It changes nothing and exits 1 when something is in the way. In a job it reports every bare name, also
+  behind another program such as `timeout`. It says which files it does not read.
+- `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your `CLAUDE.md` files, prompts and skills. It shows a diff unless
+  `--write` is given, saves a copy of each file first, and `--undo <time>` takes a run back. A name that is not certain is listed and not changed. It
+  never edits your global `CLAUDE.md`. **Rewrite a file that machines share only when each has 6.24.0 or later.** See "Write names with their kind" in the README.
+- `ccst doctor` WARNs about instruction files with names without their kind (`names:stale-texts`), records without a project folder (`names:no-folder`, can
+  be muted for one project) and names that differ only in case (`names:case`).
+
+### Fixed
+
+- A store whose name starts with a dot, such as the `._` files of macOS, no longer stops `ccst projects list`.
+
+### Changed
+
+- Every command that CCST prints or ships (hooks, errors, hints, skills, the `CLAUDE.md` sections, the documentation) gives names as `project:<name>` or
+  `repo:<name>`, quoted where the shell needs it. Commands for the 3.x version in the record id migration stay plain, because it knows no other form.
+
 ## [6.25.0] - 2027-01-01
 
 ### Added

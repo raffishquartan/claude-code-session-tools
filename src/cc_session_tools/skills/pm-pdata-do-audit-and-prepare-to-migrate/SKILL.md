@@ -54,9 +54,9 @@ file list).
 **Step 1 - run the scan before any per-domain checking or agent dispatch:**
 
 ```
-ccst pdata readiness-scan --project <name>            # whole project, compact Markdown
-ccst pdata readiness-scan --project <name> --format json
-ccst pdata readiness-scan --project <name> --path <domain-dir>/ --findings-only   # one domain's slice
+ccst pdata readiness-scan --project project:<name>            # whole project, compact Markdown
+ccst pdata readiness-scan --project project:<name> --format json
+ccst pdata readiness-scan --project project:<name> --path <domain-dir>/ --findings-only   # one domain's slice
 ```
 
 It is read-only and deterministic. It reports, per CSV, `ragged-rows`, `bad-header`,

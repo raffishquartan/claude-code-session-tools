@@ -71,7 +71,7 @@ def test_task_create_is_redirected_in_an_adopted_project(
     out = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P / "sub"))
     reason = out["permissionDecisionReason"]
     assert out["permissionDecision"] == "deny"
-    assert f"ccst pdata add --project {P} --group actions" in reason
+    assert f"ccst pdata add --project project:{P} --group actions" in reason
     assert "WS-01 name WS-01" in reason and "WS-02" not in reason
     assert """'title=chase Alex'"'"'s reply'""" in reason
 
@@ -98,7 +98,7 @@ def test_a_project_adopted_before_actions_is_told_to_re_adopt(
     service.add_record(project=P, record_group=standard.ADOPTION_GROUP, content="c", file_path=None,
                        fields={}, record_id=standard.adoption_id(P))
     reason = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P))["permissionDecisionReason"]
-    assert f"ccst pm adopt --project {P} --write" in reason
+    assert f"ccst pm adopt --project project:{P} --write" in reason
 
 
 def test_a_title_starting_with_a_dash_is_passed_safely(

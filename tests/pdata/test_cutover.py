@@ -74,7 +74,7 @@ def test_archive_entries_writes_pointer_file_by_default(tmp_path):
     assert "ideas" in content  # record_group
     assert "idea" in content and "TEXT" in content  # schema table
     assert "the idea text" in content  # field description
-    assert "ccst pdata list --project demo --group ideas" in content  # example query
+    assert "ccst pdata list --project project:demo --group ideas" in content  # example query
 
 
 def test_archive_entries_pointer_file_includes_preface_text_when_set(tmp_path):
@@ -157,7 +157,7 @@ def test_real_md_beside_the_csv_survives_and_pointer_is_substituted(tmp_path):
     pointer = tmp_path / "data/things.csv.pdata-pointer.md"
     assert pointer.read_text() == cutover._pointer_file_content(project="demo", entry=entry)
     assert "| idea | TEXT |" in pointer.read_text()
-    assert "ccst pdata list --project demo --group things" in pointer.read_text()
+    assert "ccst pdata list --project project:demo --group things" in pointer.read_text()
     assert [(o.entry_path, o.pointer_path, o.occupied) for o in outcomes] == [
         ("data/things.csv", "data/things.csv.pdata-pointer.md", ("data/things.md",))
     ]

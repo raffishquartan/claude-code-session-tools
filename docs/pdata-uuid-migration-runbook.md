@@ -42,6 +42,9 @@ Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_
 - The format 4 dump lives in `.pdata-db-dump/v4/`. A machine still on 3.x never reads it, and the
   format 3 dump and its archives are never modified, which is what makes rollback possible.
 
+Commands for the 3.x tool name a project plainly (`--project <project>`); the current tool takes
+`project:<project>`, which 3.x does not know.
+
 ## 2. Machine order
 
 | Machine | When | What it does |
@@ -144,7 +147,7 @@ ccst doctor
 ```
 
 Expected: one `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` per project, saying the database is
-format 3 and naming `ccst pdata migrate-uuid --write --project <project>` and this runbook. Doctor
+format 3 and naming `ccst pdata migrate-uuid --write --project project:<project>` and this runbook. Doctor
 exits 1 while anything is WARN or FAIL; that is expected here.
 
 4.4. Confirm the format 3 state is still converged:
@@ -159,7 +162,7 @@ Expected (exit 0), with N your number of projects:
 ccst pdata sync-check --all-projects: fast-forwarded 0, published 0, unchanged 0, conflict 0, deferred 0, occupied 0, migration-pending N, errors 0 of N project(s)
 ```
 
-Per project, `ccst pdata sync-check --project <project>` must say
+Per project, `ccst pdata sync-check --project project:<project>` must say
 `migration pending (format 3 dump: unchanged)`. Any other value in the brackets
 (`unpublished_changes`, `behind`, `fork`, `not_published`, `checksum_invalid`) means step 0 did not
 finish for that project: see section 6.
@@ -270,7 +273,7 @@ that end up in a fork.
 5.4. Status:
 
 ```sh
-ccst pdata sync-check --project <project>
+ccst pdata sync-check --project project:<project>
 ```
 
 Expected (exit 0):
@@ -344,8 +347,8 @@ error.
 | `uv tool install "git+...@v3.16.2"` fails, or `ccst` is not found afterwards | The tag install needs `git` on your `PATH` and network access; until it works the machine has no `ccst`. | Run `uv tool install claude-code-session-tools` to restore the current tool, fix the cause and swap again. |
 | `<project>: FAILED` ... `the steps finished before the failure are kept ...` (exit 2) | Finishing an earlier run failed part way. | Read the error, fix it and re-run the command it names. |
 | `<project>: this machine has no database for it and the project's only published dump is format 3 ...`, or sync reports `there is no database on this machine` | This machine has never had the project's database, and no machine has migrated the project yet. Nothing is created here, so the format 3 data can still be migrated. | Migrate the project on a machine that holds its format 3 database; this machine then loads the format 4 dump on its next sync. |
-| `<project>: the database was converted to format 4 by `ccst pdata migrate-uuid`, but that run did not finish ...` (from a record verb, `dump`, `sync-check` or the sync hook) | An earlier `--write` converted the database and stopped before verifying it. Nothing reads, publishes or syncs it until it is finished. | Re-run `ccst pdata migrate-uuid --write --project <project>` from a plain terminal. |
-| `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` ... `marker is missing` | An earlier `--write` stopped before finishing. | Re-run `ccst pdata migrate-uuid --write --project <project>`; it finishes the remaining steps (`finished an earlier migration`). |
+| `<project>: the database was converted to format 4 by `ccst pdata migrate-uuid`, but that run did not finish ...` (from a record verb, `dump`, `sync-check` or the sync hook) | An earlier `--write` converted the database and stopped before verifying it. Nothing reads, publishes or syncs it until it is finished. | Re-run `ccst pdata migrate-uuid --write --project project:<project>` from a plain terminal. |
+| `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` ... `marker is missing` | An earlier `--write` stopped before finishing. | Re-run `ccst pdata migrate-uuid --write --project project:<project>`; it finishes the remaining steps (`finished an earlier migration`). |
 | `[FAIL] migration-to-4.0.0:pdata-uuid:<project>` ... `marker is recorded but the database is still format 3` | A pre-migration backup was copied back over a migrated database. | Decide which data you want: to stay on 4.0.0, follow section 5 for that project; to stay on 3.x, follow rollback (section 7). |
 
 ### Swapping to the 3.x tool
@@ -444,9 +447,9 @@ mv ~/.local/share/claude/project-db/<project>.db ~/pdata-pre-4.0.0-aside/
 # and, if they exist:
 mv ~/.local/share/claude/project-db/<project>.db-wal ~/pdata-pre-4.0.0-aside/
 mv ~/.local/share/claude/project-db/<project>.db-shm ~/pdata-pre-4.0.0-aside/
-ccst pdata rehydrate --project <project>          # loads the format 4 dump: fast-forwarded ...
-ccst pdata migrate-uuid --project <project>       # already migrated
-ccst pdata verify --project <project>
+ccst pdata rehydrate --project project:<project>          # loads the format 4 dump: fast-forwarded ...
+ccst pdata migrate-uuid --project project:<project>       # already migrated
+ccst pdata verify --project project:<project>
 ```
 
 Then re-enter the records that only the old database has (compare with `sqlite3` or any SQLite

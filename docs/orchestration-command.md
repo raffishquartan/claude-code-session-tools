@@ -1,13 +1,13 @@
 # Project orchestration: `ccp`
 
-`ccp <project>` (also `ccst orch <project>`) starts a weekly orchestration session for one project: it
+`ccp project:<project>` (also `ccst orch project:<project>`) starts a weekly orchestration session for one project: it
 changes into the project's directory, runs `ccd` there with the tag `<project>-orchestration`, and
 gives the session a first message that tells it to read the project's `prompts/orchestration.md` and
 run the `pm-do-project-weekly-orchestration` skill. The prompt file is the project's orchestration
 profile (reading list, sources, budgets, standing rules); each project has its own. The first session of a project writes it together with
 you: see "The first orchestration" below.
 
-`ccp run <project>` is different: it starts a session without a person that works through the project's waiting
+`ccp run project:<project>` is different: it starts a session without a person that works through the project's waiting
 messages. See "Unattended runs" below.
 
 The examples use the placeholder projects `project-alpha` and `project-bravo`.
@@ -26,7 +26,7 @@ The examples use the placeholder projects `project-alpha` and `project-bravo`.
 | `ccp stop PROJECT` | End the project's run. |
 
 `ccst orch ...` takes the same arguments. A project that is literally named `init`, `status`,
-`start`, `run` or `stop` is reached as `ccp start init`.
+`start`, `run` or `stop` is reached as `ccp start project:init`.
 
 `PROJECT` is best written `project:<name>`, the exact name. Without `project:` it works too, and one line on stderr shows the
 command to use instead. `repo:<name>` is refused: `ccp` takes repos in a later release.
@@ -61,7 +61,7 @@ so a folder such as `archive` that is not really a project is listed too.
 Skip this and step 4 to let the first session review the project and write the prompt with you.
 
 ```sh
-ccp init project-alpha
+ccp init project:project-alpha
 ```
 
 This writes `project-alpha/prompts/orchestration.md` from the default shipped with the orchestration
@@ -70,7 +70,7 @@ skill. Running it again changes nothing and says so.
 Check: `ccp status` shows the prompt state `present` for `project-alpha`.
 
 If the project already keeps a profile in `orchestration-profile.md`, or names one in a line
-`orchestration profile: <path>` in its `CLAUDE.md`, `ccp init` (and `ccp project-alpha`) refuse and name
+`orchestration profile: <path>` in its `CLAUDE.md`, `ccp init` (and `ccp project:project-alpha`) refuse and name
 the file: move it to `prompts/orchestration.md` yourself. Nothing is copied, so a new empty default can
 never hide your real profile.
 
@@ -88,7 +88,7 @@ answered (a few unanswered ones are fine). `ccp status` still shows `present`.
 ### 5. Dry run
 
 ```sh
-ccp --dry-run project-alpha
+ccp --dry-run project:project-alpha
 ```
 
 Check: the output starts with `ccp dry-run:` and shows the project, the tag
@@ -98,7 +98,7 @@ run fails with the same message a real start would give, and works with output r
 ### 6. Start the session
 
 ```sh
-ccp project-alpha
+ccp project:project-alpha
 ```
 
 Check: `claude` opens in `project-alpha` and the first message names `prompts/orchestration.md` and the
@@ -139,7 +139,7 @@ With an older profile in another place nothing is reviewed: `ccp` asks you to mo
 An unattended run (`ccp run`) in such a project works by the default and leaves its proposal in `prompts/orchestration.draft.md`, unless a draft is
 there already. Nothing follows the draft. It is for you to review:
 
-- `ccp run`, `ccp status` and the JSON field `notice` say that it waits, and to start `ccp project-alpha` in a terminal.
+- `ccp run`, `ccp status` and the JSON field `notice` say that it waits, and to start `ccp project:project-alpha` in a terminal.
 - That session tells you about it and offers to go through it, rule by rule with the source of each: the differences to `prompts/orchestration.md` if there is one, otherwise the whole
   text. It changes `prompts/orchestration.md` and takes the draft away only when you say so.
 - To go on without a prompt of your own, let the session save `prompts/orchestration.md` with the one line `The defaults of the orchestration skill
@@ -150,16 +150,16 @@ Check: `ls project-alpha/prompts/` no longer lists `orchestration.draft.md`, and
 
 ## Unattended runs
 
-`ccp run project-alpha` starts a Claude Code session in the background. It gets the `ccmsg` messages that wait for the project (at most 20, oldest
+`ccp run project:project-alpha` starts a Claude Code session in the background. It gets the `ccmsg` messages that wait for the project (at most 20, oldest
 first), does what they ask within its limits, marks each one it dealt with, and leaves a report. It needs no terminal and never asks anything, so
 an app or a script can start it.
 
 ### Setup and checks
 
 1. Sign in with a Claude subscription: `claude auth login`. Check: `claude auth status` shows `"loggedIn": true`. A run does not use API keys.
-2. Look before the first run: `ccp run project-alpha --dry-run`. Check: it prints what would happen (`would`), the message ids, the limits and the
+2. Look before the first run: `ccp run project:project-alpha --dry-run`. Check: it prints what would happen (`would`), the message ids, the limits and the
    whole command, and starts nothing. It fails where a start would fail. This is also how to see the current settings.
-3. Start it: `ccp run project-alpha`. Check: `ccp status project-alpha` shows `running`, and later the outcome of each message.
+3. Start it: `ccp run project:project-alpha`. Check: `ccp status project:project-alpha` shows `running`, and later the outcome of each message.
 
 ### What a run can do
 
@@ -203,7 +203,7 @@ less than one run per day. Other variables of that program do not reach the run,
 
 ### Output for programs
 
-`ccp run project-alpha --json` prints one object:
+`ccp run project:project-alpha --json` prints one object:
 
 ```json
 {"version": 1, "project": "project-alpha", "started": true, "notice": null, "reason": "started",
@@ -220,7 +220,7 @@ less than one run per day. Other variables of that program do not reach the run,
   `session_dir`, `limits` and `command`.
 - `notice`: text to show the user, or `null`. At present only that a draft prompt waits for review.
 
-`ccp status project-alpha --json` prints `{"version": 1, "projects": [...]}` with, for each project:
+`ccp status project:project-alpha --json` prints `{"version": 1, "projects": [...]}` with, for each project:
 
 | Field | Meaning |
 | --- | --- |
@@ -259,12 +259,12 @@ argument errors with `usage:`.
 | `is not a project` | Unknown name; also upper case, a path, a symlink out of the root or to another project, or shell characters | Pick from the list shown; the message names close names and where a link resolves. Names are lower-case. |
 | `takes repos in a later release` | `repo:<name>`, or a name that only a repo has | Start a normal session in the repo with `ccd`. |
 | `matches more than one project` | The prefix fits several projects | Type more of the name or pick by number. |
-| `pick a project by name` | A choice is needed and there is no terminal (exit 2) | Name the project: `ccp project-alpha`. |
+| `pick a project by name` | A choice is needed and there is no terminal (exit 2) | Name the project: `ccp project:project-alpha`. |
 | `no valid answer` | Three unrecognised answers at the list (exit 2) | Run again and type a number, a name or `q`. |
-| `init needs a project name` | `ccp init` without a project (exit 2) | `ccp init project-alpha`. `init` takes the exact name. |
+| `init needs a project name` | `ccp init` without a project (exit 2) | `ccp init project:project-alpha`. `init` takes the exact name. |
 | `is not a regular file` | The prompt path is a directory or a broken symlink | Replace it with a file, or fix the link. |
 | `cannot be read` | The file's permissions forbid reading | `chmod u+r project-alpha/prompts/orchestration.md`. |
-| `is empty` | The file is empty or only blank | Write the profile, or `ccp init project-alpha --force`. |
+| `is empty` | The file is empty or only blank | Write the profile, or `ccp init project:project-alpha --force`. |
 | `is larger than` | The file exceeds 65536 bytes | Trim it; link long background material instead of pasting it. |
 | `already has a profile at` | An older profile exists (`orchestration-profile.md` or a `CLAUDE.md` line) and no prompt file | Move that file to `project-alpha/prompts/orchestration.md` yourself. |
 | `is not a directory` | `prompts` is a file | Rename or remove it, then `ccp init`. |

@@ -41,7 +41,7 @@ def test_runbook_exists_at_the_published_path() -> None:
     "ccst pdata migrate-uuid --all-projects",
     "ccst pdata migrate-uuid --all-projects --write",
     "ccst pdata verify --all-projects",
-    "ccst pdata rehydrate --project <project>",
+    "ccst pdata rehydrate --project project:<project>",
     formats.LAST_FORMAT3_INSTALL_COMMAND,
     formats.UNINSTALL_CURRENT_COMMAND,
     formats.UNINSTALL_FORMAT3_COMMAND,

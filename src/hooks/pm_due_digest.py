@@ -12,6 +12,7 @@ from datetime import date
 
 from cc_session_tools.lib.pm import due
 from cc_session_tools.lib.pm.project import project_of
+from cc_session_tools.lib.projects import project_arg
 
 _SHOWN = 5
 
@@ -32,7 +33,7 @@ def _digest(report: due.DueReport, today: date) -> str:
     nearest = sorted(report.overdue + report.soon, key=lambda i: abs((i.date - today).days))[:_SHOWN]
     lines = [f"Due items for {report.project}: {due.counts_line(report)}."]
     lines.extend(due.item_line(i, today=today) for i in sorted(nearest, key=lambda i: i.date))
-    lines.append(f"Full list: ccst pm due --project {report.project}")
+    lines.append(f"Full list: ccst pm due --project {project_arg(report.project)}")
     return "\n".join(lines)
 
 

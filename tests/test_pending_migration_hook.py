@@ -142,7 +142,7 @@ def test_surfaces_a_format3_pdata_project(tmp_path: Path, monkeypatch: pytest.Mo
     assert pending_migration.main() == 0
     [context] = emitted
     assert "migration-to-4.0.0:pdata-uuid:notes" in context
-    assert "ccst pdata migrate-uuid --write --project notes" in context
+    assert "ccst pdata migrate-uuid --write --project project:notes" in context
     assert formats.RUNBOOK_PATH in context
     assert "ccst migrate all" not in context
 

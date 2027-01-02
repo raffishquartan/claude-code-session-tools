@@ -6,7 +6,7 @@ Read these from the project CLAUDE.md by grepping its section headings; do not l
 
 1. File-name pattern (with its unknown-time token and attachment suffix): the project's CLAUDE.md wins, else the defaults in `references/file-names.md`.
 2. Folder layout: `correspondence/` (flat or nested), `meetings-and-calls/`, filing destinations, workstream folders.
-3. pdata groups: the `correspondence` group and its key field (`ccst pdata schema show --project <p> --group correspondence`); the `meetings-and-calls` group if any; the people groups.
+3. pdata groups: the `correspondence` group and its key field (`ccst pdata schema show --project project:<p> --group correspondence`); the `meetings-and-calls` group if any; the people groups.
 4. Relevance source: a relevance spec, a monitored-sender table, or the matter column.
 5. Channels monitored, and the WhatsApp policy (per message, per day, or not recorded).
 6. Groups and files the project says to update after correspondence or calls (event, fact, decision, state logs, timelines, cost and invoice indexes, status files, people files).
@@ -43,7 +43,7 @@ Offer `pm-update-central-files` for the rest of the session's files (WORKLOG, me
 
 ## 5. Cross-project handoff
 
-When an item belongs to another project, say so in the report. In a run that the user did not ask for (one started at session start), send nothing until the user approves it; otherwise send `ccmsg send --to-project <that project folder> --subject ... --body-file ...` (check flags with `ccmsg send --help`). The body never quotes the item. Body: file paths, record keys, selectors, and an instruction to copy with `master_copy:` frontmatter naming this project's copy as the master. Include summaries only if profile item 8 says the matter is shareable. Never write into the other project's folders. Note the handoff in this project's WORKLOG.
+When an item belongs to another project, say so in the report. In a run that the user did not ask for (one started at session start), send nothing until the user approves it; otherwise send `ccmsg send --to-project project:<that project folder> --subject ... --body-file ...` (check flags with `ccmsg send --help`). The body never quotes the item. Body: file paths, record keys, selectors, and an instruction to copy with `master_copy:` frontmatter naming this project's copy as the master. Include summaries only if profile item 8 says the matter is shareable. Never write into the other project's folders. Note the handoff in this project's WORKLOG.
 
 ## 6. Workstream update (every run, without being asked)
 

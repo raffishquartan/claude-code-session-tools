@@ -78,19 +78,20 @@ def read_migration_origin(conn: sqlite3.Connection) -> dict[str, int] | None:
 
 
 def migration_unfinished(path: Path) -> bool:
-    """True when the database at `path` was converted by `ccst pdata migrate-uuid` (it has a
-    migration origin) but its `pdata-uuid-ids` marker is not recorded: the run that converted it
-    stopped before verifying it. Opens the file read-only."""
+    """:func:`unfinished` for the database at `path`. Opens the file read-only."""
     conn = db.connect(path, readonly=True)
     try:
-        if read_migration_origin(conn) is None:
-            return False
-        return not (
-            _table_exists(conn, "migrations")
-            and db.migration_applied(conn, formats.UUID_IDS_MIGRATION)
-        )
+        return unfinished(conn)
     finally:
         conn.close()
+
+
+def unfinished(conn: sqlite3.Connection) -> bool:
+    """True when the database was converted by `ccst pdata migrate-uuid` (it has a migration origin) but its
+    `pdata-uuid-ids` marker is not recorded: the run that converted it stopped before verifying it."""
+    if read_migration_origin(conn) is None:
+        return False
+    return not (_table_exists(conn, "migrations") and db.migration_applied(conn, formats.UUID_IDS_MIGRATION))
 
 
 def write_migration_origin(conn: sqlite3.Connection, vector: Mapping[str, int]) -> None:

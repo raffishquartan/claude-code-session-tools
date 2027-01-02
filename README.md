@@ -420,20 +420,20 @@ Keep it out of `~/.claude` and your shell rc files. Start from the value-free te
 
 ## Weekly project orchestration: `ccp`
 
-`ccp <project>` (also `ccst orch <project>`) starts a weekly orchestration session for one project.
+`ccp project:<project>` (also `ccst orch project:<project>`) starts a weekly orchestration session for one project.
 It changes into the project's directory and runs `ccd` there with the tag
 `<project>-orchestration` and a first message telling the session to read
 `<project>/prompts/orchestration.md` and run the `pm-do-project-weekly-orchestration` skill. The prompt
 file is the project's orchestration profile; each project edits its own copy.
 
 ```sh
-ccp init project-alpha     # optional: write the default prompt (never overwrites an edited one)
+ccp init project:project-alpha     # optional: write the default prompt (never overwrites an edited one)
 ccp status                 # per project: last orchestration session, prompt state
-ccp run project-alpha      # unattended: work through the project's waiting messages
-ccp status project-alpha   # what waits, and how the last run went (--json for programs)
-ccp stop project-alpha     # end the run
-ccp --dry-run project-alpha
-ccp project-alpha          # start; omit the name to pick from a list
+ccp run project:project-alpha      # unattended: work through the project's waiting messages
+ccp status project:project-alpha   # what waits, and how the last run went (--json for programs)
+ccp stop project:project-alpha     # end the run
+ccp --dry-run project:project-alpha
+ccp project:project-alpha          # start; omit the name to pick from a list
 ```
 
 The first session of a project reviews how the project already works and writes its orchestration prompt with you, then goes on with the orchestration.
@@ -982,7 +982,7 @@ This prevents mistakes and is not a firm control: git runs no commit hook for a 
 | `has changed since it was reviewed` or `more than 24 hours old` | make and review the plan again |
 | `a session must not commit on main` | Claude runs `git switch -c <type>/<name>`, which keeps the changes, and commits there |
 | `ccst: not found` or `invalid choice: 'pre-commit'` when a session commits or pushes | reinstall or upgrade `ccst`, or remove the hook |
-| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks --repo NAME` if that repository's hook makes the check some other way |
+| `ccst doctor` WARNs `git:commit-hooks` | `ccst install-everything --apply` adds missing hooks, and the check to hooks in your global folder; `ccst gate install-hooks` prints the line for any other; `ccst doctor --mute git:commit-hooks --repo repo:NAME` if that repository's hook makes the check some other way |
 | `push to ... has no approval for this repository` | Claude runs `git push` as its own command and asks for the code |
 | `APPROVE Bash:unclassified` | The gate failed to read the command; a code still approves it. Report the command |
 
@@ -1341,6 +1341,7 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
+| `names`              | `check`: what is in the way of 7.0.0; `rewrite`: qualify the names in your instruction files |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
@@ -1362,7 +1363,7 @@ flag.
 name. `ccst projects list` shows them all.
 
 - A name without its kind works as before, and the command prints one line on stderr with the qualified command to use instead.
-  A later major version will refuse it. In `claude-code-usage` a bare name counts every folder of that name, wherever it is.
+  7.0.0 will refuse it: [`ccst names`](#write-names-with-their-kind-ccst-names) gets you ready. In `claude-code-usage` a bare name counts every folder of that name, wherever it is.
 - Only projects have records (`ccst pdata`, `ccst pm`) and weekly orchestration (`ccp`) at present; repos follow in a later release.
 
 | Message | Cause and fix |
@@ -1379,6 +1380,61 @@ name. `ccst projects list` shows them all.
 | `no project and no repo is called ...` (`ccmsg`) | No folder has the name, so nobody would get the message. Check it with `ccst projects list` |
 | `not published: project:... has records but no folder` | An older version made a store for the name of a repo. If it is a project, run the command in the message; otherwise leave it |
 | `pdata:store-names` FAIL in `ccst doctor` | A store or folder has `:` in its name. Move its contents to the real project, or rename it |
+
+### Write names with their kind: `ccst names`
+
+7.0.0 will refuse a name without `project:` or `repo:`, also in the commands that your own instruction files give to sessions. Two commands get you ready:
+
+- `ccst names check` lists what is in the way of 7.0.0. It changes nothing. It looks at the record stores, the free space, messages, mutes,
+  scheduled jobs and instruction files.
+- `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your instruction files: the `CLAUDE.md` files of your roots,
+  projects and repos (three folders deep), their `prompts/*.md` and skills, and your own skills. Give files to look at those only.
+
+Neither reads `.claude/commands`, `.claude/agents`, `.claude/rules`, hook commands in `settings.json`, scripts (also those of skills and scheduled jobs) or
+the files that the `CLAUDE.md` of a project or repo imports. Look at such a file by name: `ccst names rewrite <file>`. Files that are neither Markdown nor
+a shell script are only listed, never changed. Check: each line it prints for the file has a line number and what to write.
+
+**If a file is shared with another machine (a synced folder, a repository), rewrite it only when every machine has CCST 6.24.0 or later**
+(`ccst --version` on each). An older version takes `project:<name>` for the name of a new project. CCST cannot check this for you.
+
+1. Look: `ccst names check`. Check: the last line says whether something is in the way, and the exit code is 1 if so, else 0.
+2. Look at the changes: `ccst names rewrite`. Check: each change is the word `project:` or `repo:` and nothing else, and the last lines say how many files
+   would change.
+3. Write: `ccst names rewrite --write`. Check: it prints `changed:` for each file and the command that takes it back, and `ccst names rewrite` then says
+   `No file to change.` It never commits: see `git diff` in your repositories.
+4. Change by hand what it lists under `Not changed` and `To change by hand`. It never edits your global `~/.claude/CLAUDE.md`, the files that one imports, or
+   copies of them. Check: `ccst names check` lists no instruction file any more.
+5. To go back: `ccst names rewrite --undo <time>`, with the time that step 3 printed. Check: it prints `put back:` for each file.
+
+It changes a name only in a command in a code block or between backticks, and only when exactly one of your roots has a folder of that name. It never changes
+prose, or a file in a folder of evidence, correspondence, meeting notes, sessions, dumps or archives. The copies are in
+`~/.local/share/claude/migration-backups/`.
+
+| Message | Cause and fix |
+| --- | --- |
+| `both project:... and repo:... exist` | Only you know which one is meant. Write it |
+| `no project and no repo has this name` | Often an example, which can stay. Otherwise correct the name |
+| `only repo:... has this name, and the command takes projects` | The command reads records or starts `ccp`, and repos have neither yet. Correct the name, or leave it |
+| `a placeholder or variable` | Write `project:<name>` in place of `<name>`, or put the kind in the variable |
+| `in plain text, ...`, `in a comment`, `inside a quoted text`, `in a here-document`, `in a list of words`, `in a code block of another language`, `in a file that is neither ...`, `not at the start of a command`, `after --` | It may be no command. If it is one, write the name that the message gives |
+| `after a quoted text or here-document whose end is not clear` | From there on nothing in that block is changed. Write the names there yourself |
+| `... cannot be read, so it is not certain what the name means` | Give access to that root or mount its drive, then run it again |
+| `is in .../, which is kept as it is` | Evidence, letters, sessions, dumps and archives stay as they were written |
+| `was changed meanwhile` | You or a session saved the file while the command ran. Run it again |
+| `was edited since` (`--undo`) | The file has newer changes, so it stays. The message names the copy of the old text |
+| `is read-only`, `cannot be read`, `cannot be looked into` | Correct the permissions of the file or folder, then run it again |
+| `there is no run of ...` (exit 2) | Use one of the times that the message gives |
+| `the list ... is damaged` (`--undo`, exit 2) | Nothing was put back. Copy the old texts back from the folder that the message names |
+| `the job ... gives the bare name ...` | Edit the job as the message says. A job fails in 7.0.0 with nobody watching |
+| `the job ... fills in a name ...` | Look where the variable gets its value, and put `project:` or `repo:` there |
+| `has a name that no command can use` | The file is no store that CCST made, for example a `._` file of macOS. Move it out of the folder |
+| `could not be checked: its last changes are still in the -wal file` | Run any `ccst pdata` command on that project once, then check again |
+| `... differ only in case: the store ... has no folder of its own spelling` | Rename the folder as the message says |
+| `has to move to ..., which exists` | A file is where 7.0.0 puts the store. Look at it and move it away |
+| `names:stale-texts` WARN in `ccst doctor` | An instruction file has bare names: step 2 |
+| `names:no-folder` WARN in `ccst doctor` | A project has records and no folder. They stay usable. If that is right: `ccst doctor --mute names:no-folder --project project:<name>` |
+| `names:case` WARN in `ccst doctor` | Two names differ only in case. Rename one if you confuse them |
+| `could not be checked: ...` from any of the three | A root cannot be read. Mount its drive or give access to it |
 
 Other commands: `ccd`, `ccr`, `ccs`/`ccl`, `ccdapi`, `ccrapi`, `ccp`, `ccmsg`, `ccsched`,
 `claude-code-usage`, `cccs-stats`. Every command has `--help` and `--version`.
@@ -1473,7 +1529,7 @@ when a new model ships, so the skill records the models it was written for.
   | `ccst doctor --list-mutes` | nothing: lists the mutes, each as `--unmute` takes it |
   | `ccst doctor --unmute git:commit-hooks --repo repo:project-alpha` | nothing: removes that mute |
 
-  `--repo` works with `git:commit-hooks`. `--project` works with `pdata-fixed-limit`, `pdata-init:pending`,
+  `--repo` works with `git:commit-hooks`. `--project` works with `names:no-folder`, `pdata-fixed-limit`, `pdata-init:pending`,
   `pdata:projects-root`, `pdata-verify`, `pm:records` and `migration-to-4.0.0:pdata-uuid`.
 - **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run

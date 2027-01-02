@@ -657,12 +657,12 @@ def test_programs_are_told_of_a_draft(world: World) -> None:
     (world.alpha / DRAFT).write_text("x")
     for argv in (("run", "project:project-alpha", "--dry-run"), ("run", "project:project-alpha", "--json")):
         _code, text = world.ccp(*argv)
-        assert "ccp project-alpha" in json.loads(text)["notice"] and DRAFT in json.loads(text)["notice"]
+        assert "ccp project:project-alpha" in json.loads(text)["notice"] and DRAFT in json.loads(text)["notice"]
     _code, text = world.ccp("status", "project:project-alpha", "--json")
     assert DRAFT in json.loads(text)["projects"][0]["notice"]
     for verb in ("run", "status"):
         _code, text = world.ccp(verb, "project:project-alpha")
-        assert DRAFT in text and "ccp project-alpha" in text
+        assert DRAFT in text and "ccp project:project-alpha" in text
 
 
 # ---------- the check of each call ----------

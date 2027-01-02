@@ -75,7 +75,7 @@ defined in `references/records.md`. A workstream folder keeps purpose and backgr
 
 ## 5. Performing an actual reorganisation
 
-To actually perform a flat-to-nested split by date, use `ccst pdata reorganize --project <name>
+To actually perform a flat-to-nested split by date, use `ccst pdata reorganize --project project:<name>
 --folder <folder> --strategy by-year` (or `--strategy by-year-month` for higher-volume folders) -
 dry-run first, `--write` to apply. See its `--help` for details.
 

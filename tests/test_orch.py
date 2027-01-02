@@ -488,6 +488,16 @@ def test_an_untouched_default_beside_an_older_profile_leaves_the_choice_to_the_s
     assert fake.launched[0][2] == orch.FIRST_MESSAGE and "first orchestration" not in fake.err.getvalue()
 
 
+def test_a_default_written_before_names_had_a_kind_is_untouched(env: Path) -> None:
+    default = orch.default_prompt_text("project-alpha")
+    earlier = default.replace("`ccp project:project-alpha`", "`ccp project-alpha`")
+    assert earlier != default
+    project = make_project(env, "project-alpha", prompt=earlier)
+    assert not orch.has_own_prompt(project)
+    orch.prompt_path(project).write_text(earlier + "one line more\n", encoding="utf-8")
+    assert orch.has_own_prompt(project)
+
+
 def test_a_default_with_windows_line_ends_is_untouched(env: Path) -> None:
     project = make_project(env, "project-alpha", prompt="x")
     orch.prompt_path(project).write_bytes(orch.default_prompt_text("project-alpha").replace("\n", "\r\n").encode())

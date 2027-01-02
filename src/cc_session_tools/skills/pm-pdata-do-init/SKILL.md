@@ -23,7 +23,7 @@ project with years of records) - copy the project directory elsewhere first and 
 
 ```sh
 cp -r ~/cc/<project> /tmp/rehearsal-<project>
-ccst pdata init --project <project> --rehearse /tmp/rehearsal-<project>
+ccst pdata init --project project:<project> --rehearse /tmp/rehearsal-<project>
 ```
 
 Rehearsal is optional once the mechanism is trusted for later, lower-stakes projects, or for a
@@ -32,7 +32,7 @@ project that's already been migrated once and is just picking up a few newly-add
 ## 2. Run the dry-run classification pass
 
 ```sh
-ccst pdata init --project <project> [--rehearse <path>]
+ccst pdata init --project project:<project> [--rehearse <path>]
 ```
 
 This prints a report and writes (or, on a second run, simply re-displays) a proposal file at
@@ -178,7 +178,7 @@ automatically, so a later round picking up newly-fixed or newly-added files is s
 re-touching what already migrated.
 
 ```sh
-ccst pdata init --project <project> [--rehearse <path>] --write
+ccst pdata init --project project:<project> [--rehearse <path>] --write
 ```
 
 `--write` streams progress to stdout as it runs and also writes everything printed - plus the
@@ -245,11 +245,11 @@ There is no `--rollback` flag. Recover by hand:
    `_pdata-db/<project>.db` sibling directory alongside `<project-root>` - a snapshot of the
    project's SQLite store at backup time, CCST's own tool state, not project content. Never
    move or copy it into `<project-root>` itself; if you need to restore the `.db`, copy it to
-   the real store path (`ccst pdata schema list --project <name>` will error with the current
+   the real store path (`ccst pdata schema list --project project:<name>` will error with the current
    path if you're unsure) and leave the extracted project folder alone.
-2. Undo the DB side with `ccst pdata delete --project <name> --id <uuid> --version <n>` for the
+2. Undo the DB side with `ccst pdata delete --project project:<name> --id <uuid> --version <n>` for the
    specific rows that shouldn't have landed (record ids are UUIDs - take them from
-   `ccst pdata list --project <name> --group <record_group> --format json`), or - for a wholesale bad run - delete the project's
+   `ccst pdata list --project project:<name> --group <record_group> --format json`), or - for a wholesale bad run - delete the project's
    `.db` file directly and re-run `ccst pdata init` from scratch.
 3. Fix whatever was wrong in the proposal (classification, strategy, field mapping) before
    re-attempting.
