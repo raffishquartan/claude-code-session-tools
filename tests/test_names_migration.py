@@ -461,6 +461,26 @@ def test_a_store_that_an_older_version_made_again_is_not_mixed_with_the_moved_on
         names_migration.migrate()
 
 
+def _begun(path: Path, text: str) -> None:
+    """What an older version does where no marker stops it."""
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE records (id TEXT PRIMARY KEY, record_group TEXT, content TEXT, created_at, updated_at, version)")
+    conn.close()
+    _insert(path, text)
+
+
+def test_a_store_that_an_older_version_begins_during_the_run_is_not_made_a_marker(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    names_migration.migrate()
+    old = store.old_place(ALPHA)
+    names_migration._drop(old)
+    monkeypatch.setattr(names_migration, "_reached", lambda step: _begun(old, "since") if step == "backup made" else None)
+    with pytest.raises(Refused, match="an older ccst began") as caught:
+        names_migration.migrate()
+    conn = sqlite3.connect(old)
+    assert caught.value.started and conn.execute("SELECT content FROM records").fetchall() == [("since",)]
+    conn.close()
+
+
 def test_a_moved_store_that_went_missing_is_not_begun_again(machine: Path) -> None:
     names_migration.migrate()
     names_migration._drop(store.place(ALPHA))

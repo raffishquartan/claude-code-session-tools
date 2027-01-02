@@ -449,9 +449,12 @@ def _make_marker(conn: sqlite3.Connection, version: int, place: Path) -> None:
 
 
 def _new_marker(path: Path, version: int, place: Path) -> None:
+    """Make a marker where there is no file. Raises Refused when somebody made one meanwhile: it can hold records."""
     conn = db.connect(path)
     try:
         with _immediate(conn):
+            if conn.execute("SELECT 1 FROM sqlite_master").fetchone():
+                raise Refused([f"an older ccst began {path} during this run, beside {place}. Find out what it holds and move it away"])
             _make_marker(conn, version, place)
     finally:
         conn.close()
@@ -596,7 +599,10 @@ def _migrate(files: list[Path], names: Names, unplaced: list[Ref], unmarked: lis
         else:
             result.moved.append(Ref("project", path.stem))
     for ref in unmarked:
-        _new_marker(store.old_place(ref), 7, store.place(ref))
+        try:
+            _new_marker(store.old_place(ref), 7, store.place(ref))
+        except Refused as exc:
+            failed += exc.reasons
     failed += _verify(result.moved)
     _reached("all moved")
     if failed:
