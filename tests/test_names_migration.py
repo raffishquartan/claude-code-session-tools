@@ -202,7 +202,7 @@ def test_an_older_ccmsg_cannot_send_to_a_bare_name_and_this_one_can_send(machine
     names_migration.migrate()
     with pytest.raises(sqlite3.IntegrityError, match="older than the message store"):
         _message("project-alpha", "projects/project-alpha")
-    for to, partition in (("project:project-alpha", "projects/project-alpha"), ("other-paths/x", "other-paths/x"), ("repo:.files", "repos/.files")):
+    for to, partition in (("project:project-alpha", "projects/project-alpha"), ("other-paths/x", "other-paths/x"), ("repo:.files", "repos/.files"), ("_global", "_global")):
         _message(to, partition)
     messaging.send(messaging.SendRequest(
         from_project=Label(""), from_session="s", from_uuid="u", to_kind="description", to_value="whoever", to_partition="_global",

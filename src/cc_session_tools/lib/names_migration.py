@@ -334,10 +334,10 @@ def _give_messages_their_kind(names: Names) -> int:
                     changes.append((to_value, from_project, row["id"]))
             conn.executemany("UPDATE messages SET to_value = ?, from_project = ? WHERE id = ?", changes)
             _reached("messages changed")
-            # An older ccmsg would store a name that no session looks for.
+            # An older ccmsg would store a name that no session looks for. A folder in no root is addressed by its partition.
             conn.execute(
                 f"CREATE TRIGGER IF NOT EXISTS {_TRIGGER} BEFORE INSERT ON messages WHEN NEW.to_kind = 'project' "
-                "AND NEW.to_value NOT GLOB 'project:*' AND NEW.to_value NOT GLOB 'repo:*' AND NEW.to_value NOT GLOB 'other-paths/*' "
+                "AND instr(NEW.to_value, ':') = 0 AND instr(NEW.to_value, '/') = 0 AND NEW.to_value <> NEW.to_location "
                 "BEGIN SELECT RAISE(ABORT, 'not sent: this ccmsg is older than the message store, which is of ccst 7. Upgrade it'); END"
             )
             if _count(conn) != before:
