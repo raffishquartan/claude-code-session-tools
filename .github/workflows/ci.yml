@@ -26,9 +26,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        # Pull requests test macOS on the newest Python only: the macOS jobs are the slowest and
-        # at most five run at once. Pushes to main and manual runs test every combination.
-        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.13"}]' || '[]') }}
+        # The suite is split between jobs that run side by side, so a run takes about as long as one
+        # part. No test is left out: each is in exactly one part (conftest.py).
+        shard: [1, 2, 3, 4, 5]
+        # Pull requests test macOS on the newest Python only (at most five macOS jobs run at once),
+        # and Linux on the newest and the oldest. Pushes to main and manual runs test every combination.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.13"}]' || '[]') }}
     steps:
       - uses: actions/checkout@v6.0.2
 
@@ -43,7 +46,7 @@ jobs:
         run: uv run mypy src
 
       - name: Run tests
-        run: uv run pytest -q -n auto
+        run: uv run pytest -q -n auto --shard ${{ matrix.shard }}/5
 
   install-check:
     if: github.event.action != 'edited' || github.event.changes.base != null
