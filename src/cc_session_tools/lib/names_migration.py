@@ -731,6 +731,8 @@ def roll_back(*, write: bool) -> Done:
             _reached("names returned")
             for ref in refs:
                 _return(ref)
+        except Refused as exc:
+            raise Refused(exc.reasons, started=True) from exc
         except (OSError, sqlite3.Error) as exc:
             raise Refused([f"{exc}. Run the same command again"], started=True) from exc
         return result

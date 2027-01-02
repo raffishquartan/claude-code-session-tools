@@ -615,6 +615,26 @@ def test_after_the_way_back_it_does_not_run_by_itself(moved: Path, monkeypatch: 
     _sound(moved)
 
 
+def test_after_the_way_back_no_store_is_begun_where_6_x_does_not_look(moved: Path) -> None:
+    names_migration.roll_back(write=True)
+    new = Ref("project", "project-delta")
+    (moved / "cc" / "project-delta").mkdir()
+    with pytest.raises(store.NotMoved, match="Install 6.26.1"):
+        records.add_record(project=new, record_group="notes", content="y", file_path=None, fields={}, created_at=1)
+    assert not store.place(new).exists()
+    names_migration.migrate()
+    records.add_record(project=new, record_group="notes", content="y", file_path=None, fields={}, created_at=1)
+    assert _contents(new) == ["y"]
+
+
+def test_a_way_back_that_stops_half_way_does_not_say_that_nothing_changed(moved: Path) -> None:
+    names_migration._drop(store.old_place(CHARLIE))
+    _begun(store.old_place(CHARLIE), "other")
+    with pytest.raises(Refused, match="both hold records") as caught:
+        names_migration.roll_back(write=True)
+    assert caught.value.started and not store.place(ALPHA).exists()
+
+
 @pytest.mark.parametrize("step", RETURN_STEPS)
 def test_a_way_back_that_is_killed_goes_on_at_the_next_one(moved: Path, step: str) -> None:
     assert _killed_at(step, "m.roll_back(write=True)") == 9

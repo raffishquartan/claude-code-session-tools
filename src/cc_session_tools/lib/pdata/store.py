@@ -54,15 +54,26 @@ def old_place(project: Ref) -> Path:
 
 
 def db_path(ref: Ref) -> Path:
-    """The record store of *ref*, for every use of it. Raises NotMoved while the records are still in the old place, or when they were
-    moved and are not in the new one."""
+    """The record store of *ref*, for every use of it. Raises NotMoved while the records are still in the old place, when they were
+    moved and are not in the new one, and for a store that would be begun after `ccst names rollback`."""
     path = place(ref)
     if ref.kind == "project" and os.path.lexists(old := old_place(ref)):
         if not is_marker(old):
             raise NotMoved(ref, "its records have not been moved to the place that 7.0.0 uses. Nothing was read or changed. Run: ccst upgrade")
         if not os.path.exists(path):
             raise NotMoved(ref, missing_text(ref))
+    elif not os.path.exists(path) and _went_back():
+        raise NotMoved(
+            ref, "`ccst names rollback` put the records of this machine back where 6.x has them, so 7.0.0 begins no store: 6.x would not find it. "
+            "Install 6.26.1, or go forward again with: ccst upgrade",
+        )
     return path
+
+
+def _went_back() -> bool:
+    from cc_session_tools.lib import names_migration
+
+    return names_migration.rolled_back()
 
 
 def missing_text(project: Ref) -> str:
