@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import db, names_check, roots, sessions_db
+from cc_session_tools.lib import db, names_check, roots, sessions_db, tasklist
 from cc_session_tools.lib.install_sync import AUTO_SYNC_OPT_OUT_ENV
 from cc_session_tools.lib.messaging import repository as messages
 from cc_session_tools.lib.messaging import store as message_store
@@ -74,6 +74,7 @@ class Done:
     moved: list[Ref] = field(default_factory=list)
     messages: int = 0
     mutes: int = 0
+    task_lists: int = 0  # only the way back: sessions move them forward
     backup: Path | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -784,6 +785,10 @@ def roll_back(*, write: bool) -> Done:
         files = [store.place(ref) for ref in refs]
         result = Done(moved=refs)
         if not write:
+            try:
+                result.task_lists, result.notes = tasklist.put_back(write=False)
+            except OSError as exc:
+                raise Refused([f"the task lists cannot be read: {exc}"]) from exc
             return result
         report = names_check.Report()
         names_check.run_findings(report)
@@ -806,11 +811,24 @@ def roll_back(*, write: bool) -> Done:
             _reached("names returned")
             for ref in refs:
                 _return(ref)
+            result.task_lists, result.notes = tasklist.put_back(write=True)
         except Refused as exc:
             raise Refused(exc.reasons, started=True) from exc
         except (OSError, sqlite3.Error) as exc:
             raise Refused([f"{exc}. Run the same command again"], started=True) from exc
         return result
+
+
+# ---------- the task list of a session ----------
+
+
+def task_list_id(folder: Path, *, change: bool = True) -> str | None:
+    """The id of the task list for a session that starts in *folder*, or None outside the roots. Moves a list of 6.x first, when nothing
+    is in the way and *change* is set. What the user should know goes to stderr."""
+    given = tasklist.for_session(folder, stay=os.environ.get(AUTO_SYNC_OPT_OUT_ENV) == "1" or rolled_back(), change=change)
+    for note in given.notes:
+        print(f"ccst: {note}", file=sys.stderr)
+    return given.id
 
 
 # ---------- the programs that sessions and jobs start ----------

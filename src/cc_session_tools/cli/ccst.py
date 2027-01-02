@@ -1743,7 +1743,9 @@ def _cmd_names_rollback(args: argparse.Namespace) -> int:
         result = names_migration.roll_back(write=args.write)
     except names_migration.Refused as exc:
         return _print_refused("rollback", exc)
-    stores = f"{len(result.moved)} record store(s), the messages and the mutes"
+    stores = f"{len(result.moved)} record store(s), {result.task_lists} task list(s), the messages and the mutes"
+    for note in result.notes:
+        print(f"Note: {note}")
     if not args.write:
         print(f"Dry run: {stores} would go back to the form of 6.x, with everything recorded since. To do it, run the same command with --write.")
         return 0
@@ -4904,7 +4906,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     # ---- upgrade ----
     upgrade_parser = sub.add_parser(
-        "upgrade", help="Finish an upgrade: records, messages, the names in your files, jobs and a health check",
+        "upgrade", help="Finish an upgrade: records, messages, the names in your files, jobs, task lists and a health check",
         description="Does what an upgrade from 6.x to 7.0.0 needs, in the right order, and says what is left. Safe to run again. "
         "Your files are changed only after you say yes to the diff, or with --write-texts.",
     )
@@ -4923,7 +4925,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     names_migrate_parser.add_argument("--write", action="store_true", help="Do it, after a backup")
     names_rollback_parser = names_sub.add_parser(
-        "rollback", help="Put the records and messages back into the form of 6.x, before you install 6.26.1 again",
+        "rollback", help="Put the records, messages and task lists back into the form of 6.x, before you install 6.26.1 again",
         description="Keeps everything recorded since the upgrade. Changes nothing unless --write is given.",
     )
     names_rollback_parser.add_argument("--write", action="store_true", help="Do it, after a backup")

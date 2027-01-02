@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import instruction_files, names_check, names_migration, names_rewrite
+from cc_session_tools.lib import instruction_files, names_check, names_migration, names_rewrite, tasklist
 
 
 def _say(title: str) -> None:
@@ -94,6 +94,21 @@ def _jobs() -> list[str]:
     return [finding.text for finding in report.findings if finding.weight is names_check.Weight.BLOCKS]
 
 
+def _task_lists() -> list[str]:
+    """Only tells: a list moves when a session starts in its folder."""
+    found = tasklist.overview()
+    if found.moving:
+        print(
+            f"{len(found.moving)} task list(s) of Claude Code get a name with the kind at the next ccd or ccr in their folder, when no session is open "
+            f"there. A copy is kept. They are of {', '.join(map(str, found.moving))}."
+        )
+    for text in found.decide:
+        print(text)
+    if not (found.moving or found.decide):
+        print("No task list has a name of 6.x.")
+    return found.decide
+
+
 def run(*, dry_run: bool, write_texts: bool, doctor: Callable[[], bool]) -> int:
     """*doctor* shows the health check and returns whether something in it failed. Returns 1 while something is left to do."""
     print(f"Upgrade to ccst {__version__}{': dry run, nothing is changed' if dry_run else ''}")
@@ -104,7 +119,7 @@ def run(*, dry_run: bool, write_texts: bool, doctor: Callable[[], bool]) -> int:
         ("Records and messages", lambda: _records(dry_run)),
         ("Names in your instruction files", lambda: _texts(dry_run=dry_run, write=write_texts)),
         ("Scheduled jobs", _jobs),
-        # The task lists of Claude Code get their step here.
+        ("Task lists", _task_lists),
     ]
     for title, step in steps:
         _say(title)

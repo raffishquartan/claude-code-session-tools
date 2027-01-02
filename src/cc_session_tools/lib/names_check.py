@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
-from cc_session_tools.lib import db, doctor_mutes, instruction_files, name_texts, names_rewrite, projects, roots, run_store, sessions_db
+from cc_session_tools.lib import db, doctor_mutes, instruction_files, name_texts, names_rewrite, projects, roots, run_store, sessions_db, tasklist
 from cc_session_tools.lib.messaging import store as message_store
 from cc_session_tools.lib.messaging.addressing import label_of
 from cc_session_tools.lib.names_rewrite import Names
@@ -412,6 +412,16 @@ def job_findings(report: Report, names: Names) -> None:
     report.checked.append(f"{len(jobs)} scheduled job(s)")
 
 
+def task_list_findings(report: Report) -> None:
+    try:
+        found = tasklist.overview()
+    except OSError as exc:
+        report.findings.append(Finding(Weight.NOTE, f"the task lists could not be checked: {exc}"))
+        return
+    report.findings += [Finding(Weight.NOTE, text) for text in found.decide]
+    report.checked.append(f"{len(found.moving) + len(found.decide)} task list(s) with a name of 6.x")
+
+
 # ---------- texts ----------
 
 
@@ -455,6 +465,7 @@ def check() -> Report:
     names = Names()
     report = check_stores(names)
     job_findings(report, names)
+    task_list_findings(report)
     report.findings += text_findings(names)
     return report
 
