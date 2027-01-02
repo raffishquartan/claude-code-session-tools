@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.1.0] - 2027-01-02
+
+Only for those who [approve codes from their phone](docs/approve-from-your-phone.md). Nothing changes while that is off.
+
+### Changed
+
+- **More reaches your phone.** Up to 7.0.0 recipients, message text and commands were never sent. A request now holds the session's name, a summary of
+  what the calls do, the session's own reason and the code. The gate writes the summary itself, from the calls, in at most 200 characters, and it can hold
+  a recipient, an amount, a subject, a command and the start of a text. The phone no longer shows an identifier to compare.
+- **The service must speak the new interface**: `request_approval` takes `ref`, `digits`, `session`, `summary`, `context` and `actions`. `code`, `project` and
+  `tools` are gone. Update the service first: an older one refuses the request, and a typed code still works.
+- At most 10 calls can be approved on the phone with one code. `ccst gate wait` refuses more, and a line that the gate did not write.
+- The token is read from `~/.config/ccst/ccst-gate-broker-token-file` when `CCST_GATE_BROKER_TOKEN_FILE` is not set. Only the URL and the key turn the service on.
+
+### Added
+
+- `ccst gate wait --context TEXT`: why the calls are needed. The phone shows it after `Session says:`.
+- A code typed in the conversation closes the request on the phone. A request is also withdrawn when you say something else after the offer, or do not answer.
+- The final states `cancelled` and `approved_via_terminal`. Neither approves anything.
+- `ccst gate log --asked` lists what was sent to the service.
+
 ## [7.0.0] - 2027-01-02
 
 ### Breaking - what to do

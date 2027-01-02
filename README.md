@@ -856,6 +856,8 @@ Only messages the transcript marks as yours count. Three kinds of prompt look di
 
 The last row means a session could approve its own calls through another session. To close that, and to approve calls made in the
 second and third rows, have codes approved outside the conversation: [docs/approve-from-your-phone.md](docs/approve-from-your-phone.md).
+Your phone then gets the session's name, a summary of the calls that the gate writes (with recipients and the start of texts), the
+session's reason and the code; `ccst gate log --asked` lists what was sent.
 
 **Checking it stays that way.** List the actions that must need a code in `~/.config/ccst/gate-required.json`
 (or the file named by `CCST_GATE_REQUIRED_FILE`), then run `ccst gate verify`:
@@ -1472,7 +1474,8 @@ Nothing here is required beyond the two root variables in [Install](#install).
 | `CCST_CONFIRM_8DIGIT_SHELL_ACTIONS`      | kinds of shell action that need the code (none by default)                   |
 | `CCST_GATE_PROTECTED_BRANCHES`           | branches a push to which is a publish (default `main,master`)                |
 | `CCST_GATE_BRANCH_PUSHES`                | `free`: ordinary updates of a protected branch need no code (default `code`) |
-| `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_TOKEN_FILE`, `CCST_GATE_BROKER_KEY` | the service that lets you [approve codes from your phone](docs/approve-from-your-phone.md) (off unless all are set) |
+| `CCST_GATE_BROKER_URL`, `CCST_GATE_BROKER_KEY` | the service that lets you [approve codes from your phone](docs/approve-from-your-phone.md) (off unless both are set) |
+| `CCST_GATE_BROKER_TOKEN_FILE`            | the file with that service's token (default `~/.config/ccst/ccst-gate-broker-token-file`) |
 | `CCST_GATE_TYPED_CODES`                  | `off`: only that service approves; a code typed in the conversation does not (default: typed codes approve) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Telegram push for scheduled-job outcomes (also read from `~/.creds`)         |
 | `CCST_SCREENSHOT_DIR`                    | directory (or `:`-separated list) searched by `>lss` ([`last-screenshot`](#other-hooks)) |
