@@ -20,8 +20,7 @@ jobs:
   test:
     if: github.event.action != 'edited' || github.event.changes.base != null
     runs-on: ${{ matrix.os }}
-    # The macOS runners are slow: the whole suite takes 13 to 20 minutes there.
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
