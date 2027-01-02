@@ -27,3 +27,7 @@ several of them used, and a list that exists under both names, SHALL count as le
 #### Scenario: A shared list
 - **WHEN** the user gives the printed command for one of the two owners and runs `ccst upgrade` again
 - **THEN** nothing is left for that list, and the other owner begins a list of its own
+
+#### Scenario: A root that cannot be read
+- **WHEN** a list has its old name and the variable of a root names a folder that cannot be read
+- **THEN** the list counts as left, with that root as the reason

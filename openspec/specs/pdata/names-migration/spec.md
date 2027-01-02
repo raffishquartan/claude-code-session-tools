@@ -137,3 +137,11 @@ Without `--write` it SHALL only say how many lists would go back.
 #### Scenario: Two lists for one old name
 - **WHEN** the project and the repo `project-bravo` have lists of their own
 - **THEN** both stay, both are named, and the rest goes back
+
+#### Scenario: The folder is unknown
+- **WHEN** the folder of a list is in no root that is set and can be read, also when a copy tells the old name
+- **THEN** the list stays and is named, because a session can be open in that folder
+
+#### Scenario: Run from a session
+- **WHEN** the command runs in the session that is open in the folder of a list
+- **THEN** that list stays and is named

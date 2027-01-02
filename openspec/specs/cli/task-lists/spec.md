@@ -30,8 +30,16 @@ change nothing and show the id that the session would get.
 - **WHEN** a `claude` process runs in the folder and the list has its old name
 - **THEN** the new session gets the old id too, and nothing is moved
 
+#### Scenario: A session is open there and the new list is empty
+- **WHEN** the folder of the new list exists without a file, the old list has files, and a `claude` process runs in the folder
+- **THEN** the new session gets the old id, so that it has the tasks, both paths are printed on stderr, and nothing is moved
+
+#### Scenario: Started from a session
+- **WHEN** the session that is open in the folder runs `ccd` or `ccr` itself
+- **THEN** it counts as open there
+
 #### Scenario: Two sessions of 7.0.0
-- **WHEN** the first one has the new id and has made no task, and a second one starts
+- **WHEN** the first one has the new id and has made no task, there is no old list with files, and a second one starts
 - **THEN** it gets the new id too
 
 ### Requirement: A shared list waits for the user
@@ -41,6 +49,14 @@ old id.
 #### Scenario: A project and a repo
 - **WHEN** `project-bravo` is a project and a repo, and there is a list `project-bravo`
 - **THEN** sessions of both use it, and `ccst upgrade` gives the command that makes it the list of one of them
+
+#### Scenario: A root that cannot be read
+- **WHEN** the variable of a root names a folder that cannot be read, and the list has its old name
+- **THEN** the session gets the old id, and stderr names that root as the reason
+
+#### Scenario: A folder called as the list of another one
+- **WHEN** a session starts in the project `project--project-alpha`, and `project--project-alpha` is the list of the project `project-alpha`
+- **THEN** that list stays with `project-alpha`
 
 ### Requirement: Nothing is merged or overwritten
 When both the old and the new list have files, the session SHALL get the new one, and both paths SHALL be printed on stderr.

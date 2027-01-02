@@ -18,11 +18,24 @@ session has the old or the new id, and the two would part.
 | --- | --- | --- | --- |
 | has files | any | any | the new one; when the old one has files too, both paths are reported |
 | missing or empty | used by another folder too | any | the old one |
-| empty | any | yes | the new one |
+| empty | has files | yes | the old one; both paths are reported |
+| empty | missing or empty | yes | the new one |
 | missing | any | yes | the old one; the next start moves it |
 | empty | missing | no | the new one |
 | missing or empty | there | no | copy, rename to the new name, then the new one |
 | missing | missing | no | makes the new one |
+
+**Never an empty list while the tasks are in the old one.** In the third row the open session can have either id. The old one is the only one with
+tasks, so the start takes it and says so. If the open session has the new id, the two part until every session there is closed; that is told, an empty list would not be.
+
+**The session that runs the command counts.** `pgrep` of macOS leaves out its own ancestors, so `ccd` or `ccst names rollback` given in a session did not see that
+session. Both ask for the ancestors now. It is an option of the check and not its default: the pdata-sync hook runs below its own session, cannot always name it
+on macOS, and would find every project in use.
+
+**A root that is set and cannot be read** can hold a folder with the same list. The list waits, stderr gives the reason, and `ccst upgrade` counts it as left to do.
+
+**No check in `ccst doctor`.** A list with its old name can be read by 7.0.0: the session gets its old id. So nothing is lost or hidden while it waits, and a FAIL
+would be wrong. `ccst upgrade` names the lists that wait; `ccst names check` names those that need the user.
 
 `rename` is one step and replaces only an empty folder, so a list is never in two places and never overwritten. When two starts race, the second finds the new folder.
 
@@ -39,5 +52,7 @@ and is named. Afterwards, and with `CCST_NO_AUTO_SYNC=1`, 7.0.0 moves no list, a
 ## Risks
 
 - A session in a folder whose process is not called `claude` is not seen. It makes the old folder again, which is reported.
-- With the variable of one root missing, a list that was shared with a folder of that root counts as not shared and moves. The copy stays.
-- A folder that is itself called `project--alpha` had, in 6.x, the id that `project:alpha` has now. The start in `alpha` would take its list. Not handled.
+- With the variable of one root not set, a list that was shared with a folder of that root counts as not shared and moves. The copy stays. The upgrade guide
+  says to set both first. A user with one root only is no error, so the start cannot refuse.
+- A folder that is itself called `project--alpha` had, in 6.x, the id that `project:alpha` has now. Its start does not take the list of `alpha`. A start in
+  `alpha` does take a list of 6.x of that folder, since nothing tells the two apart. Not handled.

@@ -90,6 +90,9 @@ comment, are shown and do not count as left to do.
 
 ### 6. Start your sessions again
 
+Set both `CLAUDE_SESSION_TOOLS_PROJ_ROOT` and `CLAUDE_SESSION_TOOLS_REPO_ROOT` first, if you have both kinds of folder: a list that a project shared with a repo is
+only seen as shared when both are set.
+
 An open session keeps the task list that it began with, and a second one beside it gets the same. So close the sessions of a project once, then start with `ccd` or
 `ccr`. Check: it prints `the task list of project:<name> is now ...` with the place of a copy, and the session still lists its tasks. Later,
 `ccst upgrade` says below "Task lists" which ones have yet to move; they do not count as left to do.
@@ -105,7 +108,8 @@ store there.
 
 Go back to 6.26.1, not to an older version: it is the last one before 7.0.0, and it understands the corrected names in your files. Everything that you recorded in 7.0.0 stays.
 
-1. Close your sessions: a task list stays while a session is open in its folder. Dry run: `ccst names rollback`. Check: it names the number of stores and
+1. Close your sessions, and use a plain terminal in which both root variables are set: a task list stays while a session is open in its folder, also the one that
+   gives the command, and when its folder is not found. Dry run: `ccst names rollback`. Check: it names the number of stores and
    task lists. A line that starts with `Note:` names a list that stays, and why.
 2. `ccst names rollback --write`. Check: it says that the records are in the form of 6.x again, and names a backup.
 3. Install 6.26.1 from your clone of the repository. It is on no package index. `<clone>` is the full path of the clone, which starts with `/`, and the clone must have the
@@ -155,8 +159,10 @@ Your files can stay as they are. If you want their old text, `ccst names rewrite
 | A scheduled job is suspended | Its command failed while the records waited. When `ccst upgrade` is done: `ccsched list`, then `ccsched enable <job>` |
 | `... had one task list, .... Say whose it is` | Two folders had the same list in 6.x. Close the sessions of both, then give the command for the owner. The other one begins a list of its own |
 | `... both hold a task list of ...` | An older `ccd`, or a session that was still open, made the old list again. Sessions use the one with the kind. Look at both, add what is missing in a session, and move the old one away |
+| `the old task list of ... keeps its name while ... cannot be read` | Another folder can have the same list, and its root is closed or not there. Give access to it, mount its drive, or correct the variable. Sessions have their tasks until then |
+| `this session uses the task list ..., which has the tasks` | A session was open in the folder, and the list with the new name was empty. Close every session there, then start again: the list moves |
 | `the task list of ... keeps its old name for now: ...` | The copy or the move failed for the reason given. The session has its tasks. The next start tries again |
-| `the task list ... stays: ...` (`ccst names rollback`) | The reason is in the line. Close the session it names and give the command again, or rename the folder below `~/.claude/tasks` yourself |
+| `the task list ... stays: ...` (`ccst names rollback`) | The reason is in the line. Close the session it names, or set the variable of the root with its folder, and give the command again. Or rename the folder below `~/.claude/tasks` yourself |
 | From an older ccst: `records.id is declared 'MOVED TO CCST 7'` or `these records moved to ... and need ccst 7` | That program is from before the upgrade. Nothing was lost or written. Use the new version, or go back as above |
 | From an older ccmsg: `this ccmsg is older than the message store` | The same. The message was not sent |
 
