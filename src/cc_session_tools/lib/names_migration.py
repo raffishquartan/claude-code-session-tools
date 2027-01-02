@@ -564,7 +564,11 @@ def migrate() -> Done:
             return Done(notes=notes)
         try:
             return _migrate(files, names, unplaced, unmarked, notes)
+        except Refused:
+            _record_failure()
+            raise
         except (OSError, sqlite3.Error) as exc:
+            _record_failure()
             raise Refused([str(exc)], started=True) from exc
 
 
@@ -591,7 +595,6 @@ def _migrate(files: list[Path], names: Names, unplaced: list[Ref], unmarked: lis
     failed += _verify(result.moved)
     _reached("all moved")
     if failed:
-        _record([*_markers(), _FAILED])
         raise Refused(failed, started=True)
     _record_end()
     return result
@@ -621,8 +624,6 @@ def automatic() -> None:
             print(f"ccst: {line}", file=sys.stderr)
         print(f"ccst: to finish the upgrade (your instruction files, and a health check): {COMMAND}", file=sys.stderr)
     except Refused as exc:
-        if exc.started:
-            _record_failure()
         for reason in exc.reasons:
             print(f"ccst: {reason}", file=sys.stderr)
         print(f"ccst: the records were not {'all ' if exc.started else ''}moved. See it again, and go on, with: {COMMAND}", file=sys.stderr)
@@ -633,7 +634,7 @@ def automatic() -> None:
 def _record_failure() -> None:
     """Each try makes a backup, so the next one is the user's."""
     try:
-        _record([_FAILED])
+        _record([*_markers(), _FAILED])
     except (OSError, sqlite3.Error) as exc:
         print(f"ccst: could not record that ({exc})", file=sys.stderr)
 

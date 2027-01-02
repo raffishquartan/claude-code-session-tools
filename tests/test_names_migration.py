@@ -474,6 +474,17 @@ def test_after_a_run_that_failed_half_way_only_the_user_starts_another(
 # ---------- the way back ----------
 
 
+def test_after_a_run_of_the_user_that_failed_no_command_starts_another(
+    unattended: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    with monkeypatch.context() as patch:
+        _stop_at(patch, "backup made", OSError("disk"))
+        with pytest.raises(names_migration.Refused):
+            names_migration.migrate()
+    names_migration.automatic()
+    assert names_migration.waiting() and capsys.readouterr().err == ""
+
+
 def _sound_in_old_place(home: Path) -> None:  # noqa: F811
     for ref in (ALPHA, CHARLIE):
         assert not store.place(ref).exists() and not store.is_marker(store.old_place(ref))

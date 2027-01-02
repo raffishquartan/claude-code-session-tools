@@ -69,7 +69,8 @@ When you have done them:
 ccst upgrade
 ```
 
-Check: it ends with `Nothing.` and exit code 0. You can run it as often as you like.
+Check: it ends with `Nothing.` and exit code 0. You can run it as often as you like. Names that are perhaps in no command, for example in a
+comment, are shown and do not count as left to do.
 
 ### 6. Later
 

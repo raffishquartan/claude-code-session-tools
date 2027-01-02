@@ -39,7 +39,8 @@ SHALL be delivered as before.
 
 ### Requirement: `ccst upgrade` does what is left, in the safe order
 `ccst upgrade` SHALL do in this order: the migration; the names in the user's instruction files; the jobs with bare names; the health check. It SHALL end with the
-list of what is left, exit 1 while something is, and be safe to run again. A step that fails SHALL NOT hide the later ones. `--dry-run` SHALL change nothing.
+list of what is left, exit 1 while something is, and be safe to run again. A step that fails SHALL NOT hide the later ones.
+A name that is perhaps in no command SHALL be shown and not count as left. `--dry-run` SHALL change nothing.
 
 #### Scenario: Everything done
 - **WHEN** it runs a second time
