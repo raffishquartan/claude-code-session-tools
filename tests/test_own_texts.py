@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib import claude_md_install, name_texts, projects
+from cc_session_tools.lib.pdata import migrate_uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -123,3 +124,9 @@ def test_the_reader_of_code_sees_bare_names() -> None:
 def test_a_printed_name_is_qualified_and_quoted() -> None:
     assert projects.project_arg("project-alpha") == "project:project-alpha"
     assert projects.project_arg("my project") == "'project:my project'"
+
+
+def test_commands_for_the_3x_version_stay_plain() -> None:
+    recipe = migrate_uuid._reinstall_recipe("project-alpha")
+    assert "`ccst pdata sync-check --project project-alpha`" in recipe
+    assert "`ccst pdata migrate-uuid --project project:project-alpha`" in recipe
