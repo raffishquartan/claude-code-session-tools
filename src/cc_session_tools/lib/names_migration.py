@@ -485,6 +485,8 @@ def _locked(path: Path) -> Iterator[sqlite3.Connection]:
 
 def _put_in_place(ref: Ref) -> None:
     place = store.place(ref)
+    if os.path.lexists(place) and not store.is_marker(place):
+        raise Refused([f"{place} holds records, and so does {_scratch(ref)}. Find out which is right and move the other one away"])
     _drop(place)  # a marker, if anything: of a way back that was interrupted
     os.replace(_scratch(ref), place)
     _sync_to_disk(place.parent)
@@ -497,6 +499,8 @@ def _move(path: Path) -> None:
     place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _locked(path) as conn:
         _reached("store locked")
+        if store.holds_marker(conn):  # the copy of the other run can be the only one with the records: leave it alone
+            raise Refused([f"{path} was moved by another ccst in the meantime"])
         there = os.path.exists(place) and not store.is_marker(place)
         if not there:
             _drop(scratch)
@@ -552,6 +556,7 @@ def migrate() -> Done:
             raise Refused([f"the record stores cannot be listed: {exc}"]) from exc
         names, all_files = Names(), [*files, *_databases().values()]
         with _open(all_files):
+            files = store.waiting_files()  # again: a marker whose last change was still in a -wal file looked like a store
             report = names_check.check_stores(names)
             unplaced, unmarked = _unplaced(), without_marker()
             if blocked := [*_older_programs(), *_blocked(report)] or _in_use(all_files):
@@ -564,9 +569,9 @@ def migrate() -> Done:
             return Done(notes=notes)
         try:
             return _migrate(files, names, unplaced, unmarked, notes)
-        except Refused:
+        except Refused as exc:
             _record_failure()
-            raise
+            raise Refused(exc.reasons, started=True) from exc
         except (OSError, sqlite3.Error) as exc:
             _record_failure()
             raise Refused([str(exc)], started=True) from exc

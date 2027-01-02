@@ -71,6 +71,11 @@ def missing_text(project: Ref) -> str:
     )
 
 
+def holds_marker(conn: sqlite3.Connection) -> bool:
+    """Whether the store that *conn* has open only says that its records moved."""
+    return any(row["name"] == "id" and MOVED_TYPE in str(row["type"]).upper() for row in conn.execute("PRAGMA table_info(records)"))
+
+
 _markers: dict[Path, tuple[list[tuple[int, int]], bool]] = {}
 
 
@@ -83,7 +88,7 @@ def is_marker(path: Path) -> bool:
     if state:
         try:
             with db.peek(path) as conn:
-                answer = any(row["name"] == "id" and MOVED_TYPE in str(row["type"]).upper() for row in conn.execute("PRAGMA table_info(records)"))
+                answer = holds_marker(conn)
         except (db.NotReadable, sqlite3.Error, OSError):
             return False
     _markers[path] = (state, answer)

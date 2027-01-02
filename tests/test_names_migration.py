@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -304,6 +305,48 @@ def test_a_copy_that_is_not_equal_is_not_used(machine: Path, monkeypatch: pytest
     _sound(machine)
 
 
+def test_a_second_process_does_not_touch_a_copy_that_waits_for_its_place(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path, seen = store.old_place(ALPHA), []
+
+    def reached(step: str) -> None:
+        if step == "marker kept" and not seen:
+            seen.append(step)
+            with pytest.raises(Refused, match="was moved by another ccst"):
+                names_migration._move(path)  # it listed the store before the marker was made
+
+    monkeypatch.setattr(names_migration, "_reached", reached)
+    names_migration._move(path)
+    assert seen and _contents(ALPHA) == ["x"]
+
+
+def test_a_copy_is_put_over_nothing_but_a_marker(machine: Path) -> None:
+    names_migration.migrate()
+    db.backup_to(store.place(CHARLIE), names_migration._scratch(ALPHA))
+    with pytest.raises(Refused, match="holds records"):
+        names_migration._put_in_place(ALPHA)
+    assert _contents(ALPHA) == ["x"]
+
+
+def test_a_marker_whose_last_change_was_not_taken_in_yet_is_no_store(machine: Path) -> None:
+    """The process that made it was killed, and its ``-shm`` file is gone."""
+    path, kept = store.old_place(ALPHA), machine / "kept"
+    store.place(ALPHA).parent.mkdir()
+    db.backup_to(path, store.place(ALPHA))
+    conn = db.connect(path)
+    with names_migration._immediate(conn):
+        names_migration._make_marker(conn, 7, store.place(ALPHA))
+    kept.mkdir()
+    for suffix in ("", "-wal"):
+        shutil.copy(f"{path}{suffix}", kept / f"db{suffix}")
+    conn.close()
+    names_migration._drop(path)
+    for suffix in ("", "-wal"):
+        shutil.copy(kept / f"db{suffix}", f"{path}{suffix}")
+    assert path in store.waiting_files()
+    assert names_migration.migrate().moved == [CHARLIE]
+    _sound(machine)
+
+
 # ---------- what stops it ----------
 
 
@@ -471,9 +514,6 @@ def test_after_a_run_that_failed_half_way_only_the_user_starts_another(
     _sound(unattended)
 
 
-# ---------- the way back ----------
-
-
 def test_after_a_run_of_the_user_that_failed_no_command_starts_another(
     unattended: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -483,6 +523,9 @@ def test_after_a_run_of_the_user_that_failed_no_command_starts_another(
             names_migration.migrate()
     names_migration.automatic()
     assert names_migration.waiting() and capsys.readouterr().err == ""
+
+
+# ---------- the way back ----------
 
 
 def _sound_in_old_place(home: Path) -> None:  # noqa: F811

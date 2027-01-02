@@ -1,6 +1,7 @@
 """Tests for cc_session_tools.lib.proc_lock - the shared exclusive lock file."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
@@ -94,3 +95,32 @@ def test_custom_exception_type_and_label(tmp_path: Path) -> None:
             with exclusive_lock(path, held_exc=Mine, label="widget 'w1'"):
                 pass
     assert "widget 'w1'" in str(exc.value)
+
+
+def test_a_lock_whose_holder_has_not_written_its_pid_yet_is_held(tmp_path: Path) -> None:
+    """The moment between making the file and writing to it: the file says nothing, and somebody has it."""
+    path = tmp_path / "x.lock"
+    with path.open("w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(LockHeld), exclusive_lock(path):
+            pass
+    with exclusive_lock(path):  # its process ended without removing the file
+        pass
+
+
+def test_a_lock_file_that_was_replaced_meanwhile_is_not_taken_for_the_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two processes find one stale file. The first takes it, ends and removes it, and a third one makes a new file."""
+    path, flock = tmp_path / "x.lock", fcntl.flock
+    others: list[object] = []
+
+    def replaced(fd: int, how: int) -> None:
+        if not others:
+            path.unlink()
+            others.append(other := path.open("w"))
+            flock(other, fcntl.LOCK_EX)
+        flock(fd, how)
+
+    monkeypatch.setattr(fcntl, "flock", replaced)
+    with pytest.raises(LockHeld), exclusive_lock(path):
+        pass
+    assert path.exists()
