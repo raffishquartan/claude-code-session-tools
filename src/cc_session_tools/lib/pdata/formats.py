@@ -42,6 +42,9 @@ LAST_FORMAT3_INSTALL_COMMAND: Final = (
     f'uv tool install "git+{FORMAT3_REPOSITORY_URL}@v{LAST_FORMAT3_RELEASE}"'
 )
 UNINSTALL_FORMAT3_COMMAND: Final = "uv tool uninstall cc-session-tools"
+# 7.0.0 moved the stores to a folder where no older release looks.
+MOVE_BACK_COMMAND: Final = "ccst names rollback --write"
+UPGRADE_COMMAND: Final = "ccst upgrade"
 # Without it the old release's install sync would rewrite the real ~/.claude from its older bundle.
 NO_AUTO_SYNC_ENV: Final = "CCST_NO_AUTO_SYNC=1"
 # The ccst release that introduced format 4: it names the pre-migration backups and the
@@ -127,10 +130,10 @@ def format3_project_arg(project: Ref) -> str:
 def swap_to_format3_instructions() -> str:
     """The one wording of how to get the last format 3 release installed, for every message that needs it."""
     return (
-        f"close every `claude` session and disable every scheduled `ccst` job, run `{UNINSTALL_CURRENT_COMMAND}`, "
+        f"close every `claude` session and disable every scheduled `ccst` job, run `{MOVE_BACK_COMMAND}`, `{UNINSTALL_CURRENT_COMMAND}`, "
         f"`{LAST_FORMAT3_INSTALL_COMMAND}` and `export {NO_AUTO_SYNC_ENV}` (see \"Swapping to the 3.x "
         f"tool\" in {RUNBOOK_PATH}); afterwards `{UNINSTALL_FORMAT3_COMMAND}` and `uv tool install "
-        f"claude-code-session-tools --upgrade`, then unset the opt-out, run `ccst doctor` and re-enable the "
+        f"claude-code-session-tools --upgrade`, then unset the opt-out, run `{UPGRADE_COMMAND}` and `ccst doctor`, and re-enable the "
         f"jobs you disabled"
     )
 

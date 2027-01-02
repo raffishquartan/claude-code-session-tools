@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 from test_names_check import _message, _settle, _store, home  # noqa: F401  (home is a fixture)
 
+from cc_session_tools import __version__
 from cc_session_tools.lib import db, doctor_mutes, names_check, names_migration, proc_lock, sessions_db
 from cc_session_tools.lib.messaging import service as messaging, store as message_store
 from cc_session_tools.lib.messaging.addressing import Label
@@ -96,7 +97,7 @@ def _sound(home: Path) -> None:  # noqa: F811
         assert "x" in _contents(ref)
         assert store.is_marker(store.old_place(ref))
     assert not list((home / "db" / "projects").glob(".*"))
-    assert names_migration.waiting() == [] and names_migration.without_marker() == []
+    assert not names_migration.waiting() and names_migration.without_marker() == []
     assert _recipients() == [("project:project-alpha", "project-bravo")]
     assert _mutes() == ["pdata-verify:project:project-alpha"]
     assert names_migration.done()
@@ -134,7 +135,7 @@ def test_a_second_run_does_nothing(machine: Path) -> None:
 
 def test_a_new_machine_has_nothing_to_do(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(home / "none"))
-    assert names_migration.waiting() == [] and names_migration.migrate().nothing
+    assert not names_migration.waiting() and names_migration.migrate().nothing
     assert not (home / "none").exists()
 
 
@@ -382,8 +383,8 @@ def test_a_message_in_the_partition_for_unknown_folders_gets_its_kind_only_when_
     for name in ("project-bravo", "nobody"):
         _message(name, "_global")
     names_migration.migrate()
-    assert [to for to, _ in _recipients()] == ["repo:project-bravo", "nobody"]
-    assert names_migration.waiting() == []
+    assert {to for to, _ in _recipients()} == {"repo:project-bravo", "nobody"}
+    assert not names_migration.waiting()
 
 
 def test_a_mute_that_has_both_forms_becomes_one(home: Path) -> None:  # noqa: F811
@@ -522,7 +523,7 @@ def test_a_way_back_that_is_killed_can_go_forward_again(moved: Path, step: str) 
     assert _killed_at(step, "m.roll_back(write=True)") == 9
     names_migration.migrate()
     assert _contents(ALPHA) == ["since", "x"] and _contents(CHARLIE) == ["x"]
-    assert names_migration.waiting() == []
+    assert not names_migration.waiting()
 
 
 def test_the_way_back_from_a_run_that_was_interrupted(machine: Path) -> None:
@@ -554,9 +555,9 @@ def test_each_project_is_refused_until_it_moved(machine: Path, monkeypatch: pyte
 def test_texts_wait_for_an_installed_version_that_reads_them(
     machine: Path, monkeypatch: pytest.MonkeyPatch, version: str, problem: str | None,
 ) -> None:
-    monkeypatch.setattr(names_migration, "installed", lambda: ("/opt/ccst", version))
     assert "ccst upgrade" in str(names_migration.texts_problem())
     names_migration.migrate()
+    monkeypatch.setattr(names_migration, "installed", lambda: [("/opt/new/ccst", "7.0.0"), ("/opt/ccst", version)])
     found = names_migration.texts_problem()
     assert found is None if problem is None else problem in str(found)
 
@@ -565,9 +566,19 @@ def test_the_installed_version_is_asked(tmp_path: Path, monkeypatch: pytest.Monk
     program = tmp_path / "ccst"
     program.write_text("#!/bin/sh\necho ccst 6.14.1\n")
     program.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    assert names_migration.installed() == (str(program), "6.14.1")
+    link = tmp_path / "bin" / "ccst"
+    link.parent.mkdir()
+    link.symlink_to(program)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'none'}{os.pathsep}{tmp_path}{os.pathsep}{link.parent}")
+    assert names_migration.installed() == [(str(program), "6.14.1")]
+    monkeypatch.setattr("sys.argv", [str(link)])
+    assert names_migration.installed() == [(str(program), __version__)]
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
-    assert names_migration.installed() is None
+    assert names_migration.installed() == [] and "there is no ccst" in str(names_migration.texts_problem())
+
+
+def test_records_wait_for_the_end_of_an_older_installation(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(names_migration, "installed", lambda: [("/opt/new/ccst", "7.0.0"), ("/opt/ccst", "6.26.1")])
+    _refused("/opt/ccst is ccst 6.26.1, which cannot use the records")
 
 

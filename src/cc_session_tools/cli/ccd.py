@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import api_keys, global_ignore, prompts, rules
+from cc_session_tools.lib import api_keys, global_ignore, names_migration, prompts, rules
 from cc_session_tools.lib.paths import SESSIONS_DIR_NAME, claude_settings_path
 from cc_session_tools.lib.roots import (
     RootsConfigError,
@@ -235,6 +235,8 @@ def main(
             "projects. Add it (or a parent such as your home directory) there, or run 'ccst doctor'.",
             file=sys.stderr,
         )
+
+    names_migration.automatic()  # before the session starts to use the records
 
     (session_dir / "working").mkdir(parents=True, exist_ok=True)
     (session_dir / "out").mkdir(parents=True, exist_ok=True)

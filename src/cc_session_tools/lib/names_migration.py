@@ -27,20 +27,21 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import db, names_check, sessions_db
+from cc_session_tools.lib import db, names_check, roots, sessions_db
 from cc_session_tools.lib.install_sync import AUTO_SYNC_OPT_OUT_ENV
 from cc_session_tools.lib.messaging import repository as messages
 from cc_session_tools.lib.messaging import store as message_store
 from cc_session_tools.lib.names_check import Weight
 from cc_session_tools.lib.names_rewrite import Names
 from cc_session_tools.lib.paths import data_home
-from cc_session_tools.lib.pdata import content, store
+from cc_session_tools.lib.pdata import content, formats, store
 from cc_session_tools.lib.proc_lock import LockHeld, exclusive_lock
 from cc_session_tools.lib.refs import KINDS, Ref, name_problem
 
-COMMAND = "ccst upgrade"
+COMMAND = formats.UPGRADE_COMMAND
 LAST_BEFORE = "6.26.1"  # the release to go back to: it reads names with their kind, which rewritten texts have
 FIRST_WITH_KINDS = (6, 24, 0)  # older releases take project:<name> for the name of a new project
+FIRST_WITH_MOVED = (7, 0, 0)
 
 # In the ``migrations`` table of sessions.db.
 _DONE = "names-7.0.0"
@@ -158,12 +159,31 @@ def _messages_wait() -> bool:
         return False  # the commands for messages report it
 
 
-def waiting() -> list[str]:
-    """What the migration has yet to do, one line for each. Raises OSError when the stores cannot be listed."""
-    found = [f"the records in {path} are in the place of 6.x" for path in store.waiting_files()]
-    found += [f"the records of {ref} are not in their place: an earlier run was interrupted" for ref in _unplaced()]
+def waiting() -> bool:
+    """Whether the migration has something to do. Raises OSError when the stores cannot be listed."""
+    return bool(store.waiting_files() or _unplaced() or _messages_wait())
+
+
+def problems() -> list[tuple[Ref | None, str]]:
+    """What is not in the form of 7.0.0, each with its project when it is one. Raises OSError as :func:`waiting` does."""
+    found: list[tuple[Ref | None, str]] = []
+    for path in store.waiting_files():
+        ref = Ref("project", path.stem) if name_problem(path.stem) is None else None
+        if ref and os.path.exists(store.place(ref)) and not store.is_marker(store.place(ref)):
+            found.append((ref, f"records are in two places: {store.place(ref)}, and {path}, where an older ccst wrote them or a file was put back. "
+                               f"Neither is used. {COMMAND} goes on when both hold the same; else find out which is right and move the other one away"))
+        else:
+            found.append((ref, f"the records in {path} are in the place of 6.x, and no command uses them there. Run: {COMMAND}"))
+    unplaced = _unplaced()
+    found += [(ref, f"the move of its records was interrupted. Run: {COMMAND}") for ref in unplaced]
+    for ref in store.missing():
+        if ref not in unplaced:
+            found.append((ref, store.missing_text(ref)))
+    found += [
+        (ref, f"{store.old_place(ref)} is gone. It kept an older ccst from beginning an empty store there. Run: {COMMAND}") for ref in without_marker()
+    ]
     if _messages_wait():
-        found.append("messages do not have the kind of their recipient")
+        found.append((None, f"messages do not have the kind of their recipient. Run: {COMMAND}"))
     return found
 
 
@@ -228,7 +248,7 @@ def _in_use(files: list[Path]) -> list[str]:
     return found
 
 
-def _problems(report: names_check.Report) -> list[str]:
+def _blocked(report: names_check.Report) -> list[str]:
     return [finding.text for finding in report.findings if finding.weight is Weight.BLOCKS]
 
 
@@ -534,8 +554,8 @@ def migrate() -> Done:
         with _open(all_files):
             report = names_check.check_stores(names)
             unplaced, unmarked = _unplaced(), without_marker()
-            if problems := _problems(report) or _in_use(all_files):
-                raise Refused(problems)
+            if blocked := [*_older_programs(), *_blocked(report)] or _in_use(all_files):
+                raise Refused(blocked)
         notes = [finding.text for finding in report.findings if finding.weight is Weight.NOTE]
         if not (unplaced or unmarked or any(finding.weight is Weight.CHANGES for finding in report.findings)):
             known = _ledger()
@@ -556,30 +576,30 @@ def _migrate(files: list[Path], names: Names, unplaced: list[Ref], unmarked: lis
     for ref in unplaced:
         _put_in_place(ref)
         result.moved.append(ref)
-    problems = []
+    failed = []
     for path in sorted(files, key=lambda path: path.stat().st_size):
         try:
             _move(path)
         except Refused as exc:
-            problems += exc.reasons
+            failed += exc.reasons
         except (OSError, sqlite3.Error) as exc:
-            problems.append(f"{path} was not moved ({exc})")
+            failed.append(f"{path} was not moved ({exc})")
         else:
             result.moved.append(Ref("project", path.stem))
     for ref in unmarked:
         _new_marker(store.old_place(ref), 7, store.place(ref))
-    problems += _verify(result.moved)
+    failed += _verify(result.moved)
     _reached("all moved")
-    if problems:
+    if failed:
         _record([*_markers(), _FAILED])
-        raise Refused(problems, started=True)
+        raise Refused(failed, started=True)
     _record_end()
     return result
 
 
 def _markers() -> list[str]:
     """The ledger's name of each project whose marker is in its place."""
-    return [f"{_MOVED}{ref.name}" for ref in store.stored_projects() if store.is_marker(store.old_place(ref))]
+    return [f"{_MOVED}{ref.name}" for ref in store.moved_projects() if store.is_marker(store.old_place(ref))]
 
 
 def _record_end() -> None:
@@ -595,7 +615,7 @@ def automatic() -> None:
     try:
         if _ledger() & {_DONE, _FAILED, _ROLLED_BACK} or not waiting():
             return
-        print(f"ccst: moving this machine's records and messages to the form of {__version__}...", file=sys.stderr)
+        print("ccst: moving this machine's records and messages to the form of 7.0.0...", file=sys.stderr)
         result = migrate()
         for line in lines(result):
             print(f"ccst: {line}", file=sys.stderr)
@@ -639,7 +659,7 @@ def refusal(ref: Ref | None) -> str | None:
         refs = [*store.waiting_projects(), *_unplaced()]
     except OSError as exc:
         return f"the record stores cannot be listed: {exc}"
-    hit = [other for other in refs if ref is None or other == ref]
+    hit = [other for other in refs if ref is None or other.kind == ref.kind and roots.same_name(other.name, ref.name)]
     if not hit:
         return None
     which = str(hit[0]) if len(hit) == 1 else f"{len(hit)} projects"
@@ -683,7 +703,7 @@ def roll_back(*, write: bool) -> Done:
     """Put everything back into the form of 6.x, from the stores as they are now, so that records made since stay. Without *write*,
     only what would be done."""
     with _lock():
-        refs = store.stored_projects()
+        refs = store.moved_projects()
         files = [store.place(ref) for ref in refs]
         result = Done(moved=refs)
         if not write:
@@ -691,11 +711,11 @@ def roll_back(*, write: bool) -> Done:
         report = names_check.Report()
         names_check.run_findings(report)
         needed, free = names_check.space(files)
-        problems = _problems(report) + _in_use([*files, *_databases().values()])
+        blocked = _blocked(report) + _in_use([*files, *_databases().values()])
         if free < needed:
-            problems.append(f"the disk has {free / 1e6:,.1f} MB free and the copies need {needed / 1e6:,.1f} MB")
-        if problems:
-            raise Refused(problems)
+            blocked.append(f"the disk has {free / 1e6:,.1f} MB free and the copies need {needed / 1e6:,.1f} MB")
+        if blocked:
+            raise Refused(blocked)
         try:
             for ref in _unplaced():
                 _put_in_place(ref)
@@ -714,39 +734,59 @@ def roll_back(*, write: bool) -> Done:
         return result
 
 
-# ---------- the texts of the user ----------
+# ---------- the programs that sessions and jobs start ----------
 
 
-def installed() -> tuple[str, str] | None:
-    """The path and version of the ``ccst`` that sessions and jobs start, or None when there is none."""
-    path = shutil.which("ccst")
-    if path is None:
-        return None
-    if os.path.realpath(path) == os.path.realpath(sys.argv[0]):
-        return path, __version__
+def installed() -> list[tuple[str, str]]:
+    """The path and version of every ``ccst`` on the PATH, the one that a command line starts first."""
+    found, seen = [], set()
+    for folder in os.get_exec_path():
+        path = shutil.which("ccst", path=folder)
+        if path is None or (real := os.path.realpath(path)) in seen:
+            continue
+        seen.add(real)
+        found.append((path, __version__ if real == os.path.realpath(sys.argv[0]) else _version_of(path)))
+    return found
+
+
+def _version_of(program: str) -> str:
     try:
-        found = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30, check=False).stdout.split()
+        words = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=30, check=False).stdout.split()
     except (OSError, subprocess.TimeoutExpired):
-        return path, "unknown"
-    return path, found[-1] if found else "unknown"
+        return "unknown"
+    return words[-1] if words else "unknown"
+
+
+def _older(release: tuple[int, int, int]) -> list[tuple[str, str]]:
+    """The programs on the PATH from before *release*, and those that do not tell their version."""
+    found = []
+    for path, version in installed():
+        numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+        if numbers is None or tuple(map(int, numbers.groups())) < release:
+            found.append((path, version))
+    return found
+
+
+def _older_programs() -> list[str]:
+    """Why records must not move yet: a program that sessions and jobs start would not find them."""
+    return [
+        f"{path} is ccst {version}, which cannot use the records after their move. Upgrade or remove that installation first"
+        for path, version in _older(FIRST_WITH_MOVED)
+    ]
 
 
 def texts_problem() -> str | None:
     """Why names in the user's files must not get their kind yet, or None when they can."""
     try:
-        left = waiting()
+        if waiting():
+            return f"the records and messages are not in the form of 7.0.0 yet. First run: {COMMAND}"
     except OSError as exc:
         return f"the record stores cannot be listed: {exc}"
-    if left:
-        return f"the records and messages are not in the form of 7.0.0 yet. First run: {COMMAND}"
-    found = installed()
-    if found is None:
+    if not installed():
         return "there is no ccst on the PATH, so it is not certain that the commands in these files will be understood. Install it first"
-    path, version = found
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    if numbers is None or tuple(map(int, numbers.groups())) < FIRST_WITH_KINDS:
+    for path, version in _older(FIRST_WITH_KINDS):
         return (
-            f"{path} is version {version}, which takes project:<name> for the name of a new project and would begin an empty store for it. "
-            "Upgrade it first"
+            f"{path} is ccst {version}, which takes project:<name> for the name of a new project and would begin an empty store for it. "
+            "Upgrade or remove that installation first"
         )
     return None

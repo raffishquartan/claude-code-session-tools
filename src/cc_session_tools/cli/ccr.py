@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from cc_session_tools import __version__
-from cc_session_tools.lib import api_keys
+from cc_session_tools.lib import api_keys, names_migration
 from cc_session_tools.lib.claude_flags import get_claude_flags
 from cc_session_tools.lib.roots import load_session_roots
 from cc_session_tools.lib.sessions import SESSION_FULL_RE, SessionMatch, find_all_jsonls_for_session, find_matching_sessions, find_orphan_transcripts, session_tag
@@ -276,6 +276,7 @@ def main(argv: list[str] | None = None, *, api_key: bool = False) -> int:
     ]
     if remainder:
         cmd.extend(remainder)
+    names_migration.automatic()  # before the session starts to use the records
     debug(f"resuming: {m.basename} in {m.project_dir}")
     launch_claude_resume(cmd, env, cwd=m.project_dir)
     return 0

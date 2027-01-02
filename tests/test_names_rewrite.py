@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.cli import ccst
-from cc_session_tools.lib import name_texts, names_rewrite, safe_write
+from cc_session_tools.lib import name_texts, names_migration, names_rewrite, safe_write
 from cc_session_tools.lib.instruction_files import Files, defaults
 
 PROJECTS = ("project-alpha", "both", "my project", "status", "project-charlie")
@@ -32,6 +32,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }.items():
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv("CCST_PROJECTS_ROOT", raising=False)
+    monkeypatch.setattr(names_migration, "installed", lambda: [("/opt/bin/ccst", "7.0.0")])
     return tmp_path
 
 

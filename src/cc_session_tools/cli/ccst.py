@@ -169,7 +169,8 @@ from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.text_wrap import wrap_block
 
 if TYPE_CHECKING:
-    from cc_session_tools.lib import names_rewrite
+    from cc_session_tools.lib import names_migration, names_rewrite
+    from cc_session_tools.lib.doctor import CheckResult
     from cc_session_tools.lib.doctor_mutes import Scope, ScopeKind
     # Type-only, so the handler's own lazy `from ... import sync_check` (this file's convention:
     # pdata modules are imported inside the handler that needs them, never at module scope) is
@@ -1242,14 +1243,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from datetime import date
 
     from cc_session_tools.lib import doctor_mutes
-    from cc_session_tools.lib.doctor import (
-        GIT_COMMIT_HOOKS_CHECK,
-        LegacyMigrationPaths,
-        filter_unmuted_issues,
-        format_drift_report,
-        format_results,
-        run_all_checks,
-    )
+    from cc_session_tools.lib.doctor import filter_unmuted_issues, format_drift_report, format_results
 
     mutes_path = (
         Path(args.mutes_file) if args.mutes_file else doctor_mutes.default_mutes_path()
@@ -1282,6 +1276,25 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         for name in sorted(mutes):
             print(f"{_shown_mute(name)}  (muted {mutes[name]})")
         return 0
+
+    results = _health(args, mutes)
+    muted = set(mutes)
+    unmuted = filter_unmuted_issues(results, muted)
+
+    if args.drift or getattr(args, "mode", None) == "drift":
+        report = format_drift_report(unmuted, muted_count=len(muted))
+        if report:
+            print(report)
+        return 1 if unmuted else 0
+
+    print(format_results(results, show_all=getattr(args, "all", False), muted=muted))
+    return 1 if unmuted else 0
+
+
+def _health(args: argparse.Namespace, mutes: dict[str, str]) -> list[CheckResult]:
+    """Every result of ``ccst doctor`` for its options *args*."""
+    from cc_session_tools.lib import doctor_mutes
+    from cc_session_tools.lib.doctor import GIT_COMMIT_HOOKS_CHECK, LegacyMigrationPaths, run_all_checks
 
     settings_path = Path(args.settings) if args.settings else claude_settings_path()
 
@@ -1348,7 +1361,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import install_sync
     from cc_session_tools.lib.self_improvement import state as self_improvement_state
 
-    results = run_all_checks(
+    return run_all_checks(
         installed_version=__version__,
         settings_path=settings_path,
         bundle_path=bundle_path,
@@ -1372,17 +1385,20 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         ),
         names=True,
     )
-    muted = set(mutes)
-    unmuted = filter_unmuted_issues(results, muted)
 
-    if args.drift or getattr(args, "mode", None) == "drift":
-        report = format_drift_report(unmuted, muted_count=len(muted))
-        if report:
-            print(report)
-        return 1 if unmuted else 0
 
-    print(format_results(results, show_all=getattr(args, "all", False), muted=muted))
-    return 1 if unmuted else 0
+def _cmd_upgrade(args: argparse.Namespace) -> int:
+    from cc_session_tools.cli import upgrade
+    from cc_session_tools.lib import doctor_mutes
+    from cc_session_tools.lib.doctor import Status, filter_unmuted_issues, format_results
+
+    def doctor() -> bool:
+        mutes = doctor_mutes.load_mutes(doctor_mutes.default_mutes_path())
+        results = _health(_build_parser().parse_args(["doctor", "--no-pypi"]), mutes)
+        print(format_results(results, muted=set(mutes)))
+        return any(result.status is Status.FAIL for result in filter_unmuted_issues(results, set(mutes)))
+
+    return upgrade.run(dry_run=args.dry_run, write_texts=args.write_texts, doctor=doctor)
 
 
 # ---------- shell install / uninstall ----------
@@ -1700,6 +1716,46 @@ def _cmd_names_check() -> int:
     return 1 if report.blocked else 0
 
 
+def _cmd_names_migrate(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import names_check, names_migration
+
+    if not args.write:
+        report = names_migration.check()
+        print(names_check.show(report))
+        print("Dry run. To move the records and messages, run the same command with --write, or: ccst upgrade")
+        return 1 if report.blocked else 0
+    try:
+        result = names_migration.migrate()
+    except names_migration.Refused as exc:
+        return _print_refused("migrate", exc)
+    print("\n".join(names_migration.lines(result)))
+    return 0
+
+
+def _cmd_names_rollback(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import names_migration
+
+    try:
+        result = names_migration.roll_back(write=args.write)
+    except names_migration.Refused as exc:
+        return _print_refused("rollback", exc)
+    stores = f"{len(result.moved)} record store(s), the messages and the mutes"
+    if not args.write:
+        print(f"Dry run: {stores} would go back to the form of 6.x, with everything recorded since. To do it, run the same command with --write.")
+        return 0
+    print(f"{stores} are in the form of 6.x again. Backup of what they were: {result.backup}")
+    print(f"Now install {names_migration.LAST_BEFORE}: uv tool install claude-code-session-tools=={names_migration.LAST_BEFORE}")
+    print("Not an older one: it does not understand project: and repo: in your files. Until then ccst refuses these records.")
+    return 0
+
+
+def _print_refused(verb: str, refused: names_migration.Refused) -> int:
+    for reason in refused.reasons:
+        print(f"ccst names {verb}: {reason}", file=sys.stderr)
+    print(f"ccst names {verb}: {'not finished' if refused.started else 'nothing was changed'}", file=sys.stderr)
+    return 1
+
+
 def _cmd_names_rewrite(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import names_rewrite
 
@@ -1716,8 +1772,11 @@ def _cmd_names_rewrite(args: argparse.Namespace) -> int:
 
 
 def _rewrite_names(args: argparse.Namespace) -> int:
-    from cc_session_tools.lib import instruction_files, names_rewrite
+    from cc_session_tools.lib import instruction_files, names_migration, names_rewrite
 
+    if args.write and (problem := names_migration.texts_problem()):
+        print(f"ccst names rewrite: nothing was changed: {problem}", file=sys.stderr)
+        return 1
     named = instruction_files.Files([Path(file).expanduser() for file in args.files])
     plan = names_rewrite.plan(named if args.files else instruction_files.defaults())
     if shown := names_rewrite.show(plan):
@@ -1782,6 +1841,32 @@ def _find_project_records(args: argparse.Namespace, program: str) -> bool:
         print(f"{program}: {exc}", file=sys.stderr)
         return False
     return True
+
+
+def _records_wait(args: argparse.Namespace, program: str) -> bool:
+    """Whether the records that the command is for have yet to move to the place of 7.0.0. The reason is then on stderr."""
+    from cc_session_tools.lib import names_migration
+
+    reason = names_migration.refusal(getattr(args, "project", None))
+    if reason is not None:
+        print(f"{program}: {reason}", file=sys.stderr)
+    return reason is not None
+
+
+def _behind_the_move(run: Callable[[argparse.Namespace], int], args: argparse.Namespace, program: str) -> int:
+    """Run a command that needs records. One for a project whose records have yet to move is refused. One for all projects leaves
+    those out and does not exit 0."""
+    from cc_session_tools.lib.pdata import store
+
+    waits = _records_wait(args, program)
+    if waits and (getattr(args, "project", None) is not None or not store.stored_projects()):
+        return 2
+    try:
+        status = run(args)
+    except store.NotMoved as exc:
+        print(f"{program}: {exc}", file=sys.stderr)
+        return 2
+    return 1 if waits and status == 0 else status
 
 
 # ---------- pdata ----------
@@ -4816,11 +4901,31 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     projects_list_parser.add_argument("--json", action="store_true", help="ref, kind, name, folder and has_store, for programs")
 
+    # ---- upgrade ----
+    upgrade_parser = sub.add_parser(
+        "upgrade", help="Finish an upgrade: records, messages, the names in your files, jobs and a health check",
+        description="Does what an upgrade from 6.x to 7.0.0 needs, in the right order, and says what is left. Safe to run again. "
+        "Your files are changed only after you say yes to the diff, or with --write-texts.",
+    )
+    upgrade_mode = upgrade_parser.add_mutually_exclusive_group()
+    upgrade_mode.add_argument("--dry-run", action="store_true", help="Only show what would be done")
+    upgrade_mode.add_argument("--write-texts", action="store_true", help="Change the names in your instruction files without asking")
+
     # ---- names ----
     names_parser = sub.add_parser("names", help="Get ready for 7.0.0, which refuses names without project: or repo:")
     names_sub = names_parser.add_subparsers(dest="verb", metavar="<verb>")
     names_sub.required = True
     names_sub.add_parser("check", help="List what is in the way of 7.0.0 and what its migration will change (read-only)")
+    names_migrate_parser = names_sub.add_parser(
+        "migrate", help="Move the records and messages of 6.x to the form of 7.0.0 (part of `ccst upgrade`)",
+        description="Shows what would change, and changes nothing unless --write is given. ccst does this by itself when nothing is in the way.",
+    )
+    names_migrate_parser.add_argument("--write", action="store_true", help="Do it, after a backup")
+    names_rollback_parser = names_sub.add_parser(
+        "rollback", help="Put the records and messages back into the form of 6.x, before you install 6.26.1 again",
+        description="Keeps everything recorded since the upgrade. Changes nothing unless --write is given.",
+    )
+    names_rollback_parser.add_argument("--write", action="store_true", help="Do it, after a backup")
     names_rewrite_parser = names_sub.add_parser(
         "rewrite", help="Put project: or repo: before the bare names in the CCST commands of your instruction files",
         description="Shows a diff and changes nothing unless --write is given. Names that are not certain are listed, not changed.",
@@ -5719,7 +5824,7 @@ def _cmd_orch(orch_args: list[str]) -> int:
     from cc_session_tools.lib import install_sync
 
     sync = functools.partial(install_sync.ensure_synced, noun=ORCH_NOUN, verb=None, installed_version=__version__)
-    return ccp.run(orch_args, prog="ccst orch", prepare=sync)
+    return ccp.run(orch_args, prog="ccst orch", sync=sync)
 
 
 def _cmd_move_session(script_args: list[str]) -> int:
@@ -5791,11 +5896,13 @@ def main() -> None:
     # invalid command line still fails at argparse without triggering an
     # apply, --version/--help/bare ccst never trigger one, and a successful
     # apply is in place before the requested command runs.
-    install_sync.ensure_synced(
-        noun=args.noun,
-        verb=getattr(args, "verb", None),
-        installed_version=__version__,
-    )
+    verb = getattr(args, "verb", None)
+    if not getattr(args, "dry_run", False) or args.noun != "upgrade":
+        install_sync.ensure_synced(noun=args.noun, verb=verb, installed_version=__version__)
+    if args.noun != "upgrade" and not install_sync.is_auto_sync_exempt(noun=args.noun, verb=verb, opted_out=False):
+        from cc_session_tools.lib import names_migration
+
+        names_migration.automatic()
 
     # After the sync so a freshly applied install is in place; one cached read, never the
     # network (see lib/update_check). Skips hooks, doctor and the other exempt invocations.
@@ -5876,13 +5983,23 @@ def main() -> None:
         sys.exit(_cmd_projects_list(args))
 
     if args.noun == "names":
-        sys.exit(_cmd_names_check() if args.verb == "check" else _cmd_names_rewrite(args))
+        if args.verb == "check":
+            sys.exit(_cmd_names_check())
+        if args.verb == "migrate":
+            sys.exit(_cmd_names_migrate(args))
+        if args.verb == "rollback":
+            sys.exit(_cmd_names_rollback(args))
+        sys.exit(_cmd_names_rewrite(args))
+
+    if args.noun == "upgrade":
+        sys.exit(_cmd_upgrade(args))
 
     if args.noun == "pm":
-        sys.exit(_cmd_pm(args))
+        sys.exit(_behind_the_move(_cmd_pm, args, f"ccst pm {args.verb}"))
 
     if args.noun == "pdata":
-        sys.exit(_cmd_pdata(args))
+        # A scan of folders, before a project has any store.
+        sys.exit(_cmd_pdata(args) if args.verb == "readiness-scan" else _behind_the_move(_cmd_pdata, args, f"ccst pdata {args.verb}"))
 
     if args.noun == "machine-identity":
         if args.verb == "show":

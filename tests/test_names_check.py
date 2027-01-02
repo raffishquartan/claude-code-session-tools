@@ -37,6 +37,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(value))
     for name in ("CCST_PROJECTS_ROOT", "CCST_SESSIONS_DIR", "CCST_MESSAGES_ROOT", "CC_SCHEDULER_DIR"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # the developer's own ccst may be too old for the migration
     _store("project-alpha")
     return tmp_path
 
@@ -68,7 +69,8 @@ def _store(name: str) -> None:
     place = store.db_path(Ref("project", name))
     _settle(place)
     place.rename(place.parent.parent / place.name)
-    place.parent.rmdir()
+    if not any(place.parent.iterdir()):
+        place.parent.rmdir()
 
 
 def _message(to: str, partition: str, sender: str = "", uuid: str = "u") -> None:

@@ -615,10 +615,12 @@ def _store_error(err: Exception, prog: str) -> OrchError:
 
 
 def run_unattended(ref: Ref, *, dry_run: bool, as_json: bool, io: IO, prog: str) -> int:
-    from cc_session_tools.lib import orch_run, run_store
+    from cc_session_tools.lib import names_migration, orch_run, run_store
 
     answer = _not_started(str(ref), ref)
     try:
+        if waits := names_migration.refusal(ref):
+            raise OrchError(f"{prog}: {waits}")
         project_dir = _project_dir(ref, prog)
         answer |= {"notice": draft_notice(project_dir)}
         claude = io.which("claude")

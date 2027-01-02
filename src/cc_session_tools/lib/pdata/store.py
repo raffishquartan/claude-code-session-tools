@@ -60,11 +60,15 @@ def db_path(ref: Ref) -> Path:
         if not is_marker(old):
             raise NotMoved(ref, "its records have not been moved to the place that 7.0.0 uses. Nothing was read or changed. Run: ccst upgrade")
         if not os.path.exists(path):
-            raise NotMoved(
-                ref, f"its records were moved to {path}, and that file is not there. Run: ccst upgrade. If that does not bring it back, put the "
-                f"newest copy below {project_db_dir() / 'migration-backups'} there, or remove {old} to begin without records",
-            )
+            raise NotMoved(ref, missing_text(ref))
     return path
+
+
+def missing_text(project: Ref) -> str:
+    return (
+        f"its records were moved to {place(project)}, and that file is not there. Run: ccst upgrade. If that does not bring it back, put the newest "
+        f"copy below {project_db_dir() / 'migration-backups'} there, or remove {old_place(project)} to begin without records"
+    )
 
 
 _markers: dict[Path, tuple[list[tuple[int, int]], bool]] = {}
@@ -122,16 +126,29 @@ def waiting_projects() -> list[Ref]:
 
 def known_projects() -> list[Ref]:
     """Every project with a record store, moved or not, sorted."""
-    return sorted({*stored_projects(), *waiting_projects()})
+    return sorted({*moved_projects(), *waiting_projects()})
+
+
+def _projects_in(folder: Path) -> list[Ref]:
+    """A folder that cannot be reached holds none: before Python 3.14, ``Path.glob()`` raises PermissionError there."""
+    found = folder.glob("*.db") if os.path.isdir(folder) else ()
+    return sorted(Ref("project", path.stem) for path in found if name_problem(path.stem) is None)
+
+
+def moved_projects() -> list[Ref]:
+    """Every project with a store in the new place, sorted, also one with a store in the old place too."""
+    return _projects_in(project_db_dir() / "projects")
 
 
 def stored_projects() -> list[Ref]:
-    """Every project with a record store that commands can open, sorted. A file whose name no command accepts is left to ``ccst doctor``.
+    """Every project with a record store that commands can open, sorted. A file whose name no command accepts is left to ``ccst doctor``."""
+    waiting = waiting_projects()
+    return [ref for ref in moved_projects() if ref not in waiting]
 
-    A folder that cannot be reached holds none: before Python 3.14, ``Path.glob()`` raises PermissionError there."""
-    folder = project_db_dir() / "projects"
-    found = folder.glob("*.db") if os.path.isdir(folder) else ()
-    return sorted(Ref("project", path.stem) for path in found if name_problem(path.stem) is None)
+
+def missing() -> list[Ref]:
+    """The projects whose store moved and is not in the new place, sorted."""
+    return [ref for ref in _projects_in(project_db_dir()) if is_marker(old_place(ref)) and not os.path.exists(place(ref))]
 
 
 def projects_root() -> Path:

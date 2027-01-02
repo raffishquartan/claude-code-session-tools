@@ -166,6 +166,13 @@ def test_guidance_messages_use_the_constants(message: str) -> None:
     assert formats.LAST_FORMAT3_INSTALL_COMMAND in message
     assert formats.UNINSTALL_CURRENT_COMMAND in message
     assert formats.NO_AUTO_SYNC_ENV in message
+    assert message.index(formats.MOVE_BACK_COMMAND) < message.index(formats.UNINSTALL_CURRENT_COMMAND) < message.index(formats.UPGRADE_COMMAND)
+
+
+def test_the_swap_takes_the_records_back_first_and_forward_last(runbook: str) -> None:
+    swap = runbook[runbook.index("### Swapping to the 3.x tool"):runbook.index("### Unpublished changes")]
+    places = [swap.index(f"\n{command}") for command in (formats.MOVE_BACK_COMMAND, formats.UNINSTALL_CURRENT_COMMAND, "unset CCST", formats.UPGRADE_COMMAND)]
+    assert places == sorted(places)
 
 
 def test_swap_disables_every_ccst_job_and_swap_back_reenables_them(runbook: str) -> None:

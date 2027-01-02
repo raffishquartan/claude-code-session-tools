@@ -107,6 +107,7 @@ GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
 NAMES_NO_FOLDER_CHECK = "names:no-folder"
 NAMES_CASE_CHECK = "names:case"
 NAMES_TEXTS_CHECK = "names:stale-texts"
+NAMES_MIGRATION_CHECK = "migration-to-7.0.0:names"
 PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
@@ -120,7 +121,7 @@ SCOPED_CHECKS: dict[ScopeKind, tuple[str, ...]] = {
     "repo": (GIT_COMMIT_HOOKS_CHECK,),
     "project": (
         NAMES_NO_FOLDER_CHECK, PDATA_FIXED_LIMIT_CHECK, PDATA_INIT_PENDING_CHECK, PDATA_PROJECTS_ROOT_CHECK,
-        PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK,
+        PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK, NAMES_MIGRATION_CHECK,
     ),
 }
 
@@ -1426,6 +1427,20 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
     ] or [CheckResult(name=PDATA_STORE_NAMES_CHECK, status=Status.OK, reason="every store and project folder has a usable name")]
 
 
+def check_names_migration() -> list[CheckResult]:
+    """FAIL for every store and message that is not in the form of 7.0.0: commands refuse those records or cannot find them."""
+    from cc_session_tools.lib import names_migration
+
+    try:
+        found = names_migration.problems()
+    except OSError as exc:
+        return [CheckResult(NAMES_MIGRATION_CHECK, Status.FAIL, f"the record stores cannot be listed: {exc}")]
+    return [
+        _project_result(NAMES_MIGRATION_CHECK, ref, Status.FAIL, text) if ref else CheckResult(NAMES_MIGRATION_CHECK, Status.FAIL, text)
+        for ref, text in found
+    ] or [CheckResult(NAMES_MIGRATION_CHECK, Status.OK, "every record store and message is in the form of 7.0.0")]
+
+
 def check_names() -> list[CheckResult]:
     """WARN for what ``ccst names check`` finds in folders and instruction files. Opens no store."""
     from cc_session_tools.lib import names_check
@@ -1957,6 +1972,7 @@ def run_all_checks(
         results.extend(check_pdata_projects_root(projects_roots))
         results.extend(check_pdata_store_names(projects_roots))
     if names:
+        results.extend(check_names_migration())
         results.extend(check_names())
 
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
