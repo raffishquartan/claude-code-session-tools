@@ -712,6 +712,18 @@ def _print_project(found: dict[str, Any], io: IO) -> None:
     print(f"  open it with: ccr {run['session']}", file=io.out)
 
 
+def _print_running(io: IO, prog: str) -> None:
+    from cc_session_tools.lib import orch_run, run_store
+
+    try:
+        for project_dir in run_store.with_running():
+            if run := orch_run.current(project_dir, io.now()):
+                ref = _ref(project_dir)
+                print(f"run under way: {run.session} of {ref}, end it with: ccp stop {ref.quoted}", file=io.out)
+    except (OSError, sqlite3.Error) as err:
+        raise _store_error(err, prog) from err
+
+
 def run_status(ref: Ref | None, *, as_json: bool, io: IO, prog: str) -> int:
     root = projects_root(prog)
     if as_json or ref is not None:
@@ -726,6 +738,7 @@ def run_status(ref: Ref | None, *, as_json: bool, io: IO, prog: str) -> int:
             _print_project(found[0], io)
         return 0
     print(f"projects root: {root}", file=io.out)
+    _print_running(io, prog)
     if not (found_projects := list_projects(root)):
         print("(no projects)", file=io.out)
         return 0

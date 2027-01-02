@@ -1071,6 +1071,14 @@ def test_status_for_programs_and_for_people(world: World) -> None:
     assert "Pay it?" in text and f"ccr {run.session}" in text and "0 message(s) for a run, 1 for the user" in text
 
 
+def test_the_list_of_projects_names_each_run_under_way(world: World) -> None:
+    world.send()
+    assert "run under way" not in world.ccp("status")[1]
+    run = world.start().run
+    assert run is not None
+    assert f"run under way: {run.session} of project:project-alpha, end it with: ccp stop project:project-alpha" in world.ccp("status")[1]
+
+
 def test_status_while_a_run_goes_on(world: World) -> None:
     world.send()
     world.start()
