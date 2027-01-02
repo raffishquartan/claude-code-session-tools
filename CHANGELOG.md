@@ -11,22 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking - what to do
 
+- **After the installation run `ccst upgrade`**, from any 6.x. It does all of this in the right order, asks before it changes a file of yours, and says what is
+  left. Steps, the way back and errors: [docs/upgrade-to-7.0.0.md](docs/upgrade-to-7.0.0.md).
 - **Every command refuses a name without `project:` or `repo:`**: `ccst pdata list --project alpha` exits 2, reads and changes nothing, and prints the whole
   command to use instead (both, when a project and a repo have the name). Correct your `CLAUDE.md` files, prompts, skills, scripts and scheduled jobs:
   `ccst names rewrite` does the instruction files and `ccst names check` lists the rest. See "Names of projects and repos" in the README.
 - **`ccp` takes whole names only.** `ccp alp` for `project-alpha` no longer works. Write `ccp project:<name>`, or `ccp` alone and pick from the list.
-- **Record stores are in `project-db/projects/<name>.db`**, and backups of `ccst pdata init` in `pdata-backups/projects/`. A store of an earlier release at
-  `project-db/<name>.db` is not found there until it is moved. Change a script that opens the file by its path.
+- **Record stores are in `project-db/projects/<name>.db`**, and backups of `ccst pdata init` in `pdata-backups/projects/`. The first
+  `ccst`, `ccp`, `ccd` or `ccr` after the installation moves the stores, after a backup, when nothing is in the way. Until then commands that need the records are
+  refused. An older version cannot use a moved store. Change a script that opens the file by its path.
 - **`project` in JSON output is `project:<name>`** (`ccst pm due`, `ccst pm overview`, `ccp run`, `ccp status`; new in `ccst projects list`). A program that needs the
   plain name reads `name`.
-- **Messages are stored with the kind** of the recipient and the sender. Waiting messages of earlier releases are still delivered to their folder; the
-  sender is then shown as `alpha (kind not recorded)`.
-- **Mutes of one result of `ccst doctor` have the kind in their name**: `pm:records:project:alpha` instead of `pm:records:alpha`. Mutes made with
-  `--project` or `--repo` are as before.
+- **Messages are stored with the kind** of the recipient and the sender, also those of earlier releases. Where the kind of a sender is not certain, it is shown
+  as `alpha (kind not recorded)`. A `ccmsg` of an earlier release can no longer send to a name.
+- **Mutes of one result of `ccst doctor` have the kind in their name**: `pm:records:project:alpha` instead of `pm:records:alpha`. Existing ones are
+  changed for you. Mutes made with `--project` or `--repo` are as before.
 - `claude-code-usage query --project` counts one folder. Sessions of a folder of that name in another place are in no `--project` query any more.
+
+### Added
+
+- `ccst upgrade`, with `--dry-run` and `--write-texts`. It can be run again at any time and goes on where something is left.
+- `ccst names migrate` moves only the records and messages. `ccst names rollback` puts them back for 6.26.1, with everything recorded since. Both are dry runs
+  without `--write`.
+- `ccst doctor` FAILs for records and messages that are not in the form of 7.0.0 (`migration-to-7.0.0:names`), and a new session is told.
 
 ### Changed
 
+- `ccst names rewrite --write` changes nothing while the records wait, or while a `ccst` older than 6.24.0 is on the PATH.
+- `ccst names check` no longer says that a store of format 3 is in the way: it moves as it is, and `ccst pdata migrate-uuid` finds it.
 - An unattended run reaches the records of its own folder only, also when a repo and a project have the same name.
 - The path of a project, or of a folder inside it, works wherever a name does, when it starts with `/` or `~`.
 

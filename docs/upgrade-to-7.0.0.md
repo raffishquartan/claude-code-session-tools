@@ -1,0 +1,123 @@
+# Upgrade from 6.x to 7.0.0
+
+7.0.0 wants to know of every name whether it is a project or a repo: `project:<name>` or `repo:<name>`. So it keeps records and messages in another
+form, and refuses names without their kind. One command does the work: `ccst upgrade`. Any 6.x can go straight to 7.0.0 or later.
+
+What changes, and who changes it:
+
+| What | Changed by |
+| --- | --- |
+| Record stores: `project-db/<name>.db` becomes `project-db/projects/<name>.db` | the first `ccst`, `ccp`, `ccd` or `ccr` after the installation, or `ccst upgrade` |
+| Recipient and sender of messages, mutes of `ccst doctor` for one project | the same |
+| Names in your `CLAUDE.md` files, prompts and skills | `ccst upgrade`, after you said yes to the diff |
+| Names in your global `~/.claude/CLAUDE.md` and in scheduled jobs | you; `ccst upgrade` gives each line |
+
+Records, their ids, published dumps and message folders do not change, so a machine that still has 6.x goes on sharing them.
+
+You need not close your sessions. A command that runs in an old version at that moment writes before its store moves, and is copied, or gets an error.
+
+## Steps
+
+### 1. Look at what you have
+
+```sh
+ccst --version
+ccst doctor
+ccp status
+```
+
+Check: the version is 6.0.0 or later. With an older one, follow the major versions in [CHANGELOG.md](../CHANGELOG.md) first. Solve what `ccst doctor` FAILs. `ccp status` shows no
+unattended run under way; else wait for its end or give `ccp stop project:<name>` (`ccp stop <name>` before 6.24.0).
+
+### 2. Install
+
+```sh
+uv tool upgrade claude-code-session-tools
+ccst --version
+```
+
+Check: it says 7.0.0 or later. This command moves nothing yet.
+
+### 3. See what will be done
+
+```sh
+ccst upgrade --dry-run
+```
+
+Check: below "Records and messages", no line starts with `In the way of 7.0.0`. If one does, see the table of errors. Below "Names in your
+instruction files", each change is the word `project:` or `repo:` and nothing else. Nothing was changed.
+
+If a file there is shared with another machine, that machine needs 6.24.0 or later first: an older one takes `project:<name>` for the name of a new project.
+
+### 4. Upgrade
+
+```sh
+ccst upgrade
+```
+
+It makes a backup, moves the records and messages, shows the changes of your files and asks. `y` changes them and keeps a copy of each; anything else leaves
+them. Then it lists jobs with names to correct, runs the health check, and says what is left.
+
+Check: it names the backup, and the stores that moved are as many as `ccst projects list` shows with records.
+
+### 5. Do what is left
+
+`Left to do` at the end has one line for each thing: a line of your global `CLAUDE.md`, a job (`ccsched edit <job> --command ...`), a finding of the health check.
+When you have done them:
+
+```sh
+ccst upgrade
+```
+
+Check: it ends with `Nothing.` and exit code 0. You can run it as often as you like.
+
+### 6. Later
+
+The backup is in `~/.local/share/claude/project-db/migration-backups/names-7.0.0-<time>/`, with a list of its content in `manifest.json`. Remove it when
+you have worked with 7.0.0 for some weeks. Leave the small `.db` files directly in `project-db/`: each keeps an older ccst from beginning an empty
+store there.
+
+## Go back to 6.x
+
+Go back to 6.26.1, not to an older version: it is the last one before 7.0.0, and it understands the corrected names in your files. Everything that you recorded in 7.0.0 stays.
+
+1. Dry run: `ccst names rollback`. Check: it names the number of stores.
+2. `ccst names rollback --write`. Check: it says that the records are in the form of 6.x again, and names a backup.
+3. `uv tool install claude-code-session-tools==6.26.1`. Check: `ccst --version` says 6.26.1, and `ccst pdata list --project project:<name> --group <group>` shows
+   your records.
+
+Between 2 and 3, 7.0.0 refuses the records. To go forward again instead, run `ccst upgrade`.
+
+Your files can stay as they are. If you want their old text, `ccst names rewrite --undo <time>` puts it back; do it before step 3.
+
+## Errors
+
+| Message | Cause and fix |
+| --- | --- |
+| `the records of ... have not been moved to the place that 7.0.0 uses` | Something was in the way when ccst wanted to move them. `ccst upgrade` says what |
+| `the disk has ... free and the copies need ...` | Each store is copied twice: once as the backup, once to its new place. Make room and run `ccst upgrade` again |
+| `... is ccst 6..., which cannot use the records after their move` | There is a second, older installation on your PATH. Upgrade it, or remove it |
+| `... cannot be written to now (database is locked)` | A command or session is writing. Try again in a moment |
+| `the unattended run ... is under way` | Wait for its end, or `ccp stop project:<name>` |
+| `another ccst is moving the stores now` | Two commands started at once. Try again when the first has ended |
+| `... is damaged` | SQLite cannot read the store. Move the file out of the folder and keep it, run `ccst upgrade`, then `ccst pdata rehydrate --project project:<name>` loads the published records. Or put a good copy in its place |
+| `could not be checked: ...` | The file is no store, or you may not read it. Look at it; move a file that is no store out of the folder |
+| `has to move to ..., which exists and holds something else` | Two different stores for one project. Look at both, move the wrong one out of the folder, and run `ccst upgrade` |
+| `... differ only in case: the store ... has no folder of its own spelling` | Rename the folder as the message says |
+| `... cannot be read, so it is not certain which names are projects` | A root is not there or closed. Mount its drive, give access to it, or correct the variable |
+| `does not hold the same as ...` | The copy was not equal, so it was not used. The records stay where they were. Check the disk, then `ccst upgrade` |
+| `The records were not all moved` | A run stopped after its backup. What moved can be used. `ccst upgrade` goes on with the rest |
+| `has format 3, not 4. It moves as it is` | A store from before 4.0.0. After the move follow [the runbook for its ids](pdata-uuid-migration-runbook.md) |
+| `its records were moved to ..., and that file is not there` | Somebody removed or moved the file. Put it back, or the newest copy from `migration-backups` |
+| `records are in two places` | An older ccst, or a backup that was put back, made a store in the old place again. Look at both files and move the wrong one away |
+| `... is gone. It kept an older ccst from ...` | The small file in the old place was removed. `ccst upgrade` makes it again |
+| `Your files were not changed: ...` | The sentence says what has to come first |
+| `message(s) do not say which kind of recipient they are for` | The name is a project and a repo, or neither. They stay; `ccmsg list` shows them |
+| A scheduled job is suspended | Its command failed while the records waited. When `ccst upgrade` is done: `ccsched list`, then `ccsched enable <job>` |
+| From an older ccst: `records.id is declared 'MOVED TO CCST 7'` or `these records moved to ... and need ccst 7` | That program is from before the upgrade. Nothing was lost or written. Use the new version, or go back as above |
+| From an older ccmsg: `this ccmsg is older than the message store` | The same. The message was not sent |
+
+## For developers: rehearse it
+
+`python3 scripts/rehearse_upgrade.py` installs 6.14.1 in a temporary folder, makes data, upgrades it to this checkout, compares everything, and runs 6.14.1 against the
+result. It uses nothing outside that folder. Check: the last line is `every check passed`. `tests/test_rehearse_upgrade.py` runs it with the other tests.

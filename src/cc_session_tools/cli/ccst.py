@@ -29,6 +29,10 @@ Current subcommands:
   names check                    Read-only: what stands in the way of names with their kind
                                  (project:NAME, repo:NAME) in stores, messages, mutes, jobs and
                                  instruction files. Exit 0 when nothing does, 1 otherwise.
+  names migrate | rollback       Move the records and messages of 6.x to the form of 7.0.0, or back.
+                                 Dry run unless --write.
+  upgrade                        Everything after an upgrade from 6.x, in the safe order, and what is left
+                                 to do. Asks before it changes your files. Safe to run again.
   names rewrite [FILE...]        Put project: or repo: before bare names in the commands of your
                                  instruction files. Dry run unless --write; --undo TIME restores.
   telemetry trim                 Trim telemetry.db by size / age (see ccst telemetry trim --help).

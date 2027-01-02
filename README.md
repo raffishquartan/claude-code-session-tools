@@ -1340,7 +1340,8 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
-| `names`              | `check`: what still has names without their kind; `rewrite`: qualify the names in your instruction files |
+| `upgrade`            | finish an upgrade: records, messages, names in your files, jobs, health check (`--dry-run`) |
+| `names`              | `check`: what still has names without their kind; `rewrite`: qualify the names in your instruction files; `migrate`, `rollback`: the records of 6.x |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
@@ -1405,6 +1406,7 @@ requests to mirror a project (`mirror_requests`): they are forgotten after an ho
    would change.
 3. Write: `ccst names rewrite --write`. Check: it prints `changed:` for each file and the command that takes it back, and `ccst names rewrite` then says
    `No file to change.` It never commits: see `git diff` in your repositories.
+   It refuses while your records wait for `ccst upgrade`, or while a `ccst` older than 6.24.0 is on your PATH.
 4. Change by hand what it lists under `Not changed` and `To change by hand`. It never edits your global `~/.claude/CLAUDE.md`, the files that one imports, or
    copies of them. Check: `ccst names check` lists no instruction file any more.
 5. To go back: `ccst names rewrite --undo <time>`, with the time that step 3 printed. Check: it prints `put back:` for each file.
@@ -1436,6 +1438,8 @@ prose, or a file in a folder of evidence, correspondence, meeting notes, session
 | `could not be checked: its last changes are still in the -wal file` | Run any `ccst pdata` command on that project once, then check again |
 | `... differ only in case: the store ... has no folder of its own spelling` | Rename the folder as the message says |
 | `has to move to ..., which exists` | A file is where 7.0.0 puts the store. Look at it and move it away |
+| `nothing was changed: the records and messages are not in the form of 7.0.0 yet` | `ccst upgrade` first |
+| `nothing was changed: ... is ccst ..., which takes project:<name> for ...` | An older `ccst` is on your PATH. Upgrade or remove it |
 | `names:stale-texts` WARN in `ccst doctor` | An instruction file has bare names: step 2 |
 | `names:no-folder` WARN in `ccst doctor` | A project has records and no folder. They stay usable. If that is right: `ccst doctor --mute names:no-folder --project project:<name>` |
 | `names:case` WARN in `ccst doctor` | Two names differ only in case. Rename one if you confuse them |
@@ -1535,10 +1539,12 @@ when a new model ships, so the skill records the models it was written for.
   | `ccst doctor --unmute git:commit-hooks --repo repo:project-alpha` | nothing: removes that mute |
 
   `--repo` works with `git:commit-hooks`. `--project` works with `names:no-folder`, `pdata-fixed-limit`, `pdata-init:pending`,
-  `pdata:projects-root`, `pdata-verify`, `pm:records` and `migration-to-4.0.0:pdata-uuid`.
+  `pdata:projects-root`, `pdata-verify`, `pm:records`, `migration-to-4.0.0:pdata-uuid` and `migration-to-7.0.0:names`.
 - **Upgrading**: `uv tool upgrade claude-code-session-tools` (or `pip install -U claude-code-session-tools`).
   The next `ccst` command notices the new version and re-runs the install itself. Run
   `ccst install-everything` (dry run) any time to preview what it would change.
+- **From 6.x to 7.0.0**: after the installation run `ccst upgrade`. It moves your records and messages, shows the names to correct in your files and asks before it
+  changes them, and says what is left. [Upgrade from 6.x to 7.0.0](docs/upgrade-to-7.0.0.md) has the steps, the way back and the errors.
 - **Data migrations**: a major version that changes on-disk data ships a `ccst doctor` FAIL
   and a one-shot `ccst migrate ...` command, and a SessionStart hook surfaces it. See
   [CHANGELOG.md](CHANGELOG.md) before a major upgrade.

@@ -15,7 +15,7 @@ Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_
 
 | What | Where |
 |---|---|
-| A project's database | `~/.local/share/claude/project-db/projects/<project>.db` (before 7.0.0, and for 3.x: without `projects/`) |
+| A project's database | `~/.local/share/claude/project-db/projects/<project>.db` (before 7.0.0, and for 3.x: without `projects/`; `ccst upgrade` moves it) |
 | Pre-migration backups | `~/.local/share/claude/project-db/migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db` |
 | Format 3 dump (3.x, frozen after migration) | `~/cc/<project>/.pdata-db-dump/latest.sql` |
 | Format 4 dump (4.0.0) | `~/cc/<project>/.pdata-db-dump/v4/latest.sql` |
