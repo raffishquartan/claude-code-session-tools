@@ -1,6 +1,7 @@
 """What a user meets after the upgrade to 7.0.0: commands move the records or refuse, hooks never move them, and `ccst upgrade` does the rest."""
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import sqlite3
@@ -15,6 +16,12 @@ from cc_session_tools.lib import install_sync, names_migration, names_rewrite
 from cc_session_tools.lib.doctor import NAMES_MIGRATION_CHECK, Status, check_names_migration
 from cc_session_tools.lib.pdata import service as records, store
 from cc_session_tools.lib.refs import Ref
+from cc_session_tools.lib.scheduler import worker
+from cc_session_tools.lib.scheduler.bundled_jobs import BUNDLED_CCSCHED_JOBS, BundledJob
+from cc_session_tools.lib.scheduler.digest import Outcome
+from cc_session_tools.lib.scheduler.jobspec import validate_job_fields
+from cc_session_tools.lib.scheduler.ledger import LedgerEvent
+from cc_session_tools.lib.scheduler.runner import RunOutcome
 from hooks import pdata_sync, pending_migration, pm_due_digest, pm_task_redirect
 
 ALPHA, CHARLIE = Ref("project", "project-alpha"), Ref("project", "project-charlie")
@@ -85,7 +92,7 @@ def test_the_first_command_after_the_upgrade_moves_the_records_and_then_runs(hom
 ])
 def test_a_command_is_refused_while_the_records_wait(home: Path, run: Run, command: tuple[str, ...]) -> None:  # noqa: F811
     code, _, err = run(*command)
-    assert code == 2 and "project:project-alpha" in err and "Run: ccst upgrade" in err
+    assert code == ccst.RECORDS_WAIT and "project:project-alpha" in err and "Run: ccst upgrade" in err
     assert not _moved() and not store.is_marker(store.old_place(ALPHA))
 
 
@@ -99,8 +106,28 @@ def test_a_command_for_all_projects_leaves_out_what_waits_and_says_so(home: Path
     conn.execute("CREATE TABLE records (id TEXT PRIMARY KEY)")
     conn.close()
     code, out, err = run(*command)
-    assert code == 1 and "project:project-charlie" in err and "ccst upgrade" in err
+    assert code == ccst.RECORDS_WAIT and "project:project-charlie" in err and "ccst upgrade" in err
     assert run(*LIST)[0] == 0
+
+
+JOBS = [job for job in BUNDLED_CCSCHED_JOBS if job.command[:2] == ("ccst", "pdata")]
+
+
+@pytest.mark.parametrize("job", JOBS, ids=lambda job: job.job_id)
+@pytest.mark.parametrize("some_moved", [False, True])
+def test_a_job_that_could_not_do_its_work_is_reported_as_failed(home: Path, run: Run, job: BundledJob, some_moved: bool) -> None:  # noqa: F811
+    if some_moved:
+        names_migration.migrate()
+        (home / "cc" / "project-charlie").mkdir()
+        names_migration._record([], remove=lambda name: True)
+        _store("project-charlie")
+    spec = validate_job_fields(**{key: value for key, value in dataclasses.asdict(job).items() if key != "replaces_scripts"} | {"command": list(job.command), "enabled": True})
+    code, out, err = run(*job.command[1:])
+    pushed: list[tuple[object, ...]] = []
+    found = worker.classify_outcome(
+        spec, RunOutcome(exit_code=code, stdout=out, stderr=err, duration_ms=1, timed_out=False), notify_push=lambda *given: pushed.append(given),
+    )
+    assert found.event is LedgerEvent.FAIL and "ccst upgrade" in str(found.detail) and pushed[0][1] is Outcome.FAILED
 
 
 def test_a_store_in_two_places_is_used_by_no_command(home: Path, run: Run) -> None:  # noqa: F811
@@ -108,7 +135,7 @@ def test_a_store_in_two_places_is_used_by_no_command(home: Path, run: Run) -> No
     names_migration._drop(store.old_place(ALPHA))
     sqlite3.connect(store.old_place(ALPHA)).execute("CREATE TABLE records (id TEXT)").connection.close()
     assert store.stored_projects() == []
-    assert run(*LIST)[0] == 2
+    assert run(*LIST)[0] == ccst.RECORDS_WAIT
 
 
 def test_commands_without_records_run_while_they_wait(home: Path, run: Run) -> None:  # noqa: F811
@@ -208,7 +235,7 @@ def test_the_way_back_by_command(home: Path, run: Run) -> None:  # noqa: F811
     code, out, _ = run("names", "rollback", "--write")
     assert code == 0 and "6.26.1" in out and not _moved()
     code, _, err = run(*LIST)
-    assert code == 2 and "`ccst names rollback` put them there" in err
+    assert code == ccst.RECORDS_WAIT and "`ccst names rollback` put them there" in err
 
 
 def test_what_stops_the_migration_is_said(home: Path, run: Run) -> None:  # noqa: F811

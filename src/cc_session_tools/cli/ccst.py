@@ -1847,30 +1847,25 @@ def _find_project_records(args: argparse.Namespace, program: str) -> bool:
     return True
 
 
-def _records_wait(args: argparse.Namespace, program: str) -> bool:
-    """Whether the records that the command is for have yet to move to the place of 7.0.0. The reason is then on stderr."""
-    from cc_session_tools.lib import names_migration
-
-    reason = names_migration.refusal(getattr(args, "project", None))
-    if reason is not None:
-        print(f"{program}: {reason}", file=sys.stderr)
-    return reason is not None
+RECORDS_WAIT = 4  # no job counts this as a success, unlike 1 and 2, so a job that could do nothing is reported
 
 
 def _behind_the_move(run: Callable[[argparse.Namespace], int], args: argparse.Namespace, program: str) -> int:
     """Run a command that needs records. One for a project whose records have yet to move is refused. One for all projects leaves
-    those out and does not exit 0."""
+    those out, and says so last, which is what the scheduler keeps of a job that failed."""
+    from cc_session_tools.lib import names_migration
     from cc_session_tools.lib.pdata import store
 
-    waits = _records_wait(args, program)
-    if waits and (getattr(args, "project", None) is not None or not store.stored_projects()):
-        return 2
+    waits = names_migration.refusal(getattr(args, "project", None))
     try:
-        status = run(args)
+        if waits is None or (getattr(args, "project", None) is None and store.stored_projects()):
+            status = run(args)
+            if waits is None:
+                return status
     except store.NotMoved as exc:
-        print(f"{program}: {exc}", file=sys.stderr)
-        return 2
-    return 1 if waits and status == 0 else status
+        waits = str(exc)
+    print(f"{program}: {waits}", file=sys.stderr)
+    return RECORDS_WAIT
 
 
 # ---------- pdata ----------
