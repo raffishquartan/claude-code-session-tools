@@ -12,6 +12,7 @@ Only ``sessions.db`` records that the migration ran: a mark in a store would be 
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -50,7 +51,7 @@ _MOVED = f"{_DONE}:moved:"
 
 _LOCK_WAIT_S = 10.0
 _BUSY_MS = 2000
-_BACKUPS = "migration-backups"
+_UNFINISHED = ".unfinished"  # the end of the name of a backup in the making
 _TRIGGER = "recipient_needs_kind"
 
 
@@ -254,22 +255,59 @@ def _databases() -> dict[str, Path]:
 
 
 def _back_up(files: list[Path], kind: str) -> Path:
-    """Copy *files* and the stores of messages and sessions, with a list of what each holds."""
-    base = store.project_db_dir() / _BACKUPS
+    """Copy *files* and the stores of messages and sessions, with a list of what each holds. The folder has its name only when every copy
+    was compared and is on the disk. Raises Refused when one is not equal."""
+    base = store.project_db_dir() / store.BACKUPS
     stamp = datetime.now().strftime("%Y.%m.%d-%H%M%S")
     number = 1
-    while os.path.exists(folder := base / f"{kind}-{stamp}{f'-{number}' if number > 1 else ''}"):
+    while True:
+        folder = base / f"{kind}-{stamp}{f'-{number}' if number > 1 else ''}"
+        making = folder.with_name(f"{folder.name}{_UNFINISHED}")
+        if not os.path.lexists(folder) and not os.path.lexists(making):
+            break
         number += 1
-    (folder / "stores").mkdir(parents=True, mode=0o700)
-    folder.chmod(0o700)
+    (making / "stores").mkdir(parents=True, mode=0o700)
+    making.chmod(0o700)
     listed = {}
     for name, source in [*((f"stores/{path.name}", path) for path in files), *_databases().items()]:
-        db.backup_to(source, folder / name)
-        with db.peek(folder / name) as conn:
-            held = content.read(conn)
+        held = _copy(source, making / name)
         listed[name] = {"from": str(source), "sha256": held.digest, "rows": dict(held.rows)}
-    (folder / "manifest.json").write_text(json.dumps({"version": __version__, "files": listed}, indent=2) + "\n", encoding="utf-8")
+    manifest = making / "manifest.json"
+    manifest.write_text(json.dumps({"version": __version__, "files": listed}, indent=2) + "\n", encoding="utf-8")
+    for path in (manifest, making / "stores", making):
+        _sync_to_disk(path)
+    making.rename(folder)
+    _sync_to_disk(base)
     return folder
+
+
+def _copy(source: Path, target: Path) -> content.Content:
+    """Copy the store *source* and compare. Other programs can write to it all the time, so both come from one state of it."""
+    conn = db.connect(source, readonly=True)
+    try:
+        conn.isolation_level = None
+        conn.execute("BEGIN")
+        held = content.read(conn)
+        copy = sqlite3.connect(target)
+        try:
+            conn.backup(copy)
+        finally:
+            copy.close()
+    finally:
+        conn.close()
+    _reached("copied")
+    _sync_to_disk(target)
+    with db.peek(target) as conn:
+        if content.read(conn) != held:
+            raise Refused([f"the backup {target} does not hold the same as {source}. Check the disk. No record or message was changed"])
+    return held
+
+
+def _backups() -> list[Path]:
+    """The folders that the migration and the way back made, also unfinished ones, the newest last."""
+    base = store.project_db_dir() / store.BACKUPS
+    found = [base / name for name in (os.listdir(base) if os.path.isdir(base) else []) if name.startswith("names-")]
+    return sorted(found, key=lambda path: path.stat().st_mtime)
 
 
 # ---------- messages, mutes and mirror requests ----------
@@ -407,8 +445,16 @@ def _read(path: Path) -> content.Content:
 
 
 def _sync_to_disk(path: Path) -> None:
+    """On macOS, ``fsync`` leaves the data in the cache of the drive, and another call flushes that."""
+    flush = getattr(fcntl, "F_FULLFSYNC", None)
     descriptor = os.open(path, os.O_RDONLY)
     try:
+        if flush is not None:
+            try:
+                fcntl.fcntl(descriptor, flush)
+                return
+            except OSError:
+                pass  # not every file system has it
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
@@ -464,6 +510,9 @@ def _locked(path: Path) -> Iterator[sqlite3.Connection]:
     try:
         conn.isolation_level = None
         conn.execute("PRAGMA foreign_keys=OFF")
+        # The marker must last a loss of power: without it, the old store would be there again beside the moved one.
+        conn.execute("PRAGMA synchronous=FULL")
+        conn.execute("PRAGMA fullfsync=ON")
         conn.execute("BEGIN IMMEDIATE")
         try:
             yield conn
@@ -643,7 +692,8 @@ def _record_failure() -> None:
 def lines(result: Done) -> list[str]:
     """What the run did, one line for each thing."""
     if result.nothing:
-        return ["the records and messages are in the form of 7.0.0 already."]
+        made = [path for path in _backups() if path.name.startswith("names-7.0.0-") and not path.name.endswith(_UNFINISHED)]
+        return ["the records and messages are in the form of 7.0.0 already.", *(f"Backup from before: {path}" for path in made[-1:])]
     found = []
     if result.moved:
         found.append(f"{len(result.moved)} record store(s) moved to {store.project_db_dir() / 'projects'}, each compared with its old content.")
@@ -651,7 +701,10 @@ def lines(result: Done) -> list[str]:
         found.append(f"{result.messages} message(s) got the kind of their recipient or sender.")
     if result.mutes:
         found.append(f"{result.mutes} mute(s) got the kind of their project.")
-    return [*found, f"Backup, with a list of what it holds: {result.backup}"]
+    found.append(f"Backup, with a list of what it holds: {result.backup}")
+    if others := len(_backups()) - 1:
+        found.append(f"There are {others} other backup(s) beside it, of earlier runs. They take space: remove them when you do not need them.")
+    return found
 
 
 def refusal(ref: Ref | None) -> str | None:

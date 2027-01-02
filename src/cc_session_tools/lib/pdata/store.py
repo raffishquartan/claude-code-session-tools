@@ -22,6 +22,8 @@ PROJECT_DB_DIR_ENV = "CCST_PROJECT_DB_DIR"
 
 PROJECTS_ROOT_ENV = "CCST_PROJECTS_ROOT"
 
+BACKUPS = "migration-backups"  # the folder for copies of stores, beside them
+
 MOVED_TYPE = "MOVED TO CCST"  # the start of the type of ``records.id`` in a marker
 
 
@@ -62,25 +64,32 @@ def db_path(ref: Ref) -> Path:
             raise NotMoved(ref, "its records have not been moved to the place that 7.0.0 uses. Nothing was read or changed. Run: ccst upgrade")
         if not os.path.exists(path):
             raise NotMoved(ref, missing_text(ref))
-    elif not os.path.exists(path) and _went_back():
-        raise NotMoved(
-            ref, "`ccst names rollback` put the records of this machine back where 6.x has them, so 7.0.0 begins no store: 6.x would not find it. "
-            "Install 6.26.1, or go forward again with: ccst upgrade",
-        )
+    elif not os.path.exists(path):
+        from cc_session_tools.lib import names_migration
+
+        if names_migration.rolled_back():
+            raise NotMoved(
+                ref, "`ccst names rollback` put the records of this machine back where 6.x has them, so 7.0.0 begins no store: 6.x would not find "
+                f"it. Install {names_migration.LAST_BEFORE}, or go forward again with: ccst upgrade",
+            )
     return path
 
 
-def _went_back() -> bool:
-    from cc_session_tools.lib import names_migration
-
-    return names_migration.rolled_back()
-
-
 def missing_text(project: Ref) -> str:
+    copy = _newest_copy(project)
     return (
-        f"its records were moved to {place(project)}, and that file is not there. Run: ccst upgrade. If that does not bring it back, put the newest "
-        f"copy below {project_db_dir() / 'migration-backups'} there, or remove {old_place(project)} to begin without records"
+        f"its records were moved to {place(project)}, and that file is not there. Run: ccst upgrade. If that does not bring it back, "
+        f"{f'put {copy} there' if copy else f'note that {project_db_dir() / BACKUPS} has no copy of it'}, or remove {old_place(project)} to begin "
+        "without records"
     )
+
+
+def _newest_copy(project: Ref) -> Path | None:
+    """The newest copy of the store of *project* in a backup that was finished: those have a list of what they hold."""
+    base = project_db_dir() / BACKUPS
+    folders = [base / name for name in (os.listdir(base) if os.path.isdir(base) else [])]
+    copies = [copy for folder in folders if os.path.exists(folder / "manifest.json") and os.path.exists(copy := folder / "stores" / f"{project.name}.db")]
+    return max(copies, key=lambda copy: copy.stat().st_mtime, default=None)
 
 
 def holds_marker(conn: sqlite3.Connection) -> bool:

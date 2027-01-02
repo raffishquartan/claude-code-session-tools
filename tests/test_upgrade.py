@@ -274,6 +274,7 @@ def test_the_upgrade_moves_the_records_and_changes_the_texts_when_told_to(
     assert "--undo" in out and out.rstrip().endswith("Nothing.")
     code, out = _upgrade(capsys)
     assert code == 0 and "already" in out and "No file to change" in out
+    assert str(next((store.project_db_dir() / "migration-backups").iterdir())) in out  # also when another command moved them
 
 
 @pytest.mark.parametrize(("answer", "changed"), [("y", True), ("YES", True), ("n", False), ("", False), ("maybe", False), (None, False)])

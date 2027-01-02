@@ -1,6 +1,7 @@
 """The migration to 7.0.0 moves each store once, loses no record however it ends, and can be taken back."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -25,7 +26,7 @@ from cc_session_tools.lib.refs import Ref
 
 ALPHA, CHARLIE = Ref("project", "project-alpha"), Ref("project", "project-charlie")
 SRC = Path(__file__).resolve().parents[1] / "src"
-STEPS = ["backup made", "messages changed", "messages done", "sessions done", "store locked", "store copied", "marker made", "marker kept",
+STEPS = ["copied", "backup made", "messages changed", "messages done", "sessions done", "store locked", "store copied", "marker made", "marker kept",
          "store moved", "all moved"]
 RETURN_STEPS = ["names returned", "return locked", "returned", "source marked"]
 
@@ -125,6 +126,64 @@ def test_the_backup_holds_every_store_and_says_what_is_in_it(machine: Path) -> N
     assert listed["stores/project-alpha.db"]["sha256"] == old == _digest(backup / "stores" / "project-alpha.db")
     assert listed["stores/project-alpha.db"]["rows"]["records"] == 1
     assert listed["ccmsg.db"]["rows"]["messages"] == 1
+
+
+def test_a_backup_that_is_not_equal_stops_the_run_before_anything_changes(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def lost(path: Path) -> None:
+        if path.name == "project-alpha.db":
+            conn = sqlite3.connect(path)
+            conn.execute("DELETE FROM records")
+            conn.commit()
+            conn.close()
+
+    monkeypatch.setattr(names_migration, "_reached", lambda step: lost(next((machine / "db").rglob("stores/project-alpha.db"))) if step == "copied" else None)
+    with pytest.raises(Refused, match="the backup .* does not hold the same as"):
+        names_migration.migrate()
+    for ref in (ALPHA, CHARLIE):
+        assert not store.is_marker(store.old_place(ref)) and not store.place(ref).exists()
+    assert _recipients() == [("project-alpha", "project-bravo")] and _mutes() == ["pdata-verify:project-alpha"]
+
+
+def test_the_backup_is_on_the_disk_before_anything_changes(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    flushed: list[str] = []
+    monkeypatch.setattr(names_migration, "_sync_to_disk", lambda path: flushed.append(path.name))
+    _stop_at(monkeypatch, "backup made", OSError("stop"))
+    with pytest.raises(Refused):
+        names_migration.migrate()
+    assert {"project-alpha.db", "project-charlie.db", "ccmsg.db", "sessions.db", "manifest.json", "stores", "migration-backups"} <= set(flushed)
+
+
+def test_the_cache_of_the_drive_is_flushed_too_where_that_is_possible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[int] = []
+    monkeypatch.setattr(fcntl, "F_FULLFSYNC", 51, raising=False)
+    monkeypatch.setattr(fcntl, "fcntl", lambda fd, command: asked.append(command))
+    monkeypatch.setattr(os, "fsync", lambda fd: asked.append(0))
+    names_migration._sync_to_disk(tmp_path)
+    assert asked == [51]
+
+    def refused(fd: int, command: int) -> None:
+        raise OSError("this file system cannot")
+
+    monkeypatch.setattr(fcntl, "fcntl", refused)
+    names_migration._sync_to_disk(tmp_path)
+    assert asked == [51, 0]
+
+
+def test_the_copy_to_put_back_is_the_newest_whole_one_of_the_project(machine: Path) -> None:
+    assert _killed_at("copied", "m.migrate()") == 9
+    backups = machine / "db" / "migration-backups"
+    assert [path.name.endswith(".unfinished") for path in backups.iterdir()] == [True]
+    done = names_migration.migrate()
+    assert done.backup is not None and "1 other" in names_migration.lines(done)[-1]
+    newer = backups / "names-7.0.0-2099.01.01-000000"  # a later run that had only the other store to move
+    shutil.copytree(done.backup, newer)
+    (newer / "stores" / "project-alpha.db").unlink()
+    names_migration._drop(store.place(ALPHA))
+    with pytest.raises(store.NotMoved) as caught:
+        store.db_path(ALPHA)
+    assert f"put {done.backup / 'stores' / 'project-alpha.db'} there" in str(caught.value)
+    (done.backup / "manifest.json").unlink()
+    assert "has no copy" in store.missing_text(ALPHA)
 
 
 def test_a_second_run_does_nothing(machine: Path) -> None:
