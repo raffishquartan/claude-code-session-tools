@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,108 @@ def _write_minimal_pdf(path: Path, text: str) -> None:
         f"startxref\n{xref_offset}\n%%EOF"
     ).encode("ascii")
     path.write_bytes(bytes(out))
+
+
+def _write_minimal_msg(
+    path: Path, *, subject: str, sender_name: str, sender_email: str, body: str
+) -> None:
+    """Write a minimal Outlook .msg: an OLE2 compound file holding the MAPI property streams
+    that extract-msg reads. There is no .msg writer in the standard library, and a checked-in
+    binary message could carry someone's personal data."""
+
+    def text(value: str) -> bytes:
+        return value.encode("utf-16-le")
+
+    # PidTagStoreSupportMask (0x340D0003) with STORE_UNICODE_OK: the strings are UTF-16.
+    properties = bytes(32) + struct.pack("<IIQ", 0x340D0003, 6, 0x40000)
+    _write_compound_file(path, {
+        "__properties_version1.0": properties,
+        # The named-property map: required to be present, empty as no named property is used.
+        "__nameid_version1.0": {f"__substg1.0_000{n}0102": b"" for n in (2, 3, 4)},
+        "__substg1.0_001A001F": text("IPM.Note"),
+        "__substg1.0_0037001F": text(subject),
+        "__substg1.0_0C1A001F": text(sender_name),
+        "__substg1.0_5D01001F": text(sender_email),
+        "__substg1.0_1000001F": text(body),
+    })
+
+
+def _write_compound_file(path: Path, tree: dict) -> None:
+    """Write `tree` (name -> stream bytes, or a dict for a storage) as an OLE2 compound file,
+    version 3 ([MS-CFB]). Every stream must be under 4096 bytes, so all live in the mini
+    stream, and everything must fit the 64 KiB that one FAT sector maps."""
+    end_of_chain, unused, fat_sector = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD
+    entries: list[dict] = []
+    mini = bytearray()
+    mini_fat: list[int] = []
+
+    def add(name: str, node, kind: int) -> int:
+        entry = {"name": name, "kind": kind, "right": unused, "child": unused,
+                 "start": 0, "size": 0}
+        index = len(entries)
+        entries.append(entry)
+        if isinstance(node, dict):
+            # Siblings form a search tree ordered by name length, then upper-cased name. A
+            # chain of right links is a valid (unbalanced) one.
+            previous = None
+            for child in sorted(node, key=lambda n: (len(n), n.upper())):
+                child_index = add(child, node[child], 1 if isinstance(node[child], dict) else 2)
+                if previous is None:
+                    entry["child"] = child_index
+                else:
+                    entries[previous]["right"] = child_index
+                previous = child_index
+        else:
+            assert len(node) < 4096
+            entry["size"] = len(node)
+            entry["start"] = len(mini_fat) if node else end_of_chain
+            count = (len(node) + 63) // 64
+            mini_fat.extend(len(mini_fat) + i + 1 for i in range(count))
+            if count:
+                mini_fat[-1] = end_of_chain
+            mini.extend(node.ljust(count * 64, b"\0"))
+        return index
+
+    add("Root Entry", tree, 5)
+
+    def sectors(data: bytes, fill: bytes = b"\0") -> list[bytes]:
+        return [data[i:i + 512].ljust(512, fill) for i in range(0, len(data), 512)]
+
+    directory_count = (len(entries) + 3) // 4
+    mini_fat_data = sectors(struct.pack(f"<{len(mini_fat)}I", *mini_fat), b"\xff")
+    mini_data = sectors(bytes(mini))
+    # Sector 0 is the FAT, then the directory, the mini FAT and the mini stream.
+    fat = [fat_sector]
+    for count in (directory_count, len(mini_fat_data), len(mini_data)):
+        first = len(fat)
+        fat.extend([*range(first + 1, first + count), end_of_chain])
+    assert len(fat) <= 128
+    entries[0]["start"] = 1 + directory_count + len(mini_fat_data)
+    entries[0]["size"] = len(mini)
+
+    directory = bytearray()
+    for entry in entries:
+        name = (entry["name"] + "\0").encode("utf-16-le")
+        directory += struct.pack(
+            "<64sHBBIII36xIQ", name, len(name), entry["kind"], 1,
+            unused, entry["right"], entry["child"], entry["start"], entry["size"],
+        )
+    empty = struct.pack("<68xIII48x", unused, unused, unused)
+    directory += empty * (directory_count * 4 - len(entries))
+
+    header = struct.pack(
+        "<8s16xHHHHH6xIIIIIIIII",
+        OLE_MAGIC, 0x3E, 3, 0xFFFE, 9, 6,  # versions, byte order, sector and mini sector size
+        0, 1, 1, 0, 4096,  # FAT: one sector; directory: sector 1; mini stream cutoff
+        1 + directory_count, len(mini_fat_data), end_of_chain, 0,  # mini FAT; no DIFAT
+    )
+    header += struct.pack("<109I", 0, *[unused] * 108)
+    path.write_bytes(
+        header
+        + struct.pack(f"<{len(fat)}I", *fat).ljust(512, b"\xff")
+        + bytes(directory)
+        + b"".join(mini_fat_data + mini_data)
+    )
 
 
 class EnvWithoutHelper(unittest.TestCase):
@@ -178,16 +281,23 @@ class ExtractToTextCli(unittest.TestCase):
         self.assertIn("extraction_method: email-stdlib", text)
 
     def test_msg_extracts_via_extract_msg_package(self) -> None:
-        try:
-            import extract_msg  # noqa: F401
-        except ImportError:
-            self.skipTest("extract-msg package not installed")
-        # extract-msg has no public .msg *writer*, so building a real fixture at test
-        # time isn't practical here - covered instead by the signature-sniffing test
-        # below, which exercises the same extract_msg_body() code path via a real
-        # OLE2-signed file. A dedicated .msg fixture is exactly the checked-in-binary
-        # case the sibling extract-pptx tests avoid; skip rather than check one in.
-        self.skipTest("no .msg writer available to build a fixture at test time")
+        src = self.tmp / "message.msg"
+        _write_minimal_msg(
+            src,
+            subject="Test subject",
+            sender_name="Example Sender",
+            sender_email="someone@example.com",
+            body="This is the message body.",
+        )
+        out_dir = self.tmp / "out"
+        result = _run(str(src), "--out-dir", str(out_dir))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = _out_md_for(out_dir, src).read_text()
+        self.assertIn("**From:** Example Sender <someone@example.com>\n", text)
+        self.assertIn("**Subject:** Test subject\n", text)
+        self.assertIn("This is the message body.", text)
+        self.assertIn("extraction_method: extract-msg\n", text)
+        self.assertIn("extraction_status: ok\n", text)
 
     # ---------- pdf / xlsx ----------
 

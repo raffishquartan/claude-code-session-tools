@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json as json_mod
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -42,14 +44,15 @@ def force_grep_path(monkeypatch):
 
 
 @pytest.fixture
-def force_rg_path(monkeypatch):
-    """Make shutil.which("rg") return a real rg binary if installed; skip
-    the test otherwise so we don't run rg-specific assertions on a host
-    where rg isn't available."""
-    import shutil as _shutil
-    rg = _shutil.which("rg")
-    if not rg:
-        pytest.skip("rg (ripgrep) not installed; skipping rg-path test")
+def force_rg_path():
+    """Skip the test where rg isn't installed, so rg-path assertions don't run
+    without it. CI installs rg, so there its absence is a failure: a skip would
+    hide that the rg path is no longer tested."""
+    if shutil.which("rg"):
+        return
+    if os.environ.get("CI"):
+        pytest.fail("rg (ripgrep) is not installed, and CI must run the rg-path tests")
+    pytest.skip("rg (ripgrep) not installed; skipping rg-path test")
 
 
 def _make_session(repos: Path, project: str, basename: str, *, contents: str | None = None) -> Path:
