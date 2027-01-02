@@ -11,6 +11,8 @@ What changes, and who changes it:
 | Recipient and sender of messages, mutes of `ccst doctor` for one project | the same |
 | Names in your `CLAUDE.md` files, prompts and skills | `ccst upgrade`, after you said yes to the diff |
 | Names in your global `~/.claude/CLAUDE.md` and in scheduled jobs | you; `ccst upgrade` gives each line |
+| Task lists of Claude Code: `~/.claude/tasks/<name>` becomes `project--<name>` or `repo--<name>` there | the next `ccd` or `ccr` in that folder, when no session is open there |
+| A task list that a project and a repo of one name shared | you; `ccst upgrade` gives the command for each of the two |
 
 Records, their ids, published dumps and message folders do not change, so a machine that still has 6.x goes on sharing them.
 
@@ -63,7 +65,7 @@ ccst upgrade
 ```
 
 It makes a backup, moves the records and messages, shows the changes of your files and asks. `y` changes them and keeps a copy of each; anything else leaves
-them. Then it lists jobs with names to correct, runs the health check, and says what is left.
+them. Then it lists jobs with names to correct and the task lists that will move, runs the health check, and says what is left.
 
 Check: it names the backup, and the stores that moved are as many as `ccst projects list` shows with records. When another command moved them before, it
 says `in the form of 7.0.0 already` and names the backup of that run.
@@ -86,18 +88,25 @@ ccst upgrade
 Check: it ends with `Nothing.` and exit code 0. A FAIL of `ccst doctor` counts as left to do too, also one that has nothing to do with the upgrade. You can run it as often as you like. Names that are perhaps in no command, for example in a
 comment, are shown and do not count as left to do.
 
-### 6. Later
+### 6. Start your sessions again
+
+An open session keeps the task list that it began with, and a second one beside it gets the same. So close the sessions of a project once, then start with `ccd` or
+`ccr`. Check: it prints `the task list of project:<name> is now ...` with the place of a copy, and the session still lists its tasks. Later,
+`ccst upgrade` says below "Task lists" which ones have yet to move; they do not count as left to do.
+
+### 7. Later
 
 The backup is in `~/.local/share/claude/project-db/migration-backups/names-7.0.0-<time>/`, with a list of its content in `manifest.json`. A run that was
 interrupted leaves one of its own, whose name ends with `.unfinished` when it was not complete; `ccst upgrade` says how many there are. Nothing removes them. Remove them when
-you have worked with 7.0.0 for some weeks. Leave the small `.db` files directly in `project-db/`: each keeps an older ccst from beginning an empty
+you have worked with 7.0.0 for some weeks. The copies of task lists are beside it, in `task-lists/`. Leave the small `.db` files directly in `project-db/`: each keeps an older ccst from beginning an empty
 store there.
 
 ## Go back to 6.x
 
 Go back to 6.26.1, not to an older version: it is the last one before 7.0.0, and it understands the corrected names in your files. Everything that you recorded in 7.0.0 stays.
 
-1. Dry run: `ccst names rollback`. Check: it names the number of stores.
+1. Close your sessions: a task list stays while a session is open in its folder. Dry run: `ccst names rollback`. Check: it names the number of stores and
+   task lists. A line that starts with `Note:` names a list that stays, and why.
 2. `ccst names rollback --write`. Check: it says that the records are in the form of 6.x again, and names a backup.
 3. Install 6.26.1 from your clone of the repository. It is on no package index. `<clone>` is the full path of the clone, which starts with `/`, and the clone must have the
    tag: the first command prints `v6.26.1`, or nothing when it does not. Look at that before step 2.
@@ -144,6 +153,10 @@ Your files can stay as they are. If you want their old text, `ccst names rewrite
 | `messages do not have the kind of their recipient` | The first run was in a session without `CLAUDE_SESSION_TOOLS_PROJ_ROOT` or `CLAUDE_SESSION_TOOLS_REPO_ROOT`. `ccst upgrade` in a terminal where they are set |
 | `pdata-sync-hourly` or `pdata-verify-all` FAILED with `ccst upgrade` in its text | The job could do nothing, or not all, because records wait (exit 4). `ccst upgrade` |
 | A scheduled job is suspended | Its command failed while the records waited. When `ccst upgrade` is done: `ccsched list`, then `ccsched enable <job>` |
+| `... had one task list, .... Say whose it is` | Two folders had the same list in 6.x. Close the sessions of both, then give the command for the owner. The other one begins a list of its own |
+| `... both hold a task list of ...` | An older `ccd`, or a session that was still open, made the old list again. Sessions use the one with the kind. Look at both, add what is missing in a session, and move the old one away |
+| `the task list of ... keeps its old name for now: ...` | The copy or the move failed for the reason given. The session has its tasks. The next start tries again |
+| `the task list ... stays: ...` (`ccst names rollback`) | The reason is in the line. Close the session it names and give the command again, or rename the folder below `~/.claude/tasks` yourself |
 | From an older ccst: `records.id is declared 'MOVED TO CCST 7'` or `these records moved to ... and need ccst 7` | That program is from before the upgrade. Nothing was lost or written. Use the new version, or go back as above |
 | From an older ccmsg: `this ccmsg is older than the message store` | The same. The message was not sent |
 

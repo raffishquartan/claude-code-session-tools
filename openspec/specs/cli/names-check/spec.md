@@ -92,3 +92,10 @@ When a configured root cannot be read, all three SHALL say that they could not b
 #### Scenario: Stale text
 - **WHEN** a project's `CLAUDE.md` has a bare name in a command on line 3
 - **THEN** `names:stale-texts` is a WARN that has the path followed by `:3`
+
+### Requirement: Task lists
+The check SHALL name each task list that several projects or repos used, and each that exists under its old and its new name, as worth knowing and not as a problem.
+
+#### Scenario: A project and a repo
+- **WHEN** `project-bravo` is a project and a repo and there is a task list `project-bravo`
+- **THEN** the check names both owners and the list, and exits 0

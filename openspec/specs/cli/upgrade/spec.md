@@ -53,7 +53,7 @@ SHALL be delivered as before.
 - **THEN** the session is told `ccst upgrade`, nothing is moved, and nothing is published or loaded
 
 ### Requirement: `ccst upgrade` does what is left, in the safe order
-`ccst upgrade` SHALL do in this order: the migration; the names in the user's instruction files; the jobs with bare names; the health check. It SHALL end with the
+`ccst upgrade` SHALL do in this order: the migration; the names in the user's instruction files; the jobs with bare names; the task lists; the health check. It SHALL end with the
 list of what is left, exit 1 while something is, and be safe to run again. A step that fails SHALL NOT hide the later ones.
 A name that is perhaps in no command SHALL be shown and not count as left. When the records moved before, the
 backup of that run SHALL be named.
@@ -92,3 +92,15 @@ messages without the kind of their recipient, each with what to do.
 #### Scenario: An older version wrote again
 - **WHEN** a store is in the old place after the migration
 - **THEN** doctor FAILs, names both files, and no command uses either
+
+### Requirement: The upgrade tells what happens to the task lists
+`ccst upgrade` SHALL move no task list. It SHALL name the projects and repos whose list moves at their next `ccd` or `ccr`, which does not count as left. A list that
+several of them used, and a list that exists under both names, SHALL count as left, with the paths and what to do.
+
+#### Scenario: A list that will move
+- **WHEN** only the project `project-alpha` used the list `project-alpha`
+- **THEN** it is named, and the exit code is not 1 because of it
+
+#### Scenario: A shared list
+- **WHEN** the user gives the printed command for one of the two owners and runs `ccst upgrade` again
+- **THEN** nothing is left for that list, and the other owner begins a list of its own

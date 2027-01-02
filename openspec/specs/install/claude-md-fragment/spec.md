@@ -24,7 +24,7 @@ task tracking beyond the current session isn't possible).
 #### Scenario: Fragment states the actual persistence scope
 - **WHEN** the task-tracking section describes how far a task persists
 - **THEN** it states that persistence is scoped by `CLAUDE_CODE_TASK_LIST_ID` - which `ccd`/`ccr`
-  set from the project directory's name (`lib/tasklist.id_for_project`) - so sessions in the same
+  set from the project directory's name (`lib/tasklist.py`, which adds its kind) - so sessions in the same
   project share a task list and sessions in different projects do not, rather than describing
   persistence as either purely per-session or unconditionally global
 

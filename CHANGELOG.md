@@ -27,13 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `alpha (kind not recorded)`. A `ccmsg` of an earlier release can no longer send to a name.
 - **Mutes of one result of `ccst doctor` have the kind in their name**: `pm:records:project:alpha` instead of `pm:records:alpha`. Existing ones are
   changed for you. Mutes made with `--project` or `--repo` are as before.
+- **The task list of Claude Code that `ccd` and `ccr` set is `project--<name>` or `repo--<name>`**, so that a project and a repo of one name no longer share one. Your
+  lists get the new name, after a copy, at the next `ccd` or `ccr` in their folder when no session is open there. An older `ccd` begins an empty list. `ccst upgrade`
+  names a list that two folders shared: only you know whose it is. A script that sets `CLAUDE_CODE_TASK_LIST_ID` itself needs the new id: `ccd --dry-run <tag>` shows it.
 - `claude-code-usage query --project` counts one folder. Sessions of a folder of that name in another place are in no `--project` query any more.
 
 ### Added
 
 - `ccst upgrade`, with `--dry-run` and `--write-texts`. It can be run again at any time and goes on where something is left.
-- `ccst names migrate` moves only the records and messages. `ccst names rollback` puts them back for 6.26.1, with everything recorded since. Both are dry runs
-  without `--write`.
+- `ccst names migrate` moves only the records and messages. `ccst names rollback` puts them and the task lists back for 6.26.1, with everything recorded since.
+  Both are dry runs without `--write`.
 - `ccst doctor` FAILs for records and messages that are not in the form of 7.0.0 (`migration-to-7.0.0:names`), and a new session is told.
 
 ### Changed

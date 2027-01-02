@@ -305,6 +305,11 @@ transcripts that have no `cc-sessions/` directory.
 ccr login-bug
 ```
 
+Both give the sessions of one folder one task list of Claude Code, which lasts beyond a session: `project--<name>` or `repo--<name>` in `~/.claude/tasks`, with a
+short code at the end when the name has other characters than letters, digits and dashes. `ccd --dry-run <tag>` shows it as `task_list_id`. A list from before
+7.0.0 gets this name at the first start with no other session open in the folder, and a copy is kept in
+`~/.local/share/claude/project-db/migration-backups/task-lists/`.
+
 **`ccs`** (and `ccl`, its shell-function wrapper) lists and searches sessions:
 
 ```sh
@@ -1389,7 +1394,7 @@ name. `ccst projects list` shows them all.
 Commands refuse a name without `project:` or `repo:`, also when your own instruction files give it to a session. Two commands help:
 
 - `ccst names check` lists what is in the way of names with their kind. It changes nothing. It looks at the record stores, the free space, messages, mutes,
-  scheduled jobs and instruction files.
+  scheduled jobs, task lists and instruction files.
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your instruction files: the `CLAUDE.md` files of your roots,
   projects and repos (three folders deep), their `prompts/*.md` and skills, and your own skills. Give files to look at those only.
 
