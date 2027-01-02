@@ -2,7 +2,7 @@
 
 ## Purpose
 Tell the user, without changing anything, what stands in the way of 7.0.0, which refuses names without their kind: in record stores, free space,
-messages, mutes, scheduled jobs and instruction files. `ccst doctor` and the later migration use the same findings.
+messages, mutes, scheduled jobs and instruction files. `ccst doctor` and the migration use the same findings.
 
 ## Requirements
 
@@ -23,13 +23,18 @@ and what is only worth knowing, SHALL be listed apart and not count.
 - **THEN** the exit code is 0
 
 ### Requirement: Stores
-For each record store the check SHALL report its size, and a problem when it cannot be opened, is not format 4, has an unfinished migration, fails SQLite's
-`quick_check`, has a name that no command takes, has a folder whose name differs only in case, or when its place in 7.0.0 is taken. A store without a folder, and a name that a repo has too, SHALL be
-told without being a problem. Less free space than two copies of all stores need SHALL be a problem.
+For each record store that has yet to move the check SHALL report its size, and a problem when it cannot be opened, fails SQLite's `quick_check`, has a name that no
+command takes, has a folder whose name differs only in case, or when something else is in its place in 7.0.0. A store without a folder, a name that a repo has
+too, and a store of an old format or with an unfinished change of format, which moves as it is, SHALL be told without being a problem. Less free space than two
+copies of all stores need SHALL be a problem.
 
 #### Scenario: Store and folder differ in case
 - **WHEN** the store is `project-alpha.db` and the only folder is `Project-Alpha`
 - **THEN** the check names both spellings and exits 1
+
+#### Scenario: Store of format 3
+- **WHEN** a store has integer record ids and nothing else is in the way
+- **THEN** the check names `ccst pdata migrate-uuid` for it and exits 0
 
 ### Requirement: Messages and mutes
 The check SHALL count the messages and mutes that the migration will qualify. It SHALL name how many messages have a recipient whose kind is not

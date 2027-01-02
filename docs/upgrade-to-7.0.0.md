@@ -27,7 +27,7 @@ ccp status
 ```
 
 Check: the version is 6.0.0 or later. With an older one, follow the major versions in [CHANGELOG.md](../CHANGELOG.md) first. Solve what `ccst doctor` FAILs. `ccp status` shows no
-unattended run under way; else wait for its end or give `ccp stop project:<name>` (`ccp stop <name>` before 6.24.0).
+unattended run under way; else wait for its end or give `ccp stop project:<name>` (before 6.24.0: the name without `project:`).
 
 ### 2. Install
 
