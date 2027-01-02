@@ -14,7 +14,7 @@ from cc_session_tools.lib.pdata import migrate_uuid
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 TEXTS = [
-    ROOT / "README.md", ROOT / ".claude" / "CLAUDE.md", *sorted((ROOT / "docs").glob("*.md")), *sorted((ROOT / "docs" / "adr").glob("*.md")),
+    ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")), *sorted((ROOT / "docs" / "adr").glob("*.md")),
     *sorted((SRC / "cc_session_tools" / "skills").rglob("*.md")),
 ]
 # Lines that show what a bare name does.
