@@ -5,6 +5,7 @@ A's service.py — this module owns no SQL of its own.
 from __future__ import annotations
 
 import csv
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -400,11 +401,11 @@ def _pending_adoption(*, project: str, project_root: Path) -> dump.DumpInfo | No
     neither one in the format 4 location whose header says otherwise, nor a format 3 dump with
     no format 4 dump beside it (another machine has not migrated this project yet)."""
     latest_path = dump.latest_path(project_root)
-    if not latest_path.exists():
+    if not os.path.exists(latest_path):
         legacy_path = dump.latest_path(
             project_root, pdata_format=formats.PDATA_FORMAT_INTEGER_IDS,
         )
-        if legacy_path.exists() and not _live_already_locally_migrated(project):
+        if os.path.exists(legacy_path) and not _live_already_locally_migrated(project):
             raise ValueError(_format_mismatch_refusal(project, formats.PDATA_FORMAT_INTEGER_IDS))
         return None
     info = dump.read_latest(project_root)

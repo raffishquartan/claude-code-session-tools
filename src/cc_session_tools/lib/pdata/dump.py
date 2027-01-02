@@ -8,6 +8,7 @@ unordered per-table fetch."""
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -151,8 +152,8 @@ def only_format3_published(project_root: Path) -> bool:
     one: its data still lives in format 3, so a database must not be created from nothing
     (formats.AwaitingMigrationError)."""
     return (
-        latest_path(project_root, pdata_format=formats.PDATA_FORMAT_INTEGER_IDS).exists()
-        and not latest_path(project_root).exists()
+        os.path.exists(latest_path(project_root, pdata_format=formats.PDATA_FORMAT_INTEGER_IDS))
+        and not os.path.exists(latest_path(project_root))
     )
 
 
@@ -227,7 +228,7 @@ def write_latest(
     archive_dir.mkdir(parents=True, exist_ok=True)
 
     latest = directory / "latest.sql"
-    if latest.exists():
+    if os.path.exists(latest):
         shutil.copy2(latest, _unique_archive_path(archive_dir))
         _prune_archive(archive_dir)
 
@@ -268,12 +269,12 @@ def read_latest(
     directory = dump_dir(project_root, pdata_format=pdata_format)
     latest = directory / "latest.sql"
     checksum_file = directory / "latest.sha256"
-    if not latest.exists() or not checksum_file.exists():
+    if not os.path.exists(latest) or not os.path.exists(checksum_file):
         # `present` keys off latest.sql alone, not the pair: a latest.sql with a missing
         # latest.sha256 is exactly write_latest()'s documented interrupted-publish case - a dump
         # that exists and cannot be trusted, not a project that has never published one.
         return DumpInfo(
-            checksum_valid=False, machine_id=None, vector={}, present=latest.exists(),
+            checksum_valid=False, machine_id=None, vector={}, present=os.path.exists(latest),
         )
     text = latest.read_text()
     actual = hashlib.sha256(text.encode()).hexdigest()

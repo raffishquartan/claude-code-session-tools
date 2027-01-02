@@ -142,7 +142,7 @@ def places() -> list[Place]:
         found.append(Place(ref, folder, ref.kind == "project" and stores.pop(unicodedata.normalize("NFC", ref.name), None) is not None))
     for name in stores.values():
         folder = store.project_root(name)
-        found.append(Place(Ref("project", name), folder if folder.is_dir() else None, True))
+        found.append(Place(Ref("project", name), folder if os.path.isdir(folder) else None, True))
     return sorted(found, key=lambda place: str(place.ref))
 
 
@@ -160,6 +160,12 @@ def closed_roots(*kinds: Kind) -> list[Path]:
 
 def _closed_text(closed: list[Path]) -> str:
     return f"{' and '.join(str(root) for root in closed)} cannot be read"
+
+
+def cannot_read(kind: Kind) -> str | None:
+    """That a root of *kind* cannot be read, or None when all can."""
+    closed = closed_roots(kind)
+    return _closed_text(closed) if closed else None
 
 
 def all_refs(bases_of: Callable[[Kind], list[Path]] = _bases) -> dict[Ref, Path]:
@@ -206,6 +212,14 @@ def with_folder(name: str) -> list[Ref]:
 def near(name: str) -> str:
     """The refs that *name* may have meant, as the end of a sentence."""
     return _suggestions(name, (place.ref for place in places()))
+
+
+def unknown_project(name: str) -> str | None:
+    """Why no project is spelled *name*, or None when one is. For a valid plain name."""
+    if name in _stores() or any(name in roots.child_folders(root) for root in store.project_folders_roots()):
+        return None
+    closed = cannot_read("project")
+    return f"cannot find a project named {name!r}: {closed}" if closed else f"there is no project named {name!r}"
 
 
 def exists(ref: Ref) -> bool:
@@ -281,6 +295,8 @@ def _qualified_record_name(ref: Ref, *, starts_project: bool, makes_folder: bool
     if ref.kind == "repo":
         raise RepoHasNoRecords(existing(str(ref)))
     folder = _exact("project", ref.name)
+    if starts_project and folder is None and (problem := cannot_read("project")):
+        raise BadName(f"cannot start {ref}: {problem}. Nothing was made")
     stores = _stores()
     spelled = folder.name if folder else next((name for name in stores if roots.same_name(name, ref.name)), None)
     repo = _exact("repo", ref.name)
@@ -294,6 +310,7 @@ def _qualified_record_name(ref: Ref, *, starts_project: bool, makes_folder: bool
         return ref.name if _opens(ref.name) else spelled
     names = [*(r.name for r in all_refs() if r.kind == "project"), *stores]
     other_case = [Ref("project", name) for name in names if _name_problem(name) is None and name.casefold() == ref.name.casefold()]
+    # Starting a project may make one that differs only in case, as with a bare name, where that is another folder.
     if other_case and (not starts_project or _opens(ref.name)):
         raise BadName(f"there is no {ref}" + _suggestions(ref.name, other_case))
     if starts_project:

@@ -1,6 +1,7 @@
 """Tags from records and files to workstreams, and the view of everything on one workstream."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -99,7 +100,7 @@ def _files_under(project: str, folder: str) -> list[str]:
         return []
     root = project_root(project).resolve()
     base = root.joinpath(*parts)
-    if not base.is_dir() or not base.resolve().is_relative_to(root):
+    if not os.path.isdir(base) or not base.resolve().is_relative_to(root):
         return []
     return sorted(
         p.relative_to(root).as_posix() for p in base.rglob("*")

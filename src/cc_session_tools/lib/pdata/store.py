@@ -70,7 +70,10 @@ def project_folders_roots() -> list[Path]:
 def project_root(project: str) -> Path:
     """The project's source-tree root: the first of project_folders_roots() that holds the
     project, else its place in the preferred one. Never creates the directory, unlike
-    init_paths.resolve_project_root()."""
+    init_paths.resolve_project_root().
+
+    A root that cannot be read holds nothing here. ``os.path`` tells that in every Python version: before 3.14, ``Path.is_dir()``
+    and ``Path.exists()`` raise PermissionError below such a folder. Every check of a path in a project folder needs this."""
     validate_project_name(project)
     candidates = [root / project for root in project_folders_roots()]
-    return next((c for c in candidates if c.is_dir()), candidates[0])
+    return next((c for c in candidates if os.path.isdir(c)), candidates[0])

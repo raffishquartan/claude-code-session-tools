@@ -9,6 +9,7 @@ exactly the way `ccst pdata init --write` does.
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -179,7 +180,7 @@ def dry_run(*, project: str, project_root: Path, folder: str, strategy: str) -> 
         raise ValueError(f"unknown strategy {strategy!r} - must be one of {sorted(_STRATEGIES)}")
     _validate_relative_folder(folder)
     folder_path = project_root / folder
-    if not folder_path.is_dir():
+    if not os.path.isdir(folder_path):
         raise FileNotFoundError(f"no such folder to reorganize: {folder_path}")
 
     entries = sorted(p for p in folder_path.iterdir() if p.is_file())

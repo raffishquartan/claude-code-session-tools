@@ -17,11 +17,13 @@ functions are called.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from cc_session_tools.lib import projects
 from cc_session_tools.lib.pdata import formats, importers, init_paths, manifest, repository, store
 
 # {record_id_type} is records.id's own type (formats.record_id_sql_type), so the watermark matches
@@ -115,7 +117,7 @@ def _check_manifest_missing_with_evidence(
     manifest itself to cross-reference against, so using them as an independent trigger here
     produced false positives against every project that only ever used `pdata add` directly."""
     archive_root = project_root / init_paths.MIGRATED_ARCHIVE_DIRNAME
-    if not (archive_root.is_dir() and any(archive_root.iterdir())):
+    if not (os.path.isdir(archive_root) and any(archive_root.iterdir())):
         return []  # genuinely never migrated via the classify/cutover flow - not a defect
 
     return [
@@ -164,7 +166,7 @@ def check_row_count_parity(conn: sqlite3.Connection, project: str) -> list[Verif
     indistinguishable from the legitimate never-migrated case."""
     project_root = store.project_root(project)
     proposal_path = init_paths.resolve_proposal_path(project_root)
-    if not proposal_path.exists():
+    if not os.path.exists(proposal_path):
         return _check_manifest_missing_with_evidence(conn, project_root)
 
     m = manifest.load(proposal_path)
@@ -175,7 +177,7 @@ def check_row_count_parity(conn: sqlite3.Connection, project: str) -> list[Verif
         if entry.classification != "db-owned":
             continue
         archived_path = archive_root / entry.path
-        if not archived_path.exists():
+        if not os.path.exists(archived_path):
             continue  # not yet cut over — nothing to compare against yet
         group = entry.db_group()
         expected_by_group[group] = (
@@ -213,6 +215,7 @@ def check_file_path_resolution(
     avoidable extra connection-open per run per project (spec G5: cost must never scale with
     unnecessary work)."""
     project_root = store.project_root(project)
+    unread = None if os.path.isdir(project_root) else projects.cannot_read("project")
     issues: list[VerifyIssue] = []
     for group in repository.list_record_groups(conn):
         record_group = str(group["record_group"])
@@ -224,7 +227,12 @@ def check_file_path_resolution(
             file_path = row["file_path"]
             if file_path is None:
                 continue
-            if not (project_root / file_path).is_file():
+            if unread:
+                return [VerifyIssue(
+                    check="file-path-resolution", severity="FAIL", record_group=None, record_id=None,
+                    message=f"file paths were not checked: {unread}",
+                )]
+            if not os.path.isfile(project_root / file_path):
                 issues.append(VerifyIssue(
                     check="file-path-resolution", severity="FAIL",
                     record_group=record_group, record_id=str(row["id"]),

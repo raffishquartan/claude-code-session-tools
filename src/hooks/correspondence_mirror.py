@@ -36,7 +36,7 @@ def _request(data: dict[str, object]) -> tuple[str, str] | None:
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" or not data.get("cwd"):
         return None
     project = project_of(str(data["cwd"]))
-    if project is None or not (store.project_root(project) / "correspondence").is_dir():
+    if project is None or not os.path.isdir(store.project_root(project) / "correspondence"):
         return None
     skills = mirror_request.mirror_skills(paths.claude_settings_path().parent / "skills")
     if not skills:

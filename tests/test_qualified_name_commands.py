@@ -14,11 +14,12 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.cli import ccmsg, ccp, ccst
-from cc_session_tools.lib import doctor, orch
+from cc_session_tools.lib import doctor, orch, projects, roots
 from cc_session_tools.lib.messaging import repository as messages
 from cc_session_tools.lib.messaging import service
 from cc_session_tools.lib.messaging.addressing import SessionContext
 from cc_session_tools.lib.messaging.message import Message
+from cc_session_tools.lib.messaging.store import partition_for_cwd
 from cc_session_tools.lib.pdata import repository
 from cc_session_tools.lib.pdata import service as records
 from claude_code_usage import cli as usage
@@ -235,14 +236,19 @@ def test_a_bad_qualified_name_is_refused(make_world: Callable[[str], World], com
     assert world.names() == before
 
 
+def _ignores_case(folder: Path) -> bool:
+    return (folder / "CC").exists()
+
+
 @pytest.mark.parametrize("command", [c for c in COMMANDS if c.reads_records], ids=str)
 @pytest.mark.parametrize("name", ["project:Project-Alpha", "project:project-bravo"])
 def test_a_project_that_is_not_there_makes_nothing(make_world: Callable[[str], World], command: Command, name: str) -> None:
     world = make_world("world")
     before = world.names()
     code, _out, err = world.run(command, name)
-    if name == "project:project-bravo" and command.verbs == ("pdata", "init"):
-        assert code == 0 and (world.home / "cc" / "project-bravo").is_dir()  # on purpose: a new project
+    if command.verbs == ("pdata", "init") and (name == "project:project-bravo" or not _ignores_case(world.home)):
+        folder = name.removeprefix("project:")  # on purpose: a new project, beside one in another case where the file system has both
+        assert code == 0 and set(world.names()) - set(before) == {folder, f"{folder}.db"} - set(before)
         return
     assert code == 2 and world.names() == before
     assert "project:project-alpha" in err or "only repo:project-bravo" in err
@@ -755,3 +761,96 @@ def test_a_project_that_has_only_a_store_is_there(make_world: Callable[[str], Wo
         assert "Write: " in world.run([*argv, "--project", "project-charlie"], "")[2]
         code, _out, err = world.run([*argv, "--project", "project:Project-Charlie"], "")
         assert code == 2 and "Did you mean project:project-charlie" in err
+
+
+def _sweeps() -> Iterator[list[str]]:
+    """The commands that look at every project."""
+    for verbs, parser in _leaves(ccst._build_parser()):
+        every = next((a for a in parser._actions if "--all-projects" in a.option_strings), None)
+        if every is not None:
+            yield ["ccst", *verbs, "--all-projects", *_needed(parser, every)]
+    yield from (["ccst", "doctor"], ["ccst", "doctor", "--all"], ["ccst", "projects", "list"], ["ccp", "status"])
+
+
+ROOTS = [("cc",), ("repos",), ("cc", "repos")]
+
+
+@pytest.mark.parametrize("folders", ROOTS, ids="+".join)
+@pytest.mark.parametrize("command", [*COMMANDS, *_sweeps()], ids=lambda c: str(c) if isinstance(c, Command) else " ".join(c))
+def test_a_closed_root_ends_no_command_with_an_operating_system_error(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], command: Command | list[str], folders: tuple[str, ...],
+) -> None:
+    """Before Python 3.14, ``Path.is_dir()`` and ``Path.exists()`` raise PermissionError below a folder that cannot be read."""
+    world = make_world("world")
+    repository.connect("project-charlie").close()
+    for folder in folders:
+        hidden(world.home / folder)
+    for name in ("project-alpha", "project:project-alpha", "repo:project-alpha", "project-charlie") if isinstance(command, Command) else ("",):
+        _code, out, err = world.run(command, name)
+        assert "Errno" not in out + err and "Permission denied" not in out + err, name
+
+
+@pytest.mark.parametrize("argv", [
+    ["ccp", "status"], ["ccp", "run", "project-alpha", "--json"], ["ccp", "start", "project:project-alpha"], ["ccp", "init", "project-alpha"],
+    ["ccst", "pdata", "init", "--project", "project:project-alpha"], ["ccst", "pdata", "readiness-scan", "--project", "project-alpha"],
+    ["ccst", "pdata", "reconcile-session-output", "--all-projects"], ["ccst", "pm", "adopt", "--project", "project-nosuch"],
+    ["ccst", "doctor", "--mute", "pm:records", "--project", "project-nosuch"],
+], ids=" ".join)
+def test_a_command_that_needs_the_closed_projects_root_names_it(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], argv: list[str],
+) -> None:
+    world = make_world("world")
+    before = world.names()
+    hidden(world.home / "cc")
+    code, out, err = world.run(argv, "")
+    assert code in (1, 2) and str((world.home / "cc").resolve()) in out + err and "cannot be read" in out + err
+    (world.home / "cc").chmod(0o755)
+    assert world.names() == before
+
+
+def test_a_project_with_a_store_is_adopted_and_muted_while_its_root_is_closed(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None],
+) -> None:
+    world = make_world("world")
+    hidden(world.home / "cc")
+    assert world.run(["ccst", "pm", "adopt", "--project", "project:project-alpha", "--write"], "")[0] == 0
+    assert world.run(["ccst", "doctor", "--mute", "pm:records", "--project", "project:project-alpha"], "")[0] == 0
+
+
+def test_verify_reports_no_missing_file_in_a_closed_root(make_world: Callable[[str], World], hidden: Callable[[Path], None]) -> None:
+    world = make_world("world")
+    (world.home / "cc" / "project-alpha" / "letter.md").touch()
+    for _ in range(2):
+        records.add_record(project="project-alpha", record_group="notes", content="x", file_path="letter.md", fields={}, created_at=1)
+    verify = ["ccst", "pdata", "verify", "--project", "project:project-alpha", "--full"]
+    assert world.run(verify, "")[0] == 0
+    hidden(world.home / "cc")
+    code, out, err = world.run(verify, "")
+    assert code != 0 and "does not resolve" not in out + err
+    assert (out + err).count("file paths were not checked") == 1 and "cannot be read" in out + err
+
+
+def test_doctor_says_that_it_did_not_look_in_a_closed_root(make_world: Callable[[str], World], hidden: Callable[[Path], None]) -> None:
+    world = make_world("world")
+    hidden(world.home / "cc")
+    result, = doctor.check_pdata_projects_root([world.home / "cc"])
+    assert result.status is doctor.Status.WARN and "cannot be read" in result.reason
+
+
+@pytest.mark.parametrize("folder", ["cc", "repos"])
+def test_a_session_below_a_closed_root_still_has_its_messages(
+    make_world: Callable[[str], World], hidden: Callable[[Path], None], folder: str,
+) -> None:
+    world = make_world("world")
+    cwd = (world.home / folder / "project-alpha").resolve()
+    before = partition_for_cwd(cwd)
+    hidden(world.home / folder)
+    assert partition_for_cwd(cwd) == before
+
+
+def test_roots_below_a_closed_folder_are_reported(make_world: Callable[[str], World], hidden: Callable[[Path], None]) -> None:
+    world = make_world("world")
+    hidden(world.home)
+    for load in (roots.load_session_roots, roots.require_proj_root):
+        with pytest.raises(roots.RootsConfigError, match="does not exist"):
+            load()

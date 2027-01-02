@@ -79,7 +79,7 @@ def partition_for_cwd(cwd: Path) -> str:
     parent is a loose (REPO) root → ``repos/<name>``; anything else →
     ``other-paths/<slug>``. Reuses ``roots.py`` so project detection is not
     reinvented."""
-    cwd = cwd.resolve() if cwd.exists() else cwd
+    cwd = cwd.resolve() if os.path.exists(cwd) else cwd
     try:
         roots = load_session_roots()
     except RootsConfigError:

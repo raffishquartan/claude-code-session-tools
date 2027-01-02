@@ -4,6 +4,7 @@ index against disk via a 7-day ccsched job. Pure orchestration on top of lib.pda
 this module adds no new tables or CLI primitives to Plan A's schema itself."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -54,12 +55,13 @@ def discover_projects_with_sessions() -> list[tuple[str, Path]]:
     root only (not the repo root) because the session-output index is a project-data concern
     (spec §8) — an ordinary ~/repos/* dev repo is not a project, even when Claude Code has been
     run directly inside it and left its own cc-sessions/ behind. Raises roots.RootsConfigError if
-    CLAUDE_SESSION_TOOLS_PROJ_ROOT is not configured — same contract as roots.require_proj_root().
+    CLAUDE_SESSION_TOOLS_PROJ_ROOT is not configured or cannot be read — see roots.require_readable_proj_root().
     """
+    root = roots.require_readable_proj_root()
     found: dict[str, Path] = {}
-    for entry in sorted(roots.require_proj_root().iterdir()):
-        if store.is_project_name(entry.name) and entry.is_dir() and (entry / "cc-sessions").is_dir():
-            found[entry.name] = entry
+    for name in roots.child_folders(root):
+        if store.is_project_name(name) and os.path.isdir(root / name / "cc-sessions"):
+            found[name] = root / name
     return sorted(found.items())
 
 
@@ -89,7 +91,7 @@ def find_new_out_files(project_root: Path, *, since_mtime: int) -> list[tuple[Pa
     file_path dedupe check makes re-including them a no-op — a little repeated scanning work,
     never a repeated write, and never a missed file."""
     cc_sessions = project_root / "cc-sessions"
-    if not cc_sessions.is_dir():
+    if not os.path.isdir(cc_sessions):
         return []
     results: list[tuple[Path, int]] = []
     for session_dir in sorted(cc_sessions.iterdir()):
