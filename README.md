@@ -442,8 +442,7 @@ The first session of a project reviews how the project already works and writes 
 writes only in the project, and has no network, no sending tool and no MCP server. What needs you stays open as a question. One run per project at a
 time, with limits on time, cost and runs per day.
 
-A missing or unknown project name shows a numbered list to pick from (a unique prefix also works; `project:<name>` is always
-the exact name). A
+A missing or unknown project name shows a numbered list to pick from. A
 real start needs a terminal; `--dry-run` works anywhere. Setup with a check for each step, how a
 second same-day session is named, and an error-to-fix table:
 [docs/orchestration-command.md](docs/orchestration-command.md).
@@ -1341,7 +1340,7 @@ flag.
 | `ccsched-jobs`       | install the bundled scheduled jobs                                        |
 | `pdata`              | the per-project data store (see above)                                    |
 | `projects`           | `list`: every project and repo, by the names that commands take (`--json` for programs) |
-| `names`              | `check`: what is in the way of 7.0.0; `rewrite`: qualify the names in your instruction files |
+| `names`              | `check`: what still has names without their kind; `rewrite`: qualify the names in your instruction files |
 | `pm`                 | project records: `adopt`, `status`, `due`, `show`, `link`, `overview`     |
 | `models`             | `status` and `check`: is the `select-agent-model` advice current?         |
 | `machine-identity`   | show/confirm this machine's name, used by `pdata` sync and `sessions list` |
@@ -1362,13 +1361,16 @@ flag.
 `CLAUDE_SESSION_TOOLS_REPO_ROOT`. Every command with a project argument takes both, so a project and a repo may have the same
 name. `ccst projects list` shows them all.
 
-- A name without its kind works as before, and the command prints one line on stderr with the qualified command to use instead.
-  7.0.0 will refuse it: [`ccst names`](#write-names-with-their-kind-ccst-names) gets you ready. In `claude-code-usage` a bare name counts every folder of that name, wherever it is.
+- A name without its kind is refused: nothing is read or changed, the exit code is 2, and the whole command to use instead is printed. When a project
+  and a repo have the name, you get both commands. [`ccst names`](#write-names-with-their-kind-ccst-names) corrects your instruction files.
+- The path of a project or repo, or of a folder inside it, works in place of the name when it starts with `/` or `~`.
+- JSON output has the qualified name as `project` and `ref`, and the plain one as `name`.
 - Only projects have records (`ccst pdata`, `ccst pm`) and weekly orchestration (`ccp`) at present; repos follow in a later release.
 
 | Message | Cause and fix |
 | --- | --- |
-| `... does not say whether it is a project or a repo` | The name has no kind. It was read as the line says; use the command it prints |
+| `... does not say which kind it is` | The name has no kind. Use the command, or one of the two, that the message prints |
+| `... names no project and no repo` | No folder can have that name. Write `project:<name>`, `repo:<name>` or a path that starts with `/` or `~` |
 | `... is a repo, and repos get records in a later release` | Record commands take projects only. Nothing was made |
 | `cannot read ...` (`ccst projects list`, exit 1) | The list lacks the folders of that root. Give your terminal access to it |
 | `cannot tell whether ...: ... cannot be read`, `cannot find ...` | A root cannot be read, so the name may be a repo's or a project's. Give access to the root, mount its drive or correct the variable; or write the kind, as the message says |
@@ -1377,15 +1379,15 @@ name. `ccst projects list` shows them all.
 | `... is a link to ..., so no session gets messages for it` | Send to the folder that the message names |
 | `there is no project:...` | Spell the name as the folder is, also in upper and lower case: `ccst projects list` |
 | `there is no project:..., only repo:...` | To start a new project of that name: `ccst pdata init --project project:<name>` |
-| `no project and no repo is called ...` (`ccmsg`) | No folder has the name, so nobody would get the message. Check it with `ccst projects list` |
+| `No project and no repo has that name` | Spell the name as the folder is, and write its kind: `ccst projects list` |
 | `not published: project:... has records but no folder` | An older version made a store for the name of a repo. If it is a project, run the command in the message; otherwise leave it |
 | `pdata:store-names` FAIL in `ccst doctor` | A store or folder has `:` in its name. Move its contents to the real project, or rename it |
 
 ### Write names with their kind: `ccst names`
 
-7.0.0 will refuse a name without `project:` or `repo:`, also in the commands that your own instruction files give to sessions. Two commands get you ready:
+Commands refuse a name without `project:` or `repo:`, also when your own instruction files give it to a session. Two commands help:
 
-- `ccst names check` lists what is in the way of 7.0.0. It changes nothing. It looks at the record stores, the free space, messages, mutes,
+- `ccst names check` lists what is in the way of names with their kind. It changes nothing. It looks at the record stores, the free space, messages, mutes,
   scheduled jobs and instruction files.
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your instruction files: the `CLAUDE.md` files of your roots,
   projects and repos (three folders deep), their `prompts/*.md` and skills, and your own skills. Give files to look at those only.

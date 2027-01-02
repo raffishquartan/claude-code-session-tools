@@ -15,7 +15,7 @@ Default locations used below (adjust if you set `CCST_DATA_HOME`, `CCST_PROJECT_
 
 | What | Where |
 |---|---|
-| A project's database | `~/.local/share/claude/project-db/<project>.db` |
+| A project's database | `~/.local/share/claude/project-db/projects/<project>.db` (before 7.0.0, and for 3.x: without `projects/`) |
 | Pre-migration backups | `~/.local/share/claude/project-db/migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db` |
 | Format 3 dump (3.x, frozen after migration) | `~/cc/<project>/.pdata-db-dump/latest.sql` |
 | Format 4 dump (4.0.0) | `~/cc/<project>/.pdata-db-dump/v4/latest.sql` |
@@ -177,7 +177,7 @@ Expected for each project (exit 0):
 
 ```
 <project>: dry run - nothing was changed
-  database: ~/.local/share/claude/project-db/<project>.db
+  database: ~/.local/share/claude/project-db/projects/<project>.db
   plan: rewrite every id to uuid5("<project>:<integer id>"), back up, verify, record the marker, publish the format 4 dump
   records per group (including soft-deleted):
     <group>: <rows> (<n> soft-deleted)
@@ -292,7 +292,7 @@ Expected for each shared project (exit 0) - check that the plan line says **adop
 
 ```
 <project>: dry run - nothing was changed
-  database: ~/.local/share/claude/project-db/<project>.db
+  database: ~/.local/share/claude/project-db/projects/<project>.db
   plan: adopt the published format 4 dump (another machine migrated first); this database is backed up, then replaced by the dump's data
   ...
   preconditions:
@@ -443,10 +443,10 @@ database still holds the extra changes; keep it to copy them from.
 
 ```sh
 mkdir -p ~/pdata-pre-4.0.0-aside
-mv ~/.local/share/claude/project-db/<project>.db ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db ~/pdata-pre-4.0.0-aside/
 # and, if they exist:
-mv ~/.local/share/claude/project-db/<project>.db-wal ~/pdata-pre-4.0.0-aside/
-mv ~/.local/share/claude/project-db/<project>.db-shm ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db-wal ~/pdata-pre-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db-shm ~/pdata-pre-4.0.0-aside/
 ccst pdata rehydrate --project project:<project>          # loads the format 4 dump: fast-forwarded ...
 ccst pdata migrate-uuid --project project:<project>       # already migrated
 ccst pdata verify --project project:<project>
@@ -467,7 +467,7 @@ Do "Swapping to the 3.x tool" (section 6) up to its `ccst --version` line, then,
 
 ```sh
 mkdir -p ~/pdata-4.0.0-aside
-mv ~/.local/share/claude/project-db/<project>.db ~/pdata-4.0.0-aside/
+mv ~/.local/share/claude/project-db/projects/<project>.db ~/pdata-4.0.0-aside/
 # and, if they exist, the <project>.db-wal and <project>.db-shm files beside it
 cp ~/.local/share/claude/project-db/migration-backups/pdata-<project>-pre-4.0.0-<UTC stamp>.db \
    ~/.local/share/claude/project-db/<project>.db
