@@ -708,7 +708,8 @@ def _adopt(plan: MigrationPlan, *, project_root: Path) -> MigrationResult:
                 raise MigrationFailedError(f"{latest} does not hold a format 4 database")
         finally:
             conn.close()
-        replacement.replace(plan.db_path)
+        if not rehydrate.put_in_place(replacement, plan.project):
+            raise MigrationFailedError("another program is using or moving the store. Try again")
     except (OSError, sqlite3.Error, MigrationFailedError) as exc:
         replacement.unlink(missing_ok=True)
         return _failed(plan, backup_path=backup_path, error=exc, where=_unchanged(backup_path))

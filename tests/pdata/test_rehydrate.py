@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from cc_session_tools.lib.pdata import dump, rehydrate, repository, store, vector_clock_store
+from cc_session_tools.lib.pdata import dump, move_lock, rehydrate, repository, store, vector_clock_store
 from cc_session_tools.lib.refs import Ref
 
 
@@ -324,3 +324,55 @@ def test_migration_pending_detail_rejects_any_other_outcome():
         rehydrate.migration_pending_detail(
             rehydrate.RehydrateResult(outcome=rehydrate.RehydrateOutcome.NO_OP), project=Ref("project", "proj"),
         )
+
+
+def _ahead(monkeypatch, tmp_path):
+    """A project whose published dump is ahead of its store."""
+    _setup_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("CCST_DATA_HOME", str(tmp_path / "data"))
+    _build_local("proj", content="local-content", vector={"laptop-a": 1})
+    _publish_dump(
+        store.project_root(Ref("project", "proj")), remote_project="proj-remote", content="remote-content",
+        vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
+    )
+
+
+def test_nothing_is_loaded_while_stores_move(monkeypatch, tmp_path):
+    _ahead(monkeypatch, tmp_path)
+    monkeypatch.setattr(move_lock, "LOAD_WAIT_S", 0)
+    with move_lock.held(wait_s=0):
+        result = rehydrate.rehydrate(Ref("project", "proj"))
+    assert result.outcome is rehydrate.RehydrateOutcome.DEFERRED
+    assert _local_contents("proj") == ["local-content"]
+    assert sorted(path.name for path in (tmp_path / "dbs" / "projects").glob("*.db")) == ["proj-remote.db", "proj.db"]
+    assert rehydrate.rehydrate(Ref("project", "proj")).outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
+
+
+def test_a_load_does_not_bring_back_a_store_that_went_back_to_6_x_meanwhile(monkeypatch, tmp_path):
+    _ahead(monkeypatch, tmp_path)
+    proj, build = Ref("project", "proj"), rehydrate.build_replacement
+
+    def slow(folder, sql):
+        built = build(folder, sql)
+        store.place(proj).rename(store.old_place(proj))
+        return built
+
+    monkeypatch.setattr(rehydrate, "build_replacement", slow)
+    with pytest.raises(store.NotMoved):
+        rehydrate.rehydrate(proj)
+    assert sorted(path.name for path in (tmp_path / "dbs" / "projects").glob("*.db")) == ["proj-remote.db"]
+
+
+def test_a_store_that_is_being_loaded_is_no_project(monkeypatch, tmp_path):
+    _ahead(monkeypatch, tmp_path)
+    seen = []
+    build = rehydrate.build_replacement
+
+    def looked_at(folder, sql):
+        built = build(folder, sql)
+        seen.extend(store.moved_projects())
+        return built
+
+    monkeypatch.setattr(rehydrate, "build_replacement", looked_at)
+    rehydrate.rehydrate(Ref("project", "proj"))
+    assert [ref.name for ref in seen] == ["proj", "proj-remote"]

@@ -33,9 +33,8 @@ from cc_session_tools.lib.messaging import repository as messages
 from cc_session_tools.lib.messaging import store as message_store
 from cc_session_tools.lib.names_check import Weight
 from cc_session_tools.lib.names_rewrite import Names
-from cc_session_tools.lib.paths import data_home
-from cc_session_tools.lib.pdata import content, formats, store
-from cc_session_tools.lib.proc_lock import LockHeld, exclusive_lock
+from cc_session_tools.lib.pdata import content, formats, move_lock, store
+from cc_session_tools.lib.proc_lock import LockHeld
 from cc_session_tools.lib.refs import KINDS, Ref, name_problem
 
 COMMAND = formats.UPGRADE_COMMAND
@@ -50,7 +49,6 @@ _ROLLED_BACK = f"{_DONE}:rolled-back"
 _MOVED = f"{_DONE}:moved:"
 
 _LOCK_WAIT_S = 10.0
-_LOCK_STEP_S = 0.2
 _BUSY_MS = 2000
 _BACKUPS = "migration-backups"
 _TRIGGER = "recipient_needs_kind"
@@ -193,21 +191,11 @@ def problems() -> list[tuple[Ref | None, str]]:
 @contextmanager
 def _lock(sleep: Callable[[float], None] = time.sleep) -> Iterator[None]:
     """One migration at a time. Waits for another one for a short time."""
-    path, left = data_home() / "names-migration.lock", _LOCK_WAIT_S
-    while True:
-        lock = exclusive_lock(path)
-        try:
-            lock.__enter__()
-            break
-        except LockHeld as exc:
-            if left <= 0:
-                raise Refused([f"another ccst is moving the stores now ({exc}). Try again when it has ended"]) from exc
-        sleep(_LOCK_STEP_S)
-        left -= _LOCK_STEP_S
     try:
-        yield
-    finally:
-        lock.__exit__(None, None, None)
+        with move_lock.held(wait_s=_LOCK_WAIT_S, sleep=sleep):
+            yield
+    except LockHeld as exc:
+        raise Refused([f"another ccst is moving or loading the stores now ({exc}). Try again when it has ended"]) from exc
 
 
 # ---------- before anything changes ----------
@@ -535,15 +523,17 @@ def _verify(refs: list[Ref]) -> list[str]:
     found = []
     for ref in refs:
         try:
-            conn = db.connect(store.db_path(ref), readonly=True)
+            conn = db.connect(store.place(ref), readonly=True)
             try:
                 answer = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
             finally:
                 conn.close()
+            if not store.is_marker(old := store.old_place(ref)):
+                found.append(f"{old} holds records again: an older ccst loaded a published dump there during this run. Run {COMMAND} again")
             if answer != "ok":
                 found.append(f"the store {store.place(ref)} is damaged ({answer})")
-        except (store.NotMoved, sqlite3.Error, OSError) as exc:
-            found.append(str(exc))
+        except (sqlite3.Error, OSError) as exc:
+            found.append(f"{store.place(ref)}: {exc}")
     return found
 
 

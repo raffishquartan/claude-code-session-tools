@@ -213,7 +213,7 @@ def _megabytes(size: int) -> str:
 
 def store_findings(report: Report) -> None:
     try:
-        paths = store.waiting_files()
+        paths, loading = store.waiting_files(), store.loading_files()
     except OSError as exc:
         report.findings.append(Finding(Weight.BLOCKS, f"the record stores could not be checked: {exc}"))
         return
@@ -221,6 +221,9 @@ def store_findings(report: Report) -> None:
         if problem := _problem_of(path, report):
             report.findings.append(Finding(Weight.BLOCKS, f"the store {path} {problem}"))
         report.checked.append(f"store {path.stem}: {_megabytes(_size(path))}")
+    for path in loading:
+        text = f"{path} is no store of a project: a sync that loads a published dump makes such a file, and one that was killed left it. It stays. "
+        report.findings.append(Finding(Weight.NOTE, text + "Remove it when no ccst runs"))
     needed, free = space(paths)
     if not paths:
         report.checked.append("no store that has to move")

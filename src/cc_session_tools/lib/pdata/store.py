@@ -10,6 +10,7 @@ a store has moved, :func:`db_path` raises: an empty one in the new place would b
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import stat
 from pathlib import Path
@@ -110,15 +111,33 @@ def _is_folder(path: Path) -> bool:
         return False
 
 
+_LOADING = re.compile(r"tmp[a-z0-9_]{8}")
+
+
+def _is_loading(path: Path) -> bool:
+    """Whether *path* is the file in which a sync of a release before 7.0.0 builds a store from a published dump. One that was killed
+    leaves it behind. A project of such a name has a folder."""
+    return _LOADING.fullmatch(path.stem) is not None and not os.path.isdir(project_root(Ref("project", path.stem)))
+
+
+def loading_files() -> list[Path]:
+    """The files that are no store of a project, because a sync of a release before 7.0.0 makes them or left them."""
+    return [path for path in _files_in_old_place() if _is_loading(path)]
+
+
 def waiting_files() -> list[Path]:
     """Every store in the place of releases before 7.0.0 that has yet to move, sorted, also one with a name that no command accepts
     and a link that leads nowhere. Raises OSError when they cannot be listed."""
+    return [path for path in _files_in_old_place() if not is_marker(path) and not _is_loading(path)]
+
+
+def _files_in_old_place() -> list[Path]:
     folder = project_db_dir()
     try:
         names = sorted(os.listdir(folder))
     except FileNotFoundError:
         return []
-    return [path for name in names if name.endswith(".db") and not _is_folder(path := folder / name) and not is_marker(path)]
+    return [path for name in names if name.endswith(".db") and not _is_folder(path := folder / name)]
 
 
 def waiting_projects() -> list[Ref]:

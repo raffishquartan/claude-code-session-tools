@@ -305,6 +305,36 @@ def test_a_copy_that_is_not_equal_is_not_used(machine: Path, monkeypatch: pytest
     _sound(machine)
 
 
+def test_a_store_that_an_older_sync_puts_over_the_marker_is_reported(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It checked everything before the move began and renames its file at the end."""
+    loaded = machine / "loaded.db"
+    db.backup_to(store.old_place(ALPHA), loaded)
+
+    def reached(step: str) -> None:
+        if step == "store moved" and loaded.exists():
+            names_migration._drop(store.old_place(ALPHA))
+            loaded.replace(store.old_place(ALPHA))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(names_migration, "_reached", reached)
+        with pytest.raises(Refused, match="project-alpha.db holds records again"):
+            names_migration.migrate()
+    names_migration.migrate()  # both hold the same, so nobody has to choose
+    _sound(machine)
+
+
+def test_a_store_that_a_killed_sync_left_is_no_project(machine: Path) -> None:
+    for name in ("tmpab12_d3x", "tmpproject1"):
+        _store(name)
+    (machine / "cc" / "tmpproject1").mkdir()
+    left = Ref("project", "tmpab12_d3x")
+    assert any("tmpab12_d3x.db" in finding.text for finding in names_migration.check().findings)
+    done = names_migration.migrate()
+    assert left not in done.moved and store.old_place(left).exists() and left not in store.known_projects()
+    assert Ref("project", "tmpproject1") in done.moved  # it has a folder, so the name is somebody's
+    assert not names_migration.waiting() and names_migration.problems() == []
+
+
 def test_a_second_process_does_not_touch_a_copy_that_waits_for_its_place(machine: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path, seen = store.old_place(ALPHA), []
 
