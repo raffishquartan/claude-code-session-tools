@@ -1101,10 +1101,9 @@ def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scop
 
 
 def _named_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.doctor import SCOPED_CHECKS
     from cc_session_tools.lib.doctor_mutes import Scope
-    from cc_session_tools.lib.pdata import verify
-    from cc_session_tools.lib.pdata.store import project_folders_roots
 
     kind: ScopeKind
     if args.repo is not None:
@@ -1118,9 +1117,8 @@ def _named_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Sco
     unmuting = args.unmute is not None
     if kind == "repo":
         return _muted_repo(args.repo, check, stored) if unmuting else _repo_to_mute(args.repo, check)
-    known = {p.name for root in project_folders_roots() if root.is_dir() for p in root.iterdir() if p.is_dir()}
-    if not unmuting and args.project not in known.union(verify.discover_projects()):
-        _doctor_usage_error(f"there is no project {args.project!r}")
+    if not unmuting and (problem := projects.unknown_project(args.project)):
+        _doctor_usage_error(problem)
     return Scope("project", args.project)
 
 
@@ -2830,6 +2828,7 @@ def _cmd_pdata_resolve(args: argparse.Namespace) -> int:
 
 
 def _cmd_pdata_readiness_scan(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import readiness, store
 
     try:
@@ -2837,11 +2836,9 @@ def _cmd_pdata_readiness_scan(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"ccst pdata readiness-scan: {exc}", file=sys.stderr)
         return 2
-    if not root.is_dir():
-        print(
-            f"ccst pdata readiness-scan: project directory does not exist: {root}",
-            file=sys.stderr,
-        )
+    if not os.path.isdir(root):
+        problem = projects.cannot_read("project") or f"project directory does not exist: {root}"
+        print(f"ccst pdata readiness-scan: {problem}", file=sys.stderr)
         return 2
     report = readiness.scan_project(root, path_prefix=args.path)
     if args.format == "json":
@@ -3923,19 +3920,6 @@ def _days_ahead(text: str) -> int:
     return days
 
 
-def _unknown_project_reason(project: str) -> str | None:
-    """Adopting a mistyped name (or another letter case of a real one) would create a new,
-    separate store, so the name must match an existing store or project folder exactly."""
-    from cc_session_tools.lib.pdata import verify
-    from cc_session_tools.lib.pdata.store import project_folders_roots
-
-    known = set(verify.discover_projects())
-    for root in project_folders_roots():
-        if root.is_dir():
-            known.update(p.name for p in root.iterdir() if p.is_dir())
-    return None if project in known else f"no project named {project!r}"
-
-
 def _repo_without_records(text: str) -> str | None:
     """The name of the repo that *text* names, and why it has no records on stderr. None when *text* names a project or nothing."""
     from cc_session_tools.lib import projects
@@ -3953,6 +3937,7 @@ def _repo_without_records(text: str) -> str | None:
 def _cmd_pm(args: argparse.Namespace) -> int:
     import sqlite3
 
+    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import service, store, verify
 
     if args.verb == "status" and args.project is not None and (repo := _repo_without_records(args.project)):
@@ -3977,7 +3962,8 @@ def _cmd_pm(args: argparse.Namespace) -> int:
             return 2
     if args.verb in ("adopt", "unadopt"):
         assert project is not None  # --project is required by the parser
-        reason = _pdata_gate_reason(args.verb, project) or _unknown_project_reason(project)
+        # Adopting a mistyped name, or another letter case of a real one, would make a second store.
+        reason = _pdata_gate_reason(args.verb, project) or projects.unknown_project(project)
         if reason is not None:
             print(f"ccst pm {args.verb}: {reason}", file=sys.stderr)
             return 2

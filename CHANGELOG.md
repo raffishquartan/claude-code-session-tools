@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sync-check --all-projects` then has the count `name-of-a-repo`, or `root-unreadable` when a root cannot be read.
 - A store or folder can no longer be called `project:<name>`: `:` is refused in project names.
 - `ccmsg` uses the folder's exact spelling, so a name typed in another case reaches its sessions.
+- A projects root that cannot be read no longer ends `ccp`, `ccst doctor`, `ccst pm` and `ccst pdata` with a traceback. They name the folder, and
+  `ccst doctor` warns (`pdata:projects-root`) that the projects in it were not checked.
 
 ## [6.23.1] - 2027-01-01
 

@@ -66,7 +66,7 @@ with a readable root.
 ### Requirement: A root that cannot be read is never taken for an empty one
 When a root that cannot be read, or a repos root that is set and missing, leaves open whether a name without a project folder belongs to a repo, a command
 that would make a store or a folder for it SHALL exit 2, name the root and make nothing. `ccst pdata init --project project:<name>` SHALL still start a
-project.
+project while only the repos root cannot be read.
 
 #### Scenario: First record while the repos root is closed
 - **WHEN** the repos root cannot be read, nothing of `project-bravo` is found, and `ccst pdata add` runs for it in either form
@@ -75,6 +75,18 @@ project.
 #### Scenario: Old store while the repos root is closed
 - **WHEN** a store without a folder exists, the repos root cannot be read, and `ccst pdata list` runs for it
 - **THEN** its records are printed as before
+
+### Requirement: A closed projects root ends no command with an operating system error
+When the projects root cannot be read, a command that needs it SHALL exit with 1 or 2 and name the root, the same in every supported Python version.
+`ccst doctor` SHALL check what it can, and WARN that the projects in that root were not checked.
+
+#### Scenario: Weekly orchestration
+- **WHEN** the projects root cannot be read and `ccp status` runs
+- **THEN** the exit code is not 0 and stderr says that the root cannot be read
+
+#### Scenario: Doctor
+- **WHEN** the projects root cannot be read and `ccst doctor` runs
+- **THEN** `pdata:projects-root` is a WARN that names the root, and the other checks are printed
 
 ### Requirement: The list of projects says what it lacks
 `ccst projects list` SHALL print the folders it can read, name each root it cannot read once on stderr, and then exit 1; with `--json` stdout SHALL stay
@@ -133,13 +145,25 @@ because a root cannot be read. They SHALL skip that store and say why.
 - **THEN** it makes no folder, names the root, counts the store as `root-unreadable` in the summary, syncs the other projects, and exits 0
 
 ### Requirement: The spelling must be that of the folder
-A qualified name SHALL match the folder's spelling exactly, apart from the Unicode form of accented letters. Otherwise the command SHALL exit 2 and
-name the folders that differ only in case or by a typing error. This holds for `ccmsg deliver` without `--partition` too. A
-project that has only a store SHALL count as a project. A name that differs in the Unicode form SHALL use the existing folder and store, never make second ones.
+A qualified name SHALL match the folder's spelling exactly, apart from the Unicode form of accented letters, which SHALL use the existing folder and
+store. Otherwise the command SHALL exit 2 and name the folders that differ only in case or by a typing error, also for `ccmsg deliver` without
+`--partition`. A project that has only a store SHALL count as a project. `ccst pdata init`, which starts new projects, is the exception below.
 
 #### Scenario: Wrong case
-- **WHEN** the folder is `project-alpha` and `project:Project-Alpha` is given
+- **WHEN** the folder is `project-alpha` and `project:Project-Alpha` is given to any command but `ccst pdata init`
 - **THEN** the exit code is 2 and the message names `project:project-alpha`
+
+### Requirement: A new project may differ from another only in case
+`ccst pdata init --project project:<name>` SHALL start a project whose name differs only in case from an existing one where the file system keeps the two
+apart, as the bare name does. Where it does not, the command SHALL exit 2, name the existing project and make nothing.
+
+#### Scenario: File system that tells case apart
+- **WHEN** the folder is `project-alpha` and `ccst pdata init --project project:Project-Alpha` runs
+- **THEN** the exit code is 0 and `Project-Alpha` is a new project beside `project-alpha`
+
+#### Scenario: File system that ignores case
+- **WHEN** the same command runs there
+- **THEN** the exit code is 2, the message names `project:project-alpha`, and nothing is made
 
 ### Requirement: `ccst projects list` shows every project and repo
 `ccst projects list` SHALL print one line per project and repo with its qualified name, its folder, and whether a project has a record store. It SHALL

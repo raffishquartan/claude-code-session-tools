@@ -64,18 +64,27 @@ def require_proj_root() -> Path:
             f"direct children are your projects (typical value: $HOME/cc)."
         )
     p = Path(raw).expanduser()
-    if not p.exists():
+    if not os.path.exists(p):
         raise RootsConfigError(
             f"{_MARKER} ${PROJ_ROOT_ENV} is set to '{raw}' but that path does not exist. "
             f"Either create the directory, point the env var at an existing directory, or "
             f"unset the env var."
         )
-    if not p.is_dir():
+    if not os.path.isdir(p):
         raise RootsConfigError(
             f"{_MARKER} ${PROJ_ROOT_ENV} is set to '{raw}' but that path is a file, not a "
             f"directory. Point the env var at a directory or unset it."
         )
     return p.resolve()
+
+
+def require_readable_proj_root() -> Path:
+    """``require_proj_root()`` for a caller that lists the projects. Raises RootsConfigError too when they cannot be listed: that is
+    not the same as no projects."""
+    root = require_proj_root()
+    if not can_list(root):
+        raise RootsConfigError(f"{_MARKER} ${PROJ_ROOT_ENV} is set to {root}, which cannot be read. Give access to that folder.")
+    return root
 
 
 def load_session_roots() -> list[Path]:
@@ -106,13 +115,13 @@ def load_session_roots() -> list[Path]:
         if not raw:
             continue
         p = Path(raw).expanduser()
-        if not p.exists():
+        if not os.path.exists(p):
             raise RootsConfigError(
                 f"{_MARKER} ${env_name} is set to '{raw}' but that path does not "
                 f"exist. Either create the directory, point the env var at an "
                 f"existing directory, or unset the env var."
             )
-        if not p.is_dir():
+        if not os.path.isdir(p):
             raise RootsConfigError(
                 f"{_MARKER} ${env_name} is set to '{raw}' but that path is a file, "
                 f"not a directory. Point the env var at a directory or unset it."

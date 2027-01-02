@@ -53,10 +53,10 @@ def resolve_proposal_path(project_root: Path) -> Path:
     manifest calls this instead of hardcoding project_root / PROPOSAL_FILENAME, so the rename is
     transparent to any project migrated before it."""
     new_path = project_root / PROPOSAL_FILENAME
-    if new_path.exists():
+    if os.path.exists(new_path):
         return new_path
     legacy_path = project_root / LEGACY_PROPOSAL_FILENAME
-    if legacy_path.exists():
+    if os.path.exists(legacy_path):
         return legacy_path
     return new_path
 
@@ -73,7 +73,7 @@ def project_root_exists_already(project: str, *, rehearse: Path | None) -> bool:
     if rehearse is not None:
         return True
     store.validate_project_name(project)
-    return store.project_root(project).exists()
+    return os.path.exists(store.project_root(project))
 
 
 def scaffold_new_project(project_root: Path, project: str) -> None:
