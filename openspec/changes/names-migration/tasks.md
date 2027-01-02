@@ -14,5 +14,5 @@
 
 ## 3. Rehearsal and documentation
 
-- [ ] 3.1 A script that upgrades from 6.14.1 in a folder of its own and runs the old version against the result
+- [x] 3.1 A script that upgrades from 6.14.1 in a folder of its own and runs the old version against the result
 - [ ] 3.2 Runbook, README, CHANGELOG, skills
