@@ -28,8 +28,8 @@ it. Declining on the phone also stops a code typed for that offer.
 
 | Part | Written by | Example |
 |---|---|---|
-| Session name | the session: its title, or else its folder's name | `20270102-send-the-invoice` |
-| Summary, up to 200 characters | the gate, from the calls themselves | `example.send: to=someone@example.com \| amount=20 \| subject=Invoice \| body=Hello` |
+| Session name | the session: its title, or else its folder's name | `"20270102-send-the-invoice"` |
+| Summary, up to 200 characters | the gate, from the calls themselves | `example.send: to="someone@example.com" \| amount="20" \| subject="Invoice" \| body="Hello"` |
 | Context, up to 200 characters | the session | `Session says: the invoice you asked for` |
 | Code | the gate | `12345678` |
 
@@ -38,6 +38,8 @@ service and the phone app it uses. Leave this off if they must not.
 
 How to read a summary:
 
+- Text in double quotes comes from the call, so the session chose it. Only what is outside them is the gate's. A quote or bar inside a
+  value is replaced, so a value cannot end early. The session's name is in quotes for the same reason.
 - Who is affected comes first, then amounts, then the subject, then other fields, then text such as a body. A shell command starts with what
   the gate found that it does.
 - `3 calls: ... || ... || ...` are several calls for the one code. At most 10 can be approved this way.
@@ -66,6 +68,9 @@ How to read a summary:
 
 To keep the token in another file, name it in `CCST_GATE_BROKER_TOKEN_FILE`.
 
+`ccst gate wait` takes the gate's variables only from this file and from Claude Code's managed settings, not from the shell or a project's
+settings: a session can set those. That holds for `CCST_DATA_HOME` and the list of gated tools too.
+
 Edit this file yourself. With the `gate-config` kind of shell action on, a session needs a code to change it, or to start another
 session with other settings. Keep that kind on: without it a session could put its own key there. For a firmer hold, set the same
 variables in Claude Code's managed settings, which need an administrator to change and which nothing on a command line overrides.
@@ -80,8 +85,10 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 - **Approving without reading.** A summary is short. A session can also hide a call among nine others, where each gets few characters: be
   wary of `10 calls`.
 - **Believing the session's own words.** The session name and the text after `Session says:` are whatever the session wants them to be.
-- **A session that changes its own records.** It can edit a transcript or delete a stored refusal. The gate refuses a code
-  that also appears in another session's transcript of the last day, unless that transcript is edited too.
+- **A session that changes its own records.** It can edit a transcript or delete a stored refusal, for example with a Python script, which the
+  gate does not read. That does not change a summary that `ccst gate wait` sends: it classifies each call again, and sends nothing unless that
+  gives the very line in the offer. The gate refuses a code that also appears in another session's transcript of the last day, unless that
+  transcript is edited too.
 - **A private key that a session can read.** A service that runs as your own user, with the key in a file you own, gives less protection
   than one with its own user.
 - **Anything the gate does not see.** See [What a code approves](../README.md#what-a-code-approves).
@@ -97,7 +104,10 @@ With typed codes off and the service down, no gated call can run. Remove `CCST_G
 | `ssh-keygen is not installed in /usr/bin` | install OpenSSH's client tools |
 | `nothing was asked: ...` | the offer would not be accepted: send a new one exactly as `ccst gate offer` prints it |
 | `the offer holds 11 calls, and at most 10 can be approved on the phone` | make offers of 10 calls or fewer, or type the code |
-| `an approval line the gate did not write` | send the line the gate printed, unchanged. After you turn this on, make the offer again |
+| `it cannot make one of its lines again` | make the offer again and send it unchanged. Also after you turn this on, after a file that the call replaces has changed, and a day after the offer |
+| `no approval service is set in ~/.claude/settings.json or managed settings` | set the variables there; in the shell or a project they do not count |
+| `HOME is not ...` | run it with your account's own home folder |
+| `... is not the name of a tool` | give `ccst gate offer` the call as Claude Code would make it |
 | `the user has typed code ...` | make the call: nothing needs asking |
 | `the service did not answer` | start the service |
 | `the service answered HTTP 401` | the token file does not hold the token the service expects |

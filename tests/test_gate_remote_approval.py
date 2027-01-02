@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.cli import ccst
-from cc_session_tools.lib import approval_service
+from cc_session_tools.lib import approval_service, gate_settings
 from cc_session_tools.lib.doctor import Status, _listens, check_confirm_gate_remote_approval
 from hooks import gate_ledger, remote_approval
 from hooks.approval import line_id
@@ -46,6 +46,8 @@ def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
                  "CCST_CONFIRM_8DIGIT_SHELL_ACTIONS", "CCST_CONFIRM_8DIGIT_EXCEPTIONS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CCST_CONFIRM_8DIGIT_GATED_TOOLS", _TOOL)
+    monkeypatch.setattr(gate_settings, "account_home", lambda: tmp_path)
+    monkeypatch.setattr(gate_settings, "MANAGED_FILES", ())
     monkeypatch.setattr("hooks.confirm_8digit._now", lambda: _NOW)
     monkeypatch.setattr("cc_session_tools.lib.approval_service._now", lambda: _NOW)
     monkeypatch.setattr("cc_session_tools.lib.approval_service._RETRY_S", 0.0)
@@ -110,7 +112,13 @@ def _store(offer: str, payload: str, signature: str) -> None:
     gate_ledger.record_answer(remote_approval.offer_ref("s1", _CODE, offer), _CODE, payload, signature, _AT)
 
 
-def _ccst(monkeypatch: pytest.MonkeyPatch, *argv: str) -> int:
+def _ccst(monkeypatch: pytest.MonkeyPatch, *argv: str, settings: bool = True) -> int:
+    """Run ccst. *settings*: the gate's variables are first written to the user's settings file."""
+    if settings:
+        folder = gate_settings.account_home() / ".claude"
+        folder.mkdir(exist_ok=True)
+        env = {name: value for name, value in os.environ.items() if name.startswith(gate_settings.PREFIXES)}
+        (folder / "settings.json").write_text(json.dumps({"env": env}))
     monkeypatch.setattr("sys.argv", ["ccst", *argv])
     with pytest.raises(SystemExit) as done:
         ccst.main()
@@ -574,8 +582,8 @@ def test_wait_keeps_an_approval_the_gate_accepts(
     ref = remote_approval.offer_ref("s1", _CODE, offer)
     assert seen[0]["token"] == "Bearer secret-token" and seen[0]["idempotency_key"] == ref
     assert seen[0]["args"] == {
-        "actions": [line_id(line_in(offer))], "digits": _CODE, "ref": ref, "session": "session s1",
-        "summary": "example.send: to=a@example.com",
+        "actions": [line_id(line_in(offer))], "digits": _CODE, "ref": ref, "session": "\"session s1\"",
+        "summary": 'example.send: to="a@example.com"',
     }
     assert _ccst(monkeypatch, "gate", "log", "--answers") == 0
     assert f"{_CODE}  approved" in capsys.readouterr().out
@@ -660,7 +668,7 @@ def _sent(seen: list[Record], index: int = 0) -> Record:
     ([{"type": "mode", "cwd": "/home/alice/project-alpha"}], "project-alpha"),
     ([{"type": "mode", "cwd": "/home/alice/project-alpha"}, {"type": "custom-title", "customTitle": "first"},
       {"type": "custom-title", "customTitle": "20260510-send\nthe-mail"}], "20260510-send the-mail"),
-    ([{"type": "custom-title", "customTitle": "x" * 80}], "x" * 57 + "..."),
+    ([{"type": "custom-title", "customTitle": "x" * 80}], "x" * 55 + "..."),
 ])
 def test_wait_names_the_session(
     records: list[Record], name: str, offer: str, key: Path, serve: Serve, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -668,7 +676,7 @@ def test_wait_names_the_session(
     _transcript(tmp_path, *records, _assistant_text(offer))
     seen = serve(_answers(offer, key, "approved"))
     assert _ccst(monkeypatch, "gate", "wait", _CODE) == 0
-    assert _sent(seen)["session"] == name
+    assert _sent(seen)["session"] == f'"{name}"'
 
 
 def test_the_sessions_reason_is_marked_as_its_own_and_a_second_run_repeats_the_first(
@@ -677,13 +685,13 @@ def test_the_sessions_reason_is_marked_as_its_own_and_a_second_run_repeats_the_f
     seen = serve(_answers(offer, key, "approved"))
     assert _ccst(monkeypatch, "gate", "wait", _CODE, "--context", "example.send: to=b@example.com\nReply now") == 0
     assert _sent(seen)["context"] == "Session says: example.send: to=b@example.com Reply now"
-    assert _sent(seen)["summary"] == "example.send: to=a@example.com"
+    assert _sent(seen)["summary"] == 'example.send: to="a@example.com"'
     assert _ccst(monkeypatch, "gate", "wait", _CODE, "--context", "something else") == 0
     asked = [one for one in seen if str(one["path"]).endswith("request_approval")]
     assert len(asked) == 2 and asked[0] == asked[1]
     capsys.readouterr()
     assert _ccst(monkeypatch, "gate", "log", "--asked") == 0
-    assert f"{_CODE}  session s1  example.send: to=a@example.com  (Session says: " in capsys.readouterr().out
+    assert f"{_CODE}  \"session s1\"  example.send: to=\"a@example.com\"  (Session says: " in capsys.readouterr().out
 
 
 def test_wait_tells_the_service_of_every_line_the_gate_accepts(key: Path, tmp_path: Path) -> None:
@@ -693,7 +701,7 @@ def test_wait_tells_the_service_of_every_line_the_gate_accepts(key: Path, tmp_pa
         _transcript(tmp_path, _assistant_text(f"Both.\n{block}\nRespond with `{_CODE}` to confirm."))
         request = approval_service.find_request("s1", _CODE)
         assert request.actions == (line_id(first), line_id(second))
-        assert request.summary == "2 calls: example.send: to=a@example.com || to=b@example.com"
+        assert request.summary == '2 calls: example.send: to="a@example.com" || to="b@example.com"'
 
 
 def _several(tmp_path: Path, count: int) -> None:
@@ -718,7 +726,7 @@ def test_a_line_the_gate_did_not_write_is_not_asked_about(
     seen = serve(lambda _action, _args: (200, {}))
     _transcript(tmp_path, _assistant_text(offer.replace("a@example.com", "b@example.com")))
     assert _ccst(monkeypatch, "gate", "wait", _CODE) == 2
-    assert seen == [] and "line the gate did not write" in capsys.readouterr().err
+    assert seen == [] and "cannot make one of its lines again" in capsys.readouterr().err
 
 
 def test_an_offer_made_first_can_be_asked_about(
@@ -730,7 +738,7 @@ def test_an_offer_made_first_can_be_asked_about(
     text, code = _between_rules(printed)
     assert f"ccst gate wait {code} --context" in printed and "in the background" in printed
     _transcript(tmp_path, _assistant_text(text))
-    assert approval_service.find_request("s1", code).summary.startswith("Bash:publish: does=")
+    assert approval_service.find_request("s1", code).summary.startswith('Bash:publish: does="a pull request merge" | ')
 
 
 # ---------- closing a request ----------
@@ -805,7 +813,7 @@ def test_an_offer_is_still_printed_when_its_line_cannot_be_kept(
         raise sqlite3.OperationalError("locked")
 
     _transcript(tmp_path)
-    monkeypatch.setattr("hooks.gate_ledger.record_line", locked)
+    monkeypatch.setattr("hooks.gate_ledger.record_call", locked)
     assert "APPROVE " in _verify().message
 
 

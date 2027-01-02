@@ -57,7 +57,7 @@ def _rank(key: str) -> tuple[int, str]:
 
 def approval_line(tool_name: str, tool_input: dict[str, object], *, show_all: bool = False) -> str:
     """The line for a call. *show_all*: shorten nothing, for a call whose text is the action."""
-    parts = [f"APPROVE {tool_name}"]
+    parts = [f"APPROVE {_one_line(tool_name, full=True)}"]
     parts += [
         f"{_one_line(key, full=False)}={_one_line(tool_input[key], full=show_all or key not in _PROSE_KEYS)}"
         for key in sorted(tool_input, key=_rank)

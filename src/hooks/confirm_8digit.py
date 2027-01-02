@@ -331,6 +331,8 @@ def _notify(tool_name: str, outcome: str) -> None:
 _SHELL_TOOLS = frozenset({"Bash", "Monitor"})
 _FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
+_GATE_FIELDS = frozenset({"does", "REPLACES", "content_now", "folder", "script"})
+
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _ShellRequest:
@@ -443,6 +445,8 @@ def _shell_request(
     from hooks import shell_actions
 
     if tool_name in _FILE_TOOLS:
+        # No file tool has these fields, and on the approval line they are the gate's own words.
+        tool_input = {key: value for key, value in tool_input.items() if key not in _GATE_FIELDS}
         try:
             return _file_request(tool_name, tool_input, folder, kinds, session_id)
         except Exception as e:  # noqa: BLE001 - a code can still approve it
@@ -631,7 +635,7 @@ def verify(
             return VerificationResult(exit_code=0, message=f"[8digit-allow] {tool_name}: code {code} verified")
         failures = [f"code {code} has already run this exact call"]
 
-    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_for(need)}")
+    return _refuse(tool_name, f"{'; '.join(failures)}.\n{offer_for(need, hook_input)}")
 
 
 def _close_phone_request(session_id: str, code: str) -> None:
@@ -648,15 +652,16 @@ def _close_phone_request(session_id: str, code: str) -> None:
         print(f"[8digit-warn] the request on the phone was not closed ({type(exc).__name__})", file=sys.stderr)
 
 
-def offer_for(need: NeedsCode) -> str:
-    """The offer for a call, after keeping its line for ``ccst gate wait`` to tell the phone about."""
+def offer_for(need: NeedsCode, hook_input: dict[str, object]) -> str:
+    """The offer for a call, after keeping the call for ``ccst gate wait`` to sum up for the phone."""
     settings = remote_approval.parse_settings(os.environ)
     if settings.service is not None:
+        call = json.dumps({key: hook_input.get(key) for key in ("tool_name", "tool_input", "cwd")})
         try:
-            gate_ledger.record_line(line_id(need.line), need.line, _now())
+            gate_ledger.record_call(line_id(need.line), call, _now())
         except sqlite3.Error as exc:
             # The offer still serves for a typed code, and `ccst gate wait` says what is missing.
-            print(f"[8digit-warn] the approval line was not kept ({type(exc).__name__})", file=sys.stderr)
+            print(f"[8digit-warn] the call was not kept for the phone ({type(exc).__name__})", file=sys.stderr)
     return offer_text([need.line], settings)
 
 

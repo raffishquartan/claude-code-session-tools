@@ -23,7 +23,7 @@ from collections.abc import Callable
 from cc_session_tools.lib.approval_summary import context_text, session_text, summary_text
 from hooks import gate_ledger, remote_approval
 from hooks.approval import block_lines, line_id
-from hooks.confirm_8digit import sole_offer
+from hooks.confirm_8digit import NeedsCode, classify, settings_from_env, sole_offer
 from hooks.transcript import (
     TranscriptNotFound,
     find_recent_8digit,
@@ -151,17 +151,34 @@ def _find_request(session_id: str, code: str, typed_codes: bool) -> Request:
             f"the offer holds {len(lines)} calls, and at most {remote_approval.MAX_CALLS} can be approved on the phone: "
             "make offers of fewer calls"
         )
-    # The summary is made from these lines, so each must be the gate's own.
-    if not all(gate_ledger.has_line(line_id(line), line) for line in lines):
-        raise ValueError("the offer holds an approval line the gate did not write: send what the gate printed, unchanged")
+    calls = [_made_again(line, session_id) for line in lines]
     offered_at = datetime.datetime.fromisoformat(offer.timestamp.replace("Z", "+00:00"))
     if _now() > offered_at + remote_approval.LIMIT:
         raise ValueError("the offer is more than 30 minutes old: make a new one")
     if in_another_session(session_id, code):
         raise ValueError(f"code {code} also appears in another session: make a new offer")
     return Request(
-        session_id, code, remote_approval.offer_ref(session_id, code, offer.content), summary_text(lines),
+        session_id, code, remote_approval.offer_ref(session_id, code, offer.content),
+        summary_text([(call.name, call.tool_input) for call in calls]),
         tuple(line_id(line) for line in lines), offered_at,
+    )
+
+
+def _made_again(line: str, session_id: str) -> NeedsCode:
+    """The call behind an approval line, classified anew. A session can write both the line and the kept call,
+    so the gate must come to this very line from the call: the line's identifier is a hash of it, and the
+    tool must be one the user's settings gate."""
+    try:
+        call = json.loads(gate_ledger.offered_call(line_id(line)) or "null")
+    except ValueError:
+        call = None
+    if isinstance(call, dict):
+        need = classify({**call, "session_id": session_id}, *settings_from_env())
+        if isinstance(need, NeedsCode) and need.line == line:
+            return need
+    raise ValueError(
+        "the offer was not made by the gate, or has changed since: it cannot make one of its lines again. Make a new "
+        "offer and send it unchanged"
     )
 
 
@@ -188,24 +205,54 @@ def close(call: Call, ref: str, *, typed: bool) -> str:
     return str(call("cancel_approval", args, f"{'typed' if typed else 'cancel'}-{ref}").get("state", ""))
 
 
+def _session_words(kept: str) -> tuple[str, str] | None:
+    """The session's name and its reason in a kept request, or None when the row does not hold them."""
+    try:
+        words = json.loads(kept)
+    except ValueError:
+        return None
+    if not isinstance(words, dict):
+        return None
+    session, context = words.get("session"), words.get("context")
+    return (session, context) if isinstance(session, str) and isinstance(context, str) else None
+
+
+def asked_text(kept: str) -> str:
+    """A kept request as one line for ``ccst gate log --asked``."""
+    words = _session_words(kept)
+    if words is None:
+        return "unreadable"
+    said = context_text(words[1])
+    summary = json.loads(kept).get("summary", "")
+    return f"{session_text(words[0])}  {summary}{f'  ({said})' if said else ''}"
+
+
 def _ask(
-    request: Request, args: dict[str, object], call: Call, say: Callable[[str], None], sleep: Callable[[float], None]
+    request: Request, session: str, context: str, call: Call, say: Callable[[str], None], sleep: Callable[[float], None]
 ) -> dict[str, object] | None:
     """The service's reply to the request, or None when it could not be asked."""
+    words = json.dumps({"session": session, "context": context, "summary": request.summary})
     try:
-        # Kept before asking, so that a code typed at any moment from now on closes the request. A second
-        # run for the offer repeats the first one's arguments.
-        sent = gate_ledger.record_request(
-            request.ref, request.session_id, request.code, json.dumps(args, ensure_ascii=False), _now().isoformat()
+        # Kept before asking, so that a code typed at any moment from now on closes the request.
+        kept, first = gate_ledger.record_request(
+            request.ref, request.session_id, request.code, words, _now().isoformat()
         )
+        # A second run repeats the session's words of the first. All else comes from the calls, never from the row.
+        session, context = _session_words(kept) or (session, context)
+        args: dict[str, object] = {
+            "actions": list(request.actions), "digits": request.code, "ref": request.ref,
+            "session": session_text(session), "summary": request.summary,
+        }
+        if said := context_text(context):
+            args["context"] = said
         for attempt in range(1, _ASK_ATTEMPTS + 1):
             try:
-                return call("request_approval", json.loads(sent), request.ref)
+                return call("request_approval", args, request.ref)
             except ServiceError as exc:
                 # The message may have gone out although the reply was lost, and asking again sends no second one.
                 if exc.lasting or attempt == _ASK_ATTEMPTS:
                     say(f"Could not ask for approval: {exc}.")
-                    if exc.lasting:
+                    if exc.lasting and first and attempt == 1:  # else an earlier request may be open
                         gate_ledger.forget_request(request.ref)
                     return None
                 sleep(_RETRY_S)
@@ -228,13 +275,7 @@ def wait(
     """Ask, then wait for the answer. *session* and *context* are the session's words, the summary is the
     gate's. Returns an exit code."""
     deadline = clock() + (request.offered_at + remote_approval.LIMIT - _now()).total_seconds()
-    args: dict[str, object] = {
-        "actions": list(request.actions), "digits": request.code, "ref": request.ref, "session": session_text(session),
-        "summary": request.summary,
-    }
-    if said := context_text(context):
-        args["context"] = said
-    result = _ask(request, args, call, say, sleep)
+    result = _ask(request, session, context, call, say, sleep)
     if result is None:
         return COULD_NOT_ASK
     if not (result.get("payload") and result.get("signature")):

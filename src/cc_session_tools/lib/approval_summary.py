@@ -1,30 +1,37 @@
 """The one-line texts sent to the approval service.
 
-The user decides by the summary, on a phone, without the call in sight. So it is made only from the approval
-lines the gate wrote for the calls, and says when it leaves something out. What the session wants to add is the
-context, which always starts with :data:`CONTEXT_START`.
+The user decides by the summary, on a phone, without the call in sight. So it is made only from the calls as the
+gate itself classified them, and says when it leaves something out. In it, all text that comes from a call stands
+in double quotes, and no value can hold one: what is outside them is the gate's. What the session wants to add is
+the context, which always starts with :data:`CONTEXT_START`, and its name, which is in quotes too.
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 MAX_SESSION, MAX_SUMMARY, MAX_CONTEXT = 60, 200, 200
 CONTEXT_START = "Session says: "
 
 _CUT = "..."
-_VALUE_LIMIT = 80
+_KEY_LIMIT, _VALUE_LIMIT = 40, 80
 _BETWEEN_FIELDS, _BETWEEN_CALLS = " | ", " || "
-# Characters that look like the bar between fields, so that no value can seem to start another field.
-_BARS_RE = re.compile("[|\u00a6\u01c0\u2016\u2223\u2225\u23d0\u2502\u2503\u2551\u2758\uff5c\uffe8]")
 # Blank although Unicode counts them as letters or marks, and the marks that some phone apps drop.
 _BLANK_RE = re.compile(
     "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u030a\u0333\u033f\U000e0100-\U000e01ef]"
 )
 _MOST_MARKS = 3  # on one character
+# Whatever could be read as the quote that ends a value.
+_QUOTES_RE = re.compile("[\"\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02]")
+_BARS_RE = re.compile("[|\u00a6]")
+# Letters that are a plain upright stroke.
+_STROKES = frozenset("\u01c0\u01c1\u01c2\u2d4f\u3163\u4e28")
+# Signs kept although most of their kind are not: too many of them look like a bar or a quote.
+_SIGNS = frozenset("\u00a1\u00a7\u00a9\u00ae\u00b0\u00b1\u00b6\u00b7\u00bf\u00d7\u00f7\u2022\u2026\u2122\u3001\u3002")
 
-_WHAT = ("does", "replaces")  # the gate's own words about a shell command or file write
+_GATES_WORDS = ("does", "REPLACES")  # the gate's own account of a shell command or file write
 _WHO = (
     "to", "cc", "bcc", "recipient", "recipients", "chat_id", "jid", "channel", "phone", "phone_number", "attendees",
     "invitees", "guests", "share_with", "email", "payee", "account", "iban", "path", "file_path", "command", "url",
@@ -33,6 +40,7 @@ _HOW_MUCH = ("amount", "total", "price", "currency", "quantity")
 _ABOUT = ("subject", "title", "name", "summary")
 _ORDER = {key: rank for rank, key in enumerate((*_WHO, *_HOW_MUCH, *_ABOUT))}
 _PROSE = frozenset({"body", "body_html", "html", "html_body", "message", "text", "content", "description", "notes"})
+_SHELL_KEYS = frozenset({*_GATES_WORDS, "folder", "script", "content_now"})
 
 
 def _plain(text: str) -> str:
@@ -48,12 +56,26 @@ def _plain(text: str) -> str:
     return " ".join("".join(shown).split())
 
 
+def _tame(character: str) -> str:
+    if character in _STROKES:
+        return "?"
+    if character.isascii() or character in _SIGNS or unicodedata.category(character) not in ("Sm", "So", "Po", "Sk"):
+        return character
+    # Pictures, but not the bars, blocks and ornaments that come before them.
+    return character if ord(character) >= 0x1F000 or "\u2600" <= character <= "\u2757" else "?"
+
+
+def _inside(text: str) -> str:
+    """*text* as it may stand inside double quotes."""
+    return "".join(map(_tame, _BARS_RE.sub("/", _QUOTES_RE.sub("'", _plain(text)))))
+
+
 def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - len(_CUT)].rstrip() + _CUT
 
 
 def session_text(name: str) -> str:
-    return _cut(_plain(name), MAX_SESSION)
+    return f'"{_cut(_inside(name), MAX_SESSION - 2)}"'
 
 
 def context_text(words: str) -> str:
@@ -62,27 +84,27 @@ def context_text(words: str) -> str:
     return _cut(CONTEXT_START + text, MAX_CONTEXT) if text else ""
 
 
-def _rank(field: str, *, ours: bool) -> int:
-    key = field.partition("=")[0].lower()
-    if ours and key in _WHAT:
+def _rank(key: str, *, shell: bool) -> int:
+    if shell and key in _GATES_WORDS:
         return -1
-    return len(_ORDER) + 1 if key in _PROSE else _ORDER.get(key, len(_ORDER))
+    return len(_ORDER) + 1 if key.lower() in _PROSE else _ORDER.get(key.lower(), len(_ORDER))
 
 
-def _parse(line: str) -> tuple[str, list[str]]:
-    """The tool and the fields of an approval line, the most telling first. The gate puts a bar between
-    fields and lets none into a value."""
-    tool, *fields = line.rpartition(" [#")[0].removeprefix("APPROVE ").split(_BETWEEN_FIELDS)
+def _field_text(key: str, value: object, *, shell: bool) -> str:
+    text = _inside(value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False))
+    length = len(text)
+    shown = f'"{text}"' if length <= _VALUE_LIMIT else f'"{text[:_VALUE_LIMIT].rstrip()}{_CUT}"[{length} chars]'
+    known = key in _ORDER or key in _PROSE or (shell and key in _SHELL_KEYS)
+    # A name that is not known may be the session's words, as an input can hold any.
+    return f"{key}={shown}" if known else f'"{_cut(_inside(key), _KEY_LIMIT)}"={shown}'
+
+
+def _fields(tool: str, tool_input: Mapping[str, object]) -> list[str]:
+    """The fields of a call, the most telling first."""
     # The gate adds ":" and the kind to the name of a shell or file tool; no other tool's name holds one.
-    ours = ":" in tool
-    values = []
-    for field in sorted(fields, key=lambda field: _rank(field, ours=ours)):
-        text = _BARS_RE.sub("/", _plain(field))
-        key = text.partition("=")[0]
-        if len(text) > len(key) + 1 + _VALUE_LIMIT:
-            text = f"{text[: len(key) + 1 + _VALUE_LIMIT].rstrip()}{_CUT}[{len(text) - len(key) - 1} chars]"
-        values.append(text)
-    return _BARS_RE.sub("/", _plain(tool.removeprefix("mcp__").replace("__", "."))), values
+    shell = ":" in tool
+    keys = sorted(tool_input, key=lambda key: (_rank(key, shell=shell), key))
+    return [_field_text(key, tool_input[key], shell=shell) for key in keys]
 
 
 def _fields_text(fields: Sequence[str], limit: int) -> str:
@@ -104,14 +126,16 @@ def _shares(lengths: Sequence[int], room: int) -> list[int]:
     return shares
 
 
-def summary_text(lines: Sequence[str]) -> str:
-    """What the calls of these approval lines do, in at most :data:`MAX_SUMMARY` characters."""
-    calls = [_parse(line) for line in lines]
-    one_tool = len({tool for tool, _ in calls}) == 1
+def summary_text(calls: Sequence[tuple[str, Mapping[str, object]]]) -> str:
+    """What *calls*, each a tool's name and its input as the gate classified them, do. At most
+    :data:`MAX_SUMMARY` characters. The names must be ones the gate knows: they are not in quotes."""
+    tools = [_inside(tool.removeprefix("mcp__").replace("__", ".")) for tool, _ in calls]
+    fields = [_fields(tool, tool_input) for tool, tool_input in calls]
+    one_tool = len(set(tools)) == 1
     start = f"{len(calls)} calls: " if len(calls) > 1 else ""
     if one_tool:
-        start = _cut(f"{start}{calls[0][0]}", MAX_SUMMARY // 2) + ": "
-    parts = [fields if one_tool else [tool, *fields] for tool, fields in calls]
+        start = _cut(f"{start}{tools[0]}", MAX_SUMMARY // 2) + ": "
+    parts = fields if one_tool else [[tool, *rest] for tool, rest in zip(tools, fields, strict=True)]
     room = MAX_SUMMARY - len(start) - len(_BETWEEN_CALLS) * (len(calls) - 1)
     shares = _shares([len(_BETWEEN_FIELDS.join(part)) for part in parts], room)
     texts = [_fields_text(part, share) for part, share in zip(parts, shares, strict=True)]

@@ -728,6 +728,12 @@ _CODE_WRITES_RE = re.compile(
     r"""\.open\(\s*(?:mode\s*=\s*)?['"][rbt]*[wax+]|write_text|write_bytes|writeFile|"""
     r"""\.unlink\(|\.rename\(|os\.replace|os\.remove|rmtree|shutil\.(copy|move)"""
 )
+# Code that changes the gate's records, through its own module or the database.
+_RECORDS_CODE_RE = re.compile(
+    r"\bgate_ledger\b.*\b(?:record_\w+|close_request|forget_request|take_tf_approval)\b"
+    r"|\bsqlite3\b.*\bconnect\((?![^\n]*mode=ro).*gate\.db|gate\.db(?!\?mode=ro).*\bsqlite3\b.*\bconnect\(",
+    re.DOTALL,
+)
 # The ending that this package's name, current and former, shares.
 _PACKAGE_ENDING = "-session-tools"
 _PACKAGE_NAME_RE = re.compile(r"""^name\s*=\s*['"][\w-]*-session-tools['"]""", re.MULTILINE)
@@ -1302,6 +1308,8 @@ def _actions(
         yield from _tool_change_actions(name, values, folder)
         if _starts_claude_without_gate(name, values, command):
             yield Action(GATE_CONFIG, "starts Claude Code with other gate settings")
+        if name == "ccst" and values[:1] == ["gate"] and _GATE_VARIABLE_RE.search(command):
+            yield Action(GATE_CONFIG, "runs the gate's own command with other gate settings")
         if _file_actions(name, args, folder, scan):
             yield Action(GATE_CONFIG, f"{name} changes the gate's settings, hooks or records")
         nested += filter(None, [_nested_command(name, values)])
@@ -1310,6 +1318,8 @@ def _actions(
         yield Action(GATE_CONFIG, "writes to the gate's settings, hooks or records")
     if scan.runs_code and _CONFIG_MENTION_RE.search(command) and _CODE_WRITES_RE.search(command):
         yield Action(GATE_CONFIG, "runs code that writes to the gate's settings, hooks or records")
+    elif any(map(_RECORDS_CODE_RE.search, (command if scan.runs_code else "", *scan.python_code, *scan.python_files))):
+        yield Action(GATE_CONFIG, "runs code that changes the gate's records")
 
     if writes is not None:
         yield from _overwrite_actions(scan, cwd, folder, command, writes)

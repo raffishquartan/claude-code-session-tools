@@ -45,23 +45,23 @@ CREATE TABLE IF NOT EXISTS answers (
     signature TEXT NOT NULL,
     received_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS offered_lines (
+CREATE TABLE IF NOT EXISTS offered_calls (
     action_id TEXT PRIMARY KEY,
-    line TEXT NOT NULL,
+    call TEXT NOT NULL,
     offered_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS requests (
     ref TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
     code TEXT NOT NULL,
-    args TEXT NOT NULL,
+    words TEXT NOT NULL,
     asked_at TEXT NOT NULL,
     closed_at TEXT
 );
 """
 # Well inside the hook's timeout.
 _BUSY_MS = 2000
-_KEEP_LINES_DAYS = 7
+_KEEP_CALLS = datetime.timedelta(days=1)
 
 
 def ledger_path() -> Path:
@@ -180,46 +180,48 @@ def recent_answers(limit: int) -> list[sqlite3.Row]:
         conn.close()
 
 
-def record_line(action_id: str, line: str, now: datetime.datetime) -> None:
-    """Keep the approval line the gate wrote for a call, which is what the user is told about it on
-    the phone. Lines not offered for a week are dropped."""
-    oldest = (now - datetime.timedelta(days=_KEEP_LINES_DAYS)).isoformat()
+def record_call(action_id: str, call: str, now: datetime.datetime) -> None:
+    """Keep the *call* (JSON) an offer was made for, so that its approval line can be made again. A
+    session can write this row, so the line made from it must equal the one in the offer. Dropped after
+    a day, since a call can hold private text."""
+    oldest = (now - _KEEP_CALLS).isoformat()
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         with conn:
-            conn.execute("DELETE FROM offered_lines WHERE offered_at < ?", (oldest,))
+            conn.execute("DELETE FROM offered_calls WHERE offered_at < ?", (oldest,))
             conn.execute(
-                "INSERT OR REPLACE INTO offered_lines (action_id, line, offered_at) VALUES (?, ?, ?)",
-                (action_id, line, now.isoformat()),
+                "INSERT OR REPLACE INTO offered_calls (action_id, call, offered_at) VALUES (?, ?, ?)",
+                (action_id, call, now.isoformat()),
             )
     finally:
         conn.close()
 
 
-def has_line(action_id: str, line: str) -> bool:
-    """True if the gate wrote *line* for the call *action_id*."""
+def offered_call(action_id: str) -> str | None:
+    """The call kept for *action_id*, as JSON."""
     if not ledger_path().exists():
-        return False
+        return None
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
-        return conn.execute(
-            "SELECT 1 FROM offered_lines WHERE action_id = ? AND line = ?", (action_id, line)
-        ).fetchone() is not None
+        row = conn.execute("SELECT call FROM offered_calls WHERE action_id = ?", (action_id,)).fetchone()
     finally:
         conn.close()
+    return str(row[0]) if row else None
 
 
-def record_request(ref: str, session_id: str, code: str, args: str, asked_at: str) -> str:
-    """Note that the approval service is asked about the offer *ref*. Returns the arguments it was first
-    asked with: the service takes no others for one *ref*."""
+def record_request(ref: str, session_id: str, code: str, words: str, asked_at: str) -> tuple[str, bool]:
+    """Note that the approval service is asked about the offer *ref*. Returns the session's words (JSON) of
+    the first time, since the service takes no others for one *ref*, and whether this is the first time.
+    A session can write this row: nothing in it may be passed on as the gate's."""
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         with conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO requests (ref, session_id, code, args, asked_at) VALUES (?, ?, ?, ?, ?)",
-                (ref, session_id, code, args, asked_at),
-            )
-            return str(conn.execute("SELECT args FROM requests WHERE ref = ?", (ref,)).fetchone()[0])
+            added = conn.execute(
+                "INSERT OR IGNORE INTO requests (ref, session_id, code, words, asked_at) VALUES (?, ?, ?, ?, ?)",
+                (ref, session_id, code, words, asked_at),
+            ).rowcount == 1
+            first = conn.execute("SELECT words FROM requests WHERE ref = ?", (ref,)).fetchone()
+            return str(first[0]), added
     finally:
         conn.close()
 
@@ -268,7 +270,7 @@ def recent_requests(limit: int) -> list[sqlite3.Row]:
     conn = connect(ledger_path(), ddl=_DDL, busy_timeout_ms=_BUSY_MS)
     try:
         return conn.execute(
-            "SELECT asked_at, code, args FROM requests ORDER BY asked_at DESC, rowid DESC LIMIT ?", (limit,),
+            "SELECT asked_at, code, words FROM requests ORDER BY asked_at DESC, rowid DESC LIMIT ?", (limit,),
         ).fetchall()
     finally:
         conn.close()

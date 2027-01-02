@@ -145,6 +145,7 @@ import importlib
 import json
 import math
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -497,6 +498,8 @@ def _gate_offer_call(args: argparse.Namespace) -> dict[str, object]:
         and isinstance(call["tool_input"], dict)
     ):
         raise ValueError('the call must be a JSON object with "tool_name" and an object "tool_input"')
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", call["tool_name"]) is None:
+        raise ValueError(f"{call['tool_name']!r} is not the name of a tool")
     # The hook is given the folder without links, and the folder is part of the approval line.
     folder = os.path.realpath(args.folder or os.getcwd())
     return {**call, "cwd": folder, "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}
@@ -517,11 +520,22 @@ def _cmd_gate_offer(args: argparse.Namespace) -> int:
     if isinstance(need, confirm_8digit.Refused):
         print(f"No code unlocks this call: {need.detail}", file=sys.stderr)
         return 1
-    print(confirm_8digit.offer_for(need))
+    print(confirm_8digit.offer_for(need, call))
     return 0
 
 
 def _cmd_gate_wait(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import approval_service, gate_settings
+
+    try:
+        with gate_settings.applied():
+            return _gate_wait(args)
+    except gate_settings.Unusable as exc:
+        print(f"ccst gate wait: nothing was asked: {exc}", file=sys.stderr)
+        return approval_service.COULD_NOT_ASK
+
+
+def _gate_wait(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import approval_service
     from hooks import remote_approval
     from hooks.transcript import session_name
@@ -529,7 +543,7 @@ def _cmd_gate_wait(args: argparse.Namespace) -> int:
     settings = remote_approval.parse_settings(os.environ)
     session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if settings.service is None:
-        reason = settings.problem or "no approval service is set"
+        reason = settings.problem or "no approval service is set in ~/.claude/settings.json or managed settings"
         print(f"ccst gate wait: {reason}. See docs/approve-from-your-phone.md.", file=sys.stderr)
         return approval_service.COULD_NOT_ASK
     try:
@@ -563,6 +577,7 @@ def _cmd_gate_answers(limit: int) -> int:
 
 
 def _cmd_gate_asked(limit: int) -> int:
+    from cc_session_tools.lib.approval_service import asked_text
     from hooks.gate_ledger import recent_requests
 
     requests = recent_requests(limit)
@@ -570,9 +585,7 @@ def _cmd_gate_asked(limit: int) -> int:
         print("An approval service has not been asked anything.")
         return 0
     for row in requests:
-        sent = json.loads(row["args"])
-        said = f"  ({sent['context']})" if "context" in sent else ""
-        print(f"{row['asked_at'][:19]}  {row['code']}  {sent['session']}  {sent['summary']}{said}")
+        print(f"{row['asked_at'][:19]}  {row['code']}  {asked_text(row['words'])}")
     return 0
 
 

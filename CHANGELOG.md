@@ -15,10 +15,16 @@ Only for those who [approve codes from their phone](docs/approve-from-your-phone
 
 - **More reaches your phone.** Up to 7.0.0 recipients, message text and commands were never sent. A request now holds the session's name, a summary of
   what the calls do, the session's own reason and the code. The gate writes the summary itself, from the calls, in at most 200 characters, and it can hold
-  a recipient, an amount, a subject, a command and the start of a text. The phone no longer shows an identifier to compare.
+  a recipient, an amount, a subject, a command and the start of a text. Text from the call is in double quotes; only the rest is the gate's. The phone no
+  longer shows an identifier to compare.
 - **The service must speak the new interface**: `request_approval` takes `ref`, `digits`, `session`, `summary`, `context` and `actions`. `code`, `project` and
   `tools` are gone. Update the service first: an older one refuses the request, and a typed code still works.
-- At most 10 calls can be approved on the phone with one code. `ccst gate wait` refuses more, and a line that the gate did not write.
+- At most 10 calls can be approved on the phone with one code. `ccst gate wait` refuses more, and a line that the gate does not come to again from the
+  call itself. The call is kept in `gate.db` for a day.
+- `ccst gate wait` takes the gate's variables from `~/.claude/settings.json` and managed settings only. If yours are set in the shell or a project, move them.
+- With the `gate-config` kind on, these need a code too: `ccst gate` with a variable of the gate, `HOME` or `PATH` set on the same line, and Python on the
+  command line that changes the gate's records.
+- `ccst gate offer` refuses a tool name with other characters than letters, digits, `_`, `.` and `-`.
 - The token is read from `~/.config/ccst/ccst-gate-broker-token-file` when `CCST_GATE_BROKER_TOKEN_FILE` is not set. Only the URL and the key turn the service on.
 
 ### Added

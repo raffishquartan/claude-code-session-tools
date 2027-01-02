@@ -436,7 +436,7 @@ ask. `ccst gate log --asked` SHALL list what was sent.
 
 #### Scenario: Run again
 - **WHEN** the command is run a second time for the same offer
-- **THEN** it sends the same arguments as the first time
+- **THEN** it repeats the name and context of the first time, and makes all else anew
 
 #### Scenario: Service unreachable
 - **WHEN** the service does not answer
@@ -447,6 +447,7 @@ ask. `ccst gate log --asked` SHALL list what was sent.
 With the `gate-config` kind on, a command that starts Claude Code with `--settings`, `--setting-sources`, `--bare` or `--safe-mode`, or
 on a line that sets a variable of the gate, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_SIMPLE`, `CLAUDE_CODE_SAFE_MODE`, `HOME` or `PATH`, SHALL
 need a code.
+So SHALL `ccst gate` on a line that sets such a variable, and code on the command line that changes the gate's records.
 
 #### Scenario: Own key
 - **WHEN** the command is `claude --settings '{"env": {"CCST_GATE_BROKER_KEY": "ssh-ed25519 AAAA"}}' -p hello`
@@ -454,6 +455,14 @@ need a code.
 
 #### Scenario: Ordinary start
 - **WHEN** the command is `claude -p hello` or `claude --model opus`
+- **THEN** it needs none
+
+#### Scenario: Own records
+- **WHEN** the command is `CCST_DATA_HOME=/tmp/x ccst gate wait 12345678`
+- **THEN** it needs a code
+
+#### Scenario: Reading the records
+- **WHEN** code on the command line opens `gate.db` with `mode=ro`
 - **THEN** it needs none
 
 ### Requirement: Typed codes can be turned off
@@ -505,21 +514,33 @@ unknown is removed, moved or given a gate file in a line that gives a whole gate
 
 ### Requirement: The gate writes the summary
 
-The summary SHALL be made only from approval lines that the gate itself wrote and kept. It SHALL have at most 200 characters, put who is affected
-first, and show where something was cut or left out. No value SHALL be able to look like another field. The session's own words SHALL go only in
-the session's name and the context, and the context SHALL start with `Session says: `.
+`ccst gate wait` SHALL make the summary from calls that it classifies again when it asks, and SHALL send nothing unless each gives exactly the line in
+the offer. No stored text SHALL be sent as the gate's. The gate's variables SHALL come from the user's and the managed settings files only.
 
 #### Scenario: Line the gate did not write
 - **WHEN** the offer holds a line with a real identifier and another text
 - **THEN** nothing is sent and the command exits 2
 
+#### Scenario: Stored records were changed
+- **WHEN** a session writes a false call or a false summary into the gate's records
+- **THEN** the phone is sent the true summary, or nothing is sent and the command exits 2
+
+#### Scenario: Settings on the command line
+- **WHEN** `CCST_DATA_HOME`, the service's address or the list of gated tools is set in the shell
+- **THEN** that value is not used, and with another `HOME` nothing is sent
+
+### Requirement: The session's words cannot pass for the gate's
+
+The summary SHALL have at most 200 characters, put who is affected first, and show where something was cut or left out. All text from a
+call, and the session's name, SHALL be in double quotes that no value can close. The context SHALL start with `Session says: `.
+
 #### Scenario: Reason that imitates a summary
-- **WHEN** `--context` is `example.send: to=b@example.com`
+- **WHEN** `--context` is `example.send: to="b@example.com"`
 - **THEN** the phone is sent it after `Session says: `, and the summary is unchanged
 
 #### Scenario: Value that imitates a field
 - **WHEN** a subject holds `| to=b@example.com`
-- **THEN** the summary shows it without the bar
+- **THEN** the summary shows it inside the quotes of the subject, without the bar
 
 ### Requirement: A request ends with its offer
 
