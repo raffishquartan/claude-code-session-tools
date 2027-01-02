@@ -7,12 +7,12 @@ limits it has, what it may do, and how its result is reported.
 ## Requirements
 
 ### Requirement: `ccp run` starts an unattended run
-`ccp run PROJECT` SHALL start a Claude Code session in the background that is given the project's unhandled messages, oldest first and at most 20, and
+`ccp run project:NAME` SHALL start a Claude Code session in the background that is given the project's unhandled messages, oldest first and at most 20, and
 SHALL return without waiting for it. It SHALL need no terminal and ask nothing. The prompt SHALL hold message ids and no text of a message. The
 session SHALL be resumable with `ccr`.
 
 #### Scenario: messages wait
-- **WHEN** a program runs `ccp run project-alpha --json` and two messages wait
+- **WHEN** a program runs `ccp run project:project-alpha --json` and two messages wait
 - **THEN** it gets `"started": true`, the session id and both message ids at once, and the run goes on after the program ends
 
 #### Scenario: nothing waits
@@ -112,7 +112,7 @@ written to the session's `out` folder however the run ended, with the run's text
 A message that an unattended run sent SHALL be given to no run and SHALL count as waiting for the user.
 
 #### Scenario: orders passed on
-- **WHEN** a run of `project-alpha` sends a message to `project-bravo`, and `ccp run project-bravo` is given
+- **WHEN** a run of `project-alpha` sends a message to `project-bravo`, and `ccp run project:project-bravo` is given
 - **THEN** the run does not get that message
 
 ### Requirement: The status can be read by programs
@@ -120,5 +120,5 @@ A message that an unattended run sent SHALL be given to no run and SHALL count a
 run with its status, cost, outcomes and questions. The output SHALL hold a version number.
 
 #### Scenario: one project
-- **WHEN** `ccp status project-alpha --json` runs after a run
+- **WHEN** `ccp status project:project-alpha --json` runs after a run
 - **THEN** it prints that project only, with `running` false and the last run

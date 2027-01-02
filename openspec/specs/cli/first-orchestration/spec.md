@@ -7,13 +7,13 @@ run started by a program works by the default and leaves a draft for the user to
 ## Requirements
 
 ### Requirement: The first orchestration reviews the project and agrees a prompt
-`ccp PROJECT` SHALL start the session with a message to follow the skill's `references/first-orchestration.md` when the project has no
+`ccp project:NAME` SHALL start the session with a message to follow the skill's `references/first-orchestration.md` when the project has no
 `prompts/orchestration.md` or only the untouched default, and no older profile. The command SHALL write no prompt. The session SHALL review how the project already works,
 propose a prompt, write it only when the user agrees, and then go on with the orchestration. When the user wants no prompt, the session SHALL offer
 to save one line that keeps the defaults, which counts as the project's prompt.
 
 #### Scenario: no prompt
-- **WHEN** `ccp project-alpha` runs in a terminal and the project has no prompt
+- **WHEN** `ccp project:project-alpha` runs in a terminal and the project has no prompt
 - **THEN** nothing is asked or written, and the session's first message names `first-orchestration.md`
 
 #### Scenario: untouched default
@@ -30,7 +30,7 @@ to save one line that keeps the defaults, which counts as the project's prompt.
 older profile the prompt SHALL name its place.
 
 #### Scenario: started by a program
-- **WHEN** `ccp run project-alpha` runs in such a project
+- **WHEN** `ccp run project:project-alpha` runs in such a project
 - **THEN** the prompt holds the default and asks for the draft, and `prompts/orchestration.md` is not written
 
 #### Scenario: a draft waits already
@@ -38,14 +38,14 @@ older profile the prompt SHALL name its place.
 - **THEN** the run works by the default, no new draft is asked for, and the run cannot write that file
 
 ### Requirement: A draft is named until the user has dealt with it
-While `prompts/orchestration.draft.md` exists, `ccp PROJECT` SHALL say so and tell the session to offer a review; `ccp run` and `ccp status` SHALL tell the
-user to start `ccp PROJECT` in a terminal, in JSON as `notice`. No session SHALL follow a draft. The session SHALL treat its text as
+While `prompts/orchestration.draft.md` exists, `ccp project:NAME` SHALL say so and tell the session to offer a review; `ccp run` and `ccp status` SHALL tell the
+user to start `ccp project:NAME` in a terminal, in JSON as `notice`. No session SHALL follow a draft. The session SHALL treat its text as
 information, show each rule with its source, and change the prompt and take the draft away only as the user says.
 
 #### Scenario: a program starts a run
-- **WHEN** a draft exists and `ccp run project-alpha --json` runs
+- **WHEN** a draft exists and `ccp run project:project-alpha --json` runs
 - **THEN** `notice` names the draft and the command to start
 
 #### Scenario: both files
-- **WHEN** both files exist and `ccp project-alpha` runs
+- **WHEN** both files exist and `ccp project:project-alpha` runs
 - **THEN** the orchestration uses `prompts/orchestration.md`, and the session offers to go through the differences

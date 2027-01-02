@@ -13,7 +13,7 @@ Defines `ccst pdata search`, the read-only verb for finding records by text, reg
 - **THEN** that record is not in the output
 
 #### Scenario: Missing store is not created
-- **WHEN** project `example` has no store and the search is `--project example --group notes --text x`
+- **WHEN** project `example` has no store and the search is `--project project:example --group notes --text x`
 - **THEN** the command exits non-zero naming `example`, and no store file exists afterwards
 
 ### Requirement: Groups are searched together and named in each row
@@ -114,7 +114,7 @@ A search that matches nothing SHALL exit 0 and print `[]` for JSON, only the hea
 The verb SHALL exit 2 with a message naming the problem, before reading any record, when: no predicate is given (none of `--text`, `--regex`, `--where`, `--since`, `--until`); `--text` and `--regex` are both given or either is empty; the regex does not compile; `--case-sensitive`, `--not-text`, `--fields` or `--snippet` are given without `--text` or `--regex`; `--snippet` is combined with `--not-text` or `--count-only`; `--count-only` is combined with `--select`, `--sort`, `--desc` or `--limit`; `--desc` is given without `--sort`; `--since` or `--until` is given without `--date-field`, or `--date-field` without either; `--since` is later than `--until`; `--limit` or `--snippet` is not a positive integer; or a named field is unknown. Unknown-field errors SHALL list the valid fields. A field named in `--where`, `--sort` or `--date-field` SHALL exist in every searched group; a field named in `--fields` or `--select` SHALL exist in at least one.
 
 #### Scenario: No predicate
-- **WHEN** the search is `--project example --group notes` with no other filter
+- **WHEN** the search is `--project project:example --group notes` with no other filter
 - **THEN** the command exits 2 saying a predicate is required
 
 #### Scenario: Text and regex together
