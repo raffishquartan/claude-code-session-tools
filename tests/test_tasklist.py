@@ -4,6 +4,8 @@ from __future__ import annotations
 import itertools
 import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,7 +14,7 @@ import pytest
 from test_names_check import home  # noqa: F401  (a fixture)
 
 from cc_session_tools.cli import ccd, ccr, ccst, upgrade
-from cc_session_tools.lib import names_check, names_migration, sessions_db, tasklist
+from cc_session_tools.lib import names_check, names_migration, occupancy, sessions_db, tasklist
 from cc_session_tools.lib.names_check import Weight
 from cc_session_tools.lib.pdata import store
 from cc_session_tools.lib.refs import Ref
@@ -43,7 +45,7 @@ def start(lists: Path, home: Path) -> Start:  # noqa: F811
 def occupied(monkeypatch: pytest.MonkeyPatch) -> set[str]:
     """The names of the folders where a session is open. Never the developer's own sessions."""
     names: set[str] = set()
-    monkeypatch.setattr(tasklist, "is_occupied", lambda folder: folder.name in names)
+    monkeypatch.setattr(tasklist, "is_occupied", lambda folder, *, with_ancestors: with_ancestors and folder.name in names)
     return names
 
 
@@ -128,7 +130,66 @@ def test_names_that_shared_a_list_because_of_their_characters(lists: Path, start
     assert start("cc/a-b") == "a-b" and start("cc/a.b") == "a.b" and _names(lists) == ["a-b"]
 
 
-@pytest.mark.parametrize(("name", "folder"), [("project-v1.2", "project-v1-2"), ("a_b.c", "a_b-c"), ("a_b", "a-b"), ("a.b", "a.b")])
+def test_a_start_beside_an_open_session_never_hides_the_old_tasks(
+    lists: Path, start: Start, occupied: set[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert start() == NEW  # an empty list
+    monkeypatch.setenv("CCST_NO_AUTO_SYNC", "1")
+    assert start() == "project-alpha"
+    _make(lists / "project-alpha", "1")  # that session makes a task, and stays open
+    occupied.add("project-alpha")
+    monkeypatch.delenv("CCST_NO_AUTO_SYNC")
+    capsys.readouterr()
+    assert start() == "project-alpha"
+    err = capsys.readouterr().err
+    assert str(lists / "project-alpha") in err and str(lists / NEW) in err
+    occupied.clear()
+    assert start() == NEW and "1.json" in _names(lists / NEW) and _names(lists) == [NEW]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs pgrep")
+def test_an_open_session_is_seen_by_its_process(lists: Path, start: Start, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    _make(lists / "project-alpha", "1")
+    monkeypatch.setattr(tasklist, "is_occupied", occupancy.is_occupied)
+    bin_dir = home / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin:/usr/sbin")
+    pgrep = bin_dir / "pgrep"  # finds the stand-in and no session of the developer
+    with subprocess.Popen(["sleep", "60"], cwd=home / "cc" / "project-alpha") as session:
+        pgrep.write_text(f"#!/bin/sh\necho {session.pid}\n")
+        pgrep.chmod(0o755)
+        try:
+            assert start() == "project-alpha" and _names(lists) == ["project-alpha"]
+        finally:
+            session.kill()
+    pgrep.write_text("#!/bin/sh\nexit 1\n")
+    assert start() == NEW
+
+
+def test_a_folder_named_like_a_new_id_does_not_take_that_list(lists: Path, start: Start, home: Path) -> None:  # noqa: F811
+    _make(lists / "project-alpha", "1")
+    assert start() == NEW
+    (home / "cc" / NEW).mkdir()
+    assert start(f"cc/{NEW}") == f"project--{NEW}"
+    assert "1.json" in _names(lists / NEW) and _names(lists / f"project--{NEW}") == []
+
+
+def test_an_owner_with_its_own_list_is_not_told_to_move_away_the_list_of_the_other(
+    lists: Path, start: Start, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _make(lists / "project--project-bravo", "1")
+    _make(lists / "project-bravo", "1")
+    assert start("repos/project-bravo") == "project-bravo"
+    capsys.readouterr()
+    assert start("cc/project-bravo") == "project--project-bravo"
+    err = capsys.readouterr().err
+    assert "then move the first away" not in err and "for repo:project-bravo: mv" in err
+    assert str(lists / "project--project-bravo") in err
+
+
+@pytest.mark.parametrize(("name", "folder"), [
+    ("project-v1.2", "project-v1-2"), ("a_b.c", "a_b-c"), ("a_b", "a-b"), ("a.b", "a.b"), ("a\U0001F600b", "a--b"), ("a\U0001F600b", "a-b"),
+])
 def test_the_old_list_of_a_name_with_other_characters_is_found(lists: Path, start: Start, home: Path, name: str, folder: str) -> None:  # noqa: F811
     (home / "cc" / name).mkdir()
     _make(lists / folder, "1")
@@ -175,11 +236,16 @@ def test_a_folder_of_lists_that_cannot_be_read_stops_no_session(lists: Path, sta
 
 
 @unreadable
-def test_a_list_stays_while_a_root_cannot_be_read(lists: Path, start: Start, home: Path) -> None:  # noqa: F811
+def test_a_list_stays_while_a_root_cannot_be_read(
+    lists: Path, start: Start, home: Path, capsys: pytest.CaptureFixture[str],  # noqa: F811
+) -> None:
     _make(lists / "project-alpha", "1")
     (home / "repos").chmod(0)
     try:
         assert start() == "project-alpha" and _names(lists) == ["project-alpha"]
+        assert f"{home / 'repos'} cannot be read" in capsys.readouterr().err
+        found = tasklist.overview()
+        assert found.moving == [] and len(found.decide) == 1 and f"{home / 'repos'} cannot be read" in found.decide[0]
     finally:
         (home / "repos").chmod(0o700)
 
@@ -325,6 +391,30 @@ def test_the_way_back_gives_the_old_name_with_later_tasks(
     assert start() == "project-alpha" and "project-alpha" in _names(lists)  # until the user goes forward again
     names_migration.migrate()
     assert start() == NEW and "2.json" in _names(lists / NEW)
+
+
+@pytest.mark.parametrize("gone", ["root", "folder"])
+def test_the_way_back_leaves_a_list_whose_folder_is_unknown(
+    lists: Path, start: Start, home: Path, monkeypatch: pytest.MonkeyPatch, gone: str,  # noqa: F811
+) -> None:
+    (home / "repos" / "other").mkdir()
+    _make(lists / "other", "1")
+    assert start("repos/other") == "repo--other" and _copies()  # a copy says what it was called, and not whether a session is open
+    if gone == "root":
+        monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT")
+    else:
+        (home / "repos" / "other").rename(home / "elsewhere")
+    count, notes = tasklist.put_back(write=True)
+    assert count == 0 and _names(lists) == ["repo--other"] and len(notes) == 1 and str(lists / "repo--other") in notes[0]
+
+
+def test_a_file_of_the_finder_in_a_copy_is_not_the_old_name(lists: Path, start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
+    _make(lists / "project-alpha", "1")
+    start()
+    (_copies()[0].parent / ".DS_Store").write_text("x")
+    real = tasklist._files
+    monkeypatch.setattr(tasklist, "_files", lambda folder: sorted(real(folder)))  # one order that listdir may give
+    assert tasklist.put_back(write=True) == (1, []) and _names(lists) == ["project-alpha"]
 
 
 def test_the_way_back_overwrites_and_merges_nothing(

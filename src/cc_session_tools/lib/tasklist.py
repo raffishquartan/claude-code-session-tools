@@ -25,6 +25,7 @@ from cc_session_tools.lib.refs import KINDS, BadName, Ref
 from cc_session_tools.lib.rules import encode_project_key
 
 _UNFINISHED = ".unfinished"  # the end of the name of a copy in the making
+_PREFIXES = tuple(f"{kind}--" for kind in KINDS)
 
 
 def list_id(ref: Ref) -> str:
@@ -40,14 +41,21 @@ def _place(list_name: str) -> Path:
     return paths.claude_tasks_dir() / list_name
 
 
+def _dashes(name: str, others: str) -> str:
+    """*name* with the characters that match *others* replaced as JavaScript does it: an emoji is two characters there."""
+    return re.sub(others, lambda found: "-" * (len(found[0].encode("utf-16-le")) // 2), name)
+
+
 def _old_name(ref: Ref) -> str:
     """What the folder of its list was most likely called before 7.0.0."""
-    return re.sub(r"[^a-zA-Z0-9_-]", "-", ref.name)
+    return _dashes(ref.name, "[^a-zA-Z0-9_-]")
 
 
 def _old_place(ref: Ref) -> Path | None:
     """The folder of its list from before 7.0.0, whichever characters Claude Code replaced."""
-    names = (ref.name, _old_name(ref), encode_project_key(ref.name))
+    names = {ref.name: None, _old_name(ref): None, _dashes(ref.name, "[^a-zA-Z0-9]"): None, encode_project_key(ref.name): None}
+    if ref.name.startswith(_PREFIXES):  # a folder can be called as the list of another one is now
+        names = dict.fromkeys(name for name in names if name not in map(list_id, projects.all_refs()))
     return next((place for name in names if os.path.isdir(place := _place(name))), None)
 
 
@@ -107,6 +115,18 @@ def _shared_text(lists: _Lists) -> str:
     return f"{' and '.join(map(str, lists.owners))} had one task list, {lists.old}. Say whose it is{how}"
 
 
+def _unsure_text(refs: list[Ref], closed: list[Path]) -> str:
+    return (
+        f"the old task list of {', '.join(map(str, refs))} keeps its name while {' and '.join(map(str, closed))} cannot be read: another "
+        "folder can have the same list. Give access to it or mount its drive"
+    )
+
+
+def _open(folder: Path) -> bool:
+    """Whether a session is open in *folder*, the one that runs this command included."""
+    return is_occupied(folder, with_ancestors=True)
+
+
 # ---------- the start of a session ----------
 
 
@@ -140,13 +160,25 @@ def for_session(folder: Path, *, stay: bool, change: bool = True) -> Given:
     try:
         lists = _look(ref)
         if lists.new_used:
+            if lists.old_used and lists.shared:  # the old one can be the list of the other
+                return Given(new, [f"sessions of {ref} use {lists.new}. {_shared_text(lists)}"])
             return Given(new, [_twice_text(lists)] if lists.old_used else [])
-        if stay or lists.shared or lists.old_used and projects.unseen_roots():
+        if stay or lists.shared:
+            return given
+        if lists.old_used and (closed := projects.unseen_roots()):
+            given.notes.append(_unsure_text([ref], closed))
             return given
         made = os.path.isdir(lists.new)
         if not (made and lists.old is None):
-            if is_occupied(folder):
-                return Given(new) if made else given
+            if _open(folder):
+                if made and not lists.old_used:
+                    return Given(new)
+                if made:  # the open session can have either one, and only the old one has tasks
+                    given.notes.append(
+                        f"this session uses the task list {lists.old}, which has the tasks. A session that is open in {folder} may use {lists.new}, "
+                        "which is empty. Close every session there before the next start, and the two become one"
+                    )
+                return given
             if change:
                 given.notes += _move(lists)
         given.id = new
@@ -202,6 +234,9 @@ def overview() -> Overview:
             found.decide.append(_twice_text(lists))
         elif lists.old_used:
             found.moving.append(ref)
+    if found.moving and (closed := projects.unseen_roots()):
+        found.decide.append(_unsure_text(found.moving, closed))
+        found.moving = []
     return found
 
 
@@ -211,8 +246,10 @@ def overview() -> Overview:
 def _name_before(new_name: str) -> str | None:
     """What the folder of the list was called when it moved, from its newest copy."""
     for time in sorted(_files(_copies() / new_name), reverse=True):
-        if not time.endswith(_UNFINISHED) and (names := _files(_copies() / new_name / time)):
-            return names[0]
+        copy = _copies() / new_name / time
+        folders = [name for name in _files(copy) if os.path.isdir(copy / name)]
+        if folders and not time.endswith(_UNFINISHED):
+            return folders[0]
     return None
 
 
@@ -226,26 +263,26 @@ def put_back(*, write: bool) -> tuple[int, list[str]]:
     notes, count = [], 0
     for name in sorted(_files(paths.claude_tasks_dir())):
         new = _place(name)
-        if not name.startswith(tuple(f"{kind}--" for kind in KINDS)) or not os.path.isdir(new):
+        if not name.startswith(_PREFIXES) or not os.path.isdir(new):
             continue
         folder = folders.get(name)
         if not _files(new):
-            if write and folder is not None and not is_occupied(folder):
+            if write and folder is not None and not _open(folder):
                 new.rmdir()
             continue
-        old_name = _name_before(name) or names.get(name)
-        if old_name is None:
-            notes.append(f"the task list {new} stays: no project and no repo has it")
+        if folder is None:  # a copy can tell the old name, but nothing tells whether a session is open there
+            notes.append(f"the task list {new} stays: its folder is in no root that is set and can be read")
             continue
+        old_name = _name_before(name) or names[name]
         targets[old_name.casefold()] = _place(old_name)
         wanted.setdefault(old_name.casefold(), []).append(new)
     for key, lists in wanted.items():
-        old, folder = targets[key], folders.get(lists[0].name)
+        old, folder = targets[key], folders[lists[0].name]
         if len(lists) > 1:
             notes.append(f"the task lists {' and '.join(map(str, lists))} stay: 6.x has one list for them, {old}")
         elif _files(old):
             notes.append(f"the task list {lists[0]} stays: there is another one, {old}")
-        elif folder is not None and is_occupied(folder):
+        elif _open(folder):
             notes.append(f"the task list {lists[0]} stays: a session is open in {folder}. Close it and give the same command again")
         else:
             count += 1
