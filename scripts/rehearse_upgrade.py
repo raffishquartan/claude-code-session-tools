@@ -4,8 +4,8 @@
     python3 scripts/rehearse_upgrade.py [--from v6.14.1] [--keep]
 
 It installs the older release twice, each time into an environment of its own: one is upgraded, the other stays old. It makes projects, repos,
-records, links, messages, mutes, a job, a task list and instruction files with the older release, upgrades, runs `ccst upgrade`, and
-compares everything. Then it runs the older release against the result, which must change nothing, and last the way back and forward again.
+records, links, messages, mutes, a job, task lists and instruction files with the older release, upgrades, runs `ccst upgrade`, starts
+sessions with a stand-in for Claude Code, and compares everything. Then it runs the older release against the result, which must change nothing, and last the way back and forward again.
 
 Needs `uv`, `git` and about 1 GB for a minute or two. It uses uv's cache and works without a network when the packages are in it.
 
@@ -148,7 +148,21 @@ def _install(rehearsal: Rehearsal, program: str, source: Path) -> None:
         rehearsal.inside(Path(place), f"a place that {program} uses")
 
 
+def _stand_ins(rehearsal: Rehearsal, program: str) -> None:
+    """A `claude` that only prints which task list it was given, and a `pgrep` that does not see the sessions of this machine."""
+    for name, lines in (("claude", 'echo "$CLAUDE_CODE_TASK_LIST_ID"'), ("pgrep", "exit 1")):
+        file = rehearsal.base / program / "bin" / name
+        file.write_text(f"#!/bin/sh\n{lines}\n")
+        file.chmod(0o755)
+
+
 # ---------- the made-up data ----------
+
+
+def _task_list(rehearsal: Rehearsal, program: str, folder: str) -> str:
+    """The id that a session gets which starts in *folder*."""
+    given = rehearsal.must(program, "ccd", "--force", "task-lists", cwd=rehearsal.home / folder)
+    return given.strip().splitlines()[-1]
 
 
 def _start_session(rehearsal: Rehearsal, folder: Path) -> None:
@@ -191,9 +205,10 @@ def _make_data(rehearsal: Rehearsal) -> dict[str, str]:
         rehearsal.must("old", "ccst", "doctor", "--mute", name)
     rehearsal.must("old", "ccsched", "add", "--id", "check-alpha", "--cadence", "every:1d", "--command", "ccst", "pdata", "verify", "--project", ALPHA)
     (home / "cc" / ALPHA / "CLAUDE.md").write_text(f"List them: `ccst pdata list --project {ALPHA} --group actions`\n")
-    tasks = home / ".claude" / "tasks" / ALPHA
-    tasks.mkdir(parents=True)
-    (tasks / "1.json").write_text(json.dumps({"id": "1", "subject": "a task", "status": "pending"}))
+    for name in (ALPHA, BOTH, DOTTED.replace(".", "-")):
+        tasks = home / ".claude" / "tasks" / name
+        tasks.mkdir(parents=True)
+        (tasks / "1.json").write_text(json.dumps({"id": "1", "subject": f"a task of {name}", "status": "pending"}))
     return ids
 
 
@@ -249,6 +264,7 @@ def _old_version_changes_nothing(rehearsal: Rehearsal, ids: dict[str, str]) -> N
         for event in ("SessionStart", "SessionEnd"):
             given = json.dumps({"hook_event_name": event, "cwd": str(rehearsal.home / "cc" / ALPHA), "session_id": SESSION})
             rehearsal.run("old", "ccst", "hooks", "run", hook, text=given)
+    rehearsal.check("a session of the old version has the old task list", _task_list(rehearsal, "old", f"cc/{ALPHA}") == ALPHA)
     after = _state(rehearsal)
     for name, was in before.items():
         rehearsal.check(f"old version changed nothing: {name}", after[name] == was, _difference(was, after[name]))
@@ -268,11 +284,13 @@ def rehearse(rehearsal: Rehearsal, revision: str) -> None:
     new = _source(rehearsal, "")
     for program in ("old", "upgraded"):
         _install(rehearsal, program, _source(rehearsal, revision) if program == "old" else rehearsal.base / f"source-{revision}")
+        _stand_ins(rehearsal, program)
     print(f"from {rehearsal.must('old', 'ccst', '--version').strip()}")
     ids = _make_data(rehearsal)
     project_db, messages = rehearsal.data / "project-db", rehearsal.data / "ccmsg.db"
     records, sent, dumps = _stores(project_db), _tables(messages)["messages"], _files(rehearsal.home / "cc")
-    tasks = _files(rehearsal.home / ".claude" / "tasks")
+    lists = rehearsal.home / ".claude" / "tasks"
+    tasks = _files(lists)
 
     _install(rehearsal, "upgraded", new)
     print(f"to {rehearsal.must('upgraded', 'ccst', '--version').strip()}")
@@ -296,12 +314,23 @@ def rehearse(rehearsal: Rehearsal, revision: str) -> None:
     text = (rehearsal.home / "cc" / ALPHA / "CLAUDE.md").read_text()
     rehearsal.check("`ccst upgrade --write-texts` corrects the text", f"--project project:{ALPHA} " in text, done.stdout + done.stderr)
     rehearsal.check("it names the job that the user must change", "check-alpha" in done.stdout[done.stdout.find("Left to do"):], done.stdout)
+    shared, given = lists / BOTH, lists / f"project--{BOTH}"
+    rehearsal.check("it asks whose the shared task list is", f"mv {shared} {given}" in done.stdout[done.stdout.find("Left to do"):], done.stdout)
+    rehearsal.check("no task list moved yet", _files(lists) == tasks)
+    shared.rename(given)
     rehearsal.must("upgraded", "ccsched", "edit", "check-alpha", "--command", "ccst", "pdata", "verify", "--project", f"project:{ALPHA}")
     done = rehearsal.run("upgraded", "ccst", "upgrade")
     left = done.stdout[done.stdout.find("== Left to do"):]
     rehearsal.check("then only the health check can be left", "- " not in left.replace("- the health check", ""), done.stdout)
     rehearsal.check("doctor has nothing against the move", "migration-to-7.0.0" not in done.stdout, done.stdout)
-    rehearsal.check("the task lists are as they were", _files(rehearsal.home / ".claude" / "tasks") == tasks)
+    for folder, was in ((f"cc/{ALPHA}", ALPHA), (f"cc/{DOTTED}", DOTTED.replace(".", "-")), (f"cc/{BOTH}", BOTH)):
+        found = _task_list(rehearsal, "upgraded", folder)
+        moved = {f"{was}/{name}": digest for name, digest in _files(lists / found).items()}
+        rehearsal.check(f"a session in {folder} has its tasks in a list of its own", found.startswith(f"project--{was}") and moved == {
+            name: digest for name, digest in tasks.items() if name.startswith(f"{was}/")}, found)
+    found = _task_list(rehearsal, "upgraded", f"repos/{BOTH}")
+    rehearsal.check("the repo of the same name has another list", found == f"repo--{BOTH}" and not _files(lists / found), found)
+    rehearsal.check("no task list has its old name", not [path.name for path in lists.iterdir() if "--" not in path.name])
     for project in (ALPHA, BOTH, DOTTED, HOMELESS):
         found = rehearsal.run("upgraded", "ccst", "pdata", "list", "--project", f"project:{project}", "--group", "notes")
         rehearsal.check(f"the records of {project} are listed", f"first note of {project}" in found.stdout, found.stderr)
@@ -310,6 +339,7 @@ def rehearse(rehearsal: Rehearsal, revision: str) -> None:
 
     rehearsal.must("upgraded", "ccst", "pdata", "add", "--project", f"project:{ALPHA}", "--group", "notes", "--content", "after the upgrade")
     rehearsal.must("upgraded", "ccst", "names", "rollback", "--write")
+    rehearsal.check("after the way back the task lists are as they were", _files(lists) == tasks, _difference(tasks, _files(lists)))
     for text, project in (("after the upgrade", ALPHA), (f"first note of {HOMELESS}", HOMELESS)):
         found = rehearsal.run("old", "ccst", "pdata", "list", "--project", project, "--group", "notes")
         rehearsal.check(f"after the way back the old version lists {text!r}", text in found.stdout, found.stdout + found.stderr)
@@ -318,6 +348,7 @@ def rehearse(rehearsal: Rehearsal, revision: str) -> None:
     done = rehearsal.run("upgraded", "ccst", "upgrade")
     found = rehearsal.run("upgraded", "ccst", "pdata", "list", "--project", f"project:{ALPHA}", "--group", "notes")
     rehearsal.check("forward again with what was added meanwhile", "after the way back" in found.stdout, done.stdout + found.stderr)
+    rehearsal.check("and the task list too", _task_list(rehearsal, "upgraded", f"cc/{ALPHA}") == f"project--{ALPHA}" and not (lists / ALPHA).exists())
 
 
 def main() -> int:
