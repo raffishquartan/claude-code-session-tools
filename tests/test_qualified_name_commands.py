@@ -329,6 +329,17 @@ def test_doctor_names_a_store_and_a_folder_with_a_colon(make_world: Callable[[st
     assert "project:project-alpha.db" in found[0].reason and "a:b" in found[1].reason
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
+def test_a_store_folder_that_cannot_be_read_stops_no_listing(make_world: Callable[[str], World]) -> None:
+    world = make_world("world")
+    (world.home / "db").chmod(0)
+    try:
+        assert store.stored_projects() == []
+        assert doctor.check_pdata_store_names([world.home / "cc"])[0].status is doctor.Status.OK
+    finally:
+        (world.home / "db").chmod(0o755)
+
+
 # ---------- what is printed ----------
 
 

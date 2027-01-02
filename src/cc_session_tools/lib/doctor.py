@@ -1415,7 +1415,7 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
 
     db_dir = store.project_db_dir()
     store_folders = [db_dir, *(db_dir / f"{kind}s" for kind in KINDS)]
-    found = [path for folder in store_folders for path in sorted(folder.glob("*:*.db"))]
+    found = [path for folder in store_folders if os.path.isdir(folder) for path in sorted(folder.glob("*:*.db"))]
     found += [folder for folder in _project_folders(roots) if ":" in folder.name]
     return [
         CheckResult(

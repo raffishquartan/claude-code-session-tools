@@ -31,8 +31,11 @@ def db_path(ref: Ref) -> Path:
 
 
 def stored_projects() -> list[Ref]:
-    """Every project with a record store, sorted. A file whose name no command accepts is left to ``ccst doctor``."""
-    found = (project_db_dir() / "projects").glob("*.db")
+    """Every project with a record store, sorted. A file whose name no command accepts is left to ``ccst doctor``.
+
+    A folder that cannot be reached holds none: before Python 3.14, ``Path.glob()`` raises PermissionError there."""
+    folder = project_db_dir() / "projects"
+    found = folder.glob("*.db") if os.path.isdir(folder) else ()
     return sorted(Ref("project", path.stem) for path in found if name_problem(path.stem) is None)
 
 
