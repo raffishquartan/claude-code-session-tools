@@ -12,6 +12,7 @@ the new name's row count against the old name's manifest entry.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,7 +75,7 @@ def _plan(*, project: str, project_root: Path, old: str, new: str) -> RenameGrou
 
     proposal_path = init_paths.resolve_proposal_path(project_root)
     manifest_entry_paths: list[str] = []
-    if proposal_path.exists():
+    if os.path.exists(proposal_path):
         m = manifest.load(proposal_path)
         manifest_entry_paths = [e.path for e in m.entries if e.record_group == old]
 
@@ -109,7 +110,7 @@ def _rename_in_manifest(project_root: Path, *, old: str, new: str) -> int:
     """Returns the number of entries updated. No-op (returns 0) if the project was never
     migrated - nothing to update against."""
     proposal_path = init_paths.resolve_proposal_path(project_root)
-    if not proposal_path.exists():
+    if not os.path.exists(proposal_path):
         return 0
     m = manifest.load(proposal_path)
     updated = 0
@@ -131,7 +132,7 @@ def write(*, project: str, project_root: Path, old: str, new: str) -> RenameGrou
     try:
         backup_path = backup.create_backup(
             project=project, project_root=project_root,
-            files=(proposal_path,) if proposal_path.exists() else (),
+            files=(proposal_path,) if os.path.exists(proposal_path) else (),
         )
     except backup.BackupError as exc:
         return RenameGroupResult(

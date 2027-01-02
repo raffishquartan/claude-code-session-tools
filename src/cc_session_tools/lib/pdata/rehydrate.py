@@ -3,6 +3,7 @@ safety"). Used by SessionStart, the hourly cron job, and `ccst pdata rehydrate`.
 from __future__ import annotations
 
 import enum
+import os
 import sqlite3
 import tempfile
 from dataclasses import dataclass
@@ -116,7 +117,7 @@ def _published_format(project_root: Path, *, existing: dump.DumpInfo) -> int | N
             return formats.CURRENT_PDATA_FORMAT
         return existing.pdata_format
     legacy = dump.latest_path(project_root, pdata_format=formats.PDATA_FORMAT_INTEGER_IDS)
-    return formats.PDATA_FORMAT_INTEGER_IDS if legacy.exists() else None
+    return formats.PDATA_FORMAT_INTEGER_IDS if os.path.exists(legacy) else None
 
 
 def conflict_detail(result: RehydrateResult, *, project: str) -> str:

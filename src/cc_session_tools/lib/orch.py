@@ -29,7 +29,7 @@ from typing import Any, Callable, Literal, TextIO
 from cc_session_tools import __version__
 from cc_session_tools.lib import projects, rules
 from cc_session_tools.lib.levenshtein import distance
-from cc_session_tools.lib.roots import RootsConfigError, proj_root, require_proj_root
+from cc_session_tools.lib.roots import RootsConfigError, proj_root, require_readable_proj_root
 from cc_session_tools.lib.sessions import session_is_empty_safe, session_name_taken
 
 PROMPT_RELPATH = "prompts/orchestration.md"
@@ -151,7 +151,7 @@ def default_io(launch: Callable[[Path, str, str, datetime], int]) -> IO:
 
 def projects_root(prog: str) -> Path:
     try:
-        return require_proj_root()
+        return require_readable_proj_root()
     except RootsConfigError as err:
         raise OrchError(f"{prog}: {err}") from err
 

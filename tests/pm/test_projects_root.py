@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from cc_session_tools.cli.ccst import _unknown_project_reason, main
+from cc_session_tools.cli.ccst import main
+from cc_session_tools.lib.projects import unknown_project
 from cc_session_tools.lib.pdata import dump, init_paths, repository
 from cc_session_tools.lib.pm.project import project_of
 
@@ -59,9 +60,9 @@ def test_a_project_in_either_folder_can_be_adopted(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(tmp_path / "work"))
     for folder in ("cc/project-alpha", "work/project-bravo"):
         (tmp_path / folder).mkdir(parents=True)
-    assert _unknown_project_reason("project-alpha") is None
-    assert _unknown_project_reason("project-bravo") is None
-    assert _unknown_project_reason("project-charlie") is not None
+    assert unknown_project("project-alpha") is None
+    assert unknown_project("project-bravo") is None
+    assert unknown_project("project-charlie") is not None
 
 
 def test_dump_and_init_use_the_session_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

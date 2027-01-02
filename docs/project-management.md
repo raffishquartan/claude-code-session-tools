@@ -188,7 +188,7 @@ may not create labels, it says so at the top of its report and you create them b
 
 | What you see | Fix |
 |---|---|
-| `no project named '<name>'` | the folder must be directly under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, spelled the same way |
+| `there is no project named '<name>'` | the folder must be directly under `$CLAUDE_SESSION_TOOLS_PROJ_ROOT`, spelled the same way |
 | `record rejected ... workstream_id ... names no workstream` | add the workstream record first |
 | `record rejected ... <field> is required` | give the field, or close the record |
 | `record rejected ... ws_id ... is already used` | take the next free number |
