@@ -190,6 +190,24 @@ def not_found(ref: Ref, *, for_message: bool = False) -> str:
     return what + _suggestions(ref.name, (other for other in listed if other != ref))
 
 
+def unseen_roots() -> list[Path]:
+    """Every root that is configured and whose folders are unknown, a missing projects root included: no name is certain then."""
+    set_roots = [Path(value).expanduser() for name in (store.PROJECTS_ROOT_ENV, roots.PROJ_ROOT_ENV) if (value := os.environ.get(name))]
+    return list(dict.fromkeys([*closed_roots(*KINDS), *(root for root in set_roots if not os.path.isdir(root))]))
+
+
+def with_folder(name: str) -> list[Ref]:
+    """The project and the repo that have a folder of exactly that name."""
+    if _name_problem(name):
+        return []
+    return [ref for kind in KINDS if resolve(ref := Ref(kind, name)).folder is not None]
+
+
+def near(name: str) -> str:
+    """The refs that *name* may have meant, as the end of a sentence."""
+    return _suggestions(name, (place.ref for place in places()))
+
+
 def exists(ref: Ref) -> bool:
     """Whether *ref* has a folder or, for a project, a store: what ``ccst projects list`` shows."""
     place = resolve(ref)
@@ -393,6 +411,11 @@ def recipient(text: str) -> Recipient:
 
 
 # ---------- printing ----------
+
+
+def project_arg(name: str) -> str:
+    """The project *name* as a printed command gives it: qualified, and quoted where a shell needs that."""
+    return shlex.quote(f"project:{name}")
 
 
 def _qualified_command(program: str, argv: list[str], option: str | None, text: str, named: Named) -> str:

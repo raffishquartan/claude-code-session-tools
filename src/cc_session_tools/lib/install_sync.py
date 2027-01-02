@@ -140,7 +140,7 @@ def get_synced_version(*, path: Path | None = None) -> str | None:
         conn.close()
 
 
-_EXEMPT_NOUNS = frozenset({"install-everything", "doctor", "repair", "migrate", "sessions", "gate", "tf"})
+_EXEMPT_NOUNS = frozenset({"install-everything", "doctor", "repair", "migrate", "sessions", "gate", "tf", "names"})
 
 _EXEMPT_VERBS = frozenset({"install", "uninstall"})
 
@@ -168,7 +168,8 @@ def is_auto_sync_exempt(*, noun: str | None, verb: str | None, opted_out: bool) 
     --write`'s rebuild transaction, or writing an unrelated install_sync row while
     the schema is mid-migration, is exactly the concurrency hazard the 3.0.0
     migration's own guard exists to prevent); `gate` (run by git as a pre-push hook and by the
-    scheduler, neither of which should rewrite settings); and any `install`/`uninstall` verb,
+    scheduler, neither of which should rewrite settings); `names` (its check promises to change
+    nothing, also as the first command after an upgrade); and any `install`/`uninstall` verb,
     where the user is driving install state by hand with their own
     --target/--source/--hook and a default-target auto-apply underneath them would
     be self-contradictory.

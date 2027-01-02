@@ -168,6 +168,7 @@ if TYPE_CHECKING:
     # still the only runtime import.
     from cc_session_tools.lib.pdata.resolve import RecordPayload
     from cc_session_tools.lib.pdata.sync_check import SyncCheckResult
+    from cc_session_tools.lib import names_rewrite
 
 
 # ---------- path discovery ----------
@@ -1408,6 +1409,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         if report:
             print(report)
         return 1 if unmuted else 0
+        names=True,
 
     print(format_results(results, show_all=getattr(args, "all", False), muted=muted))
     return 1 if unmuted else 0
@@ -1726,6 +1728,62 @@ def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
     if text is None:
         return True
     try:
+# ---------- names ----------
+
+
+def _cmd_names_check() -> int:
+    from cc_session_tools.lib import names_check
+
+    report = names_check.check()
+    print(names_check.show(report))
+    return 1 if report.blocked else 0
+
+
+def _cmd_names_rewrite(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import names_rewrite
+
+    try:
+        if args.undo is not None:
+            if args.files:
+                print("ccst names rewrite: --undo takes back a whole run and no files", file=sys.stderr)
+                return 2
+            return _print_rewritten(names_rewrite.undo(args.undo), "put back")
+        return _rewrite_names(args)
+    except names_rewrite.Problem as exc:
+        print(f"ccst names rewrite: {exc}", file=sys.stderr)
+        return 2
+
+
+def _rewrite_names(args: argparse.Namespace) -> int:
+    from cc_session_tools.lib import instruction_files, names_rewrite
+
+    named = instruction_files.Files([Path(file).expanduser() for file in args.files])
+    plan = names_rewrite.plan(named if args.files else instruction_files.defaults())
+    if shown := names_rewrite.show(plan):
+        print(shown)
+    status = 1 if plan.refused else 0
+    files = sum(1 for change in plan.changes if not change.by_hand)
+    if not files:
+        print("No file to change.")
+    elif args.write:
+        return max(status, _print_rewritten(names_rewrite.write(plan), "changed"))
+    else:
+        print(f"Dry run: {files} file(s) would change. To change them, run the same command with --write.\n{names_rewrite.SHARED}")
+    return status
+
+
+def _print_rewritten(result: names_rewrite.Result, verb: str) -> int:
+    for path in result.done:
+        print(f"{verb}: {path}")
+    for path, problem in result.failed:
+        print(f"not {verb}: {path} {problem}", file=sys.stderr)
+    if verb == "changed" and result.done:
+        print(f"To take it back: ccst names rewrite --undo {result.time}")
+    elif not result.done and not result.failed:
+        print("Nothing to put back: every file has its old text.")
+    return 1 if result.failed else 0
+
+
         named = projects.record_name(
             text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
             may_be_new=args.verb in ("add", "init"),
@@ -4830,6 +4888,23 @@ def _build_parser() -> argparse.ArgumentParser:
     pdata_add_parser.add_argument("--project", required=True, metavar="project:NAME")
     pdata_add_parser.add_argument("--group", required=True, metavar="RECORD_GROUP")
     pdata_add_parser.add_argument("--content", required=True)
+    # ---- names ----
+    names_parser = sub.add_parser("names", help="Get ready for 7.0.0, which refuses names without project: or repo:")
+    names_sub = names_parser.add_subparsers(dest="verb", metavar="<verb>")
+    names_sub.required = True
+    names_sub.add_parser("check", help="List what is in the way of 7.0.0 and what its migration will change (read-only)")
+    names_rewrite_parser = names_sub.add_parser(
+        "rewrite", help="Put project: or repo: before the bare names in the CCST commands of your instruction files",
+        description="Shows a diff and changes nothing unless --write is given. Names that are not certain are listed, not changed.",
+    )
+    names_rewrite_parser.add_argument(
+        "files", nargs="*", metavar="FILE",
+        help="Files to read instead of the CLAUDE.md files, prompts and skills of your projects, repos and home",
+    )
+    names_rewrite_mode = names_rewrite_parser.add_mutually_exclusive_group()
+    names_rewrite_mode.add_argument("--write", action="store_true", help="Change the files, after saving a copy of each")
+    names_rewrite_mode.add_argument("--undo", metavar="TIME", help="Put back what the run of that time changed")
+
     pdata_add_parser.add_argument("--file", default=None, metavar="PATH",
                                    help="Relative sibling/source file path")
     pdata_add_parser.add_argument(
@@ -5864,6 +5939,9 @@ def main() -> None:
     if args.noun == "machine-identity":
         if args.verb == "show":
             sys.exit(_cmd_machine_identity_show(args))
+    if args.noun == "names":
+        sys.exit(_cmd_names_check() if args.verb == "check" else _cmd_names_rewrite(args))
+
         if args.verb == "confirm":
             sys.exit(_cmd_machine_identity_confirm(args))
 

@@ -118,7 +118,7 @@ def test_a_project_is_muted_by_name(home: Path, capsys: pytest.CaptureFixture[st
 
 @pytest.mark.parametrize(("args", "says"), [
     (("--mute", "version:pypi", "--repo", "project-alpha"), "--repo works only with: git:commit-hooks"),
-    (("--mute", HOOKS, "--project", "project-alpha"), "--project works only with: pdata-fixed-limit"),
+    (("--mute", HOOKS, "--project", "project-alpha"), "--project works only with: names:no-folder, pdata-fixed-limit"),
     (("--mute", HOOKS, "--repo", "no-such"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", "/tmp"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", ""), "not a repository directly under"),

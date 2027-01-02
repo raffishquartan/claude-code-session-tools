@@ -53,6 +53,7 @@ from cc_session_tools.lib.pdata import fixed_limits
 from cc_session_tools.lib.pdata.dump import DUMP_ROOT_DIR_NAME
 from cc_session_tools.lib.pdata.formats import FORMAT4_RELEASE
 from cc_session_tools.lib.roots import covering_entry
+from cc_session_tools.lib.instruction_files import markdown_under
 from cc_session_tools.lib.hook_registry import HOOK_VERBS, hook_name_from_command
 from cc_session_tools.lib.pdata.init_paths import (
     LEGACY_PROPOSAL_FILENAME,
@@ -101,23 +102,11 @@ _ROOT_ENV_EXAMPLES = {
 
 # ---------- individual checks ----------
 
-def _markdown_under(directory: Path) -> list[Path]:
-    """Every *.md below directory, following linked folders (installed skills are links) once."""
-    found: list[Path] = []
-    seen: set[str] = set()
-    for folder, subfolders, names in os.walk(directory, followlinks=True):
-        real = os.path.realpath(folder)
-        if real in seen:
-            subfolders.clear()
-            continue
-        seen.add(real)
-        subfolders.sort()
-        found.extend(Path(folder) / name for name in sorted(names) if name.endswith(".md"))
-    return found
-
-
 GIT_COMMIT_HOOKS_CHECK = "git:commit-hooks"
 PDATA_FIXED_LIMIT_CHECK = "pdata-fixed-limit"
+NAMES_NO_FOLDER_CHECK = "names:no-folder"
+NAMES_CASE_CHECK = "names:case"
+NAMES_TEXTS_CHECK = "names:stale-texts"
 PDATA_INIT_PENDING_CHECK = "pdata-init:pending"
 PDATA_PROJECTS_ROOT_CHECK = "pdata:projects-root"
 PDATA_STORE_NAMES_CHECK = "pdata:store-names"
@@ -129,7 +118,7 @@ PM_RECORDS_CHECK = "pm:records"
 SCOPED_CHECKS: dict[ScopeKind, tuple[str, ...]] = {
     "repo": (GIT_COMMIT_HOOKS_CHECK,),
     "project": (
-        PDATA_FIXED_LIMIT_CHECK, PDATA_INIT_PENDING_CHECK, PDATA_PROJECTS_ROOT_CHECK,
+        NAMES_NO_FOLDER_CHECK, PDATA_FIXED_LIMIT_CHECK, PDATA_INIT_PENDING_CHECK, PDATA_PROJECTS_ROOT_CHECK,
         PDATA_UUID_MIGRATION_CHECK, PDATA_VERIFY_CHECK, PM_RECORDS_CHECK,
     ),
 }
@@ -149,12 +138,12 @@ def check_pdata_fixed_limits(
     """WARN for each instruction file or skill that hard-codes a `ccst pdata` --limit which will
     drop the newest records once the group outgrows it (lib/pdata/fixed_limits.py)."""
     shared = [claude_dir / "CLAUDE.md"]
-    shared += _markdown_under(claude_dir / "claude-md-specifics")
-    shared += _markdown_under(skills_dir)
+    shared += markdown_under(claude_dir / "claude-md-specifics")
+    shared += markdown_under(skills_dir)
     files: list[tuple[Path, Scope | None]] = [(path, None) for path in shared]
     for project in _project_folders(projects_roots):
         own = [project / "CLAUDE.md", project / ".claude" / "CLAUDE.md"]
-        own += _markdown_under(project / ".claude" / "skills")
+        own += markdown_under(project / ".claude" / "skills")
         files += [(path, Scope("project", project.name)) for path in own]
 
     results: list[CheckResult] = []
@@ -1423,6 +1412,27 @@ def check_pdata_store_names(roots: list[Path]) -> list[CheckResult]:
 
 
 def _fmt_epoch(epoch: int) -> str:
+def check_names() -> list[CheckResult]:
+    """WARN for what ``ccst names check`` finds in folders and instruction files. Opens no store."""
+    from cc_session_tools.lib import names_check
+
+    fine = {
+        NAMES_NO_FOLDER_CHECK: "every record store has its project folder",
+        NAMES_CASE_CHECK: "no two names differ only in case",
+        NAMES_TEXTS_CHECK: "no instruction file gives a bare name in a command",
+    }
+    results = [
+        CheckResult(NAMES_NO_FOLDER_CHECK, Status.WARN, f"could not be checked: {finding.text}") for finding in names_check.root_findings()
+    ]
+    for finding in (*names_check.folder_findings(), *names_check.text_findings()):
+        if finding.about is names_check.About.NO_FOLDER and finding.project is not None:
+            results.append(_project_result(NAMES_NO_FOLDER_CHECK, finding.project, Status.WARN, finding.text))
+        elif finding.about is not None:
+            results.append(CheckResult(finding.about.value, Status.WARN, finding.text))
+    warned = {result.check or result.name for result in results}
+    return [*results, *(CheckResult(name, Status.OK, reason) for name, reason in fine.items() if name not in warned)]
+
+
     return format_utc_epoch(epoch)
 
 
@@ -1764,6 +1774,7 @@ def run_all_checks(
     git_directory: Path | None = None,
     muted_repos: frozenset[Path] = frozenset(),
 ) -> list[CheckResult]:
+    names: bool = False,
     """Run the full doctor suite and return results.
 
     Parameters
@@ -1817,6 +1828,8 @@ def run_all_checks(
     muted_repos:
         Repositories the check on commit hooks is muted for: it reports them apart from the others.
     """
+    names:
+        Whether to check names in folders and in the instruction files of the user's home and session roots.
     results: list[CheckResult] = []
 
     # CLI presence
@@ -1929,6 +1942,8 @@ def run_all_checks(
         results.extend(check_pdata_projects_root(projects_roots))
         results.extend(check_pdata_store_names(projects_roots))
 
+    if names:
+        results.extend(check_names())
     # pdata format 4 migration, then the last persisted ccst pdata verify result per project
     # (spec §8.2) - the migration check first, since record verbs refuse until it is OK.
     if pdata_verify_projects is not None:
