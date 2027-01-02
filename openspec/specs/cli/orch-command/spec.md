@@ -274,7 +274,12 @@ prompt state (`present`, `default, not filled in`, `missing` or `invalid: <reaso
 an older profile when one exists, and whether a draft waits for review) and the newest `cc-sessions/yyyyMMdd-*` folder whose name contains
 `orchestrat`, or `-`. A folder named by `CLD_SESSION_DIR` and any folder whose session is known to have no user
 messages SHALL NOT count; a folder whose transcript cannot be found SHALL count; same-day numbered folders sort by number. It SHALL start and change no session
-and SHALL exit 2 on extra arguments. With a project name it SHALL print that project's waiting messages and last run instead.
+and SHALL exit 2 on extra arguments. With a project name it SHALL print that project's waiting messages and last run instead. Without one
+it SHALL name each unattended run under way.
+
+#### Scenario: Run under way
+- **WHEN** an unattended run of `project-alpha` is under way and `ccp status` runs
+- **THEN** a line names its session, its project and `ccp stop project:project-alpha`
 
 #### Scenario: Mixed projects
 - **WHEN** `project-alpha` has a prompt and a used orchestration session folder and `project-bravo` has neither

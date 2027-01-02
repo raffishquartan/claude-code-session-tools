@@ -29,8 +29,8 @@ ccsched disable pdata-sync-hourly
 Check: the version is 6.0.0 or later. With an older one, follow the major versions in [CHANGELOG.md](../CHANGELOG.md) first. Solve what `ccst doctor` FAILs. The last command
 keeps an old version from loading published records while they move; `ccsched list` shows the job as disabled.
 
-If your version has `ccp run` (6.25.0 or later), no unattended run may be under way in a project where you start them: `ccp status project:<name>` shows
-`last run: ..., running` for one. Wait for its end, or `ccp stop project:<name>`. The upgrade looks at all projects itself and refuses while there is one.
+If your version has `ccp run` (6.22.0 or later), no unattended run may be under way in a project where you start them: `ccp status project:<name>` shows
+`last run: ..., running` for one. Wait for its end, or `ccp stop project:<name>` (before 6.24.0, both take the name without `project:`). The upgrade looks at all projects itself and refuses while there is one.
 
 ### 2. Install
 

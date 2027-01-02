@@ -38,7 +38,17 @@ name every reason, with the needed space when that is the reason.
 
 ### Requirement: A backup comes first
 The migration and the way back SHALL first copy every store they change, `ccmsg.db` and `sessions.db` into a new folder below `project-db/migration-backups`, with
-a manifest that holds the origin, a hash and the number of rows of each table. Only the user SHALL be able to read the folder.
+a manifest that holds the origin, a hash and the number of rows of each table. Only the user SHALL be able to read the folder. Before anything else changes, each
+copy SHALL be compared with its source and be on the disk. A backup SHALL have its final name only when it is whole. None SHALL be removed; the run SHALL say how
+many others there are.
+
+#### Scenario: Copy that is not equal
+- **WHEN** a copy does not hold the same as its source
+- **THEN** the run stops, names both, and no record, message or mute has changed
+
+#### Scenario: Copy to put back
+- **WHEN** a moved store is gone
+- **THEN** the message names the newest copy of that store in a whole backup, or says that there is none
 
 #### Scenario: Manifest
 - **WHEN** the migration ended
@@ -52,6 +62,10 @@ never an empty store.
 - **WHEN** the process is killed at any step and the migration runs again
 - **THEN** every record, message and mute is in the new form, and no temporary file is left
 
+#### Scenario: Two processes
+- **WHEN** a second process starts the move of a store that the first has just made a marker
+- **THEN** it changes nothing and says so, and the first one finishes
+
 #### Scenario: One store fails
 - **WHEN** the move of one store fails
 - **THEN** the others move, the exit code is 1, and the next run moves the rest
@@ -63,9 +77,26 @@ A write to a store that succeeded before its move SHALL be in the moved store. O
 - **WHEN** programs of an older version write to a store while it moves
 - **THEN** every record whose write succeeded is in the moved store, and later writes fail
 
+### Requirement: Loading a published dump does not undo a move
+A load of 7.x SHALL exclude the migration and the way back, and do nothing when the store moved since it began. After the move, the run SHALL look at each marker again
+and fail for one that a sync of 6.x replaced. The file in which a sync builds a store SHALL NOT be taken for the store of a project.
+
+#### Scenario: Load during the way back
+- **WHEN** a store went back to the place of 6.x while 7.x built its replacement
+- **THEN** nothing is put in the place of 7.0.0
+
+#### Scenario: Sync of 6.x that was under way
+- **WHEN** it puts a full store over the marker
+- **THEN** the run names the file and exits 1, and the next run goes on by itself when both stores hold the same
+
+#### Scenario: File of a killed sync
+- **WHEN** `project-db/tmpab12cd34.db` is there and no folder has that name
+- **THEN** it stays, it is reported, and it is not listed as a project
+
 ### Requirement: An older version cannot use a moved store
 The migration SHALL leave a store without records in the old place, in which the record commands of older versions refuse to work and every insert fails with the new
-place in the message. An insert of a message to a bare name SHALL fail too. A marker that is gone SHALL be made again by the next run.
+place in the message. An insert of a message to a bare name SHALL fail too. A marker that is gone SHALL be made again by the next run, but
+never in place of a store that an older version has begun there.
 
 #### Scenario: Older release
 - **WHEN** 6.14.1 runs `pdata add`, `pdata sync-check` and `ccmsg send` after the migration
@@ -73,7 +104,16 @@ place in the message. An insert of a message to a bare name SHALL fail too. A ma
 
 ### Requirement: The way back keeps everything recorded since
 `ccst names rollback --write` SHALL put the records as they are now, the messages and the mutes into the form of 6.x. Afterwards the migration SHALL not start by
-itself until `ccst upgrade` or `ccst names migrate --write` ran. Without `--write` both commands SHALL change nothing.
+itself until `ccst upgrade` or `ccst names migrate --write` ran, and 7.0.0 SHALL begin no store. Without `--write` both commands SHALL change nothing. The
+command SHALL print how to install 6.26.1 from a clone with that tag.
+
+#### Scenario: New project after the way back
+- **WHEN** a record is added to a project without a store
+- **THEN** it is refused, and no store is made where 6.x does not look
+
+#### Scenario: Stopped half way
+- **WHEN** one store cannot go back after others did
+- **THEN** the message says that it is not finished, and not that nothing was changed
 
 #### Scenario: Record made after the upgrade
 - **WHEN** a record was added after the migration and the way back runs

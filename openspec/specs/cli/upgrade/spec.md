@@ -9,7 +9,12 @@ what is left.
 ### Requirement: The first command after the upgrade moves the records
 Each `ccst` command that also syncs the installation, and `ccp`, `ccd` and `ccr`, SHALL run the migration when it has never ended and nothing is in the way,
 and then do what it was asked. What it did, or why it did not, SHALL go to stderr. It SHALL NOT start by itself after a run that changed something and
-failed, after a way back, with `CCST_NO_AUTO_SYNC=1`, or from a hook.
+failed, after a way back, with `CCST_NO_AUTO_SYNC=1`, or from a hook. While a variable for the roots is not set and a message is for a name of unknown kind, it SHALL
+NOT count as ended.
+
+#### Scenario: Without the variables for the roots
+- **WHEN** the first run has no roots, a message in `_global` is for `project-bravo`, and a later command has them
+- **THEN** that command gives the message its kind, and until then `ccst doctor` with the roots FAILs
 
 #### Scenario: First command
 - **WHEN** `ccst pdata list --project project:project-alpha` is the first command after the upgrade
@@ -20,16 +25,20 @@ failed, after a way back, with `CCST_NO_AUTO_SYNC=1`, or from a hook.
 - **THEN** the next command does not try again and makes no second backup
 
 ### Requirement: Commands are refused while the records wait
-A command for the records of a project that have yet to move SHALL exit 2, read and change nothing, and name `ccst upgrade`. A command for all projects SHALL
-leave those out, name them and not exit 0. A store in both places SHALL be used by no command. Commands that need no records SHALL work.
+A command for the records of a project that have yet to move SHALL exit 4, read and change nothing, and name `ccst upgrade`. A command for all projects SHALL
+leave those out, name them last on stderr and exit 4, which no scheduled job counts as a success. A store in both places SHALL be used by no command. Commands that need no records SHALL work.
 
 #### Scenario: One project
 - **WHEN** the records of `project-alpha` wait and `ccst pdata add --project project:project-alpha` runs
-- **THEN** the exit code is 2 and there is no store in the new place
+- **THEN** the exit code is 4 and there is no store in the new place
 
 #### Scenario: All projects
 - **WHEN** one of two stores waits and `ccst pdata verify --all-projects` runs
-- **THEN** the other one is verified, the waiting one is named on stderr, and the exit code is 1
+- **THEN** the other one is verified, the waiting one is named on stderr, and the exit code is 4
+
+#### Scenario: Scheduled job
+- **WHEN** the records wait and `pdata-sync-hourly` runs
+- **THEN** it is reported as failed, with `ccst upgrade` in its text
 
 #### Scenario: Unattended run
 - **WHEN** the records wait and `ccp run project:project-alpha --json` runs
@@ -46,7 +55,12 @@ SHALL be delivered as before.
 ### Requirement: `ccst upgrade` does what is left, in the safe order
 `ccst upgrade` SHALL do in this order: the migration; the names in the user's instruction files; the jobs with bare names; the health check. It SHALL end with the
 list of what is left, exit 1 while something is, and be safe to run again. A step that fails SHALL NOT hide the later ones.
-A name that is perhaps in no command SHALL be shown and not count as left. `--dry-run` SHALL change nothing.
+A name that is perhaps in no command SHALL be shown and not count as left. `--dry-run` SHALL change nothing and name
+everything that would stop the command. When the records moved before, the backup of that run SHALL be named.
+
+#### Scenario: Dry run with an older installation
+- **WHEN** a second `ccst` on the PATH is 6.14.1
+- **THEN** the dry run names its path as in the way, and exits 1
 
 #### Scenario: Everything done
 - **WHEN** it runs a second time
