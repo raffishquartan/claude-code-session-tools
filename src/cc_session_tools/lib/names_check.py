@@ -21,6 +21,7 @@ from cc_session_tools.lib import db, doctor_mutes, instruction_files, name_texts
 from cc_session_tools.lib.messaging import store as message_store
 from cc_session_tools.lib.names_rewrite import Names
 from cc_session_tools.lib.pdata import formats, store, vector_clock_store
+from cc_session_tools.lib.refs import is_qualified, name_problem
 from cc_session_tools.lib.roots import RootsConfigError
 from cc_session_tools.lib.scheduler import store as job_store
 
@@ -86,11 +87,16 @@ def folder_findings() -> list[Finding]:
     if projects.unseen_roots():
         return []
     places = projects.places()
-    with_store = [place.ref.name for place in places if place.has_store]
+    try:
+        waiting = [path.stem for path in _paths() if name_problem(path.stem) is None]
+    except OSError:
+        waiting = []  # store_findings reports it
+    with_store = sorted({*waiting, *(place.ref.name for place in places if place.has_store)})
     homeless = {unicodedata.normalize("NFC", name) for name in with_store if projects.resolve(projects.Ref("project", name)).folder is None}
     found: list[Finding] = []
     for kind in projects.KINDS:
-        for group in _alike([place.ref.name for place in places if place.ref.kind == kind]):
+        of_kind = [place.ref.name for place in places if place.ref.kind == kind]
+        for group in _alike([*of_kind, *(with_store if kind == "project" else [])]):
             refs = " and ".join(f"{kind}:{name}" for name in group)
             lost = [name for name in group if kind == "project" and name in homeless]
             homeless.difference_update(lost)
@@ -109,11 +115,6 @@ def folder_findings() -> list[Finding]:
 
 
 # ---------- stores ----------
-
-
-def new_place(ref: projects.Ref) -> Path:
-    """Where the records of *ref* are from 7.0.0 on."""
-    return store.project_db_dir() / f"{ref.kind}s" / f"{ref.name}.db"
 
 
 def _stat(path: Path) -> os.stat_result | None:
@@ -162,20 +163,20 @@ def _store_problem(conn: sqlite3.Connection) -> str | None:
 
 
 def _paths() -> list[Path]:
-    """Every record store. Raises OSError when their folder cannot be read."""
+    """Every record store that has yet to move to the folder of its kind. Raises OSError when they cannot be listed."""
     folder = store.project_db_dir()
     names = sorted(os.listdir(folder)) if _stat(folder) else []
     return [folder / name for name in names if name.endswith(".db") and os.path.isfile(folder / name)]
 
 
 def _problem_of(path: Path) -> str | None:
-    if not store.is_project_name(path.stem):
+    if name_problem(path.stem):
         return "has a name that no command can use. See `pdata:store-names` in `ccst doctor`"
     try:
         problem = _reading(path, _store_problem)
     except (db.NotReadable, sqlite3.DatabaseError, OSError, ValueError) as exc:
         return f"could not be checked: {exc}"
-    if problem is None and os.path.lexists(place := new_place(projects.Ref("project", path.stem))):
+    if problem is None and os.path.lexists(place := store.db_path(projects.Ref("project", path.stem))):
         return f"has to move to {place}, which exists. Move that file away"
     return problem
 
@@ -242,11 +243,11 @@ def message_findings(report: Report, names: Names) -> None:
     sent_to = _table(
         messages, "messages", "SELECT to_location, to_value, COUNT(*) AS many FROM messages WHERE to_kind = 'project' GROUP BY 1, 2", report,
     )
-    partitions = tuple(projects.partition(kind, "") for kind in projects.KINDS)
+    partitions = tuple(f"{kind}s/" for kind in projects.KINDS)
     changed, unclear = 0, Counter[str]()
     for row in sent_to:
         value = row["to_value"]
-        if projects.is_qualified(value):
+        if is_qualified(value) or "/" in value:  # the partition of a folder in no root
             continue
         if row["to_location"].startswith(partitions) or len(names.refs(value)) == 1:
             changed += row["many"]
@@ -257,7 +258,7 @@ def message_findings(report: Report, names: Names) -> None:
     sent_by = _table(messages, "messages", "SELECT from_project, from_uuid, COUNT(*) AS many FROM messages GROUP BY 1, 2", report)
     proven, unproven = 0, 0
     for row in sent_by:
-        if not row["from_project"] or projects.is_qualified(row["from_project"]):
+        if not row["from_project"] or is_qualified(row["from_project"]) or "/" in row["from_project"]:
             continue
         folder = senders.get(row["from_uuid"])
         if folder and _session_ref(folder):
@@ -283,7 +284,10 @@ def mute_findings(report: Report, names: Names) -> None:
 
     mutes = [row["name"] for row in _table(sessions_db.default_db_path(), "doctor_mutes", "SELECT name FROM doctor_mutes", report)]
     # Muted by the name of the result, which ends with the bare name of its project.
-    bare = [mute for mute in mutes if "@" not in mute and any(mute.startswith(f"{check}:") for check in SCOPED_CHECKS["project"])]
+    bare = [
+        mute for mute in mutes
+        if "@" not in mute and any(mute.startswith(f"{check}:") and not is_qualified(mute[len(check) + 1:]) for check in SCOPED_CHECKS["project"])
+    ]
     if bare:
         report.findings.append(Finding(Weight.CHANGES, f"{len(bare)} mute(s) get the kind of their project: {', '.join(sorted(bare))}"))
     for check, scope in map(doctor_mutes.split_key, mutes):

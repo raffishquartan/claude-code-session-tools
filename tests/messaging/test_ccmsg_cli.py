@@ -28,8 +28,8 @@ def _run(args: list[str], env_root: Path, extra_env: dict[str, str] | None = Non
 
 def test_send_happy_path(tmp_path: Path) -> None:
     res = _run(
-        ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
-         "--from-project", "sandbox", "--from-session", "s", "--from-uuid", "u",
+        ["send", "--to-project", "project:alpha", "--subject", "Hi", "--body", "Body",
+         "--from-project", "project:sandbox", "--from-session", "s", "--from-uuid", "u",
          "--from-partition", "projects/sandbox", "--to-partition", "projects/alpha"],
         tmp_path,
     )
@@ -42,7 +42,7 @@ def test_send_happy_path(tmp_path: Path) -> None:
 
 def test_send_rejects_no_recipient(tmp_path: Path) -> None:
     res = _run(["send", "--subject", "Hi", "--body", "B",
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/a"],
                tmp_path)
     assert res.returncode == 2
@@ -50,26 +50,26 @@ def test_send_rejects_no_recipient(tmp_path: Path) -> None:
 
 
 def test_send_rejects_two_recipients(tmp_path: Path) -> None:
-    res = _run(["send", "--to-project", "a", "--to-session", "11111111-2222-4333-8444-555555555555",
+    res = _run(["send", "--to-project", "project:a", "--to-session", "11111111-2222-4333-8444-555555555555",
                 "--subject", "Hi", "--body", "B",
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/a"],
                tmp_path)
     assert res.returncode == 2
 
 
 def test_send_rejects_empty_body(tmp_path: Path) -> None:
-    res = _run(["send", "--to-project", "a", "--subject", "Hi", "--body", "",
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+    res = _run(["send", "--to-project", "project:a", "--subject", "Hi", "--body", "",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/a"],
                tmp_path)
     assert res.returncode == 2
 
 
 def test_send_rejects_relative_attachment(tmp_path: Path) -> None:
-    res = _run(["send", "--to-project", "a", "--subject", "Hi", "--body", "B",
+    res = _run(["send", "--to-project", "project:a", "--subject", "Hi", "--body", "B",
                 "--attach", "relative/path.md",
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/a"],
                tmp_path)
     assert res.returncode == 2
@@ -79,9 +79,9 @@ def test_send_rejects_relative_attachment(tmp_path: Path) -> None:
 def test_send_body_file_happy_path(tmp_path: Path) -> None:
     body_path = tmp_path / "body.md"
     body_path.write_text("From a file.\n", encoding="utf-8")
-    res = _run(["send", "--to-project", "alpha", "--subject", "Hi",
+    res = _run(["send", "--to-project", "project:alpha", "--subject", "Hi",
                 "--body-file", str(body_path),
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
                tmp_path)
     assert res.returncode == 0, res.stderr
@@ -92,9 +92,9 @@ def test_send_body_file_happy_path(tmp_path: Path) -> None:
 
 
 def test_send_rejects_unreadable_body_file(tmp_path: Path) -> None:
-    res = _run(["send", "--to-project", "alpha", "--subject", "Hi",
+    res = _run(["send", "--to-project", "project:alpha", "--subject", "Hi",
                 "--body-file", str(tmp_path / "does-not-exist.md"),
-                "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+                "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
                 "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
                tmp_path)
     assert res.returncode == 2
@@ -103,8 +103,8 @@ def test_send_rejects_unreadable_body_file(tmp_path: Path) -> None:
 
 def test_read_happy_path(tmp_path: Path) -> None:
     send = _run(
-        ["send", "--to-project", "alpha", "--subject", "Greetings", "--body", "Hello body",
-         "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+        ["send", "--to-project", "project:alpha", "--subject", "Greetings", "--body", "Hello body",
+         "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
          "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
         tmp_path,
     )
@@ -122,8 +122,8 @@ def test_read_prints_sent_at_in_human_form_and_stored_value_stays_machine_form(
     import re
 
     send = _run(
-        ["send", "--to-project", "alpha", "--subject", "S", "--body", "B",
-         "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+        ["send", "--to-project", "project:alpha", "--subject", "S", "--body", "B",
+         "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
          "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
         tmp_path,
     )
@@ -152,8 +152,8 @@ def test_list_shows_message_age(tmp_path: Path) -> None:
     (proj_root / "alpha").mkdir(parents=True)
     proj_env = {"CLAUDE_SESSION_TOOLS_PROJ_ROOT": str(proj_root)}
     res = _run(
-        ["send", "--to-project", "alpha", "--subject", "Ping", "--body", "hi",
-         "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+        ["send", "--to-project", "project:alpha", "--subject", "Ping", "--body", "hi",
+         "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
          "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
         tmp_path, proj_env,
     )
@@ -180,8 +180,8 @@ def test_deliver_stdin_delivers_project_message(tmp_path: Path) -> None:
     store_dir = tmp_path / "store"
     proj_env = {"CLAUDE_SESSION_TOOLS_PROJ_ROOT": str(proj_root)}
     send = _run(
-        ["send", "--to-project", "alpha", "--subject", "Ping", "--body", "hi there",
-         "--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+        ["send", "--to-project", "project:alpha", "--subject", "Ping", "--body", "hi there",
+         "--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
          "--from-partition", "projects/o", "--to-partition", "projects/alpha"],
         store_dir, proj_env,
     )
@@ -238,7 +238,7 @@ def test_send_routes_project_to_project_partition(tmp_path: Path) -> None:
                     CLAUDE_SESSION_TOOLS_PROJ_ROOT=str(proj))
     res = subprocess.run(
         [sys.executable, "-m", "cc_session_tools.cli.ccmsg", "send",
-         "--to-project", "alpha", "--subject", "Hi", "--body", "B"],
+         "--to-project", "project:alpha", "--subject", "Hi", "--body", "B"],
         capture_output=True, text=True, env=env, cwd=str(tmp_path),
     )
     assert res.returncode == 0, res.stderr
@@ -308,8 +308,8 @@ def test_send_to_unresolvable_session_exits_2_and_stores_nothing(tmp_path: Path,
 def test_read_prints_sender_uuid_after_from_line(tmp_path: Path) -> None:
     sender = "fedc4321-1111-4222-8333-444444444444"
     res = _run(
-        ["send", "--to-project", "alpha", "--subject", "Hi", "--body", "Body",
-         "--from-project", "sandbox", "--from-session", "tag", "--from-uuid", sender,
+        ["send", "--to-project", "project:alpha", "--subject", "Hi", "--body", "Body",
+         "--from-project", "project:sandbox", "--from-session", "tag", "--from-uuid", sender,
          "--from-partition", "projects/sandbox", "--to-partition", "projects/alpha"],
         tmp_path,
     )
@@ -389,7 +389,7 @@ def test_unarchive_reports_a_message_held_by_a_concurrent_claim(
     assert "being claimed, try again: some-id" in capsys.readouterr().err
 
 
-_SENDER = ["--from-project", "o", "--from-session", "s", "--from-uuid", "u",
+_SENDER = ["--from-project", "project:o", "--from-session", "s", "--from-uuid", "u",
            "--from-partition", "projects/o"]
 
 
@@ -452,11 +452,11 @@ def test_send_to_project_accepts_path_or_name(tmp_path: Path, ref: str) -> None:
         "abs": str(proj / "alpha"),
         "tilde": "~/proj/alpha",
         "subfolder": str(proj / "alpha" / "cc-sessions" / "20260101-alpha-x"),
-        "name": "alpha",
+        "name": "project:alpha",
     }[ref]
     res = _send_to_project(tmp_path, value, env)
     assert res.returncode == 0, res.stderr
-    assert "project=alpha " in _listing(tmp_path, env)
+    assert "project=project:alpha " in _listing(tmp_path, env)
 
 
 def test_send_to_project_unknown_path_errors(tmp_path: Path) -> None:
@@ -476,7 +476,7 @@ def test_send_to_project_path_under_loose_root(tmp_path: Path) -> None:
     res = _send_to_project(tmp_path, "~/repos/beta/src", env)
     assert res.returncode == 0, res.stderr
     listing = _run(["list", "--partition", "repos/beta"], tmp_path / "store", env)
-    assert "project=beta " in listing.stdout
+    assert "project=repo:beta " in listing.stdout
 
 
 def test_send_to_project_path_picks_the_root_it_names(tmp_path: Path) -> None:
@@ -487,7 +487,7 @@ def test_send_to_project_path_picks_the_root_it_names(tmp_path: Path) -> None:
     res = _send_to_project(tmp_path, str(repos / "alpha"), env)
     assert res.returncode == 0, res.stderr
     listing = _run(["list", "--partition", "repos/alpha"], tmp_path / "store", env)
-    assert "project=alpha " in listing.stdout
+    assert "project=repo:alpha " in listing.stdout
     assert _listing(tmp_path, env) == ""
 
 
@@ -511,11 +511,11 @@ def test_send_to_project_rejects_relative_path(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("value", ["..", "."])
 def test_send_to_project_rejects_dot_names(tmp_path: Path, value: str) -> None:
-    # '..' and '.' are relative paths with no slash, not project names.
+    # '..' and '.' are relative paths, and name no project.
     env, _ = _path_env(tmp_path)
     res = _send_to_project(tmp_path, value, env)
     assert res.returncode == 2
-    assert "relative path" in res.stderr
+    assert "an absolute or ~ path" in res.stderr
     assert _run(["list"], tmp_path / "store", env).stdout == ""
 
 

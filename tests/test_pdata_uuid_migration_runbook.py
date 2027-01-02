@@ -9,6 +9,7 @@ import pytest
 
 from cc_session_tools.lib.doctor import pdata_uuid_migration_remedy
 from cc_session_tools.lib.pdata import formats, migrate_uuid
+from cc_session_tools.lib.refs import Ref
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _RUNBOOK = _REPO_ROOT / formats.RUNBOOK_PATH
@@ -83,12 +84,12 @@ def test_runbook_uses_hyphens_not_em_dashes(runbook: str) -> None:
 
 
 def test_install_banner_names_the_runbook() -> None:
-    banner = "\n".join(migrate_uuid.install_banner(["notes"]))
+    banner = "\n".join(migrate_uuid.install_banner([Ref("project", "notes")]))
     assert formats.RUNBOOK_PATH in banner
 
 
 def test_doctor_remedy_names_the_runbook() -> None:
-    assert formats.RUNBOOK_PATH in pdata_uuid_migration_remedy("notes")
+    assert formats.RUNBOOK_PATH in pdata_uuid_migration_remedy(Ref("project", "notes"))
 
 
 def test_install_banner_is_empty_with_nothing_to_migrate() -> None:
@@ -157,8 +158,8 @@ def test_swap_closes_sessions_and_disables_jobs_before_the_uninstall(runbook: st
 
 
 @pytest.mark.parametrize("message", [
-    migrate_uuid._reinstall_recipe("notes"),
-    formats._format3_only_explanation("notes"),
+    migrate_uuid._reinstall_recipe(Ref("project", "notes")),
+    formats._format3_only_explanation(Ref("project", "notes")),
     formats.swap_to_format3_instructions(),
 ])
 def test_guidance_messages_use_the_constants(message: str) -> None:

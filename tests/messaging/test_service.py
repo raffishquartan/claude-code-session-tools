@@ -7,17 +7,18 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib.messaging.addressing import Label
 from cc_session_tools.lib.messaging import service
 from cc_session_tools.lib.messaging.addressing import SessionContext
 
 
 def _sender() -> service.SendRequest:
     return service.SendRequest(
-        from_project="sandbox",
+        from_project=Label("project:sandbox"),
         from_session="20260615-sandbox-x",
         from_uuid="sender-uuid",
         to_kind="project",
-        to_value="alpha",
+        to_value="project:alpha",
         to_partition="projects/alpha",
         subject="Hello there",
         body="Body text.",
@@ -62,7 +63,7 @@ def test_list_messages_filters_by_status(tmp_path: Path, monkeypatch: pytest.Mon
 
 def _sender_to(partition: str, value: str, from_uuid: str) -> service.SendRequest:
     return service.SendRequest(
-        from_project="sandbox", from_session="s", from_uuid=from_uuid,
+        from_project=Label("project:sandbox"), from_session="s", from_uuid=from_uuid,
         to_kind="project", to_value=value, to_partition=partition,
         subject="Subj", body="B", attachments=[], thread=None,
     )
@@ -90,7 +91,7 @@ def test_list_messages_returns_compact_rows(tmp_path: Path, monkeypatch: pytest.
     service.send(_sender())
     rows = service.list_messages()
     assert len(rows) == 1
-    assert rows[0].to_kind == "project" and rows[0].to_value == "alpha"
+    assert rows[0].to_kind == "project" and rows[0].to_value == "project:alpha"
 
 
 def test_list_messages_rows_include_sent_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -103,15 +104,14 @@ def test_list_messages_rows_include_sent_at(tmp_path: Path, monkeypatch: pytest.
 
 def _ctx(
     uuid: str = "me-uuid",
-    project: str = "alpha",
     partition: str = "projects/alpha",
 ) -> SessionContext:
-    return SessionContext(uuid=uuid, project=project, partition=partition)
+    return SessionContext(uuid=uuid, partition=partition)
 
 
 def _send_to_session(target_uuid: str) -> str:
     return service.send(service.SendRequest(
-        from_project="sandbox", from_session="s", from_uuid="sender",
+        from_project=Label("project:sandbox"), from_session="s", from_uuid="sender",
         to_kind="session", to_value=target_uuid, to_partition="projects/alpha",
         subject="For you", body="Body.", attachments=[], thread=None,
     ))
@@ -152,7 +152,7 @@ def test_deliver_surfaces_receipt_once_to_sender(
     # Recipient reads it.
     service.deliver(_ctx(uuid="me-uuid"), mode="full")
     # Sender sweeps and sees a one-time receipt.
-    sender_ctx = _ctx(uuid="sender", project="alpha", partition="projects/alpha")
+    sender_ctx = _ctx(uuid="sender", partition="projects/alpha")
     d1 = service.deliver(sender_ctx, mode="full")
     assert "read" in d1.lower() and mid in d1
     d2 = service.deliver(sender_ctx, mode="full")
@@ -164,7 +164,7 @@ def test_deliver_surfaces_description_as_proposal_without_reading(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="description", to_value="whoever works on X",
         to_partition="_global", subject="task", body="b", attachments=[], thread=None,
     ))
@@ -180,12 +180,12 @@ def test_deliver_project_message_auto_read_by_first_session_only(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
-        to_kind="project", to_value="alpha", to_partition="projects/alpha",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
+        to_kind="project", to_value="project:alpha", to_partition="projects/alpha",
         subject="team ping", body="b", attachments=[], thread=None,
     ))
-    a = _ctx(uuid="sess-A", project="alpha", partition="projects/alpha")
-    b = _ctx(uuid="sess-B", project="alpha", partition="projects/alpha")
+    a = _ctx(uuid="sess-A", partition="projects/alpha")
+    b = _ctx(uuid="sess-B", partition="projects/alpha")
     d_a = service.deliver(a, mode="full")
     d_b = service.deliver(b, mode="full")
     assert mid in d_a and "not yet handled" not in d_a   # first reader wins the auto-read line
@@ -199,7 +199,7 @@ def _insert_sent(mid: str, to_kind: str, to_value: str, location: str) -> None:
     from cc_session_tools.lib.messaging.message import Message
 
     repository.insert(Message(
-        id=mid, schema=1, from_project="o", from_session="s", from_uuid="sender",
+        id=mid, schema=1, from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind=to_kind, to_value=to_value, to_location=location,  # type: ignore[arg-type]
         subject="s", sent_at="2026-01-01T00:00:00Z", status="sent", read_at=None,
         read_by_uuid=None, read_by_session=None, claimed_at=None,
@@ -220,7 +220,7 @@ def test_unarchived_never_read_message_reaches_a_recipient_whose_cursor_passed_i
     _insert_sent(old, to_kind, to_value, location)
     service.archive(old, datetime.now(timezone.utc))  # archived without ever being read
     _insert_sent(newer, to_kind, to_value, location)
-    ctx = _ctx(uuid="me-uuid", project="alpha", partition="projects/alpha")
+    ctx = _ctx(uuid="me-uuid", partition="projects/alpha")
     service.deliver(ctx, mode="full")  # delivers `newer`; the cursor is now past `old`
     assert service.unarchive(old).status == "sent"
     digest = service.deliver(ctx, mode="full")
@@ -235,30 +235,30 @@ def test_unhandled_hint_is_a_runnable_claim_command_and_claim_clears_it(
 ) -> None:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
-        to_kind="project", to_value="alpha", to_partition="projects/alpha",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
+        to_kind="project", to_value="project:alpha", to_partition="projects/alpha",
         subject="team ping", body="b", attachments=[], thread=None,
     ))
-    a = _ctx(uuid="sess-A", project="alpha", partition="projects/alpha")
-    b = _ctx(uuid="sess-B", project="alpha", partition="projects/alpha")
+    a = _ctx(uuid="sess-A", partition="projects/alpha")
+    b = _ctx(uuid="sess-B", partition="projects/alpha")
     service.deliver(a, mode="full")
     d_b = service.deliver(b, mode="full")
     section = d_b.split("not yet handled", 1)[1]
     assert mid in section
-    assert "ccmsg claim <id> --uuid sess-B --session alpha" in d_b
+    assert "ccmsg claim <id> --uuid sess-B --session project:alpha" in d_b
     assert "run `ccmsg archive" not in d_b
 
     service.claim(mid, service.Claimer(uuid="sess-A", session="alpha"))
 
-    d_b2 = service.deliver(_ctx(uuid="sess-C", project="alpha", partition="projects/alpha"),
+    d_b2 = service.deliver(_ctx(uuid="sess-C", partition="projects/alpha"),
                            mode="full")
     assert mid not in d_b2
 
 
 def test_claim_hint_quotes_values_and_has_placeholders_without_a_uuid() -> None:
-    quoted = service._claim_hint(_ctx(uuid="sess-A", project="my project"))
-    assert quoted == "ccmsg claim <id> --uuid sess-A --session 'my project'"
-    assert service._claim_hint(_ctx(uuid="", project="alpha")) == "ccmsg claim <id> --uuid <uuid> --session <name>"
+    quoted = service._claim_hint(_ctx(uuid="sess-A", partition="projects/my project"))
+    assert quoted == "ccmsg claim <id> --uuid sess-A --session 'project:my project'"
+    assert service._claim_hint(_ctx(uuid="")) == "ccmsg claim <id> --uuid <uuid> --session <name>"
 
 
 def _send_to_session_in_tmp(
@@ -266,7 +266,7 @@ def _send_to_session_in_tmp(
 ) -> str:
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     return service.send(service.SendRequest(
-        from_project="sandbox", from_session="s", from_uuid="sender",
+        from_project=Label("project:sandbox"), from_session="s", from_uuid="sender",
         to_kind="session", to_value=target_uuid, to_partition="projects/alpha",
         subject="For you", body="Body.", attachments=[], thread=None,
     ))
@@ -278,7 +278,7 @@ def test_claim_flips_status_and_blocks_second_claimer(
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     from cc_session_tools.lib.messaging.lock import AlreadyClaimedError
     mid = service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="description", to_value="X", to_partition="_global",
         subject="task", body="b", attachments=[], thread=None,
     ))
@@ -308,7 +308,7 @@ def test_archive_blocked_while_claim_lock_held(
 
     monkeypatch.setenv("CCST_MESSAGES_ROOT", str(tmp_path))
     mid = service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="description", to_value="X", to_partition="_global",
         subject="task", body="b", attachments=[], thread=None,
     ))
@@ -333,7 +333,7 @@ def test_format_sent_at_returns_an_unparseable_value_as_stored(stored: str) -> N
 
 def _send_description(subject: str) -> str:
     return service.send(service.SendRequest(
-        from_project="o", from_session="s", from_uuid="sender",
+        from_project=Label("project:o"), from_session="s", from_uuid="sender",
         to_kind="description", to_value="whoever works on X",
         to_partition="_global", subject=subject, body="b", attachments=[], thread=None,
     ))
@@ -396,7 +396,7 @@ def test_full_deliver_cap_keeps_oldest_pending_when_new_proposals_arrive(
     old = [f"20260101T000000Z-000{i}" for i in range(3)]
     for mid in old:
         repository.insert(Message(
-            id=mid, schema=1, from_project="o", from_session="s", from_uuid="sender",
+            id=mid, schema=1, from_project=Label("project:o"), from_session="s", from_uuid="sender",
             to_kind="description", to_value="whoever works on X", to_location="_global",
             subject="old", sent_at="2026-01-01T00:00:00Z", status="sent", read_at=None,
             read_by_uuid=None, read_by_session=None, claimed_at=None,

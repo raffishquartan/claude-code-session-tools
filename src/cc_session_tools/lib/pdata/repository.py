@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from cc_session_tools.lib import db
 from cc_session_tools.lib.pdata import dump, formats, ids, naming, store, vector_clock_store
+from cc_session_tools.lib.refs import Ref
 
 _ALLOWED_COLUMN_TYPES = frozenset({"TEXT", "INTEGER", "REAL", "BLOB"})
 
@@ -58,8 +59,9 @@ CREATE TABLE IF NOT EXISTS pdata_meta (
 """ + vector_clock_store.MIGRATION_ORIGIN_DDL + db.MIGRATIONS_DDL
 
 
-def connect(project: str) -> sqlite3.Connection:
-    """Open <project>.db through the shared helper, in explicit-transaction mode.
+def connect(project: Ref) -> sqlite3.Connection:
+    """Open the record store of *project* through the shared helper, in explicit-transaction mode. A command that only
+    reads opens it with ``pm.standard.readonly``.
 
     isolation_level=None turns off sqlite3's implicit BEGIN so callers issue their own
     BEGIN IMMEDIATE for multi-statement writes (see _immediate), matching

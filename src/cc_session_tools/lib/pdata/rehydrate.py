@@ -18,7 +18,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock,
     vector_clock_store,
 )
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 
 class RehydrateOutcome(enum.Enum):
@@ -51,7 +51,7 @@ class RehydrateResult:
     unfinished_migration: bool = False
 
 
-def migration_pending_detail(result: RehydrateResult, *, project: str) -> str:
+def migration_pending_detail(result: RehydrateResult, *, project: Ref) -> str:
     """What to tell the user about a MIGRATION_PENDING outcome: both formats and the command.
     Raises on any other outcome, like conflict_detail."""
     if result.outcome is not RehydrateOutcome.MIGRATION_PENDING:
@@ -63,7 +63,7 @@ def migration_pending_detail(result: RehydrateResult, *, project: str) -> str:
 
 
 def format_gate(
-    project: str, *, project_root: Path, existing: dump.DumpInfo,
+    project: Ref, *, project_root: Path, existing: dump.DumpInfo,
 ) -> RehydrateResult | None:
     """A MIGRATION_PENDING result when `project` cannot sync until it is migrated, else None.
     That is: the local database is not the current format (it is never loaded into or
@@ -121,7 +121,7 @@ def _published_format(project_root: Path, *, existing: dump.DumpInfo) -> int | N
     return formats.PDATA_FORMAT_INTEGER_IDS if os.path.exists(legacy) else None
 
 
-def conflict_detail(result: RehydrateResult, *, project: str) -> str:
+def conflict_detail(result: RehydrateResult, *, project: Ref) -> str:
     """What to tell the user about a FORK or CHECKSUM_INVALID rehydrate outcome: what happened,
     and which command fixes it.
 
@@ -136,7 +136,7 @@ def conflict_detail(result: RehydrateResult, *, project: str) -> str:
     if result.outcome is RehydrateOutcome.FORK:
         return (
             f"unresolved fork with {result.from_machine} - run `ccst pdata resolve "
-            f"--project {project_arg(project)}`"
+            f"--project {project.quoted}`"
         )
     if result.outcome is RehydrateOutcome.CHECKSUM_INVALID:
         return (
@@ -146,7 +146,7 @@ def conflict_detail(result: RehydrateResult, *, project: str) -> str:
     raise ValueError(f"not a conflict outcome: {result.outcome.value}")
 
 
-def rehydrate(project: str, *, force: bool = False) -> RehydrateResult:
+def rehydrate(project: Ref, *, force: bool = False) -> RehydrateResult:
     project_root = store.project_root(project)
     info = dump.read_latest(project_root)
     # Before anything else, and not overridable by force: a format mismatch must never replace

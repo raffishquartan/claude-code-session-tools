@@ -20,7 +20,7 @@ from typing import Final
 
 from cc_session_tools.lib import db
 from cc_session_tools.lib.pdata import store
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 PDATA_FORMAT_INTEGER_IDS: Final = 3
 PDATA_FORMAT_UUID_IDS: Final = 4
@@ -111,7 +111,7 @@ def database_format(path: Path) -> int | None:
         conn.close()
 
 
-def projects_needing_migration(projects: Iterable[str]) -> list[str]:
+def projects_needing_migration(projects: Iterable[Ref]) -> list[Ref]:
     """The projects among `projects` whose database exists and is format 3, in input order."""
     return [
         project for project in projects
@@ -119,9 +119,9 @@ def projects_needing_migration(projects: Iterable[str]) -> list[str]:
     ]
 
 
-def format3_project_arg(project: str) -> str:
+def format3_project_arg(project: Ref) -> str:
     """*project* for a command of the last format 3 release, which takes the plain name only."""
-    return shlex.quote(project)
+    return shlex.quote(project.name)
 
 
 def swap_to_format3_instructions() -> str:
@@ -135,15 +135,15 @@ def swap_to_format3_instructions() -> str:
     )
 
 
-def _migrate_instructions(project: str) -> str:
+def _migrate_instructions(project: Ref) -> str:
     return (
         f"From a plain terminal with no `claude` session running, run "
-        f"`{MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then the same with --write. See "
+        f"`{MIGRATE_COMMAND} --project {project.quoted}` (dry run), then the same with --write. See "
         f"{RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
 
-def legacy_format_message(project: str) -> str:
+def legacy_format_message(project: Ref) -> str:
     """Why a record verb refused on `project`'s format 3 database, and what to run."""
     return (
         f"{project}: database is format 3 (integer record ids); this ccst uses format 4 (UUID "
@@ -151,12 +151,12 @@ def legacy_format_message(project: str) -> str:
     )
 
 
-def _format3_only_explanation(project: str) -> str:
+def _format3_only_explanation(project: Ref) -> str:
     return (
         f"the project's only published dump is format {PDATA_FORMAT_INTEGER_IDS} (integer "
         f"record ids), so this ccst creates nothing for it until that data is migrated. On a "
         f"machine that holds {project}'s format {PDATA_FORMAT_INTEGER_IDS} database, from a "
-        f"plain terminal, run `{MIGRATE_COMMAND} --project {project_arg(project)}` (dry run), then the same "
+        f"plain terminal, run `{MIGRATE_COMMAND} --project {project.quoted}` (dry run), then the same "
         f"with --write; this machine then loads the format {CURRENT_PDATA_FORMAT} dump on its "
         f"next sync. If no machine holds that database any more, swap to "
         f"{LAST_FORMAT3_RELEASE} ({swap_to_format3_instructions()}), run `ccst pdata rehydrate --project {format3_project_arg(project)}` to load the "
@@ -165,29 +165,29 @@ def _format3_only_explanation(project: str) -> str:
     )
 
 
-def format3_only_message(project: str) -> str:
+def format3_only_message(project: Ref) -> str:
     """Why a verb refused to create `project`'s database: this machine has none, and the
     project's only published dump is format 3."""
     return f"{project}: this machine has no database for it and {_format3_only_explanation(project)}"
 
 
-def _unfinished_explanation(project: str) -> str:
+def _unfinished_explanation(project: Ref) -> str:
     return (
         f"the database was converted to format {CURRENT_PDATA_FORMAT} by `{MIGRATE_COMMAND}`, "
         f"but that run did not finish (its {UUID_IDS_MIGRATION} marker is not recorded), so it "
         f"is not verified yet and nothing reads, publishes or syncs it. From a plain terminal "
-        f"with no `claude` session running, run `{MIGRATE_COMMAND} --project {project_arg(project)} --write` "
+        f"with no `claude` session running, run `{MIGRATE_COMMAND} --project {project.quoted} --write` "
         f"to finish it. See {RUNBOOK_PATH} in the claude-code-session-tools repository."
     )
 
 
-def unfinished_migration_message(project: str) -> str:
+def unfinished_migration_message(project: Ref) -> str:
     """Why a verb refused on `project`'s converted but not yet verified database."""
     return f"{project}: {_unfinished_explanation(project)}"
 
 
 def migration_pending_detail(
-    project: str, *, local_format: int | None, dump_format: int | None,
+    project: Ref, *, local_format: int | None, dump_format: int | None,
     unfinished: bool = False,
 ) -> str:
     """Why sync left `project` alone: its database and its published dump are not both the

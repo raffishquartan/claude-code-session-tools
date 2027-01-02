@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cc_session_tools.lib import db, machine_identity, occupancy, projects
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.pdata import (
     dump,
     formats,
@@ -81,7 +82,7 @@ class SyncCheckResult:
     format3_status: Format3Status | None = None
 
 
-def check_project(project: str) -> SyncCheckResult:
+def check_project(project: Ref) -> SyncCheckResult:
     """Run one full sync cycle for one project. Raises ValueError on an invalid project name or
     an unreadable store, matching `rehydrate.rehydrate()`/`repository.connect()`; every other
     outcome is reported through the returned result."""
@@ -107,7 +108,7 @@ def check_project(project: str) -> SyncCheckResult:
 
 
 def _rehydrate_half(
-    project: str, *, project_root: Path, existing: dump.DumpInfo,
+    project: Ref, *, project_root: Path, existing: dump.DumpInfo,
 ) -> SyncCheckResult | None:
     """The spec's step (1). `None` means "no rehydrate happened and the dump-check is safe to
     run" - every other return value is terminal for this project this cycle."""
@@ -174,7 +175,7 @@ def _rehydrate_half(
 
 
 def _dump_half(
-    project: str, *, project_root: Path, existing: dump.DumpInfo,
+    project: Ref, *, project_root: Path, existing: dump.DumpInfo,
 ) -> SyncCheckResult:
     """The spec's step (2) - SessionEnd's rule, plus the no-op skip that makes it safe to repeat
     hourly. `existing` is the same DumpInfo the rehydrate-check used, so `decide_publish` and
@@ -202,7 +203,7 @@ def _dump_half(
 
 
 def _migration_pending(
-    project: str, *, project_root: Path, pending: rehydrate.RehydrateResult,
+    project: Ref, *, project_root: Path, pending: rehydrate.RehydrateResult,
 ) -> SyncCheckResult:
     status = None
     if pending.local_format == formats.PDATA_FORMAT_INTEGER_IDS:
@@ -214,7 +215,7 @@ def _migration_pending(
     )
 
 
-def format3_status(project: str, *, project_root: Path) -> Format3Status:
+def format3_status(project: Ref, *, project_root: Path) -> Format3Status:
     """Where `project`'s format 3 database stands against its published format 3 dump. Opens
     the database read-only and writes nothing."""
     info = dump.read_latest(project_root, pdata_format=formats.PDATA_FORMAT_INTEGER_IDS)
@@ -237,7 +238,7 @@ def format3_status(project: str, *, project_root: Path) -> Format3Status:
     return Format3Status.FORK
 
 
-def _conflict(project: str, *, outcome: str, detail: str) -> SyncCheckResult:
+def _conflict(project: Ref, *, outcome: str, detail: str) -> SyncCheckResult:
     sync_notify.notify_conflict(project, outcome=outcome, detail=detail)
     return SyncCheckResult(
         outcome=SyncOutcome.CONFLICT, conflict_outcome=outcome, detail=detail,

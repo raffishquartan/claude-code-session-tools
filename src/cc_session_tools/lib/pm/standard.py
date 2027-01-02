@@ -14,6 +14,7 @@ from datetime import date
 
 from cc_session_tools.lib import db
 from cc_session_tools.lib.pdata import ids, repository, store
+from cc_session_tools.lib.refs import Ref
 
 WORKSTREAMS = "workstream-status"
 DEADLINES = "deadlines"
@@ -109,11 +110,11 @@ def _is_date(text: str) -> bool:
     return True
 
 
-def adoption_id(project: str) -> str:
+def adoption_id(project: Ref) -> str:
     return ids.deterministic_record_id(project, ADOPTION_GROUP)
 
 
-def adopted(conn: sqlite3.Connection, project: str) -> bool:
+def adopted(conn: sqlite3.Connection, project: Ref) -> bool:
     row = repository.get_base_record(conn, adoption_id(project))
     return row is not None and row["deleted_at"] is None
 
@@ -168,7 +169,7 @@ def problems(
 
 
 def enforce(
-    conn: sqlite3.Connection, project: str, group: str, values: Mapping[str, object],
+    conn: sqlite3.Connection, project: Ref, group: str, values: Mapping[str, object],
     *, record_id: str | None,
 ) -> None:
     """Called inside the write transaction, so uniqueness cannot be raced."""
@@ -184,12 +185,14 @@ def enforce(
         )
 
 
-def readonly(project: str) -> sqlite3.Connection | None:
+def readonly(project: Ref) -> sqlite3.Connection | None:
+    """The record store of *project* for a command that only reads it, or None when there is none. With ``repository.connect`` the
+    one place that opens a store for a command: what has to hold before any record is read belongs in these two."""
     path = store.db_path(project)
     return db.connect(path, readonly=True) if path.exists() else None
 
 
-def is_adopted(project: str) -> bool:
+def is_adopted(project: Ref) -> bool:
     conn = readonly(project)
     if conn is None:
         return False
@@ -199,7 +202,7 @@ def is_adopted(project: str) -> bool:
         conn.close()
 
 
-def violations(project: str) -> list[str]:
+def violations(project: Ref) -> list[str]:
     """One line per record of a standard group that breaks the standard, adopted or not."""
     conn = readonly(project)
     if conn is None:
@@ -216,7 +219,7 @@ def violations(project: str) -> list[str]:
         conn.close()
 
 
-def fields_registered(project: str, group: str) -> bool:
+def fields_registered(project: Ref, group: str) -> bool:
     """False when the project was adopted before `group` joined the standard."""
     conn = readonly(project)
     if conn is None:
@@ -227,7 +230,7 @@ def fields_registered(project: str, group: str) -> bool:
         conn.close()
 
 
-def has_workstream(project: str, ws_id: str) -> bool:
+def has_workstream(project: Ref, ws_id: str) -> bool:
     conn = readonly(project)
     if conn is None:
         return False
@@ -239,7 +242,7 @@ def has_workstream(project: str, ws_id: str) -> bool:
         conn.close()
 
 
-def open_workstreams(project: str) -> list[tuple[str, str]]:
+def open_workstreams(project: Ref) -> list[tuple[str, str]]:
     """(ws_id, name) of every workstream that is not closed."""
     conn = readonly(project)
     if conn is None:
@@ -254,7 +257,7 @@ def open_workstreams(project: str) -> list[tuple[str, str]]:
         conn.close()
 
 
-def duplicate_warnings(project: str, record_id: str) -> list[str]:
+def duplicate_warnings(project: Ref, record_id: str) -> list[str]:
     """For an open deadline or action: other open ones of the same group and workstream with the
     same title. Runs after the write has committed, so a failed lookup is a warning, never an
     error."""

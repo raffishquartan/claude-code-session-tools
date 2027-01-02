@@ -25,5 +25,5 @@ print 0).
 """
 
 
-def seed_text(project: str) -> str:
-    return f"# {project}\n\n{_SECTIONS}"
+def seed_text(title: str) -> str:
+    return f"# {title}\n\n{_SECTIONS}"

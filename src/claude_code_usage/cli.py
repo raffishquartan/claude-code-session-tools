@@ -196,18 +196,14 @@ def _load_df_with_parents(args) -> "tuple[pd.DataFrame, dict[str, str]]":
 
 
 def _cmd_query(args) -> int:
-    project: str | None = args.project
     folders: frozenset[str] | None = None
-    if project is not None and _projects.is_qualified(project):
+    if args.project is not None:
         try:
-            ref = _projects.parse(project)
+            ref = _projects.argument(args.project, program="claude-code-usage", argv=args.argv, option="--project")
         except _projects.BadName as exc:
             print(f"claude-code-usage: {exc}", file=sys.stderr)
             return 2
-        folders, project = _projects.working_folders(ref), None
-    elif project is not None and (named := _projects.known_name(project)).ref is not None:
-        note = _projects.count_note("claude-code-usage", sys.argv[1:], "--project", project, named)
-        print(f"claude-code-usage: {note}", file=sys.stderr)
+        folders = _projects.working_folders(ref)
     df, name_map = _load_df_with_parents(args)
     counted = folders is None or (not df.empty and df["project_cwd"].isin(folders).any())
     if not counted and not _projects.exists(ref):
@@ -220,7 +216,6 @@ def _cmd_query(args) -> int:
         df,
         since=args.since,
         until=args.until,
-        project=project,
         project_folders=folders,
         session=args.session,
         model=args.model,
@@ -379,6 +374,7 @@ def _cmd_reconcile(args) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _make_parser()
     args = parser.parse_args(argv)
+    args.argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",

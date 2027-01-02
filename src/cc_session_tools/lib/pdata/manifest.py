@@ -14,6 +14,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cc_session_tools.lib.refs import Ref, is_qualified, parse_qualified
+
 _VALID_CLASSIFICATIONS = {"folder-owned", "db-owned"}
 _VALID_STRATEGIES = {
     "whole-file", "delimited-sections", "csv-rows", "json-array-rows", "json-singleton",
@@ -75,7 +77,7 @@ class ManifestEntry:
 
 @dataclass
 class Manifest:
-    project: str
+    project: Ref
     entries: list[ManifestEntry]
 
     def __post_init__(self) -> None:
@@ -87,8 +89,13 @@ class Manifest:
 
 
 def save(m: Manifest, path: Path) -> None:
-    data = {"project": m.project, "entries": [asdict(e) for e in m.entries]}
+    data = {"project": str(m.project), "entries": [asdict(e) for e in m.entries]}
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _project_of(text: str) -> Ref:
+    """A file from before 7.0.0 has the bare name. Only a project could write one."""
+    return parse_qualified(text) if is_qualified(text) else Ref("project", text)
 
 
 def load(path: Path) -> Manifest:
@@ -108,13 +115,13 @@ def load(path: Path) -> Manifest:
             field_specs = [FieldSpec(**rf) for rf in raw_fields]
             entry_kwargs = {k: v for k, v in raw_entry.items() if k != "fields"}
             entries.append(ManifestEntry(**entry_kwargs, fields=field_specs))
-        return Manifest(project=data["project"], entries=entries)
+        return Manifest(project=_project_of(data["project"]), entries=entries)
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"malformed manifest at {path}: {exc}") from exc
 
 
 def load_or_create(
-    project_root: Path, project: str, proposal_path: Path,
+    project_root: Path, project: Ref, proposal_path: Path,
     *, existing_record_groups: frozenset[str] = frozenset(),
 ) -> Manifest:
     """Never overwrites an existing proposal file (spec §7.1 step 2 — a human's

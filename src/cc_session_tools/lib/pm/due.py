@@ -10,8 +10,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from cc_session_tools.lib import db
-from cc_session_tools.lib.pdata import repository, store
+from cc_session_tools.lib.pdata import repository
+from cc_session_tools.lib.pm import standard
+from cc_session_tools.lib.refs import Ref
 
 DEFAULT_DAYS = 14
 STALE_AFTER_DAYS = 14
@@ -44,7 +45,7 @@ class StaleWorkstream:
 
 @dataclass(frozen=True, slots=True)
 class DueReport:
-    project: str
+    project: Ref
     overdue: list[DueItem]
     soon: list[DueItem]
     undated: int
@@ -81,19 +82,17 @@ def _title(fields: dict[str, str]) -> str:
     return lines[0][:_TITLE_LIMIT] if lines else ""
 
 
-def collect(project: str, *, today: date, days: int) -> DueReport:
-    """Raises NoStoreError when the project has no store (never creates one), and ValueError for
-    an invalid project name."""
-    path = store.db_path(project)
-    if not path.exists():
-        raise NoStoreError(f"project {project!r} has no pdata store")
+def collect(project: Ref, *, today: date, days: int) -> DueReport:
+    """Raises NoStoreError when the project has no store (never creates one)."""
+    conn = standard.readonly(project)
+    if conn is None:
+        raise NoStoreError(f"{project} has no pdata store")
     overdue: list[DueItem] = []
     soon: list[DueItem] = []
     stale: list[StaleWorkstream] = []
     undated = stateless = 0
     horizon = today + timedelta(days=days)
     stale_before = today - timedelta(days=STALE_AFTER_DAYS)
-    conn = db.connect(path, readonly=True)
     try:
         for fields in _rows(conn, "deadlines"):
             state = fields.get("state", "").lower()

@@ -13,9 +13,11 @@ import pytest
 
 from cc_session_tools.cli import ccst
 from cc_session_tools.lib import db, doctor, doctor_mutes, names_check, sessions_db
+from cc_session_tools.lib.messaging.addressing import Label
 from cc_session_tools.lib.messaging import service
 from cc_session_tools.lib.names_check import Weight
-from cc_session_tools.lib.pdata import service as records
+from cc_session_tools.lib.pdata import service as records, store
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.scheduler import registry
 from cc_session_tools.lib.scheduler.jobspec import validate_job_fields
 
@@ -61,12 +63,17 @@ def _settle(path: Path) -> None:
 
 
 def _store(name: str) -> None:
-    records.add_record(project=name, record_group="notes", content="x", file_path=None, fields={}, created_at=1)
+    """A store where releases before 7.0.0 have it, for the migration to move."""
+    records.add_record(project=Ref("project", name), record_group="notes", content="x", file_path=None, fields={}, created_at=1)
+    place = store.db_path(Ref("project", name))
+    _settle(place)
+    place.rename(place.parent.parent / place.name)
+    place.parent.rmdir()
 
 
 def _message(to: str, partition: str, sender: str = "", uuid: str = "u") -> None:
     service.send(service.SendRequest(
-        from_project=sender, from_session="s", from_uuid=uuid, to_kind="project", to_value=to, to_partition=partition,
+        from_project=Label(sender), from_session="s", from_uuid=uuid, to_kind="project", to_value=to, to_partition=partition,
         subject="secret subject", body="secret body",
     ))
 
@@ -284,8 +291,8 @@ def test_doctor_warns_from_the_same_findings(home: Path) -> None:
     file = home / ".claude" / "CLAUDE.md"
     file.write_text("# Mine\n\n`ccmsg send --to-project project-bravo`\n")
     found = _doctor()
-    assert found["names:no-folder:project-charlie"].status is doctor.Status.WARN
-    assert found["names:no-folder:project-charlie"].scope == doctor_mutes.Scope("project", "project-charlie")
+    assert found["names:no-folder:project:project-charlie"].status is doctor.Status.WARN
+    assert found["names:no-folder:project:project-charlie"].scope == doctor_mutes.Scope("project", "project-charlie")
     assert found["names:case"].status is doctor.Status.WARN and "Project-Delta" in found["names:case"].reason
     assert f"{file}:3" in found["names:stale-texts"].reason
     assert "names:no-folder" not in found

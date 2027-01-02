@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -16,9 +17,9 @@ def launch_via_ccd(project_dir: Path, tag: str, message: str, now: datetime) -> 
     return ccd.main([tag, message], now=now)
 
 
-def run(argv: list[str], *, prog: str) -> int:
+def run(argv: list[str], *, prog: str, prepare: Callable[[], None] | None = None) -> int:
     """Shared by ``ccp`` and ``ccst orch``."""
-    return orch.cli(argv, prog=prog, io=orch.default_io(launch_via_ccd))
+    return orch.cli(argv, prog=prog, io=orch.default_io(launch_via_ccd), prepare=prepare)
 
 
 def main(argv: list[str] | None = None) -> int:

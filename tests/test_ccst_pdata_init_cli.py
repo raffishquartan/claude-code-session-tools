@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cc_session_tools.lib.pdata import init_paths
+from cc_session_tools.lib.refs import Ref
 
 
 def _run(env: dict, *args: str) -> subprocess.CompletedProcess[str]:
@@ -31,7 +32,7 @@ def base_env(tmp_path):
 
 def test_pdata_init_dry_run_empty_project(base_env, tmp_path):
     (tmp_path / "projects" / "biz").mkdir(parents=True)
-    r = _run(base_env, "pdata", "init", "--project", "biz")
+    r = _run(base_env, "pdata", "init", "--project", "project:biz")
     assert r.returncode == 0, r.stderr
     assert "no files found" in r.stdout
 
@@ -42,7 +43,7 @@ def test_pdata_init_dry_run_classifies_and_writes_proposal(base_env, tmp_path):
     (project_dir / "CLAUDE.md").write_text("# demo\n")
     (project_dir / "ideas.csv").write_text("idea,priority\nfirst,1\n")
 
-    r = _run(base_env, "pdata", "init", "--project", "demo")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo")
     assert r.returncode == 0, r.stderr
     assert "[folder-owned] CLAUDE.md" in r.stdout
     assert "group=ideas strategy=csv-rows" in r.stdout
@@ -54,7 +55,7 @@ def test_pdata_init_dry_run_names_doc_update_skill(base_env, tmp_path):
     project_dir.mkdir(parents=True)
     (project_dir / "ideas.csv").write_text("idea\nfirst\n")
 
-    r = _run(base_env, "pdata", "init", "--project", "demo")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo")
     assert r.returncode == 0, r.stderr
     assert "pm-pdata-do-update-project-docs" in r.stdout
     assert "pm-pdata-do-update-consuming-skills" not in r.stdout  # only relevant after --write
@@ -81,7 +82,7 @@ def test_pdata_init_rejects_malformed_proposal_file(base_env, tmp_path):
         json.dumps({"entries": [{"path": "x", "classification": "folder-owned"}]})
     )  # missing the required "project" key
 
-    r = _run(base_env, "pdata", "init", "--project", "demo")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo")
     assert r.returncode == 2
     assert "malformed manifest" in r.stderr
 
@@ -92,17 +93,17 @@ def test_pdata_init_write_end_to_end_imports_and_cuts_over(base_env, tmp_path):
     (project_dir / "ideas.csv").write_text("idea\nfirst\nsecond\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    r_dry = _run(base_env, "pdata", "init", "--project", "demo")
+    r_dry = _run(base_env, "pdata", "init", "--project", "project:demo")
     assert r_dry.returncode == 0, r_dry.stderr
 
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
     assert r_write.returncode == 0, r_write.stderr
     assert "Wrote 2 record(s)" in r_write.stdout
 
     assert not (project_dir / "ideas.csv").exists()
     assert (project_dir / ".pdata-migrated" / "ideas.csv").exists()
 
-    r_list = _run(base_env, "pdata", "list", "--project", "demo", "--group", "ideas",
+    r_list = _run(base_env, "pdata", "list", "--project", "project:demo", "--group", "ideas",
                   "--format", "json")
     assert r_list.returncode == 0, r_list.stderr
     assert "first" in r_list.stdout and "second" in r_list.stdout
@@ -114,8 +115,8 @@ def test_pdata_init_write_leaves_pointer_file_by_default(base_env, tmp_path):
     (project_dir / "ideas.csv").write_text("idea\nfirst\nsecond\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
     pointer = project_dir / "ideas.md"
@@ -129,8 +130,8 @@ def test_pdata_init_write_leave_no_pointer_files_suppresses_pointer(base_env, tm
     (project_dir / "ideas.csv").write_text("idea\nfirst\nsecond\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write",
+    _run(base_env, "pdata", "init", "--project", "project:demo")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write",
                    "--leave-no-pointer-files")
 
     assert r_write.returncode == 0, r_write.stderr
@@ -140,7 +141,7 @@ def test_pdata_init_write_leave_no_pointer_files_suppresses_pointer(base_env, tm
 def test_pdata_init_write_without_prior_dry_run_errors(base_env, tmp_path):
     project_dir = tmp_path / "projects" / "demo"
     project_dir.mkdir(parents=True)
-    r = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
     assert r.returncode == 2
     assert "proposal" in r.stderr
 
@@ -156,13 +157,13 @@ def test_pdata_init_write_aborts_on_bad_file_path_without_cutover(base_env, tmp_
     (project_dir / "docs.csv").write_text("doc_path,note\n/etc/passwd,bad\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
     proposal_path = project_dir / init_paths.PROPOSAL_FILENAME
     data = json.loads(proposal_path.read_text())
     data["entries"][0]["file_path_column"] = "doc_path"
     proposal_path.write_text(json.dumps(data))
 
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
     assert r_write.returncode == 1
     assert "verification failed" in r_write.stderr.lower()
     assert (project_dir / "docs.csv").exists()
@@ -175,8 +176,8 @@ def test_pdata_init_write_streams_progress_and_writes_log_file(base_env, tmp_pat
     (project_dir / "ideas.csv").write_text("idea\nfirst\nsecond\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
     assert "Importing 1 file(s)" in r_write.stdout
@@ -196,13 +197,13 @@ def test_pdata_init_write_log_captures_verification_failure(base_env, tmp_path):
     (project_dir / "docs.csv").write_text("doc_path,note\n/etc/passwd,bad\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
     proposal_path = project_dir / init_paths.PROPOSAL_FILENAME
     data = json.loads(proposal_path.read_text())
     data["entries"][0]["file_path_column"] = "doc_path"
     proposal_path.write_text(json.dumps(data))
 
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 1
     # Assert both channels independently (not just the tee'd log file), so a regression that
@@ -218,8 +219,8 @@ def test_pdata_init_write_success_ends_with_success_sentinel_and_verify_command(
     (project_dir / "ideas.csv").write_text("idea\nfirst\nsecond\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
     assert "ccst pdata verify --project project:demo --full" in r_write.stdout
@@ -243,13 +244,13 @@ def test_pdata_init_write_verification_failure_ends_with_error_sentinel(base_env
     (project_dir / "docs.csv").write_text("doc_path,note\n/etc/passwd,bad\n")
     base_env["CCST_PDATA_BACKUP_DIR"] = str(tmp_path / "backups")
 
-    _run(base_env, "pdata", "init", "--project", "demo")
+    _run(base_env, "pdata", "init", "--project", "project:demo")
     proposal_path = project_dir / init_paths.PROPOSAL_FILENAME
     data = json.loads(proposal_path.read_text())
     data["entries"][0]["file_path_column"] = "doc_path"
     proposal_path.write_text(json.dumps(data))
 
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 1
     assert r_write.stdout.rstrip().splitlines()[-1].startswith("ERROR: ")
@@ -266,13 +267,13 @@ def test_pdata_init_rehearse_does_not_touch_real_project(base_env, tmp_path):
     real_backup_dir = tmp_path / "backups"
     base_env["CCST_PDATA_BACKUP_DIR"] = str(real_backup_dir)
 
-    _run(base_env, "pdata", "init", "--project", "demo", "--rehearse", str(rehearsal_dir))
-    r_write = _run(base_env, "pdata", "init", "--project", "demo",
+    _run(base_env, "pdata", "init", "--project", "project:demo", "--rehearse", str(rehearsal_dir))
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo",
                    "--rehearse", str(rehearsal_dir), "--write")
     assert r_write.returncode == 0, r_write.stderr
 
     assert (project_dir / "ideas.csv").exists()
-    r_list_real = _run(base_env, "pdata", "list", "--project", "demo", "--group", "ideas")
+    r_list_real = _run(base_env, "pdata", "list", "--project", "project:demo", "--group", "ideas")
     assert r_list_real.returncode == 0
     assert "first" not in r_list_real.stdout
     # the rehearsal's backup tarball must never land in the real backup dir
@@ -293,14 +294,14 @@ def test_pdata_init_write_adopts_from_an_existing_dump(base_env, tmp_path, monke
     # Build the dump via this test process's own in-memory library calls (not the subprocess
     # CLI) - monkeypatch, not a raw os.environ write, so it's scoped to this test only.
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
-    con = repository.connect("demo")
+    con = repository.connect(Ref("project", "demo"))
     with repository._immediate(con):
         vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
     dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
-    (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").unlink()  # no local .db yet
+    (Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db").unlink()  # no local .db yet
 
-    r = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r.returncode == 0, r.stderr
     assert "Wrote 0 record" not in r.stdout
@@ -321,14 +322,14 @@ def test_pdata_init_dry_run_reports_pending_adoption_instead_of_classifying(
     project_dir.mkdir(parents=True)
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
-    con = repository.connect("demo")
+    con = repository.connect(Ref("project", "demo"))
     with repository._immediate(con):
         vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
     dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
-    (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").unlink()  # no local .db yet
+    (Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db").unlink()  # no local .db yet
 
-    r = _run(base_env, "pdata", "init", "--project", "demo")
+    r = _run(base_env, "pdata", "init", "--project", "project:demo")
 
     assert r.returncode == 0, r.stderr
     assert "a published sync dump already exists" in r.stdout
@@ -353,14 +354,14 @@ def test_pdata_init_write_still_adopts_after_an_earlier_dry_run(base_env, tmp_pa
     # Step 1, in the real incident's order: a plain dry run on this machine, before any dump has
     # been published for this project - creates the empty local .db, exactly as it would for a
     # genuinely brand-new project.
-    r_dry_run = _run(base_env, "pdata", "init", "--project", "demo")
+    r_dry_run = _run(base_env, "pdata", "init", "--project", "project:demo")
     assert r_dry_run.returncode == 0, r_dry_run.stderr
-    assert (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").exists()
+    assert (Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db").exists()
 
     # Step 2: another machine publishes a dump for this same project - simulated here exactly as
     # test_pdata_init_write_adopts_from_an_existing_dump does, reusing the now-empty local
     # connection rather than deleting and recreating it.
-    con = repository.connect("demo")
+    con = repository.connect(Ref("project", "demo"))
     with repository._immediate(con):
         vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
     dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
@@ -368,7 +369,7 @@ def test_pdata_init_write_still_adopts_after_an_earlier_dry_run(base_env, tmp_pa
 
     # Step 3: --write here must still adopt, not fall through to classify/import because of the
     # empty file step 1 left behind.
-    r_write = _run(base_env, "pdata", "init", "--project", "demo", "--write")
+    r_write = _run(base_env, "pdata", "init", "--project", "project:demo", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
     assert "Adopting existing pdata from sync dump" in r_write.stdout
@@ -381,14 +382,14 @@ def _publish_dump(base_env, project_dir, monkeypatch, *, with_record):
     from cc_session_tools.lib.pdata import dump, repository, service, vector_clock_store
 
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", base_env["CCST_PROJECT_DB_DIR"])
-    con = repository.connect("demo")
+    con = repository.connect(Ref("project", "demo"))
     with repository._immediate(con):
         vector_clock_store.write_vector(con, {"laptop-c": 3}, updated_at=100)
     dump.write_latest(con, project_root=project_dir, machine_id="laptop-c", vector={"laptop-c": 3})
     con.close()
-    db_file = Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db"
+    db_file = Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db"
     if with_record:
-        service.add_record(project="demo", record_group="notes", content="live content", file_path=None, fields={})
+        service.add_record(project=Ref("project", "demo"), record_group="notes", content="live content", file_path=None, fields={})
     else:
         db_file.unlink()
     return db_file
@@ -408,7 +409,7 @@ def test_pdata_init_rehearse_classifies_when_live_project_already_migrated(
     shutil.copytree(project_dir, rehearsal_dir)
     before = db_file.read_bytes()
 
-    r = _run(base_env, "pdata", "init", "--project", "demo", "--rehearse", str(rehearsal_dir))
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", "--rehearse", str(rehearsal_dir))
 
     assert r.returncode == 0, r.stderr
     assert "a published sync dump already exists" not in r.stdout
@@ -425,7 +426,7 @@ def test_pdata_init_rehearse_still_reports_adoption_when_no_local_content(
     rehearsal_dir = tmp_path / "rehearsal-demo"
     shutil.copytree(project_dir, rehearsal_dir)
 
-    r = _run(base_env, "pdata", "init", "--project", "demo", "--rehearse", str(rehearsal_dir))
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", "--rehearse", str(rehearsal_dir))
 
     assert r.returncode == 0, r.stderr
     assert "a published sync dump already exists" in r.stdout
@@ -438,7 +439,7 @@ def test_pdata_init_dry_run_warns_about_a_pointer_collision(base_env, tmp_path):
     (project_dir / "data" / "things.md").write_text("REAL NARRATIVE - MUST SURVIVE\n")
     env = {**base_env, "CCST_NO_AUTO_SYNC": "1"}
 
-    r = _run(env, "pdata", "init", "--project", "demo")
+    r = _run(env, "pdata", "init", "--project", "project:demo")
 
     assert r.returncode == 0, r.stderr
     assert "data/things.md" in r.stdout
@@ -476,10 +477,10 @@ def test_pdata_init_refuses_to_adopt_a_format3_dump(base_env, tmp_path, write):
     project_dir = _format3_dump_for_demo(tmp_path)
     dump_before = snapshot_dir(project_dir / ".pdata-db-dump")
 
-    r = _run(base_env, "pdata", "init", "--project", "demo", *(["--write"] if write else []))
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", *(["--write"] if write else []))
 
     _assert_mismatch_refusal(r)
-    assert not (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").exists()
+    assert not (Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db").exists()
     assert snapshot_dir(project_dir / ".pdata-db-dump") == dump_before
 
 
@@ -494,7 +495,7 @@ def test_pdata_init_refuses_to_adopt_a_format3_dump_in_the_v4_location(
         (legacy_dir / "v4" / name).write_bytes((legacy_dir / name).read_bytes())
         (legacy_dir / name).unlink()
 
-    r = _run(base_env, "pdata", "init", "--project", "demo", *(["--write"] if write else []))
+    r = _run(base_env, "pdata", "init", "--project", "project:demo", *(["--write"] if write else []))
 
     _assert_mismatch_refusal(r)
-    assert not (Path(base_env["CCST_PROJECT_DB_DIR"]) / "demo.db").exists()
+    assert not (Path(base_env["CCST_PROJECT_DB_DIR"]) / "projects" / "demo.db").exists()

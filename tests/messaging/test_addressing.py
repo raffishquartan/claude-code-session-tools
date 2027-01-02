@@ -24,7 +24,7 @@ def _msg(**over: object) -> Message:
 
 
 def _ctx() -> SessionContext:
-    return SessionContext(uuid="me-uuid", project="alpha", partition="projects/alpha")
+    return SessionContext(uuid="me-uuid", partition="projects/alpha")
 
 
 def test_session_addressed_to_my_uuid_matches() -> None:
@@ -36,11 +36,19 @@ def test_session_addressed_to_other_uuid_no_match() -> None:
 
 
 def test_project_addressed_to_my_project_matches() -> None:
-    assert targets(_msg(to_kind="project", to_value="alpha"), _ctx()) is MatchKind.RECIPIENT
+    assert targets(_msg(to_kind="project", to_value="project:alpha"), _ctx()) is MatchKind.RECIPIENT
 
 
 def test_project_addressed_to_other_project_no_match() -> None:
-    assert targets(_msg(to_kind="project", to_value="beta"), _ctx()) is MatchKind.NONE
+    assert targets(_msg(to_kind="project", to_value="project:beta"), _ctx()) is MatchKind.NONE
+
+
+def test_a_bare_name_matches_only_in_the_partition_of_the_folder() -> None:
+    """Releases before 7.0.0 stored it: it says no kind, so the partition has to."""
+    for partition, wanted in (("projects/alpha", MatchKind.RECIPIENT), ("repos/alpha", MatchKind.NONE), ("_global", MatchKind.NONE)):
+        assert targets(_msg(to_kind="project", to_value="alpha", to_location=partition), _ctx()) is wanted
+    assert targets(_msg(to_kind="project", to_value="repo:alpha"), _ctx()) is MatchKind.NONE
+    assert targets(_msg(to_kind="project", to_value="project:alpha", to_location="_global"), _ctx()) is MatchKind.RECIPIENT
 
 
 def test_description_addressed_is_a_candidate() -> None:

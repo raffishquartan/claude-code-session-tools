@@ -23,6 +23,7 @@ from cc_session_tools.lib.pdata import (
     sync_check,
     vector_clock_store,
 )
+from cc_session_tools.lib.refs import Ref
 
 MACHINE = "laptop-a"
 
@@ -60,7 +61,7 @@ def notified(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str]]:
 
 
 def _build_local(project: str, *, content: str = "local", vector: dict[str, int] | None = None) -> None:
-    conn = repository.connect(project)
+    conn = repository.connect(Ref("project", project))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -77,7 +78,7 @@ def _publish_dump(
     project_root: Path, *, remote_project: str, content: str, vector: dict[str, int],
     machine_id: str,
 ) -> None:
-    conn = repository.connect(remote_project)
+    conn = repository.connect(Ref("project", remote_project))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -95,14 +96,14 @@ def _publish_dump(
 
 def test_dump_dominates_fast_forwards_and_skips_the_dump_check(notified):
     _build_local("proj", content="local", vector={"machine-b": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="from-remote",
         vector={"machine-b": 3}, machine_id="machine-b",
     )
     before = dump.latest_path(project_root).read_text()
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.FAST_FORWARDED
     assert result.from_machine == "machine-b"
@@ -114,26 +115,26 @@ def test_dump_dominates_fast_forwards_and_skips_the_dump_check(notified):
 
 def test_fork_is_reported_as_a_conflict_and_never_dump_checked(notified):
     _build_local("proj", content="local", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
         vector={"machine-b": 1}, machine_id="machine-b",
     )
     before = dump.latest_path(project_root).read_text()
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.CONFLICT
     assert result.conflict_outcome == "fork"
     assert "ccst pdata resolve --project project:proj" in (result.detail or "")
-    assert [c[0] for c in notified] == ["proj"]
+    assert [c[0] for c in notified] == [Ref("project", "proj")]
     assert notified[0][1] == "fork"
     assert dump.latest_path(project_root).read_text() == before
 
 
 def test_a_corrupt_published_dump_is_reported_as_a_conflict(notified):
     _build_local("proj", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
         vector={"machine-b": 1}, machine_id="machine-b",
@@ -142,7 +143,7 @@ def test_a_corrupt_published_dump_is_reported_as_a_conflict(notified):
     latest = dump.latest_path(project_root)
     latest.write_text(latest.read_text() + "\n-- tampered\n")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.CONFLICT
     assert result.conflict_outcome == "checksum_invalid"
@@ -160,7 +161,7 @@ def test_an_occupied_project_with_a_corrupt_dump_is_skipped_not_reported(monkeyp
     as a conflict (Telegram + digest) every hourly cycle instead of silently skipping like any
     other occupied project."""
     _build_local("proj", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
         vector={"machine-b": 1}, machine_id="machine-b",
@@ -171,7 +172,7 @@ def test_an_occupied_project_with_a_corrupt_dump_is_skipped_not_reported(monkeyp
         sync_check.occupancy, "is_occupied", lambda root, *, exclude_pid=None: True
     )
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.OCCUPIED
     assert notified == []
@@ -185,16 +186,16 @@ def test_deferred_is_terminal_and_never_reported_as_a_conflict(notified, tmp_pat
     import sqlite3
 
     _build_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
         vector={"machine-b": 1}, machine_id="machine-b",
     )
-    holder = sqlite3.connect(store.db_path("proj"), timeout=0)
+    holder = sqlite3.connect(store.db_path(Ref("project", "proj")), timeout=0)
     try:
         holder.execute("BEGIN IMMEDIATE")
 
-        result = sync_check.check_project("proj")
+        result = sync_check.check_project(Ref("project", "proj"))
 
         assert result.outcome is sync_check.SyncOutcome.DEFERRED
         assert notified == []
@@ -209,7 +210,7 @@ def test_an_occupied_project_is_skipped_entirely(monkeypatch, notified):
     having established the local-vs-dump relationship, decide_publish() could legitimately come
     back DUMP_DOMINATES and be mis-reported as a conflict for as long as the session stays open."""
     _build_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote",
         vector={"machine-b": 1}, machine_id="machine-b",
@@ -219,12 +220,12 @@ def test_an_occupied_project_is_skipped_entirely(monkeypatch, notified):
     )
     before = dump.latest_path(project_root).read_text()
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.OCCUPIED
     assert notified == []
     # local was not swapped either
-    conn = repository.connect("proj")
+    conn = repository.connect(Ref("project", "proj"))
     try:
         rows = repository.list_base_records(
             conn, record_group="g", since=None, until=None, limit=None, include_deleted=False,
@@ -244,14 +245,14 @@ def test_the_occupancy_gate_is_checked_against_the_project_root(monkeypatch):
 
     _build_local("proj", vector={MACHINE: 1})
     _publish_dump(
-        store.project_root("proj"), remote_project="proj-remote", content="remote",
+        store.project_root(Ref("project", "proj")), remote_project="proj-remote", content="remote",
         vector={MACHINE: 1}, machine_id="machine-b",
     )
     monkeypatch.setattr(sync_check.occupancy, "is_occupied", spy)
 
-    sync_check.check_project("proj")
+    sync_check.check_project(Ref("project", "proj"))
 
-    assert seen == [store.project_root("proj")]
+    assert seen == [store.project_root(Ref("project", "proj"))]
 
 
 # ------------------------------------------------------------------ dump half ----
@@ -259,13 +260,13 @@ def test_the_occupancy_gate_is_checked_against_the_project_root(monkeypatch):
 
 def test_local_ahead_publishes(notified):
     _build_local("proj", content="local", vector={MACHINE: 2})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="stale",
         vector={MACHINE: 1}, machine_id="machine-b",
     )
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.PUBLISHED
     assert result.machine_id == MACHINE
@@ -281,8 +282,8 @@ def test_an_unchanged_project_is_not_republished(notified):
     not rewrite latest.sql/latest.sha256 (and archive a copy, and push a OneDrive sync) every
     hour for a project nobody has touched."""
     _build_local("proj", content="local", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
-    conn = repository.connect("proj")
+    project_root = store.project_root(Ref("project", "proj"))
+    conn = repository.connect(Ref("project", "proj"))
     try:
         dump.write_latest(
             conn, project_root=project_root, machine_id=MACHINE, vector={MACHINE: 1},
@@ -294,7 +295,7 @@ def test_an_unchanged_project_is_not_republished(notified):
     before_mtime = latest.stat().st_mtime_ns
     archive_before = len(list((dump.dump_dir(project_root) / "archive").glob("*.sql")))
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.UNCHANGED
     assert notified == []
@@ -309,10 +310,10 @@ def test_a_project_with_no_published_dump_yet_publishes_its_first_dump(notified)
     dump fails its checksum check" notification every single hour, forever, for a project whose
     only problem is that nobody has dumped it yet."""
     _build_local("proj", content="local", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     assert not dump.latest_path(project_root).exists()
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.PUBLISHED
     assert notified == []
@@ -333,7 +334,7 @@ def test_the_occupancy_gate_is_not_consulted_when_nothing_is_published_yet(monke
         lambda root, *, exclude_pid=None: calls.append(root) or False,
     )
 
-    sync_check.check_project("proj")
+    sync_check.check_project(Ref("project", "proj"))
 
     assert calls == []
 
@@ -345,7 +346,7 @@ def test_a_dump_check_refusal_is_reported_as_a_conflict(monkeypatch, notified):
     from cc_session_tools.lib.pdata import vector_clock
 
     _build_local("proj", content="local", vector={MACHINE: 2})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="stale",
         vector={MACHINE: 1}, machine_id="machine-b",
@@ -356,7 +357,7 @@ def test_a_dump_check_refusal_is_reported_as_a_conflict(monkeypatch, notified):
     )
     before = dump.latest_path(project_root).read_text()
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.CONFLICT
     assert result.conflict_outcome == "fork"
@@ -367,7 +368,7 @@ def test_a_dump_check_refusal_is_reported_as_a_conflict(monkeypatch, notified):
 
 def test_check_project_rejects_a_bad_project_name():
     with pytest.raises(ValueError):
-        sync_check.check_project("../escape")
+        sync_check.check_project(Ref("project", "../escape"))
 
 
 # ------------------------------------------------- format gate: migration pending ----
@@ -379,7 +380,7 @@ def _legacy_local(project: str, *, vector: dict[str, int] | None = None) -> Path
 
     from .legacy_fixture import make_format3_db
 
-    path = make_format3_db(store.db_path(project))
+    path = make_format3_db(store.db_path(Ref("project", project)))
     if vector is not None:
         conn = sqlite3.connect(str(path))
         try:
@@ -397,20 +398,20 @@ def _legacy_local(project: str, *, vector: dict[str, int] | None = None) -> Path
 def _snapshot(project: str) -> tuple[bytes, dict[str, bytes]]:
     from .legacy_fixture import snapshot_dir
 
-    root = store.project_root(project)
-    return store.db_path(project).read_bytes(), snapshot_dir(root) if root.exists() else {}
+    root = store.project_root(Ref("project", project))
+    return store.db_path(Ref("project", project)).read_bytes(), snapshot_dir(root) if root.exists() else {}
 
 
 def test_a_format3_database_meeting_a_format4_dump_is_migration_pending(notified):
     _legacy_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote", vector={"machine-b": 5},
         machine_id="machine-b",
     )
     before = _snapshot("proj")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.detail is not None
@@ -435,11 +436,11 @@ def test_sync_check_on_a_format3_database_is_status_only(
     from .legacy_fixture import write_format3_dump
 
     db_path = _legacy_local("proj", vector=local_vector)
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     write_format3_dump(db_path, project_root, machine_id="machine-a", vector=dump_vector)
     before = _snapshot("proj")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.format3_status is sync_check.Format3Status(expected)
@@ -453,7 +454,7 @@ def test_sync_check_on_a_format3_database_with_nothing_published(notified):
     _legacy_local("proj")
     before = _snapshot("proj")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.format3_status is sync_check.Format3Status.NOT_PUBLISHED
@@ -465,14 +466,14 @@ def test_sync_check_on_a_format3_database_with_a_corrupt_format3_dump(notified):
     from .legacy_fixture import write_format3_dump
 
     db_path = _legacy_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     legacy_dir = write_format3_dump(
         db_path, project_root, machine_id="machine-a", vector={"machine-a": 3},
     )
     (legacy_dir / "latest.sql").write_text("TRUNCATED")
     before = _snapshot("proj")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.format3_status is sync_check.Format3Status.CHECKSUM_INVALID
@@ -486,7 +487,7 @@ def test_a_format4_database_with_a_format3_dump_in_the_v4_location_is_migration_
     from .legacy_fixture import make_format3_db, write_format3_dump
 
     _build_local("proj", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     source = make_format3_db(project_root.parent / "legacy-src" / "x.db")
     legacy_dir = write_format3_dump(
         source, project_root, machine_id="machine-a", vector={"machine-a": 9},
@@ -497,7 +498,7 @@ def test_a_format4_database_with_a_format3_dump_in_the_v4_location_is_migration_
         (v4 / name).write_bytes((legacy_dir / name).read_bytes())
     before = _snapshot("proj")
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
     assert result.format3_status is None
@@ -512,14 +513,14 @@ def test_a_format4_database_ignores_the_format3_dump_and_publishes_to_v4(notifie
     from .legacy_fixture import make_format3_db, snapshot_dir, write_format3_dump
 
     _build_local("proj", vector={MACHINE: 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     source = make_format3_db(project_root.parent / "legacy-src" / "x.db")
     legacy_dir = write_format3_dump(
         source, project_root, machine_id="machine-a", vector={"machine-a": 9},
     )
     legacy_before = snapshot_dir(legacy_dir)
 
-    result = sync_check.check_project("proj")
+    result = sync_check.check_project(Ref("project", "proj"))
 
     assert result.outcome is sync_check.SyncOutcome.PUBLISHED
     assert dump.read_latest(project_root).pdata_format == 4

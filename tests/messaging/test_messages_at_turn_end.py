@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from cc_session_tools.lib.messaging.addressing import Label
 from cc_session_tools.lib.messaging import repository, service
 from cc_session_tools.lib.messaging.message import ToKind
 from hooks import messaging_deliver
@@ -47,7 +48,7 @@ def alpha(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _send(sender: str, subject: str, *, kind: ToKind = "project", value: str = "project-alpha") -> str:
     return service.send(service.SendRequest(
-        from_project="project-alpha", from_session="a-session", from_uuid=sender, to_kind=kind, to_value=value,
+        from_project=Label("project:project-alpha"), from_session="a-session", from_uuid=sender, to_kind=kind, to_value=value,
         to_partition="projects/project-alpha" if kind == "project" else "_global", subject=subject, body="Please do it.",
     ))
 
@@ -66,7 +67,7 @@ def _hook(
 
 
 @pytest.mark.parametrize("sender", [SISTER, NESTED])
-@pytest.mark.parametrize(("kind", "value"), [("project", "project-alpha"), ("session", ME)])
+@pytest.mark.parametrize(("kind", "value"), [("project", "project:project-alpha"), ("session", ME)])
 def test_a_message_from_the_same_project_is_handed_over_once(
     alpha: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], sender: str, kind: ToKind, value: str
 ) -> None:
@@ -74,7 +75,7 @@ def test_a_message_from_the_same_project_is_handed_over_once(
     context, _ = _hook(alpha, monkeypatch, capsys)
     assert message_id in context and "Update the index" in context
     assert "not the user's words" in context and "repeat those questions" in context
-    assert f"ccmsg claim <id> --uuid {ME} --session project-alpha" in context
+    assert f"ccmsg claim <id> --uuid {ME} --session project:project-alpha" in context
     assert _hook(alpha, monkeypatch, capsys) == ("", "")
     assert message_id not in _hook(alpha, monkeypatch, capsys, "UserPromptSubmit")[0]
 
@@ -196,7 +197,7 @@ def test_the_session_belongs_to_the_folder_it_was_started_in(
 ) -> None:
     """The hook's `cwd` follows each `cd` of the session's shell."""
     for_bravo = service.send(service.SendRequest(
-        from_project="project-bravo", from_session="b", from_uuid=STRANGER, to_kind="project", to_value="project-bravo",
+        from_project=Label("project:project-bravo"), from_session="b", from_uuid=STRANGER, to_kind="project", to_value="project:project-bravo",
         to_partition="projects/project-bravo", subject="For bravo", body="x",
     ))
     own = _send(SISTER, "For alpha")
@@ -211,7 +212,7 @@ def test_a_session_started_inside_the_project_gets_the_projects_messages(
 ) -> None:
     message_id = _send(SISTER, "For the project")
     context, _ = _hook(alpha / "cc-sessions" / "one", monkeypatch, capsys, session_id=NESTED)
-    assert message_id in context and "--session project-alpha" in context
+    assert message_id in context and "--session project:project-alpha" in context
 
 
 @pytest.mark.parametrize("event", ["Stop", "UserPromptSubmit", "SessionStart"])

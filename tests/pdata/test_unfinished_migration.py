@@ -20,6 +20,7 @@ from cc_session_tools.lib.pdata import (
     store,
     sync_check,
 )
+from cc_session_tools.lib.refs import Ref
 from hooks import pdata_sync
 
 from .legacy_fixture import make_format3_db, write_format3_dump
@@ -47,10 +48,10 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def unfinished() -> Path:
     """A converted database whose run stopped after the rewrite: no marker, no format 4 dump."""
-    path = make_format3_db(store.db_path(PROJECT))
-    project_root = store.project_root(PROJECT)
+    path = make_format3_db(store.db_path(Ref("project", PROJECT)))
+    project_root = store.project_root(Ref("project", PROJECT))
     write_format3_dump(path, project_root, machine_id="machine-a", vector={"machine-a": 3})
-    assert migrate_uuid.migrate_project(PROJECT, write=True).outcome is (
+    assert migrate_uuid.migrate_project(Ref("project", PROJECT), write=True).outcome is (
         migrate_uuid.Outcome.MIGRATED
     )
     conn = sqlite3.connect(str(path))
@@ -66,42 +67,42 @@ def unfinished() -> Path:
 
 
 def test_format_gate_holds_an_unfinished_migration(unfinished: Path) -> None:
-    root = store.project_root(PROJECT)
-    pending = rehydrate.format_gate(PROJECT, project_root=root, existing=dump.read_latest(root))
+    root = store.project_root(Ref("project", PROJECT))
+    pending = rehydrate.format_gate(Ref("project", PROJECT), project_root=root, existing=dump.read_latest(root))
     assert pending is not None
     assert pending.outcome is rehydrate.RehydrateOutcome.MIGRATION_PENDING
     assert pending.unfinished_migration
-    detail = rehydrate.migration_pending_detail(pending, project=PROJECT)
+    detail = rehydrate.migration_pending_detail(pending, project=Ref("project", PROJECT))
     assert "did not finish" in detail
     assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in detail
 
 
 def test_sync_check_publishes_nothing_until_the_marker_is_recorded(unfinished: Path) -> None:
-    result = sync_check.check_project(PROJECT)
+    result = sync_check.check_project(Ref("project", PROJECT))
     assert result.outcome is sync_check.SyncOutcome.MIGRATION_PENDING
-    assert not dump.latest_path(store.project_root(PROJECT)).exists()
+    assert not dump.latest_path(store.project_root(Ref("project", PROJECT))).exists()
 
-    finished = migrate_uuid.migrate_project(PROJECT, write=True)
+    finished = migrate_uuid.migrate_project(Ref("project", PROJECT), write=True)
     assert finished.outcome is migrate_uuid.Outcome.RESUMED, migrate_uuid.render(finished)
-    assert sync_check.check_project(PROJECT).outcome is sync_check.SyncOutcome.UNCHANGED
+    assert sync_check.check_project(Ref("project", PROJECT)).outcome is sync_check.SyncOutcome.UNCHANGED
 
 
 def test_session_end_publishes_nothing(unfinished: Path) -> None:
-    pdata_sync.on_session_end(str(store.project_root(PROJECT)))
-    assert not dump.latest_path(store.project_root(PROJECT)).exists()
+    pdata_sync.on_session_end(str(store.project_root(Ref("project", PROJECT))))
+    assert not dump.latest_path(store.project_root(Ref("project", PROJECT))).exists()
 
 
 def test_a_database_created_as_format4_without_the_marker_is_not_held() -> None:
     """Only a converted database (one with a migration origin) waits for the marker."""
     from cc_session_tools.lib.pdata import repository
 
-    conn = repository.connect(PROJECT)
+    conn = repository.connect(Ref("project", PROJECT))
     try:
         conn.execute("DELETE FROM migrations")
     finally:
         conn.close()
-    root = store.project_root(PROJECT)
-    assert rehydrate.format_gate(PROJECT, project_root=root, existing=dump.read_latest(root)) is None
+    root = store.project_root(Ref("project", PROJECT))
+    assert rehydrate.format_gate(Ref("project", PROJECT), project_root=root, existing=dump.read_latest(root)) is None
 
 
 def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -119,13 +120,13 @@ def test_cli_dump_refuses_and_migrate_uuid_finishes(unfinished: Path, tmp_path: 
     env.pop("TELEGRAM_BOT_TOKEN", None)
     env.pop("TELEGRAM_CHAT_ID", None)
 
-    r = _run(env, "pdata", "dump", "--project", PROJECT)
+    r = _run(env, "pdata", "dump", "--project", f"project:{PROJECT}")
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert f"{PROJECT}: the database was converted to format 4" in r.stderr
     assert f"{formats.MIGRATE_COMMAND} --project project:{PROJECT} --write" in r.stderr
-    assert not dump.latest_path(store.project_root(PROJECT)).exists()
+    assert not dump.latest_path(store.project_root(Ref("project", PROJECT))).exists()
 
-    r = _run(env, "pdata", "migrate-uuid", "--project", PROJECT, "--write")
+    r = _run(env, "pdata", "migrate-uuid", "--project", f"project:{PROJECT}", "--write")
     assert r.returncode == 0, (r.stdout, r.stderr)
-    r = _run(env, "pdata", "dump", "--project", PROJECT)
+    r = _run(env, "pdata", "dump", "--project", f"project:{PROJECT}")
     assert r.returncode == 0, (r.stdout, r.stderr)

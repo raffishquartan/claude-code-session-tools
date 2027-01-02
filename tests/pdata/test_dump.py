@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from cc_session_tools.lib.pdata import dump, repository, store, vector_clock, vector_clock_store
+from cc_session_tools.lib.refs import Ref
 
 
 def _build_db(path: Path, *, field_order: list[str], row_order: list[int]) -> sqlite3.Connection:
@@ -28,7 +29,7 @@ def _build_db(path: Path, *, field_order: list[str], row_order: list[int]) -> sq
     previous = os.environ.get(store.PROJECT_DB_DIR_ENV)
     os.environ[store.PROJECT_DB_DIR_ENV] = str(path.parent)
     try:
-        conn = repository.connect(path.stem)
+        conn = repository.connect(Ref("project", path.stem))
     finally:
         if previous is None:
             os.environ.pop(store.PROJECT_DB_DIR_ENV, None)
@@ -123,22 +124,22 @@ def test_serialize_handles_extension_tables_and_soft_deleted_rows(tmp_path, monk
     from cc_session_tools.lib.pdata import service
 
     rec = service.add_record(
-        project="ext-proj", record_group="g", content="x", file_path=None, fields={},
+        project=Ref("project", "ext-proj"), record_group="g", content="x", file_path=None, fields={},
     )
     service.schema_add_field(
-        project="ext-proj", record_group="g", field_name="owner", sql_type="TEXT",
+        project=Ref("project", "ext-proj"), record_group="g", field_name="owner", sql_type="TEXT",
         description=None, default=None,
     )
     service.update_record(
-        project="ext-proj", record_id=rec.id, expected_version=rec.version,
+        project=Ref("project", "ext-proj"), record_id=rec.id, expected_version=rec.version,
         content="x", file_path=None, fields={"owner": "alice"},
     )
     deleted = service.add_record(
-        project="ext-proj", record_group="g", content="y", file_path=None, fields={"owner": None},
+        project=Ref("project", "ext-proj"), record_group="g", content="y", file_path=None, fields={"owner": None},
     )
-    service.delete_record(project="ext-proj", record_id=deleted.id, expected_version=deleted.version)
+    service.delete_record(project=Ref("project", "ext-proj"), record_id=deleted.id, expected_version=deleted.version)
 
-    conn = repository.connect("ext-proj")
+    conn = repository.connect(Ref("project", "ext-proj"))
     text = dump.serialize(conn)
     assert '"ext_g"' in text
     assert "'alice'" in text
@@ -348,7 +349,7 @@ def test_format_dumped_at_renders_the_shared_human_format() -> None:
 
 def _format4_db(tmp_path: Path, monkeypatch, project: str = "fmt") -> sqlite3.Connection:
     monkeypatch.setenv(store.PROJECT_DB_DIR_ENV, str(tmp_path / "dbs"))
-    conn = repository.connect(project)
+    conn = repository.connect(Ref("project", project))
     with repository._immediate(conn):
         repository.insert_base_record(
             conn, record_group="g", content="x", file_path=None, created_at=1, updated_at=1,

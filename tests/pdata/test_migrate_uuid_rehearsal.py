@@ -70,7 +70,7 @@ def _ccst(env: dict[str, str], *args: str, expect: int = 0) -> str:
 
 
 def _db(env: dict[str, str]) -> Path:
-    return Path(env["CCST_PROJECT_DB_DIR"]) / f"{PROJECT}.db"
+    return Path(env["CCST_PROJECT_DB_DIR"]) / "projects" / f"{PROJECT}.db"
 
 
 def _records(env: dict[str, str]) -> list[tuple[str, str, int | None]]:
@@ -118,9 +118,9 @@ def test_two_machines_migrate_to_identical_ids_and_then_sync_without_a_fork(
     for env in (a, b):
         out = _ccst(env, "pdata", "sync-check", "--all-projects")
         assert "migration-pending 1" in out
-        out = _ccst(env, "pdata", "sync-check", "--project", PROJECT)
+        out = _ccst(env, "pdata", "sync-check", "--project", f"project:{PROJECT}")
         assert "migration pending (format 3 dump: unchanged)" in out
-        _ccst(env, "pdata", "list", "--project", PROJECT, "--group", "notes", expect=1)
+        _ccst(env, "pdata", "list", "--project", f"project:{PROJECT}", "--group", "notes", expect=1)
 
     # 2. Machine A migrates first.
     out = _ccst(a, "pdata", "migrate-uuid", "--all-projects")
@@ -130,20 +130,20 @@ def test_two_machines_migrate_to_identical_ids_and_then_sync_without_a_fork(
     assert f"{PROJECT}: migrated to format 4" in out
     assert "migration-backups/pdata-example-project-pre-4.0.0-" in out
     _ccst(a, "pdata", "verify", "--all-projects")
-    out = _ccst(a, "pdata", "sync-check", "--project", PROJECT)
+    out = _ccst(a, "pdata", "sync-check", "--project", f"project:{PROJECT}")
     assert "unchanged" in out
     out = _ccst(a, "pdata", "migrate-uuid", "--all-projects", "--write")
     assert "already migrated" in out
 
     # 3. Machine B adopts.
-    out = _ccst(b, "pdata", "sync-check", "--project", PROJECT)
+    out = _ccst(b, "pdata", "sync-check", "--project", f"project:{PROJECT}")
     assert "migration pending" in out and "published dump is format 4" in out
     out = _ccst(b, "pdata", "migrate-uuid", "--all-projects")
     assert "adopt the published format 4 dump" in out
     out = _ccst(b, "pdata", "migrate-uuid", "--all-projects", "--write")
     assert f"{PROJECT}: migrated to format 4 by adopting the published format 4 dump" in out
     _ccst(b, "pdata", "verify", "--all-projects")
-    out = _ccst(b, "pdata", "sync-check", "--project", PROJECT)
+    out = _ccst(b, "pdata", "sync-check", "--project", f"project:{PROJECT}")
     assert "unchanged" in out
 
     assert _records(a) == _records(b)
@@ -151,12 +151,12 @@ def test_two_machines_migrate_to_identical_ids_and_then_sync_without_a_fork(
                for env in (a, b))
 
     # 4. Ordinary use afterwards: no fork in either direction.
-    _ccst(a, "pdata", "add", "--project", PROJECT, "--group", "notes", "--content", "from a")
-    assert "published" in _ccst(a, "pdata", "sync-check", "--project", PROJECT)
-    assert "fast-forwarded" in _ccst(b, "pdata", "sync-check", "--project", PROJECT)
-    _ccst(b, "pdata", "add", "--project", PROJECT, "--group", "notes", "--content", "from b")
-    assert "published" in _ccst(b, "pdata", "sync-check", "--project", PROJECT)
-    assert "fast-forwarded" in _ccst(a, "pdata", "sync-check", "--project", PROJECT)
+    _ccst(a, "pdata", "add", "--project", f"project:{PROJECT}", "--group", "notes", "--content", "from a")
+    assert "published" in _ccst(a, "pdata", "sync-check", "--project", f"project:{PROJECT}")
+    assert "fast-forwarded" in _ccst(b, "pdata", "sync-check", "--project", f"project:{PROJECT}")
+    _ccst(b, "pdata", "add", "--project", f"project:{PROJECT}", "--group", "notes", "--content", "from b")
+    assert "published" in _ccst(b, "pdata", "sync-check", "--project", f"project:{PROJECT}")
+    assert "fast-forwarded" in _ccst(a, "pdata", "sync-check", "--project", f"project:{PROJECT}")
 
     assert _records(a) == _records(b)
     assert sorted(content for _, content, _ in _records(a)) == [
@@ -211,12 +211,12 @@ def test_runbook_ccsched_and_doctor_steps(
         assert " false " in row
 
     out = _ccst(a, "doctor", "--all", "--no-pypi", expect=1)
-    assert f"[FAIL] migration-to-4.0.0:pdata-uuid:{PROJECT}" in out
+    assert f"[FAIL] migration-to-4.0.0:pdata-uuid:project:{PROJECT}" in out
     assert formats.RUNBOOK_PATH in out
 
     _ccst(a, "pdata", "migrate-uuid", "--all-projects", "--write")
     out = _ccst(a, "doctor", "--all", "--no-pypi", expect=1)
-    assert f"[OK  ] migration-to-4.0.0:pdata-uuid:{PROJECT}" in out
+    assert f"[OK  ] migration-to-4.0.0:pdata-uuid:project:{PROJECT}" in out
 
     for job_id in _PDATA_JOBS:
         assert f"enabled {job_id}" in _ccsched(a, "enable", job_id)
@@ -248,7 +248,7 @@ def test_lineage_mismatch_recovery_moves_the_database_aside_and_rehydrates(
     aside = tmp_path / "aside" / f"{PROJECT}.db"
     aside.parent.mkdir()
     _db(b).rename(aside)
-    out = _ccst(b, "pdata", "rehydrate", "--project", PROJECT)
+    out = _ccst(b, "pdata", "rehydrate", "--project", f"project:{PROJECT}")
     assert "fast-forwarded" in out
     assert _records(a) == _records(b)
     out = _ccst(b, "pdata", "migrate-uuid", "--all-projects", "--write")
@@ -279,5 +279,5 @@ def test_rollback_restores_the_backup_and_the_format3_dump_still_matches(
 
     assert formats.database_format(_db(a)) == formats.PDATA_FORMAT_INTEGER_IDS
     assert _records(a) == before
-    out = _ccst(a, "pdata", "sync-check", "--project", PROJECT)
+    out = _ccst(a, "pdata", "sync-check", "--project", f"project:{PROJECT}")
     assert "migration pending (format 3 dump: unchanged)" in out

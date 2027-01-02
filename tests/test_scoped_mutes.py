@@ -93,7 +93,7 @@ def _stored() -> set[str]:
     return set(doctor_mutes.load_mutes(doctor_mutes.default_mutes_path()))
 
 
-@pytest.mark.parametrize("given", ["project-alpha", "{root}/project-alpha", "~/repos/project-alpha"])
+@pytest.mark.parametrize("given", ["repo:project-alpha", "{root}/project-alpha", "~/repos/project-alpha"])
 def test_a_repository_is_muted_by_name_or_path_and_listed_as_unmute_takes_it(
     home: Path, capsys: pytest.CaptureFixture[str], given: str,
 ) -> None:
@@ -105,28 +105,30 @@ def test_a_repository_is_muted_by_name_or_path_and_listed_as_unmute_takes_it(
     assert _stored() == set()
 
 
-def test_a_name_that_starts_with_a_dot_is_a_name(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _doctor(capsys, "--mute", HOOKS, "--repo", ".dotted")[0] == 0
+def test_a_repository_whose_name_starts_with_a_dot_is_given_by_its_path(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = _doctor(capsys, "--mute", HOOKS, "--repo", ".dotted")
+    assert code == 2 and "an absolute or ~ path" in out
+    assert _doctor(capsys, "--mute", HOOKS, "--repo", str(home / "repos" / ".dotted"))[0] == 0
 
 
 def test_a_project_is_muted_by_name(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _doctor(capsys, "--mute", "pm:records", "--project", "project-alpha")[0] == 0
+    assert _doctor(capsys, "--mute", "pm:records", "--project", "project:project-alpha")[0] == 0
     assert _stored() == {"pm:records@project:project-alpha"}
-    assert _doctor(capsys, "--unmute", "pm:records", "--project", "project-alpha")[0] == 0
+    assert _doctor(capsys, "--unmute", "pm:records", "--project", "project:project-alpha")[0] == 0
     assert _stored() == set()
 
 
 @pytest.mark.parametrize(("args", "says"), [
-    (("--mute", "version:pypi", "--repo", "project-alpha"), "--repo works only with: git:commit-hooks"),
-    (("--mute", HOOKS, "--project", "project-alpha"), "--project works only with: names:no-folder, pdata-fixed-limit"),
-    (("--mute", HOOKS, "--repo", "no-such"), "not a repository directly under"),
+    (("--mute", "version:pypi", "--repo", "repo:project-alpha"), "--repo works only with: git:commit-hooks"),
+    (("--mute", HOOKS, "--project", "project:project-alpha"), "--project works only with: names:no-folder, pdata-fixed-limit"),
+    (("--mute", HOOKS, "--repo", "repo:no-such"), "not a repository directly under"),
     (("--mute", HOOKS, "--repo", "/tmp"), "not a repository directly under"),
-    (("--mute", HOOKS, "--repo", ""), "not a repository directly under"),
-    (("--mute", "pm:records", "--project", "no-such"), "there is no project named 'no-such'"),
+    (("--mute", HOOKS, "--repo", ""), "names no project and no repo"),
+    (("--mute", "pm:records", "--project", "project:no-such"), "there is no project:no-such"),
     (("--mute", HOOKS, "--repo", "~no-such-user/x"), "there is no such user"),
-    (("--mute", HOOKS, "--unmute", "x", "--repo", "no-such"), "not allowed with"),
-    (("--repo", "project-alpha"), "go with --mute or --unmute"),
-    (("--mute", HOOKS, "--repo", "project-alpha", "--project", "project-alpha"), "not allowed with"),
+    (("--mute", HOOKS, "--unmute", "x", "--repo", "repo:no-such"), "not allowed with"),
+    (("--repo", "repo:project-alpha"), "go with --mute or --unmute"),
+    (("--mute", HOOKS, "--repo", "repo:project-alpha", "--project", "project:project-alpha"), "not allowed with"),
 ])
 def test_a_scope_that_would_do_nothing_is_refused(
     home: Path, capsys: pytest.CaptureFixture[str], args: tuple[str, ...], says: str,
@@ -142,7 +144,7 @@ def test_doctor_fails_only_for_a_problem_that_is_not_muted(
 ) -> None:
     with patch.object(doctor, "run_all_checks", return_value=[_broken("project-alpha")]):
         assert _doctor(capsys, *args)[0] == 1
-        _doctor(capsys, "--mute", "pm:records", "--project", "project-alpha")
+        _doctor(capsys, "--mute", "pm:records", "--project", "project:project-alpha")
         assert _doctor(capsys, *args)[0] == 0
 
 
@@ -150,7 +152,7 @@ def test_a_name_needs_the_repository_root(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv("CLAUDE_SESSION_TOOLS_REPO_ROOT")
-    code, out = _doctor(capsys, "--mute", HOOKS, "--repo", "project-alpha")
+    code, out = _doctor(capsys, "--mute", HOOKS, "--repo", "repo:project-alpha")
     assert code == 2 and "CLAUDE_SESSION_TOOLS_REPO_ROOT, which is not set" in out
 
 
@@ -159,18 +161,18 @@ def test_a_repository_that_is_gone_can_be_unmuted_by_name(home: Path, capsys: py
         doctor_mutes.add_mute(doctor_mutes.default_mutes_path(), f"{HOOKS}@repo:{path}", today="2027-01-01")
 
     mute("/old/project-gone")
-    assert _doctor(capsys, "--unmute", HOOKS, "--repo", "project-gone")[0] == 0
+    assert _doctor(capsys, "--unmute", HOOKS, "--repo", "repo:project-gone")[0] == 0
     assert _stored() == set()
     mute("/old/project-gone")
     mute("/older/project-gone")
-    code, out = _doctor(capsys, "--unmute", HOOKS, "--repo", "project-gone")
+    code, out = _doctor(capsys, "--unmute", HOOKS, "--repo", "repo:project-gone")
     assert code == 2 and "give its path" in out
     assert len(_stored()) == 2
 
 
 def test_unmute_takes_the_listed_path_when_it_has_become_a_link(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     repo = (home / "repos" / "project-alpha").resolve()
-    _doctor(capsys, "--mute", HOOKS, "--repo", "project-alpha")
+    _doctor(capsys, "--mute", HOOKS, "--repo", "repo:project-alpha")
     repo.rename(home / "moved")
     repo.symlink_to(home / "moved")
     assert _doctor(capsys, "--unmute", HOOKS, "--repo", str(repo))[0] == 0
@@ -180,7 +182,7 @@ def test_unmute_takes_the_listed_path_when_it_has_become_a_link(home: Path, caps
 def test_unmuting_at_the_other_level_removes_nothing_and_names_what_is_muted(
     home: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _doctor(capsys, "--mute", HOOKS, "--repo", "project-alpha")
+    _doctor(capsys, "--mute", HOOKS, "--repo", "repo:project-alpha")
     code, out = _doctor(capsys, "--unmute", HOOKS)
     assert code == 1 and f"muted: {HOOKS} --repo " in out
     assert len(_stored()) == 1

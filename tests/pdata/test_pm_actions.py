@@ -8,6 +8,7 @@ import pytest
 
 from cc_session_tools.lib.pdata import service, store
 from cc_session_tools.lib.pm import adoption, standard
+from cc_session_tools.lib.refs import Ref
 from hooks import pm_task_redirect
 
 P = "project-alpha"
@@ -21,7 +22,7 @@ def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _add(group: str, fields: dict[str, str | None]) -> service.Record:
-    return service.add_record(project=P, record_group=group, content="c", file_path=None, fields=fields)
+    return service.add_record(project=Ref("project", P), record_group=group, content="c", file_path=None, fields=fields)
 
 
 def _ws(ws_id: str, state: str = "active") -> None:
@@ -39,17 +40,17 @@ def _action(**over: str) -> dict[str, str | None]:
     (_action(workstream_id="WS-09"), "WS-09"),
 ])
 def test_bad_actions_are_rejected(fields: dict[str, str | None], problem: str) -> None:
-    adoption.adopt(P)
+    adoption.adopt(Ref("project", P))
     _ws("WS-01")
     with pytest.raises(standard.StandardError, match=problem):
         _add("actions", fields)
 
 
 def test_a_duplicate_open_action_warns() -> None:
-    adoption.adopt(P)
+    adoption.adopt(Ref("project", P))
     _ws("WS-01")
     _add("actions", _action())
-    assert any("open actions" in w for w in standard.duplicate_warnings(P, _add("actions", _action()).id))
+    assert any("open actions" in w for w in standard.duplicate_warnings(Ref("project", P), _add("actions", _action()).id))
 
 
 def _hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
@@ -65,7 +66,7 @@ def _hook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
 def test_task_create_is_redirected_in_an_adopted_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    adoption.adopt(P)
+    adoption.adopt(Ref("project", P))
     _ws("WS-01")
     _ws("WS-02", state="closed")
     out = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P / "sub"))
@@ -81,22 +82,22 @@ def test_task_create_is_allowed_elsewhere(
 ) -> None:
     assert _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P)) == {}
     assert _hook(tmp_path, monkeypatch, capsys, str(tmp_path)) == {}
-    assert not store.db_path(P).exists()
+    assert not store.db_path(Ref("project", P)).exists()
 
 
 def test_an_unreadable_store_allows_the_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    store.db_path(P).parent.mkdir(parents=True)
-    store.db_path(P).write_text("not a database")
+    store.db_path(Ref("project", P)).parent.mkdir(parents=True)
+    store.db_path(Ref("project", P)).write_text("not a database")
     assert _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P)) == {}
 
 
 def test_a_project_adopted_before_actions_is_told_to_re_adopt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    service.add_record(project=P, record_group=standard.ADOPTION_GROUP, content="c", file_path=None,
-                       fields={}, record_id=standard.adoption_id(P))
+    service.add_record(project=Ref("project", P), record_group=standard.ADOPTION_GROUP, content="c", file_path=None,
+                       fields={}, record_id=standard.adoption_id(Ref("project", P)))
     reason = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P))["permissionDecisionReason"]
     assert f"ccst pm adopt --project project:{P} --write" in reason
 
@@ -104,13 +105,13 @@ def test_a_project_adopted_before_actions_is_told_to_re_adopt(
 def test_a_title_starting_with_a_dash_is_passed_safely(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    adoption.adopt(P)
+    adoption.adopt(Ref("project", P))
     reason = _hook(tmp_path, monkeypatch, capsys, str(tmp_path / "projects" / P), "-fix")["permissionDecisionReason"]
     assert "--content=-fix" in reason
 
 
 def test_a_workstream_without_an_id_is_not_listed() -> None:
-    adoption.adopt(P)
-    adoption.unadopt(P)
+    adoption.adopt(Ref("project", P))
+    adoption.unadopt(Ref("project", P))
     _add("workstream-status", {"name": "legacy"})
-    assert standard.open_workstreams(P) == []
+    assert standard.open_workstreams(Ref("project", P)) == []

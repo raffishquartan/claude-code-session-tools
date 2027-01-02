@@ -20,6 +20,7 @@ from cc_session_tools.lib.pdata import backup, init_paths, service
 from cc_session_tools.lib.pdata.init_paths import LEGACY_PROPOSAL_FILENAME, PROPOSAL_FILENAME
 from cc_session_tools.lib.pdata.service import Record
 from cc_session_tools.lib.pdata.write_log import LOG_FILENAME as WRITE_LOG_FILENAME
+from cc_session_tools.lib.refs import Ref
 
 _LEADING_DATE_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d{2})\.(?P<day>\d{2})-")
 
@@ -64,7 +65,7 @@ class MatchedRecord:
 
 @dataclass(frozen=True, slots=True)
 class ReorganizePlan:
-    project: str
+    project: Ref
     project_root: Path
     folder: str
     strategy: str
@@ -175,7 +176,7 @@ def _validate_relative_folder(folder: str) -> None:
         raise ValueError(f"--folder must not contain '..' path-traversal segments: {folder!r}")
 
 
-def dry_run(*, project: str, project_root: Path, folder: str, strategy: str) -> ReorganizePlan:
+def dry_run(*, project: Ref, project_root: Path, folder: str, strategy: str) -> ReorganizePlan:
     if strategy not in _STRATEGIES:
         raise ValueError(f"unknown strategy {strategy!r} - must be one of {sorted(_STRATEGIES)}")
     _validate_relative_folder(folder)
@@ -295,7 +296,7 @@ def _move_file_back(*, project_root: Path, move: Move, folder: str, use_git: boo
     _remove_empty_dirs_up_to(start=dest_parent, boundary=project_root / folder)
 
 
-def write(*, project: str, project_root: Path, folder: str, strategy: str) -> ReorganizeResult:
+def write(*, project: Ref, project_root: Path, folder: str, strategy: str) -> ReorganizeResult:
     plan = dry_run(project=project, project_root=project_root, folder=folder, strategy=strategy)
     use_git = _is_git_repo(project_root)
 

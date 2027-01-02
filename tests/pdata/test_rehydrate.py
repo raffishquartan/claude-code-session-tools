@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from cc_session_tools.lib.pdata import dump, rehydrate, repository, store, vector_clock_store
+from cc_session_tools.lib.refs import Ref
 
 
 def _setup_env(monkeypatch, tmp_path):
@@ -17,7 +18,7 @@ def _setup_env(monkeypatch, tmp_path):
 def _build_local(project: str, *, content: str, vector: dict[str, int]) -> None:
     """Create <project>.db through the real repository.connect() path, with one records row and
     the given pdata_meta vector."""
-    conn = repository.connect(project)
+    conn = repository.connect(Ref("project", project))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -35,7 +36,7 @@ def _publish_dump(
     """Build a throwaway "remote" project db (its own .db file, under the same PROJECT_DB_DIR)
     and dump it to project_root/.pdata-db-dump/v4/latest.sql — simulating a dump published by
     another machine, without needing two real machines to exercise rehydrate() against."""
-    conn = repository.connect(remote_project)
+    conn = repository.connect(Ref("project", remote_project))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -49,7 +50,7 @@ def _publish_dump(
 
 
 def _local_contents(project: str) -> list[str]:
-    conn = repository.connect(project)
+    conn = repository.connect(Ref("project", project))
     try:
         rows = repository.list_base_records(
             conn, record_group="g", since=None, until=None, limit=None, include_deleted=False,
@@ -62,13 +63,13 @@ def _local_contents(project: str) -> list[str]:
 def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
     assert result.from_machine == "machine-b"
@@ -78,7 +79,7 @@ def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
     assert result.dumped_at == dump.read_latest(project_root).dumped_at
     assert result.dumped_at is not None
     assert _local_contents("proj") == ["remote-content"]
-    conn = repository.connect("proj")
+    conn = repository.connect(Ref("project", "proj"))
     try:
         assert vector_clock_store.read_vector(conn) == {"laptop-a": 1, "machine-b": 5}
     finally:
@@ -95,16 +96,16 @@ def test_dump_dominates_fast_forwards_content_and_vector(monkeypatch, tmp_path):
 def test_local_dominates_or_equal_is_a_noop(monkeypatch, tmp_path, local_vector):
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector=local_vector)
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1}, machine_id="machine-b",
     )
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
     before_mtime = db_path.stat().st_mtime_ns
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.NO_OP
     assert db_path.read_bytes() == before
@@ -119,18 +120,18 @@ def test_force_true_overrides_fork_and_fast_forwards(monkeypatch, tmp_path):
     time this runs for real and least likely to be caught by accident."""
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 2, "machine-b": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1, "machine-b": 2}, machine_id="machine-b",
     )
 
-    result = rehydrate.rehydrate("proj", force=True)
+    result = rehydrate.rehydrate(Ref("project", "proj"), force=True)
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
     assert result.from_machine == "machine-b"
     assert _local_contents("proj") == ["remote-content"]
-    conn = repository.connect("proj")
+    conn = repository.connect(Ref("project", "proj"))
     try:
         assert vector_clock_store.read_vector(conn) == {"laptop-a": 1, "machine-b": 2}
     finally:
@@ -143,13 +144,13 @@ def test_force_true_on_local_dominates_still_fast_forwards(monkeypatch, tmp_path
     circuits and both deserve their own assertion rather than assuming symmetry."""
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 2})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1}, machine_id="machine-b",
     )
 
-    result = rehydrate.rehydrate("proj", force=True)
+    result = rehydrate.rehydrate(Ref("project", "proj"), force=True)
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
     assert _local_contents("proj") == ["remote-content"]
@@ -160,15 +161,15 @@ def test_genuine_fork_is_refused_and_names_the_dumps_machine(monkeypatch, tmp_pa
     # Each side has a revision the other lacks: local is ahead on "laptop-a", the dump is ahead on
     # "machine-b" — neither vector dominates the other.
     _build_local("proj", content="local-content", vector={"laptop-a": 2, "machine-b": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1, "machine-b": 2}, machine_id="machine-b",
     )
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.FORK
     assert result.from_machine == "machine-b"
@@ -179,16 +180,16 @@ def test_genuine_fork_is_refused_and_names_the_dumps_machine(monkeypatch, tmp_pa
 def test_checksum_invalid_is_refused_and_leaves_local_untouched(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
     dump.latest_path(project_root).write_text("TRUNCATED")
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.CHECKSUM_INVALID
     assert result.from_machine is None
@@ -199,18 +200,18 @@ def test_checksum_invalid_is_refused_and_leaves_local_untouched(monkeypatch, tmp
 def test_deferred_when_another_connection_holds_the_write_lock(monkeypatch, tmp_path):
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"laptop-a": 1, "machine-b": 5}, machine_id="machine-b",
     )
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
     holder = sqlite3.connect(db_path, timeout=0)
     holder.execute("BEGIN IMMEDIATE")
     try:
-        result = rehydrate.rehydrate("proj")
+        result = rehydrate.rehydrate(Ref("project", "proj"))
     finally:
         holder.execute("ROLLBACK")
         holder.close()
@@ -227,7 +228,7 @@ def test_deferred_when_another_connection_holds_the_write_lock(monkeypatch, tmp_
 def _legacy_local(project: str) -> None:
     from .legacy_fixture import make_format3_db
 
-    make_format3_db(store.db_path(project))
+    make_format3_db(store.db_path(Ref("project", project)))
 
 
 def _copy_legacy_dump_into_v4(project_root) -> None:
@@ -250,20 +251,20 @@ def test_a_format3_database_meeting_a_format4_dump_is_a_pending_migration(
 ):
     _setup_env(monkeypatch, tmp_path)
     _legacy_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _publish_dump(
         project_root, remote_project="proj-remote", content="remote-content",
         vector={"machine-b": 5}, machine_id="machine-b",
     )
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
-    result = rehydrate.rehydrate("proj", force=force)
+    result = rehydrate.rehydrate(Ref("project", "proj"), force=force)
 
     assert result.outcome is rehydrate.RehydrateOutcome.MIGRATION_PENDING
     assert (result.local_format, result.dump_format) == (3, 4)
     assert db_path.read_bytes() == before
-    detail = rehydrate.migration_pending_detail(result, project="proj")
+    detail = rehydrate.migration_pending_detail(result, project=Ref("project", "proj"))
     assert "format 3" in detail and "format 4" in detail
     assert "ccst pdata migrate-uuid --project project:proj" in detail
     assert "fork" not in detail.replace("not a fork", "")
@@ -276,19 +277,19 @@ def test_a_format3_database_with_only_a_format3_dump_is_a_pending_migration(
 
     _setup_env(monkeypatch, tmp_path)
     _legacy_local("proj")
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     write_format3_dump(
-        store.db_path("proj"), project_root, machine_id="machine-a", vector={"machine-a": 9},
+        store.db_path(Ref("project", "proj")), project_root, machine_id="machine-a", vector={"machine-a": 9},
     )
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.MIGRATION_PENDING
     assert (result.local_format, result.dump_format) == (3, 3)
     assert db_path.read_bytes() == before
-    assert "ccst pdata migrate-uuid" in rehydrate.migration_pending_detail(result, project="proj")
+    assert "ccst pdata migrate-uuid" in rehydrate.migration_pending_detail(result, project=Ref("project", "proj"))
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -297,12 +298,12 @@ def test_a_format4_database_never_loads_a_format3_dump_from_the_v4_location(
 ):
     _setup_env(monkeypatch, tmp_path)
     _build_local("proj", content="local-content", vector={"laptop-a": 1})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     _copy_legacy_dump_into_v4(project_root)
-    db_path = store.db_path("proj")
+    db_path = store.db_path(Ref("project", "proj"))
     before = db_path.read_bytes()
 
-    result = rehydrate.rehydrate("proj", force=force)
+    result = rehydrate.rehydrate(Ref("project", "proj"), force=force)
 
     assert result.outcome is rehydrate.RehydrateOutcome.MIGRATION_PENDING
     assert (result.local_format, result.dump_format) == (4, 3)
@@ -315,11 +316,11 @@ def test_conflict_detail_rejects_a_pending_migration():
         outcome=rehydrate.RehydrateOutcome.MIGRATION_PENDING, local_format=3, dump_format=4,
     )
     with pytest.raises(ValueError, match="not a conflict outcome"):
-        rehydrate.conflict_detail(result, project="proj")
+        rehydrate.conflict_detail(result, project=Ref("project", "proj"))
 
 
 def test_migration_pending_detail_rejects_any_other_outcome():
     with pytest.raises(ValueError, match="not a migration-pending outcome"):
         rehydrate.migration_pending_detail(
-            rehydrate.RehydrateResult(outcome=rehydrate.RehydrateOutcome.NO_OP), project="proj",
+            rehydrate.RehydrateResult(outcome=rehydrate.RehydrateOutcome.NO_OP), project=Ref("project", "proj"),
         )

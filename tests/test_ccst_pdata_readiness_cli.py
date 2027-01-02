@@ -43,14 +43,14 @@ def _snapshot(root: Path) -> list[tuple[str, int, int]]:
 
 def test_exit_zero_with_findings_and_markdown_output(env: dict[str, str]) -> None:
     _project(env)
-    r = _run(env, "--project", "demo")
+    r = _run(env, "--project", "project:demo")
     assert r.returncode == 0, r.stderr
     assert "ragged-rows" in r.stdout and "a.csv" in r.stdout
 
 
 def test_json_format_parses(env: dict[str, str]) -> None:
     _project(env)
-    r = _run(env, "--project", "demo", "--format", "json")
+    r = _run(env, "--project", "project:demo", "--format", "json")
     assert r.returncode == 0, r.stderr
     doc = json.loads(r.stdout)
     assert {f["path"] for f in doc["files"]} == {"a.csv", "sub/b.csv"}
@@ -59,7 +59,7 @@ def test_json_format_parses(env: dict[str, str]) -> None:
 
 def test_path_and_findings_only(env: dict[str, str]) -> None:
     _project(env)
-    r = _run(env, "--project", "demo", "--path", "sub/", "--findings-only")
+    r = _run(env, "--project", "project:demo", "--path", "sub/", "--findings-only")
     assert r.returncode == 0, r.stderr
     assert "a.csv" not in r.stdout and "## Inventory" not in r.stdout
     assert "No findings." in r.stdout
@@ -68,13 +68,13 @@ def test_path_and_findings_only(env: dict[str, str]) -> None:
 def test_zero_csv_project_says_so_and_exits_zero(env: dict[str, str]) -> None:
     root = Path(env["CCST_PROJECTS_ROOT"]) / "empty"
     root.mkdir(parents=True)
-    r = _run(env, "--project", "empty")
+    r = _run(env, "--project", "project:empty")
     assert r.returncode == 0
     assert "No CSV files found" in r.stdout
 
 
 def test_missing_project_directory_exits_2_and_creates_nothing(env: dict[str, str]) -> None:
-    r = _run(env, "--project", "ghost")
+    r = _run(env, "--project", "project:ghost")
     assert r.returncode == 2
     assert "ghost" in r.stderr
     assert not (Path(env["CCST_PROJECTS_ROOT"]) / "ghost").exists()
@@ -90,6 +90,6 @@ def test_invalid_project_name_exits_2(env: dict[str, str]) -> None:
 def test_scan_changes_nothing_under_the_project(env: dict[str, str]) -> None:
     root = _project(env)
     before = _snapshot(root)
-    assert _run(env, "--project", "demo").returncode == 0
+    assert _run(env, "--project", "project:demo").returncode == 0
     assert _snapshot(root) == before
     assert not Path(env["CCST_PROJECT_DB_DIR"]).exists()

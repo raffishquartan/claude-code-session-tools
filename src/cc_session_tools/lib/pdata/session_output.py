@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from cc_session_tools.lib import roots
 from cc_session_tools.lib.pdata import ids, store
+from cc_session_tools.lib.refs import Ref, name_problem
 
 if TYPE_CHECKING:
     # Type-only import: every runtime use of `service` in this module is a local import inside
@@ -26,13 +27,13 @@ SESSION_OUTPUT_GROUP = "session-output"
 WATERMARK_GROUP = "session-output-watermark"
 
 
-def watermark_record_id(project: str) -> str:
+def watermark_record_id(project: Ref) -> str:
     """The id every machine gives this project's watermark record, so two machines that each
     create it hold one record (a later difference is an edit conflict, not two watermarks)."""
     return ids.deterministic_record_id(project, WATERMARK_GROUP)
 
 
-def output_record_id(project: str, rel_path: str) -> str:
+def output_record_id(project: Ref, rel_path: str) -> str:
     """The id every machine gives the session-output record for the file at `rel_path`, so two
     machines that register the same file hold one record."""
     return ids.deterministic_record_id(project, f"{SESSION_OUTPUT_GROUP}:{rel_path}")
@@ -40,14 +41,14 @@ def output_record_id(project: str, rel_path: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ReconcileResult:
-    project: str
+    project: Ref
     scanned: int
     registered: int
     watermark: int
 
 
-def discover_projects_with_sessions() -> list[tuple[str, Path]]:
-    """(project_name, project_root) for every direct subdirectory of the strict project root
+def discover_projects_with_sessions() -> list[tuple[Ref, Path]]:
+    """(project, project_root) for every direct subdirectory of the strict project root
     (CLAUDE_SESSION_TOOLS_PROJ_ROOT only - never CLAUDE_SESSION_TOOLS_REPO_ROOT) that contains a
     cc-sessions/ directory — the same signal the pm-update-central-files skill itself depends on.
     Deliberately narrower than "every project-root directory" (see plan Decision 4): a directory
@@ -58,20 +59,20 @@ def discover_projects_with_sessions() -> list[tuple[str, Path]]:
     CLAUDE_SESSION_TOOLS_PROJ_ROOT is not configured or cannot be read — see roots.require_readable_proj_root().
     """
     root = roots.require_readable_proj_root()
-    found: dict[str, Path] = {}
+    found: dict[Ref, Path] = {}
     for name in roots.child_folders(root):
-        if store.is_project_name(name) and os.path.isdir(root / name / "cc-sessions"):
-            found[name] = root / name
+        if name_problem(name) is None and os.path.isdir(root / name / "cc-sessions"):
+            found[Ref("project", name)] = root / name
     return sorted(found.items())
 
 
-def find_project_root(project: str) -> Path | None:
+def find_project_root(project: Ref) -> Path | None:
     """The configured session root's copy of <project>, if it has a cc-sessions/ directory.
     Used by the single-project (--project project:NAME) CLI path; --all-projects uses
     discover_projects_with_sessions() directly. Raises roots.RootsConfigError under the same
     conditions as discover_projects_with_sessions()."""
-    for name, root in discover_projects_with_sessions():
-        if name == project:
+    for found, root in discover_projects_with_sessions():
+        if found == project:
             return root
     return None
 
@@ -120,7 +121,7 @@ def session_tag_from_relpath(rel_path: str) -> str:
     return parts[1]
 
 
-def ensure_session_output_schema(project: str) -> None:
+def ensure_session_output_schema(project: Ref) -> None:
     """Idempotent — safe to call on every reconcile run and from the pm-update-central-files
     skill's own AUTO item (schema_add_field no-ops if the column already exists).
 
@@ -155,7 +156,7 @@ def ensure_session_output_schema(project: str) -> None:
         conn.close()
 
 
-def _get_watermark_record(project: str, *, include_deleted: bool = False) -> Record | None:
+def _get_watermark_record(project: Ref, *, include_deleted: bool = False) -> Record | None:
     """This project's watermark record: the live one with watermark_record_id, else the oldest
     live watermark row; with `include_deleted`, and only when no watermark row is live, the
     soft-deleted one chosen the same way. A watermark row can have another id because
@@ -192,7 +193,7 @@ def _get_watermark_record(project: str, *, include_deleted: bool = False) -> Rec
     return records[0] if records else None
 
 
-def get_watermark(project: str) -> int:
+def get_watermark(project: Ref) -> int:
     """The epoch-seconds cursor of the last file successfully reconciled for this project, or 0
     if reconciliation has never run (a full backfill on first run, same "safe against an empty
     baseline" stance as the rest of this feature)."""
@@ -200,7 +201,7 @@ def get_watermark(project: str) -> int:
     return int(record.content) if record is not None else 0
 
 
-def set_watermark(project: str, epoch: int) -> None:
+def set_watermark(project: Ref, epoch: int) -> None:
     """Create-or-update the single session-output-watermark row for this project (spec §4.3
     singleton-state pattern). On a version conflict (a concurrent writer, e.g. a manual
     `ccst pdata reconcile-session-output --project project:<name>` run landing at the same moment as the
@@ -236,7 +237,7 @@ def set_watermark(project: str, epoch: int) -> None:
         )
 
 
-def _is_already_registered(project: str, rel_path: str) -> bool:
+def _is_already_registered(project: Ref, rel_path: str) -> bool:
     """True iff a live record already has this file_path, or any record (live or soft-deleted)
     already holds output_record_id for it. The file_path check covers a record whose id is not
     output_record_id (a migrated project's records carry the ids the migration mapped their
@@ -267,7 +268,7 @@ def _is_already_registered(project: str, rel_path: str) -> bool:
 
 
 def reconcile_project(
-    project: str, project_root: Path, *, dry_run: bool = False,
+    project: Ref, project_root: Path, *, dry_run: bool = False,
 ) -> ReconcileResult:
     """Backfill session-output rows for every cc-sessions/*/out/ file newer than this project's
     watermark that isn't already registered (spec §8 item 2). Safe to call repeatedly, safe to

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Final
 
 from cc_session_tools.lib.pdata import formats, vector_clock, vector_clock_store
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 _ARCHIVE_KEEP = 24
 
@@ -387,13 +387,13 @@ def is_no_op_publish(*, local_vector: dict[str, int], existing: DumpInfo) -> boo
     return existing.checksum_valid and local_vector == existing.vector
 
 
-def refusal_detail(project: str) -> str:
+def refusal_detail(project: Ref) -> str:
     """The one wording for "local diverges from the published dump, refusing to publish", shared
     by `ccst pdata dump`'s stderr line and the SessionEnd hook's conflict notification. Kept in
     one place so the CLI and the hook can never describe the same conflict differently."""
     return (
         f"refusing to publish - local diverges from the published dump (run "
-        f"`ccst pdata resolve --project {project_arg(project)}` to resolve, or pass --force "
+        f"`ccst pdata resolve --project {project.quoted}` to resolve, or pass --force "
         f"to publish local as the winner anyway)"
     )
 

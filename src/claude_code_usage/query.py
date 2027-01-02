@@ -2,7 +2,7 @@
 
 `run_query(df, ...)` is the single entry point. It:
 
-1. Applies row filters (`since`, `until`, `project`, `session`, `model`,
+1. Applies row filters (`since`, `until`, `project_folders`, `session`, `model`,
    `mcp`, `plugin`, `tool`).
 2. If a tool / mcp / plugin filter or group-by is in play, explodes the
    message-level frame into one row per `tool_use` block with
@@ -32,7 +32,6 @@ def run_query(
     df: pd.DataFrame,
     since: str | None = None,
     until: str | None = None,
-    project: str | None = None,
     project_folders: Collection[str] | None = None,
     session: str | None = None,
     model: str | None = None,
@@ -54,8 +53,6 @@ def run_query(
         work = work[work["ts"] >= pd.Timestamp(since, tz="UTC")]
     if until is not None:
         work = work[work["ts"] < pd.Timestamp(until, tz="UTC")]
-    if project is not None:
-        work = work[work["project_name"] == project]
     if project_folders is not None:
         work = work[work["project_cwd"].isin(project_folders)]
     if session is not None:

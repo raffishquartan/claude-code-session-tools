@@ -1,4 +1,4 @@
-"""Per-project data-store path resolution: ~/.local/share/claude/project-db/<project>.db.
+"""Per-project data-store path resolution: ~/.local/share/claude/project-db/projects/<name>.db.
 
 One SQLite .db per project (spec §4.1) — distinct from this repo's own one-file-per-subsystem
 CCST-infra stores (ccmsg.db, ccsched.db, ...), which live flat in data_home() itself.
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from cc_session_tools.lib import paths, roots
+from cc_session_tools.lib.refs import Ref, RepoHasNoRecords, name_problem
 
 PROJECT_DB_DIR_ENV = "CCST_PROJECT_DB_DIR"
 
@@ -16,7 +17,7 @@ PROJECTS_ROOT_ENV = "CCST_PROJECTS_ROOT"
 
 
 def project_db_dir() -> Path:
-    """Directory holding every project's <project>.db. CCST_PROJECT_DB_DIR overrides the
+    """Directory holding every record store, in one folder for each kind. CCST_PROJECT_DB_DIR overrides the
     default paths.data_home() / "project-db" (tests redirect via the env var)."""
     override = os.environ.get(PROJECT_DB_DIR_ENV)
     if override:
@@ -24,28 +25,15 @@ def project_db_dir() -> Path:
     return paths.data_home() / "project-db"
 
 
-def validate_project_name(project: str) -> None:
-    """Reject a project name that isn't safe to use as a single filesystem path component.
-
-    project is interpolated directly into a file path (project-db/<project>.db) — this is a
-    path-traversal boundary check, not a spec-mandated naming convention. ``:`` is refused so that a
-    qualified name (``project:<name>``, see lib/projects.py) can never become a file or a folder.
-    """
-    if not project or project in (".", "..") or any(char in project for char in "/\\:"):
-        raise ValueError(f"invalid project name: {project!r}")
+def db_path(ref: Ref) -> Path:
+    """The record store of *ref*. Each kind has its own folder, so that a project and a repo of one name never share a store."""
+    return project_db_dir() / f"{ref.relpath}.db"
 
 
-def is_project_name(project: str) -> bool:
-    try:
-        validate_project_name(project)
-    except ValueError:
-        return False
-    return True
-
-
-def db_path(project: str) -> Path:
-    validate_project_name(project)
-    return project_db_dir() / f"{project}.db"
+def stored_projects() -> list[Ref]:
+    """Every project with a record store, sorted. A file whose name no command accepts is left to ``ccst doctor``."""
+    found = (project_db_dir() / "projects").glob("*.db")
+    return sorted(Ref("project", path.stem) for path in found if name_problem(path.stem) is None)
 
 
 def projects_root() -> Path:
@@ -67,13 +55,14 @@ def project_folders_roots() -> list[Path]:
     return [root, default]
 
 
-def project_root(project: str) -> Path:
+def project_root(project: Ref) -> Path:
     """The project's source-tree root: the first of project_folders_roots() that holds the
     project, else its place in the preferred one. Never creates the directory, unlike
     init_paths.resolve_project_root().
 
     A root that cannot be read holds nothing here. ``os.path`` tells that in every Python version: before 3.14, ``Path.is_dir()``
     and ``Path.exists()`` raise PermissionError below such a folder. Every check of a path in a project folder needs this."""
-    validate_project_name(project)
-    candidates = [root / project for root in project_folders_roots()]
+    if project.kind == "repo":
+        raise RepoHasNoRecords(project)
+    candidates = [root / project.name for root in project_folders_roots()]
     return next((c for c in candidates if os.path.isdir(c)), candidates[0])

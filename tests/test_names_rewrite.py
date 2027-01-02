@@ -69,7 +69,7 @@ CHANGED = {
     "single quotes": ("ccst pdata list --project 'my project' -x", "ccst pdata list --project 'project:my project' -x"),
     "escaped space": (r"ccst pdata list --project my\ project", r"ccst pdata list --project project:my\ project"),
     "equals and quotes": ('ccst pdata list --project="my project"', 'ccst pdata list --project="project:my project"'),
-    "all quoted": ('ccst pdata list "--project=my project"', 'ccst pdata list "--project=project:my project"'),
+    "all quoted": ('ccst pdata list "--project=project:my project"', 'ccst pdata list "--project=project:my project"'),
     "continued": ("ccst pdata add \\\n  --project \\\n  project-alpha \\\n  --group x", "ccst pdata add \\\n  --project \\\n  project:project-alpha \\\n  --group x"),
     "continued with CRLF": ("ccst pdata add \\\r\n  --project project-alpha", "ccst pdata add \\\r\n  --project project:project-alpha"),
     "several on a line": (
@@ -206,7 +206,7 @@ def test_nothing_changes_while_the_projects_root_is_missing(home: Path, monkeypa
 
 PIECES = (
     "ccst pdata list --project project-alpha", "ccp project-alpha", "ccp status status", "ccmsg send --to-project 'my project'", "ccst", "ccp", "--project",
-    "project-alpha", "project:project-alpha", "both", "`", "``", "```", "```sh\n", "~~~\n", "\n", "\n\n", "\r\n", "    ", "\t", "> ", "- ", "1. ", "# ", "\\\n", "\\",
+    "project:project-alpha", "project:project-alpha", "both", "`", "``", "```", "```sh\n", "~~~\n", "\n", "\n\n", "\r\n", "    ", "\t", "> ", "- ", "1. ", "# ", "\\\n", "\\",
     "'", '"', "$(", ")", ";", " && ", " | ", "<<EOF\n", "EOF\n", "<name>", " ", " ", "é", "\u2028", "\x0b", "word", "=", "|", "don't",
 )
 

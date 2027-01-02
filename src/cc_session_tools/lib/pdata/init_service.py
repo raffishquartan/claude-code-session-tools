@@ -27,7 +27,7 @@ from cc_session_tools.lib.pdata import (
 )
 from cc_session_tools.lib.pdata.importers import ImportRow, count_source_rows, import_entry
 from cc_session_tools.lib.pdata.manifest import Manifest, ManifestEntry
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 
 
 @dataclass
@@ -43,7 +43,7 @@ class DryRunResult:
     would_adopt_from_dump: bool = False
 
 
-def dry_run(*, project: str, rehearse: Path | None = None) -> DryRunResult:
+def dry_run(*, project: Ref, rehearse: Path | None = None) -> DryRunResult:
     # Checked before resolve_project_root's own mkdir runs - that call (a few lines below) is
     # this project's first-ever root creation for a genuinely new project, so newness can only
     # be detected here, not in write() (which always runs after a dry_run that already created
@@ -64,12 +64,12 @@ def dry_run(*, project: str, rehearse: Path | None = None) -> DryRunResult:
             latest_path = dump.latest_path(project_root)
             published_at = _format_published_at(pending, latest_path)
             report = (
-                f"ccst pdata init --project {project_arg(project)}: a published sync dump already exists "
+                f"ccst pdata init --project {project.quoted}: a published sync dump already exists "
                 f"(from {pending.machine_id}, at {published_at}) and this machine has no local "
                 f"pdata content for this project yet.\n\n`--write` will adopt that dump directly "
                 f"(same mechanism as the ongoing sync trigger) instead of classifying/importing "
                 f"this machine's current flat files, which would create a second, disconnected "
-                f"history for this project.\n\nRun `ccst pdata init --project {project_arg(project)} --write` "
+                f"history for this project.\n\nRun `ccst pdata init --project {project.quoted} --write` "
                 f"to adopt it."
             )
             return DryRunResult(
@@ -216,7 +216,7 @@ def _emit(on_progress: Callable[[str], None] | None, message: str) -> None:
         on_progress(message)
 
 
-def _rollback(*, project: str, created_ids: list[str]) -> list[str]:
+def _rollback(*, project: Ref, created_ids: list[str]) -> list[str]:
     """Soft-delete every id in created_ids (spec §4.5) — no hard delete, full auditability.
     Every id here was inserted earlier in this single-threaded run, so its version is always
     1. Each delete_record call is wrapped individually: service.RecordNotFoundError/
@@ -235,7 +235,7 @@ def _rollback(*, project: str, created_ids: list[str]) -> list[str]:
 
 
 def _rollback_after_error(
-    exc: BaseException, *, project: str, created_ids: list[str],
+    exc: BaseException, *, project: Ref, created_ids: list[str],
     on_progress: Callable[[str], None] | None,
 ) -> None:
     """Roll back `created_ids` after an error `write()` did not anticipate, without ever
@@ -267,7 +267,7 @@ def _rollback_after_error(
 
 
 def _recover_from_failed_cutover(
-    exc: BaseException, *, project: str, m: Manifest, proposal_path: Path,
+    exc: BaseException, *, project: Ref, m: Manifest, proposal_path: Path,
     written_entries: list[ManifestEntry], archived: list[ManifestEntry],
     entry_rows: dict[str, list[tuple[str, ImportRow]]],
     on_progress: Callable[[str], None] | None,
@@ -297,7 +297,7 @@ def _recover_from_failed_cutover(
     _rollback_after_error(exc, project=project, created_ids=pending_ids, on_progress=on_progress)
 
 
-def _check_db_not_locked(project: str) -> None:
+def _check_db_not_locked(project: Ref) -> None:
     """Pre-flight concurrency guard (raised in an inter-session report,
     gap #2): refuse to start --write if another connection already holds a write
     lock on the project's .db right now — e.g. a concurrent --write, or
@@ -339,7 +339,7 @@ def _check_db_not_locked(project: str) -> None:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
             raise ValueError(
-                f"cannot start 'ccst pdata init --write' for project {project!r}: "
+                f"cannot start 'ccst pdata init --write' for {project}: "
                 f"another process appears to be using {db_path} right now ({exc}) "
                 f"— wait for it to finish, or confirm it isn't stuck, then re-run --write"
             ) from exc
@@ -360,7 +360,7 @@ def _format_published_at(info: dump.DumpInfo, latest_path: Path) -> str:
     return dump.format_dumped_at(int(latest_path.stat().st_mtime))
 
 
-def _already_locally_migrated(project: str) -> bool:
+def _already_locally_migrated(project: Ref) -> bool:
     """True iff this machine already has real pdata content for `project` - not merely an empty
     schema-only `.db` file. `repository.connect()`'s own DDL (`CREATE TABLE IF NOT EXISTS`)
     creates that file as a side effect of any read-only operation that opens a connection -
@@ -380,7 +380,7 @@ def _already_locally_migrated(project: str) -> bool:
         conn.close()
 
 
-def _pending_adoption(*, project: str, project_root: Path) -> dump.DumpInfo | None:
+def _pending_adoption(*, project: Ref, project_root: Path) -> dump.DumpInfo | None:
     """Is there a published dump this machine should adopt instead of classifying/importing its
     own flat files? Returns the validated `DumpInfo` when adoption applies; `None` when there is
     nothing to adopt (no dump has ever been published for this project - the ordinary
@@ -411,7 +411,7 @@ def _pending_adoption(*, project: str, project_root: Path) -> dump.DumpInfo | No
     info = dump.read_latest(project_root)
     if not info.checksum_valid:
         raise ValueError(
-            f"ccst pdata init --project {project_arg(project)}: the existing sync dump at {latest_path} "
+            f"ccst pdata init --project {project.quoted}: the existing sync dump at {latest_path} "
             "failed its checksum check — refusing to silently fall through to a fresh "
             "classification/import, which would create a second, disconnected history for this "
             "project. Publish a fresh dump from a known-good machine (ccst pdata dump --force) "
@@ -425,25 +425,25 @@ def _pending_adoption(*, project: str, project_root: Path) -> dump.DumpInfo | No
     return info
 
 
-def _live_already_locally_migrated(project: str) -> bool:
+def _live_already_locally_migrated(project: Ref) -> bool:
     # The live .db, not a --rehearse sandbox's: a rehearsal copy never contains the real .db, so
     # the sandbox would always look unmigrated and rehearsal would never reach classification.
     with init_paths.live_project_db_dir():
         return _already_locally_migrated(project)
 
 
-def _format_mismatch_refusal(project: str, dump_format: int) -> str:
+def _format_mismatch_refusal(project: Ref, dump_format: int) -> str:
     detail = formats.migration_pending_detail(
         project, local_format=formats.CURRENT_PDATA_FORMAT, dump_format=dump_format,
     )
     return (
-        f"ccst pdata init --project {project_arg(project)}: refusing to adopt the published sync dump - "
+        f"ccst pdata init --project {project.quoted}: refusing to adopt the published sync dump - "
         f"{detail}"
     )
 
 
 def _adopt_from_dump(
-    *, project: str, project_root: Path, on_progress: Callable[[str], None] | None,
+    *, project: Ref, project_root: Path, on_progress: Callable[[str], None] | None,
 ) -> WriteResult | None:
     """Spec "ccst pdata init on a second machine (adopt-from-dump)": a project already migrated
     to pdata on another machine publishes a dump into <project_root>/.pdata-db-dump/v4/latest.sql —
@@ -479,7 +479,7 @@ def _adopt_from_dump(
     # false success this task exists to prevent.
     if result.outcome is not rehydrate.RehydrateOutcome.FAST_FORWARDED:
         raise ValueError(
-            f"ccst pdata init --project {project_arg(project)}: adopting the existing sync dump did not "
+            f"ccst pdata init --project {project.quoted}: adopting the existing sync dump did not "
             f"complete (rehydrate reported {result.outcome.value!r}, not fast_forwarded) — "
             "no local .db was created. Retry, or reconcile manually (ccst pdata resolve) once "
             "that command exists."
@@ -492,7 +492,7 @@ def _adopt_from_dump(
 
 
 def write(
-    *, project: str, rehearse: Path | None = None,
+    *, project: Ref, rehearse: Path | None = None,
     on_progress: Callable[[str], None] | None = None,
     leave_no_pointer_files: bool = False,
 ) -> WriteResult:
@@ -523,7 +523,7 @@ def write(
         if not proposal_path.exists():
             raise FileNotFoundError(
                 f"no classification proposal found at {proposal_path} — run "
-                f"'ccst pdata init --project {project_arg(project)}' (add --rehearse if rehearsing) first"
+                f"'ccst pdata init --project {project.quoted}' (add --rehearse if rehearsing) first"
             )
         m = manifest.load(proposal_path)
         _validate_no_conflicting_field_types(m)
@@ -673,7 +673,7 @@ def write(
 
 
 def _verify(
-    *, project: str, project_root: Path, written_entries: list[ManifestEntry],
+    *, project: Ref, project_root: Path, written_entries: list[ManifestEntry],
     entry_rows: dict[str, list[tuple[str, ImportRow]]],
 ) -> list[str]:
     """Spec §7.1 step 4: entry-count parity (DB rows vs. an independent re-count of

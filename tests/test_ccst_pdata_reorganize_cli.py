@@ -31,7 +31,7 @@ def test_reorganize_dry_run_prints_the_move_plan(base_env, tmp_path):
     corr.mkdir(parents=True)
     (corr / "2025.03.14-note.md").write_text("x")
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "correspondence", "--strategy", "by-year")
 
     assert r.returncode == 0, r.stderr
@@ -45,7 +45,7 @@ def test_reorganize_write_moves_files(base_env, tmp_path):
     corr.mkdir(parents=True)
     (corr / "2025.03.14-note.md").write_text("x")
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "correspondence", "--strategy", "by-year", "--write")
 
     assert r.returncode == 0, r.stderr
@@ -56,7 +56,7 @@ def test_reorganize_write_moves_files(base_env, tmp_path):
 def test_reorganize_rejects_unknown_strategy(base_env, tmp_path):
     (tmp_path / "projects" / "demo" / "correspondence").mkdir(parents=True)
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "correspondence", "--strategy", "by-topic")
 
     assert r.returncode == 2
@@ -69,7 +69,7 @@ def test_reorganize_rejects_empty_folder(base_env, tmp_path):
     CLI must surface it as the standard exit-2 error, not a raw traceback."""
     (tmp_path / "projects" / "demo").mkdir(parents=True)
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "", "--strategy", "by-year")
 
     assert r.returncode == 2
@@ -91,7 +91,7 @@ def test_reorganize_reports_external_references(base_env, tmp_path):
     (corr / "2025.03.14-note.md").write_text("x")
     (project_root / "CLAUDE.md").write_text("See correspondence/2025.03.14-note.md.\n")
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "correspondence", "--strategy", "by-year")
 
     assert r.returncode == 0, r.stderr
@@ -104,7 +104,7 @@ def test_reorganize_write_reports_file_count_and_backup_path(base_env, tmp_path)
     corr.mkdir(parents=True)
     (corr / "2025.03.14-note.md").write_text("x")
 
-    r_write = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r_write = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
                     "--folder", "correspondence", "--strategy", "by-year", "--write")
 
     assert r_write.returncode == 0, r_write.stderr
@@ -118,11 +118,11 @@ def test_reorganize_dry_run_prints_matched_pdata_record(base_env, tmp_path):
     corr = tmp_path / "projects" / "demo" / "correspondence"
     corr.mkdir(parents=True)
     (corr / "2025.03.14-note.md").write_text("x")
-    r_add = _run(base_env, "pdata", "add", "--project", "demo", "--group", "letters",
+    r_add = _run(base_env, "pdata", "add", "--project", "project:demo", "--group", "letters",
                   "--content", "x", "--file", "correspondence/2025.03.14-note.md")
     assert r_add.returncode == 0, r_add.stderr
 
-    r = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
               "--folder", "correspondence", "--strategy", "by-year")
 
     assert r.returncode == 0, r.stderr
@@ -144,7 +144,7 @@ def test_reorganize_write_reports_failure_and_rolls_back(base_env, tmp_path):
     (corr / "2025.03.14-note.md").write_text("x")
     (corr / "2025" / "2025.03.14-note.md").mkdir(parents=True)
 
-    r_write = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r_write = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
                     "--folder", "correspondence", "--strategy", "by-year", "--write")
 
     assert r_write.returncode == 1
@@ -162,7 +162,7 @@ def test_reorganize_write_streams_progress_and_writes_its_own_log_file(base_env,
     corr.mkdir(parents=True)
     (corr / "2025.03.14-note.md").write_text("x")
 
-    r_write = _run(base_env, "pdata", "reorganize", "--project", "demo",
+    r_write = _run(base_env, "pdata", "reorganize", "--project", "project:demo",
                     "--folder", "correspondence", "--strategy", "by-year", "--write")
 
     assert r_write.returncode == 0, r_write.stderr

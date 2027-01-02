@@ -17,6 +17,7 @@ from cc_session_tools.lib import paths
 from cc_session_tools.lib.pdata import store
 from cc_session_tools.lib.pm import mirror_request
 from cc_session_tools.lib.pm.project import project_of
+from cc_session_tools.lib.refs import Ref
 
 SWITCH_ENV_VAR = "CCST_CORRESPONDENCE_MIRROR"
 
@@ -29,7 +30,7 @@ def _log_failure(reason: str) -> None:
     ))
 
 
-def _request(data: dict[str, object]) -> tuple[str, str] | None:
+def _request(data: dict[str, object]) -> tuple[Ref, str] | None:
     """The project and the text of the request, or None when this session is not to be asked."""
     if os.environ.get(SWITCH_ENV_VAR, "").strip().lower() == "off" or data.get("source") == "compact":
         return None

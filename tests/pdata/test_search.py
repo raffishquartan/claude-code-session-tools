@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 
 from cc_session_tools.lib.pdata import search, service, store
+from cc_session_tools.lib.refs import Ref
 
 _PROJECT = "example"
 
@@ -16,7 +17,7 @@ def _store_dir(monkeypatch, tmp_path):
 
 def _add(group: str, content: str, *, created_at: int = 1000, **fields: str) -> str:
     return service.add_record(
-        project=_PROJECT, record_group=group, content=content, file_path=None,
+        project=Ref("project", _PROJECT), record_group=group, content=content, file_path=None,
         fields=fields, created_at=created_at,
     ).id
 
@@ -24,13 +25,13 @@ def _add(group: str, content: str, *, created_at: int = 1000, **fields: str) -> 
 def _field(group: str, spec: str) -> None:
     name, sql_type = spec.split(":")
     service.schema_add_field(
-        project=_PROJECT, record_group=group, field_name=name, sql_type=sql_type,
+        project=Ref("project", _PROJECT), record_group=group, field_name=name, sql_type=sql_type,
         description=None, default=None,
     )
 
 
 def _req(**kwargs: object) -> search.SearchRequest:
-    base: dict[str, object] = {"project": _PROJECT, "groups": ("notes",)}
+    base: dict[str, object] = {"project": Ref("project", _PROJECT), "groups": ("notes",)}
     base.update(kwargs)
     return search.SearchRequest(**base)  # type: ignore[arg-type]
 
@@ -45,14 +46,14 @@ def _contents(result: search.SearchResult) -> list[object]:
 def test_soft_deleted_records_are_not_returned():
     rid = _add("notes", "alice one")
     _add("notes", "alice two")
-    service.delete_record(project=_PROJECT, record_id=rid, expected_version=1)
+    service.delete_record(project=Ref("project", _PROJECT), record_id=rid, expected_version=1)
     assert _contents(search.run(_req(text="alice"))) == ["alice two"]
 
 
 def test_missing_store_is_rejected_and_not_created():
-    with pytest.raises(ValueError, match="'example' has no pdata store"):
+    with pytest.raises(ValueError, match="project:example has no pdata store"):
         search.run(_req(text="x"))
-    assert not store.db_path(_PROJECT).exists()
+    assert not store.db_path(Ref("project", _PROJECT)).exists()
 
 
 # --- groups -----------------------------------------------------------------------------------
@@ -373,7 +374,7 @@ def test_request_validation(kwargs, message):
 def test_validation_happens_before_any_store_access():
     with pytest.raises(ValueError, match="requires a predicate"):
         _req()
-    assert not store.db_path(_PROJECT).exists()
+    assert not store.db_path(Ref("project", _PROJECT)).exists()
 
 
 def test_empty_text_is_rejected():
@@ -445,7 +446,7 @@ def test_empty_regex_is_rejected():
 
 def test_search_does_not_write_to_the_store():
     _add("notes", "alice")
-    path = store.db_path(_PROJECT)
+    path = store.db_path(Ref("project", _PROJECT))
     import sqlite3
     conn = sqlite3.connect(path)
     conn.execute("DROP TABLE pdata_meta")

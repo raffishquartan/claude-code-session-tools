@@ -627,7 +627,7 @@ def test_hooks_that_two_repositories_use_are_muted_when_both_are(
         assert result.status is Status.WARN and "missing" in result.reason
     others, muted = check_commit_hooks(root, muted_repos=frozenset({owning, using}))
     assert (others.status, muted.status) == (Status.OK, Status.WARN)
-    out = _run(env | {"CCST_NO_AUTO_SYNC": "1"}, using, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", user).stdout
+    out = _run(env | {"CCST_NO_AUTO_SYNC": "1"}, using, "ccst", "doctor", "--mute", "git:commit-hooks", f"--repo=repo:{user}").stdout
     assert f"also used by {owner}" in out
 
 
@@ -635,7 +635,7 @@ def test_a_repository_on_the_shared_folder_is_not_muted_alone(env: dict[str, str
     repo = _repo(env)
     _own_hook(_shared(env))
     result = _run(
-        env | {"CCST_NO_AUTO_SYNC": "1"}, repo, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project-alpha")
+        env | {"CCST_NO_AUTO_SYNC": "1"}, repo, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "repo:project-alpha")
     assert result.returncode == 2 and "without --repo" in result.stderr
 
 
@@ -657,7 +657,7 @@ def test_doctor_leaves_a_muted_repository_out_from_the_command_line(env: dict[st
         return _run(env, home, "ccst", "doctor", "--no-pypi", *args).stdout
 
     assert "[WARN] git:commit-hooks" in doctor()
-    assert _run(env, home, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "project-alpha").returncode == 0
+    assert _run(env, home, "ccst", "doctor", "--mute", "git:commit-hooks", "--repo", "repo:project-alpha").returncode == 0
     assert "git:commit-hooks" not in doctor() and "1 muted" in doctor()
     assert "git:commit-hooks" not in doctor("--drift")
     assert "[MUTED] git:commit-hooks (WARN)" in doctor("--all")

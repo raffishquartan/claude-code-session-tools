@@ -25,6 +25,7 @@ from cc_session_tools.lib.pdata import (
     sync_notify,
     vector_clock_store,
 )
+from cc_session_tools.lib.refs import Ref
 from hooks import pdata_sync
 
 MACHINE = "laptop-a"
@@ -64,14 +65,14 @@ def unoccupied(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _cwd_for(project: str) -> str:
-    return str(store.project_root(project))
+    return str(store.project_root(Ref("project", project)))
 
 
 def _build_local(project: str, *, content: str, vector: dict[str, int]) -> None:
     """Create <project>.db through the real repository.connect() path - matches
     test_rehydrate.py's fixture convention."""
-    store.project_root(project).mkdir(parents=True, exist_ok=True)
-    conn = repository.connect(project)
+    store.project_root(Ref("project", project)).mkdir(parents=True, exist_ok=True)
+    conn = repository.connect(Ref("project", project))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -88,7 +89,7 @@ def _publish_dump(
 ) -> None:
     """Publish a dump into <project_root>/.pdata-db-dump/v4/latest.sql from a throwaway "remote"
     project db, simulating another machine - same approach as test_rehydrate.py."""
-    conn = repository.connect(f"{project}-remote")
+    conn = repository.connect(Ref("project", f"{project}-remote"))
     try:
         with repository._immediate(conn):
             repository.insert_base_record(
@@ -97,14 +98,14 @@ def _publish_dump(
             )
             vector_clock_store.write_vector(conn, vector, updated_at=1)
         dump.write_latest(
-            conn, project_root=store.project_root(project), machine_id=machine_id, vector=vector,
+            conn, project_root=store.project_root(Ref("project", project)), machine_id=machine_id, vector=vector,
         )
     finally:
         conn.close()
 
 
 def _local_contents(project: str) -> list[str]:
-    conn = repository.connect(project)
+    conn = repository.connect(Ref("project", project))
     try:
         rows = repository.list_base_records(
             conn, record_group="g", since=None, until=None, limit=None, include_deleted=False,
@@ -141,7 +142,7 @@ def test_session_start_no_ops_for_a_project_that_was_never_pdata_migrated(
         raise AssertionError("occupancy must not be checked for an unmigrated project")
 
     monkeypatch.setattr(pdata_sync.occupancy, "is_occupied", explode)
-    root = store.project_root("notmigrated")
+    root = store.project_root(Ref("project", "notmigrated"))
     root.mkdir(parents=True)
 
     assert pdata_sync.on_session_start(_cwd_for("notmigrated"), session_pid=1234) is None
@@ -151,7 +152,7 @@ def test_session_start_no_ops_for_a_project_that_was_never_pdata_migrated(
 def test_session_end_no_ops_for_a_project_that_was_never_pdata_migrated(
     notified: list[tuple[str, str, str]],
 ) -> None:
-    root = store.project_root("notmigrated")
+    root = store.project_root(Ref("project", "notmigrated"))
     root.mkdir(parents=True)
 
     pdata_sync.on_session_end(_cwd_for("notmigrated"))
@@ -213,7 +214,7 @@ def test_session_start_fast_forward_rehydrates_and_names_machine_and_timestamp(
 
     assert _local_contents("proj") == ["remote-content"]
     assert message is not None
-    info = dump.read_latest(store.project_root("proj"))
+    info = dump.read_latest(store.project_root(Ref("project", "proj")))
     assert info.dumped_at is not None
     assert message == (
         "Re-hydrating project pdata DB based on updates made on `machine-b` at "
@@ -235,7 +236,7 @@ def test_session_start_fast_forward_falls_back_to_mtime_when_dumped_at_is_absent
 
     _build_local("proj", content="local-content", vector={MACHINE: 1})
     _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
-    latest = dump.latest_path(store.project_root("proj"))
+    latest = dump.latest_path(store.project_root(Ref("project", "proj")))
     stripped = "\n".join(
         line for line in latest.read_text().splitlines() if not line.startswith("-- dumped_at=")
     ) + "\n"
@@ -302,7 +303,7 @@ def test_session_start_fork_notifies_and_also_tells_the_live_session_immediately
     assert _local_contents("proj") == ["local-content"]  # nothing written on a fork
     assert len(notified) == 1
     project, outcome, detail = notified[0]
-    assert (project, outcome) == ("proj", "fork")
+    assert (project, outcome) == (Ref("project", "proj"), "fork")
     assert "ccst pdata resolve --project project:proj" in detail
     assert message is not None
     assert detail in message
@@ -314,14 +315,14 @@ def test_session_start_checksum_invalid_notifies_and_tells_the_session(
 ) -> None:
     _build_local("proj", content="local-content", vector={MACHINE: 1})
     _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
-    latest = dump.latest_path(store.project_root("proj"))
+    latest = dump.latest_path(store.project_root(Ref("project", "proj")))
     latest.write_text(latest.read_text() + "\n-- corrupted after checksumming\n")
 
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=1234)
 
     assert len(notified) == 1
     project, outcome, detail = notified[0]
-    assert (project, outcome) == ("proj", "checksum_invalid")
+    assert (project, outcome) == (Ref("project", "proj"), "checksum_invalid")
     assert "ccst pdata dump --force" in detail
     assert message is not None
     assert detail in message
@@ -341,7 +342,7 @@ def test_session_start_conflict_detail_is_the_same_text_the_cli_reports(
         rehydrate.RehydrateResult(
             outcome=rehydrate.RehydrateOutcome.FORK, from_machine="machine-b",
         ),
-        project="proj",
+        project=Ref("project", "proj"),
     )
     assert notified[0][2] == expected
 
@@ -357,7 +358,7 @@ def test_session_end_publishes_a_dump_when_local_has_new_writes(
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
-    info = dump.read_latest(store.project_root("proj"))
+    info = dump.read_latest(store.project_root(Ref("project", "proj")))
     assert info.checksum_valid
     assert info.machine_id == MACHINE
     assert info.vector == {MACHINE: 3}
@@ -371,7 +372,7 @@ def test_session_end_publishes_the_very_first_dump_when_none_exists(
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
-    info = dump.read_latest(store.project_root("proj"))
+    info = dump.read_latest(store.project_root(Ref("project", "proj")))
     assert info.checksum_valid
     assert info.vector == {MACHINE: 1}
     assert notified == []
@@ -388,7 +389,7 @@ def test_session_end_does_no_occupancy_check(monkeypatch: pytest.MonkeyPatch) ->
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
-    assert dump.read_latest(store.project_root("proj")).checksum_valid
+    assert dump.read_latest(store.project_root(Ref("project", "proj"))).checksum_valid
 
 
 def test_session_end_refuses_to_publish_over_a_fork_and_notifies(
@@ -398,15 +399,15 @@ def test_session_end_refuses_to_publish_over_a_fork_and_notifies(
     session left to print a systemMessage to."""
     _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
     _publish_dump("proj", content="remote", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
-    before = dump.latest_path(store.project_root("proj")).read_text()
+    before = dump.latest_path(store.project_root(Ref("project", "proj"))).read_text()
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
-    assert dump.latest_path(store.project_root("proj")).read_text() == before
+    assert dump.latest_path(store.project_root(Ref("project", "proj"))).read_text() == before
     assert len(notified) == 1
     project, outcome, detail = notified[0]
-    assert (project, outcome) == ("proj", "fork")
-    assert detail == dump.refusal_detail("proj")
+    assert (project, outcome) == (Ref("project", "proj"), "fork")
+    assert detail == dump.refusal_detail(Ref("project", "proj"))
 
 
 def test_session_end_refuses_to_publish_over_a_dominating_dump_and_notifies(
@@ -419,7 +420,7 @@ def test_session_end_refuses_to_publish_over_a_dominating_dump_and_notifies(
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
-    assert notified == [("proj", "dump_dominates", dump.refusal_detail("proj"))]
+    assert notified == [(Ref("project", "proj"), "dump_dominates", dump.refusal_detail(Ref("project", "proj")))]
 
 
 # ---------- main() wiring ----------
@@ -499,7 +500,7 @@ def test_main_routes_session_end_and_stays_silent(
     # such payload, whatever its hookEventName, fails validation and surfaces as a hook-failure
     # error (this was a real bug: the hook used to emit one unconditionally for every event).
     assert "hookSpecificOutput" not in emitted
-    assert dump.read_latest(store.project_root("proj")).checksum_valid
+    assert dump.read_latest(store.project_root(Ref("project", "proj"))).checksum_valid
 
 
 def test_main_session_end_emits_no_hook_specific_output_even_when_the_real_work_raises(
@@ -558,7 +559,7 @@ def test_main_ignores_an_event_it_is_not_registered_for(
 
     assert rc == 0
     assert "systemMessage" not in emitted
-    assert not (store.project_root("proj") / ".pdata-db-dump").exists()
+    assert not (store.project_root(Ref("project", "proj")) / ".pdata-db-dump").exists()
 
 
 # ---------- RehydrateResult.dumped_at ----------
@@ -571,9 +572,9 @@ def test_rehydrate_result_carries_the_dumps_own_embedded_timestamp(
     on disk (OneDrive sync-settle time), not when the source machine published it."""
     _build_local("proj", content="local-content", vector={MACHINE: 1})
     _publish_dump("proj", content="remote-content", vector={MACHINE: 1, "machine-b": 5}, machine_id="machine-b")
-    published_at = dump.read_latest(store.project_root("proj")).dumped_at
+    published_at = dump.read_latest(store.project_root(Ref("project", "proj"))).dumped_at
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.FAST_FORWARDED
     assert result.dumped_at == published_at
@@ -583,7 +584,7 @@ def test_rehydrate_result_dumped_at_is_none_for_non_fast_forward_outcomes() -> N
     _build_local("proj", content="local-content", vector={MACHINE: 2, "machine-b": 1})
     _publish_dump("proj", content="remote", vector={MACHINE: 1, "machine-b": 2}, machine_id="machine-b")
 
-    result = rehydrate.rehydrate("proj")
+    result = rehydrate.rehydrate(Ref("project", "proj"))
 
     assert result.outcome is rehydrate.RehydrateOutcome.FORK
     assert result.dumped_at is None
@@ -598,7 +599,7 @@ def test_conflict_detail_rejects_a_non_conflict_outcome() -> None:
     with pytest.raises(ValueError, match="no_op"):
         rehydrate.conflict_detail(
             rehydrate.RehydrateResult(outcome=rehydrate.RehydrateOutcome.NO_OP),
-            project="proj",
+            project=Ref("project", "proj"),
         )
 
 
@@ -608,7 +609,7 @@ def test_sync_notify_wrote_no_real_rows(tmp_path: Path) -> None:
     real notification channels."""
     from cc_session_tools.lib.scheduler import ledger
 
-    assert ledger.read_recent(job_id="pdata-sync:proj") == []
+    assert ledger.read_recent(job_id="pdata-sync:project:proj") == []
     assert sync_notify._JOB_ID_PREFIX == "pdata-sync:"
 
 
@@ -618,14 +619,14 @@ def test_sync_notify_wrote_no_real_rows(tmp_path: Path) -> None:
 def _legacy_project(project: str) -> Path:
     from .legacy_fixture import make_format3_db
 
-    store.project_root(project).mkdir(parents=True, exist_ok=True)
-    return make_format3_db(store.db_path(project))
+    store.project_root(Ref("project", project)).mkdir(parents=True, exist_ok=True)
+    return make_format3_db(store.db_path(Ref("project", project)))
 
 
 def _project_files(project: str) -> tuple[bytes, dict[str, bytes]]:
     from .legacy_fixture import snapshot_dir
 
-    return store.db_path(project).read_bytes(), snapshot_dir(store.project_root(project))
+    return store.db_path(Ref("project", project)).read_bytes(), snapshot_dir(store.project_root(Ref("project", project)))
 
 
 def test_session_start_on_a_format3_database_reports_a_pending_migration(
@@ -638,7 +639,7 @@ def test_session_start_on_a_format3_database_reports_a_pending_migration(
     message = pdata_sync.on_session_start(_cwd_for("proj"), session_pid=None)
 
     assert message is not None
-    assert message.startswith("[pdata-sync] proj: migration pending - ")
+    assert message.startswith("[pdata-sync] project:proj: migration pending - ")
     assert "format 3" in message and "format 4" in message
     assert "ccst pdata migrate-uuid --project project:proj" in message
     assert _project_files("proj") == before
@@ -652,14 +653,14 @@ def test_session_end_on_a_format3_database_publishes_nothing(
 
     db_path = _legacy_project("proj")
     write_format3_dump(
-        db_path, store.project_root("proj"), machine_id="machine-a", vector={"machine-a": 3},
+        db_path, store.project_root(Ref("project", "proj")), machine_id="machine-a", vector={"machine-a": 3},
     )
     before = _project_files("proj")
 
     pdata_sync.on_session_end(_cwd_for("proj"))
 
     assert _project_files("proj") == before
-    assert not dump.dump_dir(store.project_root("proj")).exists()
+    assert not dump.dump_dir(store.project_root(Ref("project", "proj"))).exists()
     assert notified == []
 
 
@@ -669,7 +670,7 @@ def test_session_end_never_publishes_over_a_format_mismatched_dump(
     from .legacy_fixture import make_format3_db, write_format3_dump
 
     _build_local("proj", content="local-content", vector={MACHINE: 3})
-    project_root = store.project_root("proj")
+    project_root = store.project_root(Ref("project", "proj"))
     source = make_format3_db(project_root.parent / "legacy-src" / "x.db")
     legacy_dir = write_format3_dump(
         source, project_root, machine_id="machine-a", vector={"machine-a": 9},

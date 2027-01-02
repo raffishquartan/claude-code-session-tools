@@ -11,7 +11,8 @@ import pytest
 from pytest_mock import MockerFixture
 
 from cc_session_tools.cli import ccp, ccst
-from cc_session_tools.lib import doctor
+from cc_session_tools.lib import doctor, orch
+from cc_session_tools.lib.refs import Ref
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,15 +71,15 @@ def test_ccst_orch_syncs_then_runs_the_ccp_code(
     from cc_session_tools.lib import install_sync
 
     ensure = mocker.patch.object(install_sync, "ensure_synced")
-    run = mocker.patch.object(ccp, "run", return_value=7)
-    monkeypatch.setattr(ccst.sys, "argv", ["ccst", "orch", "--dry-run", "project-alpha"])
+    run = mocker.patch.object(orch, "run_start", return_value=7)
+    monkeypatch.setattr(ccst.sys, "argv", ["ccst", "orch", "--dry-run", "project:project-alpha"])
 
     with pytest.raises(SystemExit) as exc:
         ccst.main()
 
     assert exc.value.code == 7
     ensure.assert_called_once_with(noun="orch", verb=None, installed_version=ccst.__version__)
-    run.assert_called_once_with(["--dry-run", "project-alpha"], prog="ccst orch")
+    run.assert_called_once_with(Ref("project", "project-alpha"), dry_run=True, io=mocker.ANY, prog="ccst orch")
 
 
 def test_ccp_main_does_not_sync(sandbox: Path, mocker: MockerFixture) -> None:

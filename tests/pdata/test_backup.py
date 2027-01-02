@@ -7,6 +7,7 @@ import tarfile
 import pytest
 
 from cc_session_tools.lib.pdata import backup
+from cc_session_tools.lib.refs import Ref
 
 
 def test_backup_dir_env_override(monkeypatch, tmp_path):
@@ -20,7 +21,7 @@ def test_create_backup_uses_a_human_readable_timestamp_filename(monkeypatch, tmp
     project_root.mkdir()
     (project_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     assert re.fullmatch(r"demo-\d{8}-\d{6}\.tar\.gz", tar_path.name), tar_path.name
 
@@ -31,10 +32,10 @@ def test_create_backup_writes_tar_containing_project_files(monkeypatch, tmp_path
     project_root.mkdir()
     (project_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     assert tar_path.exists()
-    assert tar_path.parent == tmp_path / "backups"
+    assert tar_path.parent == tmp_path / "backups" / "projects"
     with tarfile.open(tar_path, "r:gz") as tar:
         names = tar.getnames()
         assert "demo/ideas.csv" in names
@@ -44,7 +45,7 @@ def test_create_backup_is_outside_project_root(monkeypatch, tmp_path):
     monkeypatch.setenv(backup.BACKUP_DIR_ENV, str(tmp_path / "backups"))
     project_root = tmp_path / "demo"
     project_root.mkdir()
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
     assert project_root not in tar_path.parents
 
 
@@ -54,7 +55,7 @@ def test_create_backup_leaves_no_tmp_file_on_success(monkeypatch, tmp_path):
     project_root.mkdir()
     (project_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     assert tar_path.exists()
     tmp_candidates = list(tar_path.parent.glob("*.tmp"))
@@ -74,11 +75,11 @@ def test_create_backup_leaves_no_partial_file_at_final_name_on_failure(monkeypat
     monkeypatch.setattr(tarfile.TarFile, "add", always_fails)
 
     with pytest.raises(backup.BackupError, match="demo"):
-        backup.create_backup(project="demo", project_root=project_root)
+        backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     backups_dir = tmp_path / "backups"
-    assert list(backups_dir.glob("demo-*.tar.gz")) == []
-    assert list(backups_dir.glob("*.tmp")) == []
+    assert list(backups_dir.rglob("demo-*.tar.gz")) == []
+    assert list(backups_dir.rglob("*.tmp")) == []
 
 
 def test_create_backup_retries_transient_os_error_then_succeeds(monkeypatch, tmp_path):
@@ -107,7 +108,7 @@ def test_create_backup_retries_transient_os_error_then_succeeds(monkeypatch, tmp
 
     monkeypatch.setattr(tarfile.TarFile, "add", flaky_add)
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     assert calls["n"] == 2
     assert tar_path.exists()
@@ -132,7 +133,7 @@ def test_create_backup_reports_each_failed_attempt_via_on_progress(monkeypatch, 
     messages: list[str] = []
     with pytest.raises(backup.BackupError):
         backup.create_backup(
-            project="demo", project_root=project_root, on_progress=messages.append,
+            project=Ref("project", "demo"), project_root=project_root, on_progress=messages.append,
         )
 
     assert len(messages) == backup._MAX_ATTEMPTS
@@ -147,7 +148,7 @@ def test_create_backup_on_progress_defaults_to_silent(monkeypatch, tmp_path):
     project_root.mkdir()
     (project_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)  # no kwarg
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)  # no kwarg
     assert tar_path.exists()
 
 
@@ -159,7 +160,7 @@ def test_create_backup_includes_project_db_snapshot(monkeypatch, tmp_path):
     project_root = tmp_path / "demo"
     project_root.mkdir()
 
-    db_path = store.db_path("demo")
+    db_path = store.db_path(Ref("project", "demo"))
     db_path.parent.mkdir(parents=True)
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE t (x INTEGER)")
@@ -167,7 +168,7 @@ def test_create_backup_includes_project_db_snapshot(monkeypatch, tmp_path):
     conn.commit()
     conn.close()
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     with tarfile.open(tar_path, "r:gz") as tar:
         # Under a distinct _pdata-db/ prefix, not demo/ — the .db snapshot is CCST's own
@@ -198,7 +199,7 @@ def test_create_backup_wraps_sqlite_error_during_db_snapshot(monkeypatch, tmp_pa
     project_root.mkdir()
     (project_root / "ideas.csv").write_text("idea\nfirst\n")
 
-    db_path = store.db_path("demo")
+    db_path = store.db_path(Ref("project", "demo"))
     db_path.parent.mkdir(parents=True)
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE t (x INTEGER)")
@@ -222,13 +223,13 @@ def test_create_backup_wraps_sqlite_error_during_db_snapshot(monkeypatch, tmp_pa
     monkeypatch.setattr(backup.db, "connect", lambda *args, **kwargs: LockedConnection())
 
     with pytest.raises(backup.BackupError, match="demo"):
-        backup.create_backup(project="demo", project_root=project_root)
+        backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     assert calls["n"] == backup._MAX_ATTEMPTS
 
     backups_dir = tmp_path / "backups"
-    assert list(backups_dir.glob("demo-*.tar.gz")) == []
-    assert list(backups_dir.glob("*.tmp")) == []
+    assert list(backups_dir.rglob("demo-*.tar.gz")) == []
+    assert list(backups_dir.rglob("*.tmp")) == []
 
 
 def test_create_backup_skips_db_entry_when_no_db_exists(monkeypatch, tmp_path):
@@ -239,7 +240,7 @@ def test_create_backup_skips_db_entry_when_no_db_exists(monkeypatch, tmp_path):
     project_root = tmp_path / "demo"
     project_root.mkdir()
 
-    tar_path = backup.create_backup(project="demo", project_root=project_root)
+    tar_path = backup.create_backup(project=Ref("project", "demo"), project_root=project_root)
 
     with tarfile.open(tar_path, "r:gz") as tar:
         assert "_pdata-db/demo.db" not in tar.getnames()

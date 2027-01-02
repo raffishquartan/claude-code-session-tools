@@ -5,6 +5,7 @@ import uuid
 import pytest
 
 from cc_session_tools.lib.pdata import ids
+from cc_session_tools.lib.refs import Ref
 
 
 def test_new_record_id_is_a_canonical_random_uuid():
@@ -20,14 +21,14 @@ def test_new_record_id_never_repeats():
 
 def test_deterministic_record_id_is_uuid5_over_project_and_key():
     expected = str(uuid.uuid5(ids.RECORD_ID_NAMESPACE, "proj:session-output-watermark"))
-    assert ids.deterministic_record_id("proj", "session-output-watermark") == expected
+    assert ids.deterministic_record_id(Ref("project", "proj"), "session-output-watermark") == expected
 
 
 def test_deterministic_record_id_is_stable_and_distinguishes_inputs():
-    a = ids.deterministic_record_id("proj", "k")
-    assert a == ids.deterministic_record_id("proj", "k")
-    assert a != ids.deterministic_record_id("proj", "other")
-    assert a != ids.deterministic_record_id("other-proj", "k")
+    a = ids.deterministic_record_id(Ref("project", "proj"), "k")
+    assert a == ids.deterministic_record_id(Ref("project", "proj"), "k")
+    assert a != ids.deterministic_record_id(Ref("project", "proj"), "other")
+    assert a != ids.deterministic_record_id(Ref("project", "other-proj"), "k")
     assert ids.is_record_id(a)
 
 

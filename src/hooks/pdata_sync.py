@@ -44,6 +44,7 @@ from cc_session_tools.lib.pdata import (
     vector_clock_store,
 )
 from cc_session_tools.lib.pm.project import project_of
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.scheduler import ledger
 from hooks.telemetry import TelemetryEntry, log_event
 
@@ -86,7 +87,7 @@ def _log_failure(reason: str) -> None:
     )
 
 
-def _resolve_project(cwd: str) -> tuple[str, Path] | None:
+def _resolve_project(cwd: str) -> tuple[Ref, Path] | None:
     """`(project, project_root)` for a cwd that is a real, pdata-migrated project, else None.
 
     Neither hook event's stdin carries a project name - only `cwd` - and this hook runs on every

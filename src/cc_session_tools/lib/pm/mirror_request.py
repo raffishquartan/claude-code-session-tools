@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from cc_session_tools.lib import sessions_db
+from cc_session_tools.lib.refs import Ref
 
 INTERVAL = timedelta(hours=1)
 # Well inside the hook's timeout.
@@ -25,7 +26,7 @@ def mirror_skills(skills_folder: Path) -> list[str]:
     return sorted(name for name in names if _SKILL_NAME.fullmatch(name))
 
 
-def claim(project: str, *, session_id: str, now: datetime, path: Path | None = None) -> bool:
+def claim(project: Ref, *, session_id: str, now: datetime, path: Path | None = None) -> bool:
     """Whether this session is the one to ask. One statement, so two sessions cannot both get True."""
     conn = sessions_db.connect(path=path, busy_timeout_ms=_BUSY_MS)
     try:
@@ -33,7 +34,7 @@ def claim(project: str, *, session_id: str, now: datetime, path: Path | None = N
             "INSERT INTO mirror_requests (project, requested_at, session_id) VALUES (?, ?, ?) "
             "ON CONFLICT(project) DO UPDATE SET requested_at=excluded.requested_at, session_id=excluded.session_id "
             "WHERE requested_at <= ?",
-            (project, now.isoformat(), session_id, (now - INTERVAL).isoformat()),
+            (str(project), now.isoformat(), session_id, (now - INTERVAL).isoformat()),
         ).rowcount
         conn.commit()
     finally:
@@ -41,7 +42,7 @@ def claim(project: str, *, session_id: str, now: datetime, path: Path | None = N
     return taken == 1
 
 
-def request_text(project: str, skills: list[str]) -> str:
+def request_text(project: Ref, skills: list[str]) -> str:
     return (
         f"[correspondence] {project} keeps a correspondence/ folder, and the user wants it kept up to date without asking. "
         f"In this session's first turn, mirror what has arrived since the last archived item, with each installed mirror "

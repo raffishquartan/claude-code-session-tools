@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from cc_session_tools.lib.pdata import service
 from cc_session_tools.lib.pm import standard
+from cc_session_tools.lib.refs import Ref
 
 PROJECT_GUIDANCE = """\
 ## Actions are records, not tasks
@@ -14,7 +15,7 @@ references/records.md.
 """
 
 
-def adopt(project: str) -> None:
+def adopt(project: Ref) -> None:
     """Register the standard's fields and write the adoption record. Safe to repeat."""
     for group, spec in standard.GROUPS.items():
         present = {column["name"] for column in service.schema_show(project=project, record_group=group)}
@@ -37,7 +38,7 @@ def adopt(project: str) -> None:
         service.restore_record(project=project, record_id=record_id)
 
 
-def unadopt(project: str) -> None:
+def unadopt(project: Ref) -> None:
     existing = service.get_record(project=project, record_id=standard.adoption_id(project))
     if existing is not None:
         service.delete_record(project=project, record_id=existing.id, expected_version=existing.version)

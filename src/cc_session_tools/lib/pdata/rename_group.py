@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cc_session_tools.lib.pdata import backup, init_paths, manifest, naming, repository
+from cc_session_tools.lib.refs import Ref
 
 
 @dataclass(frozen=True, slots=True)
 class RenameGroupPlan:
-    project: str
+    project: Ref
     project_root: Path
     old: str
     new: str
@@ -43,7 +44,7 @@ class RenameGroupResult:
     failure: RenameGroupFailure | None
 
 
-def _plan(*, project: str, project_root: Path, old: str, new: str) -> RenameGroupPlan:
+def _plan(*, project: Ref, project_root: Path, old: str, new: str) -> RenameGroupPlan:
     naming.validate_record_group(old)
     naming.validate_record_group(new)
     if old == new:
@@ -56,7 +57,7 @@ def _plan(*, project: str, project_root: Path, old: str, new: str) -> RenameGrou
         ).fetchone()[0]
         old_has_ext = repository.extension_table_exists(conn, old)
         if old_row_count == 0 and not old_has_ext:
-            raise ValueError(f"no such record_group {old!r} in project {project!r}")
+            raise ValueError(f"no such record_group {old!r} in {project}")
 
         # "has rows" is checked including soft-deleted rows, and an ext table with zero rows
         # (a schema-only group) also counts - both would otherwise collide silently with the
@@ -67,7 +68,7 @@ def _plan(*, project: str, project_root: Path, old: str, new: str) -> RenameGrou
         new_has_ext = repository.extension_table_exists(conn, new)
         if new_row_count > 0 or new_has_ext:
             raise ValueError(
-                f"record_group {new!r} already exists in project {project!r} - "
+                f"record_group {new!r} already exists in {project} - "
                 f"rename-group refuses to merge into an existing group"
             )
     finally:
@@ -86,11 +87,11 @@ def _plan(*, project: str, project_root: Path, old: str, new: str) -> RenameGrou
     )
 
 
-def dry_run(*, project: str, project_root: Path, old: str, new: str) -> RenameGroupPlan:
+def dry_run(*, project: Ref, project_root: Path, old: str, new: str) -> RenameGroupPlan:
     return _plan(project=project, project_root=project_root, old=old, new=new)
 
 
-def _rename_in_db(project: str, *, old: str, new: str) -> None:
+def _rename_in_db(project: Ref, *, old: str, new: str) -> None:
     conn = repository.connect(project)
     try:
         with repository._immediate(conn):
@@ -123,7 +124,7 @@ def _rename_in_manifest(project_root: Path, *, old: str, new: str) -> int:
     return updated
 
 
-def write(*, project: str, project_root: Path, old: str, new: str) -> RenameGroupResult:
+def write(*, project: Ref, project_root: Path, old: str, new: str) -> RenameGroupResult:
     plan = _plan(project=project, project_root=project_root, old=old, new=new)
 
     # Safety net before any write. Only the database and the manifest change, so only they are

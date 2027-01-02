@@ -134,6 +134,7 @@ Current subcommands:
 from __future__ import annotations
 
 import argparse
+import functools
 import contextlib
 import datetime
 import importlib
@@ -164,7 +165,7 @@ from cc_session_tools.lib.claude_md_install import SECTION_IDS as CLAUDE_MD_SECT
 from cc_session_tools.lib.claude_md_install import DRIFT_WARNING_MARKER, MarkdownAction, MarkdownResult
 from cc_session_tools.lib.hook_registry import HOOK_DESCRIPTIONS, HOOK_VERBS
 from cc_session_tools.lib.paths import claude_settings_path
-from cc_session_tools.lib.projects import project_arg
+from cc_session_tools.lib.refs import Ref
 from cc_session_tools.lib.text_wrap import wrap_block
 
 if TYPE_CHECKING:
@@ -1155,123 +1156,85 @@ def _doctor_usage_error(message: str) -> NoReturn:
     raise SystemExit(2)
 
 
-def _read_scope_names(args: argparse.Namespace) -> str | None:
-    """Replace a qualified --repo or --project by what the option took before. --project repo:<name> is the same as --repo.
-    Returns the line to print for a bare name, once it turns out to name something."""
-    from cc_session_tools.lib import projects
-
-    option, text = ("--repo", args.repo) if args.repo is not None else ("--project", args.project)
-    if text is None or (option == "--repo" and ("/" in text or text in (".", "..", "~"))):
-        return None
-    if not projects.is_qualified(text):
-        try:
-            ref = projects.Ref("repo" if option == "--repo" else "project", text)
-        except projects.BadName:
-            return None  # the option refuses it in its own words
-        twin = projects.Ref("project" if ref.kind == "repo" else "repo", text)
-        named = projects.Named(text, ref, twin if twin in projects.all_refs() else None)
-        return f"ccst doctor: {projects.bare_note('ccst', sys.argv[1:], option, text, named)}"
-    try:
-        ref = projects.parse(text)
-    except projects.BadName as exc:
-        _doctor_usage_error(str(exc))
-    if option == "--repo" and ref.kind == "project":
-        _doctor_usage_error(f"--repo takes a repo, not {ref}")
-    args.repo, args.project = (ref.name, None) if ref.kind == "repo" else (None, ref.name)
-    return None
-
-
 def _mute_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
     """The repository or project that --repo or --project names, or None without either.
 
     *stored* holds the mutes there are, so that one for a repository that is gone can be un-muted."""
-    note = _read_scope_names(args)
-    scope = _named_scope(args, check, stored)
-    if note:
-        print(note, file=sys.stderr)
-    return scope
-
-
-def _named_scope(args: argparse.Namespace, check: str, stored: list[str]) -> Scope | None:
     from cc_session_tools.lib import projects
     from cc_session_tools.lib.doctor import SCOPED_CHECKS
     from cc_session_tools.lib.doctor_mutes import Scope
 
-    kind: ScopeKind
-    if args.repo is not None:
-        kind = "repo"
-    elif args.project is not None:
-        kind = "project"
-    else:
+    named: Ref | str | None = args.repo if args.repo is not None else args.project
+    if named is None:
         return None
+    kind: ScopeKind = "project" if isinstance(named, Ref) and named.kind == "project" else "repo"
     if check not in SCOPED_CHECKS[kind]:
         _doctor_usage_error(f"--{kind} works only with: {', '.join(SCOPED_CHECKS[kind])}")
     unmuting = args.unmute is not None
-    if kind == "repo":
-        return _muted_repo(args.repo, check, stored) if unmuting else _repo_to_mute(args.repo, check)
-    if not unmuting and (problem := projects.unknown_project(args.project)):
+    if not isinstance(named, Ref) or named.kind == "repo":
+        return _muted_repo(named, check, stored) if unmuting else _repo_to_mute(named, check)
+    if not unmuting and (problem := projects.unknown_project(named)):
         _doctor_usage_error(problem)
-    return Scope("project", args.project)
+    return Scope("project", named.name)
 
 
-def _repo_path(text: str) -> Path | None:
+def _repo_path(repo: Ref | str) -> Path | None:
     """The resolved folder of a repository given by path, or by name under the repository root."""
     from cc_session_tools.lib import git_hooks
 
-    if "/" in text or text in (".", "..", "~"):
+    if isinstance(repo, str):
         try:
-            return Path(text).expanduser().resolve()
+            return Path(repo).expanduser().resolve()
         except RuntimeError:
-            _doctor_usage_error(f"{text!r}: there is no such user")
+            _doctor_usage_error(f"{repo!r}: there is no such user")
     root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
-    return (root / text).resolve() if root else None
+    return (root / repo.name).resolve() if root else None
 
 
-def _repo_to_mute(text: str, check: str) -> Scope:
+def _repo_to_mute(repo: Ref | str, check: str) -> Scope:
     from cc_session_tools.lib import git_hooks
     from cc_session_tools.lib.doctor_mutes import Scope
 
     root = git_hooks.usable_root(os.environ.get("CLAUDE_SESSION_TOOLS_REPO_ROOT"))
-    path = _repo_path(text)
-    if path is None or path not in {repo.resolve() for repo in git_hooks.repositories(root)}:
+    path = _repo_path(repo)
+    if path is None or path not in {folder.resolve() for folder in git_hooks.repositories(root)}:
         where = str(root) if root else "CLAUDE_SESSION_TOOLS_REPO_ROOT, which is not set or cannot be read"
-        _doctor_usage_error(f"{text!r} is not a repository directly under {where}; {check} reads only those")
+        _doctor_usage_error(f"{repo} is not a repository directly under {where}; {check} reads only those")
     used = [hook for hook in git_hooks.survey(root) if path in hook.repos]
     if not used:
         _doctor_usage_error(
-            f"{text!r} takes its hooks from {git_hooks.shared_folder()}, which your other repositories use too. "
+            f"{repo} takes its hooks from {git_hooks.shared_folder()}, which your other repositories use too. "
             f"Mute {check} without --repo, or add the check to that hook"
         )
-    if others := sorted({repo.name for hook in used for repo in hook.repos} - {path.name}):
+    if others := sorted({other.name for hook in used for other in hook.repos} - {path.name}):
         print(f"Its hooks are also used by {', '.join(others)}: a problem in them is left out once those are muted too.")
     return Scope("repo", str(path))
 
 
-def _muted_repo(text: str, check: str, stored: list[str]) -> Scope:
-    """The muted repository that *text* names, also when it no longer exists."""
+def _muted_repo(repo: Ref | str, check: str, stored: list[str]) -> Scope:
+    """The muted repository that *repo* names, also when it no longer exists."""
     from cc_session_tools.lib.doctor_mutes import Scope, split_key
 
-    path = _repo_path(text)
+    path = _repo_path(repo)
     scopes = [scope for name, scope in map(split_key, stored) if name == check and scope and scope.kind == "repo"]
-    as_listed = Scope("repo", text)  # first: the folder can have become a link to another since
+    as_listed = Scope("repo", str(repo))  # first: the folder can have become a link to another since
     wanted = as_listed if as_listed in scopes or path is None else Scope("repo", str(path))
-    same_name = [scope for scope in scopes if Path(scope.value).name == text]
+    same_name = [scope for scope in scopes if isinstance(repo, Ref) and Path(scope.value).name == repo.name]
     if wanted in scopes or not same_name:
         return wanted
     if len(same_name) > 1:
-        _doctor_usage_error(f"more than one muted repository is called {text!r}; give its path")
+        _doctor_usage_error(f"more than one muted repository is called {repo}; give its path")
     return same_name[0]
 
 
 def _shown_mute(key: str) -> str:
     """A stored mute as the arguments that --mute and --unmute take."""
-    from cc_session_tools.lib import projects
     from cc_session_tools.lib.doctor_mutes import split_key
 
     check, scope = split_key(key)
     if scope is None:
         return check
-    return f"{check} --{scope.kind} {projects.project_arg(scope.value) if scope.kind == 'project' else shlex.quote(scope.value)}"
+    return f"{check} --{scope.kind} {shlex.quote(f'project:{scope.value}' if scope.kind == 'project' else scope.value)}"
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
@@ -1706,7 +1669,7 @@ def _cmd_projects_list(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import projects
 
     rows = [
-        {**projects.fields(place.ref.kind, place.ref.name), "folder": str(place.folder) if place.folder else None, "has_store": place.has_store}
+        {**place.ref.fields, "folder": str(place.folder) if place.folder else None, "has_store": place.has_store}
         for place in projects.places()
     ]
     unreadable = projects.closed_roots(*projects.KINDS)
@@ -1782,27 +1745,40 @@ def _print_rewritten(result: names_rewrite.Result, verb: str) -> int:
     return 1 if result.failed else 0
 
 
-def _read_project_argument(args: argparse.Namespace, program: str) -> bool:
-    """Put the plain name that the stores use in place of --project, and say on stderr how to qualify a bare one. False when it
-    names no project whose records can be used: the reason is then on stderr."""
+def _read_refs(args: argparse.Namespace) -> None:
+    """Put a ref in place of --project, and of a --repo that is no path. Raises BadName for a bare name, before anything is read for
+    the command or made."""
     from cc_session_tools.lib import projects
 
-    text: str | None = getattr(args, "project", None)
-    if text is None:
+    read = functools.partial(projects.argument, program="ccst", argv=sys.argv[1:])
+    if args.noun in ("pdata", "pm") and getattr(args, "project", None) is not None:
+        starts = args.noun == "pdata" and args.verb in ("add", "init")
+        args.project = read(args.project, option="--project", always="project" if starts else None, repos_later="repos get records")
+    if args.noun == "doctor" and args.project is not None:
+        # A mute can be taken back for a project or repo that is gone.
+        args.project = read(args.project, option="--project", always="project" if args.unmute is not None else None)
+    if args.noun == "doctor" and args.repo is not None and not ("/" in args.repo or args.repo in (".", "..", "~")):
+        args.repo = read(args.repo, option="--repo", kinds=("repo",), always="repo")
+        if args.repo.kind == "project":
+            raise projects.BadName(f"--repo takes a repo, not {args.repo}")
+
+
+def _find_project_records(args: argparse.Namespace, program: str) -> bool:
+    """Put the project as it is spelled in place of --project. False when it has no records that can be used: the reason is then on
+    stderr."""
+    from cc_session_tools.lib import projects
+
+    if getattr(args, "project", None) is None:
         return True
     try:
-        named = projects.record_name(
-            text, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
-            may_be_new=args.verb in ("add", "init"),
+        args.project = projects.with_records(
+            args.project, starts_project=args.verb == "init", makes_folder=args.verb in ("init", "reorganize", "rename-group"),
             # ccst pm never starts a store, and these verbs of ccst pdata only report that there is none.
             makes_store=args.noun == "pdata" and args.verb not in ("migrate-uuid", "verify", "readiness-scan"),
         )
     except (projects.BadName, OSError) as exc:
         print(f"{program}: {exc}", file=sys.stderr)
         return False
-    if named.ref is not None:
-        print(f"{program}: {projects.bare_note('ccst', sys.argv[1:], '--project', text, named)}", file=sys.stderr)
-    args.project = named.name
     return True
 
 
@@ -1860,7 +1836,7 @@ _OLDEST_FIRST_CUT = (
 )
 
 
-def _pdata_gate_targets(args: argparse.Namespace) -> list[str]:
+def _pdata_gate_targets(args: argparse.Namespace) -> list[Ref]:
     """The projects a gated verb would open: the named one, or every project its --all-projects
     run would visit. `reconcile-session-output --all-projects` visits projects that have a
     cc-sessions/ directory, with or without a database, so it is the one verb whose sweep can
@@ -1872,7 +1848,7 @@ def _pdata_gate_targets(args: argparse.Namespace) -> list[str]:
         return [args.project]
     if args.verb == "reconcile-session-output":
         try:
-            return [name for name, _root in session_output.discover_projects_with_sessions()]
+            return [project for project, _root in session_output.discover_projects_with_sessions()]
         except roots.RootsConfigError:
             return []  # the verb's own handler reports the missing configuration
     return verify.discover_projects()
@@ -1880,24 +1856,20 @@ def _pdata_gate_targets(args: argparse.Namespace) -> list[str]:
 
 @dataclass(frozen=True, slots=True)
 class _PdataFormatGate:
-    targets: tuple[str, ...]  # every project the verb would open
-    refused: tuple[str, ...]  # those it must not open, each already named on stderr
+    targets: tuple[Ref, ...]  # every project the verb would open
+    refused: tuple[Ref, ...]  # those it must not open, each already named on stderr
 
 
-def _pdata_gate_reason(verb: str, project: str) -> str | None:
+def _pdata_gate_reason(verb: str, project: Ref) -> str | None:
     """Why the format gate keeps `verb` off `project`, or None when it may run there."""
     import sqlite3
 
     from cc_session_tools.lib.pdata import dump, formats, store, vector_clock_store
 
-    try:
-        path = store.db_path(project)
-        project_root = store.project_root(project)
-    except ValueError:
-        return None  # the verb's own handler rejects an invalid project name
+    path = store.db_path(project)
     if not path.exists():
         # `init` refuses this case itself, with its adoption-mismatch message.
-        if verb != "init" and dump.only_format3_published(project_root):
+        if verb != "init" and dump.only_format3_published(store.project_root(project)):
             return formats.format3_only_message(project)
         return None
     try:
@@ -1924,7 +1896,7 @@ def _pdata_format_gate(args: argparse.Namespace) -> _PdataFormatGate:
         return _PdataFormatGate(targets=(), refused=())
     targets = tuple(_pdata_gate_targets(args))
     skipping = "skipped " if getattr(args, "all_projects", False) else ""
-    refused: list[str] = []
+    refused: list[Ref] = []
     for project in targets:
         reason = _pdata_gate_reason(args.verb, project)
         if reason is not None:
@@ -1933,14 +1905,14 @@ def _pdata_format_gate(args: argparse.Namespace) -> _PdataFormatGate:
     return _PdataFormatGate(targets=targets, refused=tuple(refused))
 
 
-def _pdata_projects(args: argparse.Namespace) -> list[str]:
+def _pdata_projects(args: argparse.Namespace) -> list[Ref]:
     """The projects a verb handler runs on: the named one, or for --all-projects every project
     with a database except those the format gate refused."""
     from cc_session_tools.lib.pdata import verify
 
     if not args.all_projects:
         return [args.project]
-    gated: frozenset[str] = getattr(args, "format_gated_projects", frozenset())
+    gated: frozenset[Ref] = getattr(args, "format_gated_projects", frozenset())
     return [project for project in verify.discover_projects() if project not in gated]
 
 
@@ -1950,7 +1922,7 @@ def _cmd_pdata(args: argparse.Namespace) -> int:
     verb on the rest, and exits 1 at the end when it skipped any and the verb itself succeeded."""
     from cc_session_tools.lib import run_limits
 
-    if not _read_project_argument(args, "ccst pdata"):
+    if not _find_project_records(args, "ccst pdata"):
         return 2
     try:
         run_limits.check_record_command(args)
@@ -2034,7 +2006,7 @@ def _parse_field_assignment(raw: str) -> tuple[str, str | None]:
     return name, (None if value == "null" else value)
 
 
-def _print_duplicate_warnings(project: str, record_id: str) -> None:
+def _print_duplicate_warnings(project: Ref, record_id: str) -> None:
     from cc_session_tools.lib.pm import standard
 
     for warning in standard.duplicate_warnings(project, record_id):
@@ -2121,7 +2093,7 @@ def _cmd_pdata_schema_list(args: argparse.Namespace) -> int:
         )
         return 0
     if not groups:
-        print(f"No record_groups found in project {args.project!r}.")
+        print(f"No record_groups found in {args.project}.")
         return 0
     name_w = max(len(str(g["record_group"])) for g in groups)
     for g in groups:
@@ -2383,7 +2355,7 @@ def _cmd_pdata_init(args: argparse.Namespace) -> int:
             # doc-update-reminders below would be actively misleading (they read as if nothing
             # happened, or that something went wrong, rather than "adoption succeeded").
             print(write_result.report)
-            print(f"\nVerify: ccst pdata verify --project {project_arg(args.project)} --full")
+            print(f"\nVerify: ccst pdata verify --project {args.project.quoted} --full")
             print("SUCCESS")
             return 0
 
@@ -2396,7 +2368,7 @@ def _cmd_pdata_init(args: argparse.Namespace) -> int:
             print(f"  cut over: {path}")
         print()
         print(write_result.report)  # spec §7.1 step 4's diff report, for review
-        print(f"\nVerify: ccst pdata verify --project {project_arg(args.project)} --full")
+        print(f"\nVerify: ccst pdata verify --project {args.project.quoted} --full")
         _print_post_migration_skill_reminders(
             project_root,
             ("Update project docs", "pm-pdata-do-update-project-docs"),
@@ -2539,16 +2511,16 @@ def _cmd_pdata_reconcile_session_output(args: argparse.Namespace) -> int:
 
     try:
         if args.all_projects:
-            gated: frozenset[str] = getattr(args, "format_gated_projects", frozenset())
+            gated: frozenset[Ref] = getattr(args, "format_gated_projects", frozenset())
             targets = [
-                (name, root) for name, root in session_output.discover_projects_with_sessions()
-                if name not in gated
+                (project, root) for project, root in session_output.discover_projects_with_sessions()
+                if project not in gated
             ]
         else:
             root = session_output.find_project_root(args.project)
             if root is None:
                 print(
-                    f"ccst pdata: no project {args.project!r} found with a cc-sessions/ "
+                    f"ccst pdata: {args.project} has no folder with a cc-sessions/ "
                     f"directory under $CLAUDE_SESSION_TOOLS_PROJ_ROOT",
                     file=sys.stderr,
                 )
@@ -2566,15 +2538,15 @@ def _cmd_pdata_reconcile_session_output(args: argparse.Namespace) -> int:
         # reconcile also ensures the schema as a side effect (see reconcile_project), so this
         # flag only matters when the caller wants the schema bootstrapped WITHOUT also
         # backfilling every unregistered file.
-        (name, _root), = targets
-        session_output.ensure_session_output_schema(name)
-        print(f"{name}: schema ensured")
+        (project, _root), = targets
+        session_output.ensure_session_output_schema(project)
+        print(f"{project}: schema ensured")
         return 0
 
-    for name, root in targets:
-        result = session_output.reconcile_project(name, root, dry_run=args.dry_run)
+    for project, root in targets:
+        result = session_output.reconcile_project(project, root, dry_run=args.dry_run)
         suffix = " (dry-run)" if args.dry_run else ""
-        print(f"{name}: scanned {result.scanned}, registered {result.registered}{suffix}")
+        print(f"{project}: scanned {result.scanned}, registered {result.registered}{suffix}")
     return 0
 
 
@@ -2595,7 +2567,7 @@ def _cmd_pdata_verify(args: argparse.Namespace) -> int:
     compact = args.all_projects and not args.verbose
 
     worst = 0
-    flagged: list[str] = []
+    flagged: list[Ref] = []
     for project in projects:
         try:
             summary = verify.run_verify(project=project, full=args.full)
@@ -2815,7 +2787,7 @@ def _resolve_deleted_at(payload: RecordPayload) -> int | None:
     return payload["base"]["deleted_at"]
 
 
-def _close_empty_fork_if_any(project: str) -> bool:
+def _close_empty_fork_if_any(project: Ref) -> bool:
     """`resolve.diff_against_dump` found zero record/schema differences for `project` - but that
     alone doesn't mean there's nothing to do: the vector clock can still be a genuine fork (each
     machine made a local write the other hasn't seen) whose *content* happens to match on both
@@ -2983,11 +2955,7 @@ def _cmd_pdata_readiness_scan(args: argparse.Namespace) -> int:
     from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import readiness, store
 
-    try:
-        root = store.project_root(args.project)
-    except ValueError as exc:
-        print(f"ccst pdata readiness-scan: {exc}", file=sys.stderr)
-        return 2
+    root = store.project_root(args.project)
     if not os.path.isdir(root):
         problem = projects.cannot_read("project") or f"project directory does not exist: {root}"
         print(f"ccst pdata readiness-scan: {problem}", file=sys.stderr)
@@ -3094,7 +3062,7 @@ def _cmd_pdata_migrate_uuid(args: argparse.Namespace) -> int:
     return _run_pdata_migrate_uuid(projects, write=args.write)
 
 
-def _run_pdata_migrate_uuid(projects: list[str], *, write: bool) -> int:
+def _run_pdata_migrate_uuid(projects: list[Ref], *, write: bool) -> int:
     """Run `migrate_uuid.migrate_project` over `projects`, printing each report; returns the
     worst exit status."""
     import sqlite3
@@ -3125,7 +3093,7 @@ def _cmd_pdata_migration_notice(args: argparse.Namespace) -> int:
 
     from cc_session_tools.lib.pdata import formats, migrate_uuid, store, verify
 
-    unmigrated: list[str] = []
+    unmigrated: list[Ref] = []
     for project in verify.discover_projects():
         try:
             fmt = formats.database_format(store.db_path(project))
@@ -4075,40 +4043,21 @@ def _days_ahead(text: str) -> int:
     return days
 
 
-def _repo_without_records(text: str) -> str | None:
-    """The name of the repo that *text* names, and why it has no records on stderr. None when *text* names a project or nothing."""
-    from cc_session_tools.lib import projects
-
-    try:
-        projects.record_name(text, makes_store=False)
-    except projects.RepoHasNoRecords as exc:
-        print(f"ccst pm status: {exc}", file=sys.stderr)
-        return exc.ref.name
-    except (projects.BadName, OSError):
-        return None
-    return None
-
-
 def _cmd_pm(args: argparse.Namespace) -> int:
     import sqlite3
 
     from cc_session_tools.lib import projects
-    from cc_session_tools.lib.pdata import service, store, verify
+    from cc_session_tools.lib.pdata import service, verify
 
-    if args.verb == "status" and args.project is not None and (repo := _repo_without_records(args.project)):
-        print(f"{repo}: not adopted, 0 record(s) break the standard")
+    if args.verb == "status" and args.project is not None and args.project.kind == "repo" and projects.exists(args.project):
+        print(f"ccst pm status: {projects.RepoHasNoRecords(args.project)}", file=sys.stderr)
+        print(f"{args.project}: not adopted, 0 record(s) break the standard")
         return 0
-    if not _read_project_argument(args, f"ccst pm {args.verb}"):
+    if not _find_project_records(args, f"ccst pm {args.verb}"):
         return 2
     if args.verb == "due":
         return _cmd_pm_due(args)
-    project: str | None = args.project
-    if project is not None:
-        try:
-            store.validate_project_name(project)
-        except ValueError as exc:
-            print(f"ccst pm {args.verb}: {exc}", file=sys.stderr)
-            return 2
+    project: Ref | None = args.project
     if args.verb in ("link", "show"):
         assert project is not None  # --project is required by the parser
         reason = _pdata_gate_reason(args.verb, project)
@@ -4158,7 +4107,6 @@ def _cmd_pm_overview(args: argparse.Namespace) -> int:
     from dataclasses import asdict
     from datetime import date
 
-    from cc_session_tools.lib import projects
     from cc_session_tools.lib.pdata import verify
     from cc_session_tools.lib.pm import due, overview
 
@@ -4177,7 +4125,7 @@ def _cmd_pm_overview(args: argparse.Namespace) -> int:
         if not (args.all_projects and one.empty):
             found.append(one)
     if args.format == "json":
-        print(json.dumps([{**asdict(one), **projects.fields("project", one.project)} for one in found], indent=2))
+        print(json.dumps([{**asdict(one), **one.project.fields} for one in found], indent=2))
     elif found:
         print("\n".join(overview.render(one) for one in found))
     elif status == 0:
@@ -4206,7 +4154,7 @@ def _cmd_pm_links(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_pm_status(projects: list[str]) -> int:
+def _cmd_pm_status(projects: list[Ref]) -> int:
     import sqlite3
 
     from cc_session_tools.lib.pm import standard
@@ -4231,16 +4179,8 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
     from dataclasses import asdict
     from datetime import date
 
-    from cc_session_tools.lib import projects as names
-    from cc_session_tools.lib.pdata import store, verify
+    from cc_session_tools.lib.pdata import verify
     from cc_session_tools.lib.pm import due
-
-    if args.project is not None:
-        try:
-            store.validate_project_name(args.project)
-        except ValueError as exc:
-            print(f"ccst pm due: {exc}", file=sys.stderr)
-            return 2
 
     today = date.today()
     projects = verify.discover_projects() if args.all_projects else [args.project]
@@ -4260,7 +4200,7 @@ def _cmd_pm_due(args: argparse.Namespace) -> int:
             reports.append(report)
 
     if args.format == "json":
-        rows = [{**asdict(r), **names.fields("project", r.project)} for r in reports]
+        rows = [{**asdict(r), **r.project.fields} for r in reports]
         print(json.dumps(rows, default=date.isoformat, indent=2))
         return status
     for report in reports:
@@ -5186,7 +5126,7 @@ def _build_parser() -> argparse.ArgumentParser:
     migrate_uuid_target.add_argument("--project", metavar="project:NAME")
     migrate_uuid_target.add_argument(
         "--all-projects", action="store_true",
-        help="Migrate every project with a .db under project-db/",
+        help="Migrate every project with a .db under project-db/projects/",
     )
     migrate_uuid_mode = pdata_migrate_uuid_parser.add_mutually_exclusive_group()
     migrate_uuid_mode.add_argument(
@@ -5211,7 +5151,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verify_target.add_argument("--project", metavar="project:NAME")
     verify_target.add_argument(
         "--all-projects", action="store_true",
-        help="Verify every project with a .db under project-db/",
+        help="Verify every project with a .db under project-db/projects/",
     )
     pdata_verify_parser.add_argument(
         "--full", action="store_true",
@@ -5248,7 +5188,7 @@ def _build_parser() -> argparse.ArgumentParser:
     dump_target.add_argument("--project", metavar="project:NAME")
     dump_target.add_argument(
         "--all-projects", action="store_true",
-        help="Dump every project with a .db under project-db/",
+        help="Dump every project with a .db under project-db/projects/",
     )
     pdata_dump_parser.add_argument(
         "--force", action="store_true",
@@ -5263,7 +5203,7 @@ def _build_parser() -> argparse.ArgumentParser:
     rehydrate_target.add_argument("--project", metavar="project:NAME")
     rehydrate_target.add_argument(
         "--all-projects", action="store_true",
-        help="Rehydrate every project with a .db under project-db/",
+        help="Rehydrate every project with a .db under project-db/projects/",
     )
     pdata_rehydrate_parser.add_argument(
         "--force", action="store_true",
@@ -5279,7 +5219,7 @@ def _build_parser() -> argparse.ArgumentParser:
     resolve_target.add_argument("--project", metavar="project:NAME")
     resolve_target.add_argument(
         "--all-projects", action="store_true",
-        help="Diagnose every project with a .db under project-db/ (diagnostic mode only - "
+        help="Diagnose every project with a .db under project-db/projects/ (diagnostic mode only - "
              "--choice requires --project)",
     )
     pdata_resolve_parser.add_argument(
@@ -5297,7 +5237,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sync_check_target.add_argument("--project", metavar="project:NAME")
     sync_check_target.add_argument(
         "--all-projects", action="store_true",
-        help="Sync-check every project with a .db under project-db/",
+        help="Sync-check every project with a .db under project-db/projects/",
     )
     # Deliberately no --force. This is the automatic, repeating trigger: overriding a fork or a
     # checksum failure is a decision a human makes with `ccst pdata dump/rehydrate --force`,
@@ -5776,8 +5716,8 @@ def _cmd_orch(orch_args: list[str]) -> int:
     from cc_session_tools.cli import ccp
     from cc_session_tools.lib import install_sync
 
-    install_sync.ensure_synced(noun=ORCH_NOUN, verb=None, installed_version=__version__)
-    return ccp.run(orch_args, prog="ccst orch")
+    sync = functools.partial(install_sync.ensure_synced, noun=ORCH_NOUN, verb=None, installed_version=__version__)
+    return ccp.run(orch_args, prog="ccst orch", prepare=sync)
 
 
 def _cmd_move_session(script_args: list[str]) -> int:
@@ -5819,6 +5759,14 @@ def main() -> None:
         sys.exit(1)
 
     from cc_session_tools.lib import install_sync, update_check
+    from cc_session_tools.lib.refs import BadName
+
+    try:
+        _read_refs(args)
+    except BadName as exc:
+        label = f"ccst pm {args.verb}" if args.noun == "pm" else f"ccst {args.noun}"
+        print(f"{label}: {exc}", file=sys.stderr)
+        sys.exit(2)
 
     # Bring ~/.claude's registration into line with the installed version
     # before dispatching. What goes stale on an upgrade is registration, not

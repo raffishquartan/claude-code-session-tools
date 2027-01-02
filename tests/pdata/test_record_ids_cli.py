@@ -29,7 +29,7 @@ def base_env(tmp_path):
 
 
 def _add(env: dict[str, str], content: str, *extra: str) -> str:
-    r = _run(env, "pdata", "add", "--project", "p", "--group", "notes", "--content", content,
+    r = _run(env, "pdata", "add", "--project", "project:p", "--group", "notes", "--content", content,
              *extra)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
@@ -38,7 +38,7 @@ def _add(env: dict[str, str], content: str, *extra: str) -> str:
 def test_add_prints_a_canonical_uuid_and_get_round_trips_it(base_env):
     record_id = _add(base_env, "hello")
     assert ids.is_record_id(record_id)
-    r = _run(base_env, "pdata", "get", "--project", "p", "--id", record_id)
+    r = _run(base_env, "pdata", "get", "--project", "project:p", "--id", record_id)
     assert r.returncode == 0, r.stderr
     assert record_id in r.stdout
     assert "hello" in r.stdout
@@ -55,7 +55,7 @@ def test_two_adds_never_print_the_same_id(base_env):
     ("restore", ()),
 ])
 def test_an_integer_id_is_a_usage_error_naming_the_value(base_env, tmp_path, verb, extra):
-    r = _run(base_env, "pdata", verb, "--project", "p", "--id", "12", *extra)
+    r = _run(base_env, "pdata", verb, "--project", "project:p", "--id", "12", *extra)
     assert r.returncode == 2
     assert "'12' is not a UUID" in r.stderr
     assert not (tmp_path / "project-db").exists()
@@ -63,26 +63,26 @@ def test_an_integer_id_is_a_usage_error_naming_the_value(base_env, tmp_path, ver
 
 def test_a_valid_but_absent_uuid_is_record_not_found(base_env):
     _add(base_env, "exists")
-    r = _run(base_env, "pdata", "get", "--project", "p", "--id", _ABSENT_ID)
+    r = _run(base_env, "pdata", "get", "--project", "project:p", "--id", _ABSENT_ID)
     assert r.returncode == 1
     assert f"record not found: {_ABSENT_ID}" in r.stderr
 
 
 def test_resolve_choice_with_an_integer_id_is_a_usage_error(base_env):
-    r = _run(base_env, "pdata", "resolve", "--project", "p", "--choice", "12=local")
+    r = _run(base_env, "pdata", "resolve", "--project", "project:p", "--choice", "12=local")
     assert r.returncode == 2
     assert "'12' is not a UUID" in r.stderr
 
 
 def test_resolve_choice_without_a_choice_is_still_malformed(base_env):
-    r = _run(base_env, "pdata", "resolve", "--project", "p", "--choice", _ABSENT_ID)
+    r = _run(base_env, "pdata", "resolve", "--project", "project:p", "--choice", _ABSENT_ID)
     assert r.returncode == 2
     assert "malformed --choice (want UUID=local|dump)" in r.stderr
 
 
 def test_json_output_emits_string_ids(base_env):
     record_id = _add(base_env, "x")
-    r = _run(base_env, "pdata", "list", "--project", "p", "--group", "notes", "--format", "json")
+    r = _run(base_env, "pdata", "list", "--project", "project:p", "--group", "notes", "--format", "json")
     assert r.returncode == 0, r.stderr
     (row,) = json.loads(r.stdout)
     assert row["id"] == record_id
@@ -96,7 +96,7 @@ def test_listing_order_follows_created_at_not_id(base_env):
     for created_at in ("3000", "1000", "2000"):
         by_time[created_at] = _add(base_env, f"t{created_at}", "--created-at", created_at)
     for verb, extra in (("list", ()), ("query", ("--where", "content LIKE t%"))):
-        r = _run(base_env, "pdata", verb, "--project", "p", "--group", "notes",
+        r = _run(base_env, "pdata", verb, "--project", "project:p", "--group", "notes",
                  "--format", "json", *extra)
         assert r.returncode == 0, r.stderr
         assert [row["id"] for row in json.loads(r.stdout)] == [

@@ -6,6 +6,7 @@ import pytest
 
 from cc_session_tools.lib import roots
 from cc_session_tools.lib.pdata import session_output
+from cc_session_tools.lib.refs import Ref
 
 
 def _make_project(base, name, *, with_sessions: bool) -> None:
@@ -26,7 +27,7 @@ def test_discover_projects_with_sessions_filters_to_cc_sessions_dirs(monkeypatch
     found = session_output.discover_projects_with_sessions()
 
     names = [name for name, _ in found]
-    assert names == ["has-sessions"]
+    assert names == [Ref("project", "has-sessions")]
 
 
 def test_discover_projects_with_sessions_ignores_repo_root(monkeypatch, tmp_path):
@@ -44,7 +45,7 @@ def test_discover_projects_with_sessions_ignores_repo_root(monkeypatch, tmp_path
     found = session_output.discover_projects_with_sessions()
 
     names = [name for name, _ in found]
-    assert names == ["real-project"]
+    assert names == [Ref("project", "real-project")]
 
 
 def test_discover_projects_with_sessions_raises_when_proj_root_not_configured(
@@ -67,8 +68,8 @@ def test_find_project_root_returns_none_for_unknown_project(monkeypatch, tmp_pat
     monkeypatch.setenv(roots.PROJ_ROOT_ENV, str(proj_root))
     monkeypatch.delenv(roots.REPO_ROOT_ENV, raising=False)
 
-    assert session_output.find_project_root("known") == proj_root / "known"
-    assert session_output.find_project_root("unknown") is None
+    assert session_output.find_project_root(Ref("project", "known")) == proj_root / "known"
+    assert session_output.find_project_root(Ref("project", "unknown")) is None
 
 
 def _touch(path, mtime: int) -> None:
@@ -125,9 +126,9 @@ def test_ensure_session_output_schema_creates_session_tag_column(monkeypatch, tm
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import repository
 
-    session_output.ensure_session_output_schema("testproj")
+    session_output.ensure_session_output_schema(Ref("project", "testproj"))
 
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         cols = repository.list_extension_columns(conn, session_output.SESSION_OUTPUT_GROUP)
         assert "session_tag" in cols
@@ -137,8 +138,8 @@ def test_ensure_session_output_schema_creates_session_tag_column(monkeypatch, tm
 
 def test_ensure_session_output_schema_is_idempotent(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    session_output.ensure_session_output_schema("testproj")
-    session_output.ensure_session_output_schema("testproj")  # must not raise
+    session_output.ensure_session_output_schema(Ref("project", "testproj"))
+    session_output.ensure_session_output_schema(Ref("project", "testproj"))  # must not raise
 
 
 def test_ensure_session_output_schema_creates_file_path_index(monkeypatch, tmp_path):
@@ -153,9 +154,9 @@ def test_ensure_session_output_schema_creates_file_path_index(monkeypatch, tmp_p
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import repository
 
-    session_output.ensure_session_output_schema("testproj")
+    session_output.ensure_session_output_schema(Ref("project", "testproj"))
 
-    conn = repository.connect("testproj")
+    conn = repository.connect(Ref("project", "testproj"))
     try:
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'index' "
@@ -168,23 +169,23 @@ def test_ensure_session_output_schema_creates_file_path_index(monkeypatch, tmp_p
 
 def test_get_watermark_defaults_to_zero_for_new_project(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    assert session_output.get_watermark("testproj") == 0
+    assert session_output.get_watermark(Ref("project", "testproj")) == 0
 
 
 def test_set_watermark_then_get_watermark_round_trips(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
-    session_output.set_watermark("testproj", 1234)
-    assert session_output.get_watermark("testproj") == 1234
+    session_output.set_watermark(Ref("project", "testproj"), 1234)
+    assert session_output.get_watermark(Ref("project", "testproj")) == 1234
 
-    session_output.set_watermark("testproj", 5678)  # update path, not just create
-    assert session_output.get_watermark("testproj") == 5678
+    session_output.set_watermark(Ref("project", "testproj"), 5678)  # update path, not just create
+    assert session_output.get_watermark(Ref("project", "testproj")) == 5678
 
 
 def test_set_watermark_retries_once_on_version_conflict(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import service
 
-    session_output.set_watermark("testproj", 100)  # creates the row
+    session_output.set_watermark(Ref("project", "testproj"), 100)  # creates the row
 
     real_update_record = service.update_record
     calls = {"n": 0}
@@ -192,7 +193,7 @@ def test_set_watermark_retries_once_on_version_conflict(monkeypatch, tmp_path):
     def flaky_update_record(**kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
-            record = session_output._get_watermark_record("testproj")
+            record = session_output._get_watermark_record(Ref("project", "testproj"))
             raise service.VersionConflictError(
                 current={"id": record.id, "version": record.version + 1},
                 attempted=kwargs,
@@ -201,20 +202,20 @@ def test_set_watermark_retries_once_on_version_conflict(monkeypatch, tmp_path):
 
     monkeypatch.setattr(service, "update_record", flaky_update_record)
 
-    session_output.set_watermark("testproj", 200)  # must not raise
+    session_output.set_watermark(Ref("project", "testproj"), 200)  # must not raise
 
     assert calls["n"] == 2
-    assert session_output.get_watermark("testproj") == 200
+    assert session_output.get_watermark(Ref("project", "testproj")) == 200
 
 
 def test_set_watermark_propagates_conflict_that_persists_after_retry(monkeypatch, tmp_path):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import service
 
-    session_output.set_watermark("testproj", 100)
+    session_output.set_watermark(Ref("project", "testproj"), 100)
 
     def always_conflicts(**kwargs):
-        record = session_output._get_watermark_record("testproj")
+        record = session_output._get_watermark_record(Ref("project", "testproj"))
         raise service.VersionConflictError(
             current={"id": record.id, "version": record.version + 1},
             attempted=kwargs,
@@ -223,7 +224,7 @@ def test_set_watermark_propagates_conflict_that_persists_after_retry(monkeypatch
     monkeypatch.setattr(service, "update_record", always_conflicts)
 
     with pytest.raises(service.VersionConflictError):
-        session_output.set_watermark("testproj", 200)
+        session_output.set_watermark(Ref("project", "testproj"), 200)
 
 
 def test_reconcile_project_registers_new_files_and_advances_watermark(monkeypatch, tmp_path):
@@ -232,16 +233,16 @@ def test_reconcile_project_registers_new_files_and_advances_watermark(monkeypatc
     out_file = project_root / "cc-sessions" / "20260710-foo" / "out" / "report.md"
     _touch(out_file, 2000)
 
-    result = session_output.reconcile_project("testproj", project_root)
+    result = session_output.reconcile_project(Ref("project", "testproj"), project_root)
 
     assert result.scanned == 1
     assert result.registered == 1
     assert result.watermark == 2000
-    assert session_output.get_watermark("testproj") == 2000
+    assert session_output.get_watermark(Ref("project", "testproj")) == 2000
 
     from cc_session_tools.lib.pdata import service
 
-    rows = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
+    rows = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
     assert len(rows) == 1
     assert rows[0].file_path == "cc-sessions/20260710-foo/out/report.md"
     assert rows[0].content == "report.md"
@@ -254,15 +255,15 @@ def test_reconcile_project_skips_already_registered_files(monkeypatch, tmp_path)
     out_file = project_root / "cc-sessions" / "20260710-foo" / "out" / "report.md"
     _touch(out_file, 2000)
 
-    session_output.reconcile_project("testproj", project_root)
+    session_output.reconcile_project(Ref("project", "testproj"), project_root)
     # A second run with no new files must not re-insert or error.
-    result = session_output.reconcile_project("testproj", project_root)
+    result = session_output.reconcile_project(Ref("project", "testproj"), project_root)
 
     assert result.registered == 0
 
     from cc_session_tools.lib.pdata import service
 
-    rows = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
+    rows = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
     assert len(rows) == 1
 
 
@@ -272,14 +273,14 @@ def test_reconcile_project_dry_run_does_not_write(monkeypatch, tmp_path):
     out_file = project_root / "cc-sessions" / "20260710-foo" / "out" / "report.md"
     _touch(out_file, 2000)
 
-    result = session_output.reconcile_project("testproj", project_root, dry_run=True)
+    result = session_output.reconcile_project(Ref("project", "testproj"), project_root, dry_run=True)
 
     assert result.registered == 1  # reports what WOULD be registered
-    assert session_output.get_watermark("testproj") == 0  # but writes nothing
+    assert session_output.get_watermark(Ref("project", "testproj")) == 0  # but writes nothing
 
     from cc_session_tools.lib.pdata import service
 
-    rows = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
+    rows = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
     assert rows == []
 
 
@@ -296,9 +297,9 @@ def test_reconcile_project_dry_run_on_new_project_creates_no_db_file(monkeypatch
     out_file = project_root / "cc-sessions" / "20260710-foo" / "out" / "report.md"
     _touch(out_file, 2000)
 
-    session_output.reconcile_project("newproj", project_root, dry_run=True)
+    session_output.reconcile_project(Ref("project", "newproj"), project_root, dry_run=True)
 
-    assert not store.db_path("newproj").exists()
+    assert not store.db_path(Ref("project", "newproj")).exists()
 
 
 def test_reconcile_project_handles_empty_project(monkeypatch, tmp_path):
@@ -306,7 +307,7 @@ def test_reconcile_project_handles_empty_project(monkeypatch, tmp_path):
     project_root = tmp_path / "empty-proj"
     project_root.mkdir()
 
-    result = session_output.reconcile_project("testproj", project_root)
+    result = session_output.reconcile_project(Ref("project", "testproj"), project_root)
 
     assert result.scanned == 0
     assert result.registered == 0
@@ -314,11 +315,11 @@ def test_reconcile_project_handles_empty_project(monkeypatch, tmp_path):
 
 def _reconcile_in(monkeypatch, db_dir, project_root):
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(db_dir))
-    session_output.reconcile_project("testproj", project_root)
+    session_output.reconcile_project(Ref("project", "testproj"), project_root)
     from cc_session_tools.lib.pdata import service
 
-    files = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
-    watermark = session_output._get_watermark_record("testproj")
+    files = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
+    watermark = session_output._get_watermark_record(Ref("project", "testproj"))
     assert watermark is not None
     return {r.file_path: r.id for r in files}, watermark.id
 
@@ -335,9 +336,9 @@ def test_two_independent_databases_derive_the_same_ids(monkeypatch, tmp_path):
 
     assert files_a == files_b
     assert watermark_a == watermark_b
-    assert watermark_a == ids.deterministic_record_id("testproj", "session-output-watermark")
+    assert watermark_a == ids.deterministic_record_id(Ref("project", "testproj"), "session-output-watermark")
     assert files_a["cc-sessions/20260710-foo/out/report.md"] == ids.deterministic_record_id(
-        "testproj", "session-output:cc-sessions/20260710-foo/out/report.md",
+        Ref("project", "testproj"), "session-output:cc-sessions/20260710-foo/out/report.md",
     )
 
 
@@ -349,17 +350,17 @@ def test_registering_an_already_registered_id_is_a_no_op(monkeypatch, tmp_path):
 
     project_root = tmp_path / "proj"
     _touch(project_root / "cc-sessions" / "20260710-foo" / "out" / "report.md", 2000)
-    session_output.reconcile_project("testproj", project_root)
-    (row,) = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
+    session_output.reconcile_project(Ref("project", "testproj"), project_root)
+    (row,) = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
     service.update_record(
-        project="testproj", record_id=row.id, expected_version=row.version,
+        project=Ref("project", "testproj"), record_id=row.id, expected_version=row.version,
         content=None, file_path="elsewhere/report.md", fields={},
     )
 
-    result = session_output.reconcile_project("testproj", project_root)
+    result = session_output.reconcile_project(Ref("project", "testproj"), project_root)
 
     assert result.registered == 0
-    rows = service.list_records(project="testproj", record_group=session_output.SESSION_OUTPUT_GROUP)
+    rows = service.list_records(project=Ref("project", "testproj"), record_group=session_output.SESSION_OUTPUT_GROUP)
     assert [r.id for r in rows] == [row.id]
 
 
@@ -369,14 +370,14 @@ def test_a_watermark_with_a_non_deterministic_id_is_reused_not_duplicated(monkey
     from cc_session_tools.lib.pdata import service
 
     legacy = service.add_record(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, content="100",
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, content="100",
         file_path=None, fields={}, created_at=100,
     )
-    assert session_output.get_watermark("testproj") == 100
+    assert session_output.get_watermark(Ref("project", "testproj")) == 100
 
-    session_output.set_watermark("testproj", 200)
+    session_output.set_watermark(Ref("project", "testproj"), 200)
 
-    rows = service.list_records(project="testproj", record_group=session_output.WATERMARK_GROUP)
+    rows = service.list_records(project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP)
     assert [(r.id, r.content) for r in rows] == [(legacy.id, "200")]
 
 
@@ -387,20 +388,20 @@ def test_a_live_watermark_is_preferred_over_a_soft_deleted_one(monkeypatch, tmp_
     from cc_session_tools.lib.pdata import service
 
     legacy = service.add_record(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, content="100",
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, content="100",
         file_path=None, fields={}, created_at=100,
     )
-    service.delete_record(project="testproj", record_id=legacy.id, expected_version=1)
+    service.delete_record(project=Ref("project", "testproj"), record_id=legacy.id, expected_version=1)
     live = service.add_record(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, content="300",
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, content="300",
         file_path=None, fields={}, created_at=300,
     )
 
-    assert session_output.get_watermark("testproj") == 300
-    session_output.set_watermark("testproj", 400)
+    assert session_output.get_watermark(Ref("project", "testproj")) == 300
+    session_output.set_watermark(Ref("project", "testproj"), 400)
 
     rows = service.list_records(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, include_deleted=True,
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, include_deleted=True,
     )
     by_id = {r.id: r for r in rows}
     assert by_id[live.id].content == "400"
@@ -414,18 +415,18 @@ def test_a_live_legacy_watermark_is_preferred_over_a_soft_deleted_deterministic_
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import service
 
-    session_output.set_watermark("testproj", 100)
-    deterministic = session_output.watermark_record_id("testproj")
-    service.delete_record(project="testproj", record_id=deterministic, expected_version=1)
+    session_output.set_watermark(Ref("project", "testproj"), 100)
+    deterministic = session_output.watermark_record_id(Ref("project", "testproj"))
+    service.delete_record(project=Ref("project", "testproj"), record_id=deterministic, expected_version=1)
     legacy = service.add_record(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, content="300",
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, content="300",
         file_path=None, fields={}, created_at=300,
     )
 
-    session_output.set_watermark("testproj", 400)
+    session_output.set_watermark(Ref("project", "testproj"), 400)
 
-    assert service.get_record(project="testproj", record_id=legacy.id).content == "400"
-    gone = service.get_record(project="testproj", record_id=deterministic, include_deleted=True)
+    assert service.get_record(project=Ref("project", "testproj"), record_id=legacy.id).content == "400"
+    gone = service.get_record(project=Ref("project", "testproj"), record_id=deterministic, include_deleted=True)
     assert gone is not None and gone.deleted_at is not None and gone.content == "100"
 
 
@@ -433,13 +434,13 @@ def test_a_soft_deleted_watermark_is_restored_when_no_live_one_exists(monkeypatc
     monkeypatch.setenv("CCST_PROJECT_DB_DIR", str(tmp_path))
     from cc_session_tools.lib.pdata import service
 
-    session_output.set_watermark("testproj", 100)
-    deterministic = session_output.watermark_record_id("testproj")
-    service.delete_record(project="testproj", record_id=deterministic, expected_version=1)
+    session_output.set_watermark(Ref("project", "testproj"), 100)
+    deterministic = session_output.watermark_record_id(Ref("project", "testproj"))
+    service.delete_record(project=Ref("project", "testproj"), record_id=deterministic, expected_version=1)
 
-    session_output.set_watermark("testproj", 400)
+    session_output.set_watermark(Ref("project", "testproj"), 400)
 
     rows = service.list_records(
-        project="testproj", record_group=session_output.WATERMARK_GROUP, include_deleted=True,
+        project=Ref("project", "testproj"), record_group=session_output.WATERMARK_GROUP, include_deleted=True,
     )
     assert [(r.id, r.content, r.deleted_at) for r in rows] == [(deterministic, "400", None)]
