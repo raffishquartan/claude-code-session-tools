@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ccst names check` lists what is in the way of 7.0.0, which will refuse names without `project:` or `repo:`: record stores, free space, messages,
   mutes, scheduled jobs and instruction files. It changes nothing and exits 1 when something is in the way. In a job it reports every bare name, also
-  behind another program such as `timeout`. It says which files it does not read.
+  behind another program such as `timeout`. It says which files it does not read. A block over 50,000 characters or 20 levels deep, and a file over 200,000
+  characters, is not read to its end; the line is given.
 - `ccst names rewrite` puts `project:` or `repo:` before the names in the CCST commands of your `CLAUDE.md` files, prompts and skills. It shows a diff unless
   `--write` is given, saves a copy of each file first, and `--undo <time>` takes a run back. A name that is not certain is listed and not changed. It
   never edits your global `CLAUDE.md`. **Rewrite a file that machines share only when each has 6.24.0 or later.** See "Write names with their kind" in the README.

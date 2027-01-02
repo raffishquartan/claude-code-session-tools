@@ -49,11 +49,33 @@ because it is then most often an example.
 - **THEN** the line stays and is listed with the reason
 
 ### Requirement: Nothing changes after an unclear place
-When the end of a quoted text or of a here-document is not certain, no name after it in that code block SHALL change. Each SHALL be listed as above.
+When the end of a quoted text, a bracket, a backtick or a here-document is not certain, no name after it in that code block SHALL change, nor one in the
+command that holds it. Each SHALL be listed as above.
 
 #### Scenario: Mark that is not understood
 - **WHEN** a code block has `cat <<$END`, and lines with `ccst pdata list --project project-alpha` follow
 - **THEN** none of the lines changes, and each is listed
+
+#### Scenario: Quote that never closes
+- **WHEN** a code block has `echo it's`, and the line `ccst pdata list --project project-alpha` follows
+- **THEN** the line stays and is listed
+
+#### Scenario: Bracket that never closes
+- **WHEN** a code block has `ccst pdata list --project project-alpha $(date`
+- **THEN** the line stays and is listed
+
+### Requirement: Size and nesting have limits
+A block of over 50,000 characters or over 20 nested quoted substitutions SHALL not be read, nor the rest of its file, nor what follows the last whole block in
+the first 200,000 characters of a file. Nothing there SHALL change. The file and the line from which on it is not checked SHALL be named, and the exit
+code SHALL be 1.
+
+#### Scenario: Deep nesting
+- **WHEN** `ccst names rewrite` reads a file whose code block on line 4 has `"$(` 2,000 times
+- **THEN** it says that the file is not checked from line 4 on, and the exit code is 1
+
+#### Scenario: Names before the block
+- **WHEN** a file has `` `ccst pdata list --project project-alpha` `` before a block of 60,000 characters
+- **THEN** that name is changed, and nothing after it
 
 ### Requirement: Which files are read
 Without arguments the command SHALL read the `CLAUDE.md` and `CLAUDE.local.md` files of the roots, and of projects and repos to three folders deep,

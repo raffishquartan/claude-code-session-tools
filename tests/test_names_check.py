@@ -339,6 +339,18 @@ def test_a_job_with_a_variable_is_told(home: Path) -> None:
     assert any("the job nightly fills in a name" in text for text in _texts(Weight.NOTE))
 
 
+def test_a_job_while_a_root_is_missing_gets_no_verdict_on_its_name(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_SESSION_TOOLS_PROJ_ROOT", str(home / "not-mounted"))
+    _job("nightly", "ccst", "pdata", "verify", "--project", "project-delta")
+    text, = (text for text in _texts(Weight.BLOCKS) if "nightly" in text)
+    assert "not-mounted cannot be read" in text and "no repo has this name" not in text
+
+
+def test_a_job_with_a_text_beyond_a_limit_is_told(home: Path) -> None:
+    _job("nightly", "bash", "-c", "echo " + '"$(' * 2000)
+    assert any("the job nightly has a text that is too long or too deeply nested" in text for text in _texts(Weight.NOTE))
+
+
 def test_it_says_which_files_it_does_not_read(run: Run, home: Path) -> None:
     out = run()[1]
     assert ".claude/commands" in out and out.rstrip().endswith("Nothing is in the way of 7.0.0.")
@@ -396,6 +408,13 @@ def test_doctor_names_a_text_that_cannot_be_read_and_no_kept_one(home: Path) -> 
     texts = [result.reason for result in doctor.check_names() if result.name == "names:stale-texts"]
     file.chmod(0o644)
     assert len(texts) == 1 and str(file) in texts[0]
+
+
+def test_doctor_names_a_text_beyond_a_limit(home: Path) -> None:
+    file = home / "cc/project-alpha/CLAUDE.md"
+    file.write_text("Text.\n\n```sh\n" + '"$(' * 2000 + "\n```\n")
+    found = _doctor()["names:stale-texts"]
+    assert found.status is doctor.Status.WARN and f"{file} is too long or too deeply nested to check from line 4 on" in found.reason
 
 
 def test_ccst_doctor_runs_the_checks(home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
