@@ -2,18 +2,34 @@
 
 One SQLite .db per project (spec §4.1) — distinct from this repo's own one-file-per-subsystem
 CCST-infra stores (ccmsg.db, ccsched.db, ...), which live flat in data_home() itself.
+
+Releases before 7.0.0 kept the store of a project at <name>.db, without the folder. lib/names_migration.py moves it and leaves a
+*marker* there: a store without records whose ``records.id`` has a type that no release knows, so that an older one refuses it. Until
+a store has moved, :func:`db_path` raises: an empty one in the new place would be taken for the project's.
 """
 from __future__ import annotations
 
 import os
+import sqlite3
+import stat
 from pathlib import Path
 
-from cc_session_tools.lib import paths, roots
+from cc_session_tools.lib import db, paths, roots
 from cc_session_tools.lib.refs import Ref, RepoHasNoRecords, name_problem
 
 PROJECT_DB_DIR_ENV = "CCST_PROJECT_DB_DIR"
 
 PROJECTS_ROOT_ENV = "CCST_PROJECTS_ROOT"
+
+MOVED_TYPE = "MOVED TO CCST"  # the start of the type of ``records.id`` in a marker
+
+
+class NotMoved(ValueError):
+    """The store of a project cannot be used before the migration of 7.0.0 has moved it."""
+
+    def __init__(self, ref: Ref, problem: str) -> None:
+        super().__init__(f"{ref}: {problem}")
+        self.ref = ref
 
 
 def project_db_dir() -> Path:
@@ -25,13 +41,92 @@ def project_db_dir() -> Path:
     return paths.data_home() / "project-db"
 
 
-def db_path(ref: Ref) -> Path:
-    """The record store of *ref*. Each kind has its own folder, so that a project and a repo of one name never share a store."""
+def place(ref: Ref) -> Path:
+    """Where the record store of *ref* belongs, whether or not it has moved there. Each kind has its own folder, so that a project
+    and a repo of one name never share a store."""
     return project_db_dir() / f"{ref.relpath}.db"
 
 
+def old_place(project: Ref) -> Path:
+    """Where releases before 7.0.0 have the store of *project*, and where its marker stays."""
+    return project_db_dir() / f"{project.name}.db"
+
+
+def db_path(ref: Ref) -> Path:
+    """The record store of *ref*, for every use of it. Raises NotMoved while the records are still in the old place, or when they were
+    moved and are not in the new one."""
+    path = place(ref)
+    if ref.kind == "project" and os.path.lexists(old := old_place(ref)):
+        if not is_marker(old):
+            raise NotMoved(ref, "its records have not been moved to the place that 7.0.0 uses. Nothing was read or changed. Run: ccst upgrade")
+        if not os.path.exists(path):
+            raise NotMoved(
+                ref, f"its records were moved to {path}, and that file is not there. Run: ccst upgrade. If that does not bring it back, put the "
+                f"newest copy below {project_db_dir() / 'migration-backups'} there, or remove {old} to begin without records",
+            )
+    return path
+
+
+_markers: dict[Path, tuple[list[tuple[int, int]], bool]] = {}
+
+
+def is_marker(path: Path) -> bool:
+    """Whether *path* only says that its records moved. False for a file that cannot be read: it can be a store. Makes no file."""
+    state = [(found.st_mtime_ns, found.st_size) for file in (path, Path(f"{path}-wal")) if (found := _stat(file))]
+    if (known := _markers.get(path)) and known[0] == state:
+        return known[1]
+    answer = False
+    if state:
+        try:
+            with db.peek(path) as conn:
+                answer = any(row["name"] == "id" and MOVED_TYPE in str(row["type"]).upper() for row in conn.execute("PRAGMA table_info(records)"))
+        except (db.NotReadable, sqlite3.Error, OSError):
+            return False
+    _markers[path] = (state, answer)
+    return answer
+
+
+def _stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
+def _is_folder(path: Path) -> bool:
+    """Raises OSError when that cannot be told."""
+    try:
+        return stat.S_ISDIR(path.stat().st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def waiting_files() -> list[Path]:
+    """Every store in the place of releases before 7.0.0 that has yet to move, sorted, also one with a name that no command accepts
+    and a link that leads nowhere. Raises OSError when they cannot be listed."""
+    folder = project_db_dir()
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return []
+    return [path for name in names if name.endswith(".db") and not _is_folder(path := folder / name) and not is_marker(path)]
+
+
+def waiting_projects() -> list[Ref]:
+    """The projects whose store has yet to move, sorted. Empty when they cannot be listed: ``ccst names check`` reports that."""
+    try:
+        return sorted(Ref("project", path.stem) for path in waiting_files() if name_problem(path.stem) is None)
+    except OSError:
+        return []
+
+
+def known_projects() -> list[Ref]:
+    """Every project with a record store, moved or not, sorted."""
+    return sorted({*stored_projects(), *waiting_projects()})
+
+
 def stored_projects() -> list[Ref]:
-    """Every project with a record store, sorted. A file whose name no command accepts is left to ``ccst doctor``.
+    """Every project with a record store that commands can open, sorted. A file whose name no command accepts is left to ``ccst doctor``.
 
     A folder that cannot be reached holds none: before Python 3.14, ``Path.glob()`` raises PermissionError there."""
     folder = project_db_dir() / "projects"

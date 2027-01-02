@@ -88,13 +88,13 @@ class Place:
 def resolve(ref: Ref) -> Place:
     """Where *ref* is, by its exact spelling. Nothing of it may exist: no folder and no record store."""
     folder = _exact(ref.kind, ref.name)
-    has_store = ref.kind == "project" and any(roots.same_name(other.name, ref.name) for other in store.stored_projects())
+    has_store = ref.kind == "project" and any(roots.same_name(other.name, ref.name) for other in store.known_projects())
     return Place(ref, folder.resolve() if folder else None, has_store)
 
 
 def places() -> list[Place]:
     """Every project and repo, sorted: those of :func:`all_refs`, and projects that have only a store or whose folder is a link."""
-    stores = {unicodedata.normalize("NFC", ref.name): ref for ref in store.stored_projects()}
+    stores = {unicodedata.normalize("NFC", ref.name): ref for ref in store.known_projects()}
     found = []
     for ref, folder in all_refs().items():
         found.append(Place(ref, folder, ref.kind == "project" and stores.pop(unicodedata.normalize("NFC", ref.name), None) is not None))
@@ -174,7 +174,7 @@ def near(name: str) -> str:
 
 def unknown_project(ref: Ref) -> str | None:
     """Why there is no project spelled as *ref*, or None when there is one."""
-    if ref in store.stored_projects() or any(ref.name in roots.child_folders(root) for root in store.project_folders_roots()):
+    if ref in store.known_projects() or any(ref.name in roots.child_folders(root) for root in store.project_folders_roots()):
         return None
     closed = cannot_read("project")
     return f"cannot find {ref}: {closed}" if closed else f"there is no {ref}"
@@ -209,7 +209,7 @@ def _not_certain(ref: Ref, closed: list[Path]) -> BadName:
 
 def _opens(ref: Ref) -> bool:
     """Whether the file system finds a folder or store of a project for the name as it is typed."""
-    return any(os.path.isdir(root / ref.name) for root in _bases("project")) or store.db_path(ref).exists()
+    return any(os.path.isdir(root / ref.name) for root in _bases("project")) or store.place(ref).exists() or store.old_place(ref).exists()
 
 
 def with_records(ref: Ref, *, starts_project: bool = False, makes_folder: bool = False, makes_store: bool = True) -> Ref:
@@ -223,7 +223,7 @@ def with_records(ref: Ref, *, starts_project: bool = False, makes_folder: bool =
     folder = _exact("project", ref.name)
     if starts_project and folder is None and (problem := cannot_read("project")):
         raise BadName(f"cannot start {ref}: {problem}. Nothing was made")
-    stores = [found.name for found in store.stored_projects()]
+    stores = [found.name for found in store.known_projects()]
     spelled = folder.name if folder else next((name for name in stores if roots.same_name(name, ref.name)), None)
     repo = _exact("repo", ref.name)
     if spelled is not None:

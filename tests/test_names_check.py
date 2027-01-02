@@ -153,21 +153,21 @@ def test_a_damaged_store_is_in_the_way(home: Path, run: Run) -> None:
     assert code == 1 and "project-alpha.db could not be checked" in out
 
 
-def test_an_old_format_is_in_the_way(home: Path) -> None:
+def test_a_store_of_an_old_format_moves_as_it_is(home: Path) -> None:
     conn = sqlite3.connect(home / "db" / "project-charlie.db")
     conn.execute("CREATE TABLE records (id INTEGER PRIMARY KEY)")
     conn.close()
     (home / "cc" / "project-charlie").mkdir()
-    assert any("has format 3" in text and "migrate-uuid" in text for text in _texts(Weight.BLOCKS))
+    assert any("has format 3" in text and "migrate-uuid" in text for text in _texts(Weight.NOTE)) and not _texts(Weight.BLOCKS)
 
 
-def test_an_unfinished_migration_is_in_the_way(home: Path) -> None:
+def test_a_store_that_was_not_verified_moves_as_it_is(home: Path) -> None:
     conn = db.connect(home / "db" / "project-alpha.db")
     conn.execute("INSERT INTO pdata_migrated_from (pdata_format) VALUES (3)")
     conn.execute("DELETE FROM migrations")
     conn.commit()
     conn.close()
-    assert any("not verified" in text for text in _texts(Weight.BLOCKS))
+    assert any("not verified" in text for text in _texts(Weight.NOTE))
 
 
 def test_the_remedies_name_the_project(home: Path) -> None:
@@ -177,10 +177,10 @@ def test_the_remedies_name_the_project(home: Path) -> None:
     conn.execute("INSERT INTO pdata_migrated_from (pdata_format) VALUES (3)")
     conn.commit()
     conn.close()
-    assert any("migrate-uuid --project project:project-alpha --write`" in text for text in _texts(Weight.BLOCKS))
+    assert any("migrate-uuid --project project:project-alpha` with --write" in text for text in _texts(Weight.NOTE))
     with sqlite3.connect(":memory:") as memory:
-        damaged = names_check._store_problem(_Damaged(memory), Ref("project", "project-alpha"))  # type: ignore[arg-type]
-    assert damaged and "rehydrate --project project:project-alpha --force`" in damaged
+        damaged = names_check._damage(_Damaged(memory), Ref("project", "project-alpha"))  # type: ignore[arg-type]
+    assert damaged and "rehydrate --project project:project-alpha`" in damaged
 
 
 class _Damaged:
