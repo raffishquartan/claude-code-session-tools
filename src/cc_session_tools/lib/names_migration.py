@@ -376,7 +376,7 @@ def _give_messages_their_kind(names: Names) -> int:
                 if row["to_kind"] == "project" and names_check.is_bare(to_value):
                     to_value = names_check.recipient(to_value, row["to_location"], names) or to_value
                 if names_check.is_bare(from_project):
-                    from_project = names_check.sender(folders.get(row["from_uuid"])) or from_project
+                    from_project = names_check.sender(from_project, folders.get(row["from_uuid"]), names) or from_project
                 if (to_value, from_project) != (row["to_value"], row["from_project"]):
                     changes.append((to_value, from_project, row["id"]))
             conn.executemany("UPDATE messages SET to_value = ?, from_project = ? WHERE id = ?", changes)

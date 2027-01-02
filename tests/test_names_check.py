@@ -282,7 +282,7 @@ def test_messages_are_counted_and_never_shown(home: Path, run: Run) -> None:
     conn.commit()
     conn.close()
     _message("project-alpha", "projects/project-alpha", "project-alpha", "known")
-    _message("project-alpha", "_global", "project-alpha", "stranger")
+    _message("project-alpha", "_global", "1a2b3c4d-notes", "stranger")
     _message("project-delta", "_global", "")
     _message("project:project-alpha", "_global", "project:project-alpha")
     code, out = run()

@@ -33,6 +33,10 @@ names without their kind.
 
 A copy is kept of everything that is changed. Records, their ids, published dumps and message folders do not change, so a machine that still has 6.x goes on sharing them.
 
+A message only gets `project:` or `repo:` before the names that it has. Where the kind is not certain, the name stays and a sender is shown as
+`<name> (kind not recorded)`. That can be a name that both a project and a repo have, or neither, such as the one of a subfolder that a message was sent from. To answer such a message, send to its session:
+`ccmsg read <id>` shows it as `from_uuid`, for `ccmsg send --to-session <from_uuid>`.
+
 You need not close your sessions or pause a job. A command that runs in an old version at that moment writes before its store moves, and is copied, or gets an error. A
 sync and the move wait for each other.
 
@@ -123,6 +127,7 @@ Your files can stay as they are. If you want their old text, `ccst names rewrite
 | `... is gone. It kept an older ccst from ...` | The small file in the old place was removed. `ccst upgrade` makes it again |
 | `Your files were not changed: ...` | The sentence says what has to come first |
 | `message(s) do not say which kind of recipient they are for` | The name is a project and a repo, or neither. They stay; `ccmsg list` shows them |
+| `message(s) do not say which kind their sender is` | Nothing to solve. The sender keeps its name and is shown with `(kind not recorded)` |
 | `ccst names rollback: not finished` | Part of it went back. Solve the reason above that line and give the same command again, or `ccst upgrade` to go forward |
 | `the backup ... does not hold the same as ...` | The disk or its driver returned something else than was written. No record was changed. Check the disk, then `ccst upgrade` |
 | `... holds records again: an older ccst loaded a published dump there` | A sync of 6.x that was under way when its store moved. `ccst upgrade` again. If it says `holds something else`, see there |
