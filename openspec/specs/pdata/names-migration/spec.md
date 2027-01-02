@@ -38,9 +38,15 @@ name every reason, with the needed space when that is the reason.
 
 ### Requirement: A backup comes first
 The migration and the way back SHALL first copy every store they change, `ccmsg.db` and `sessions.db` into a new folder below `project-db/migration-backups`, with
-a manifest that holds the origin, a hash and the number of rows of each table. Only the user SHALL be able to read the folder. Before anything else changes, each
-copy SHALL be compared with its source and be on the disk. A backup SHALL have its final name only when it is whole. None SHALL be removed; the run SHALL say how
-many others there are.
+a manifest that holds the origin, a hash and the number of rows of each table. Only the user SHALL be able to read the folder.
+
+#### Scenario: Manifest
+- **WHEN** the migration ended
+- **THEN** each store in the backup has the hash that the manifest gives
+
+### Requirement: A backup is whole before anything else changes
+Each copy SHALL be compared with its source and be on the disk before a record, message or mute changes. A backup SHALL have its final name only when it is whole.
+None SHALL be removed; the run SHALL say how many others there are.
 
 #### Scenario: Copy that is not equal
 - **WHEN** a copy does not hold the same as its source
@@ -49,10 +55,6 @@ many others there are.
 #### Scenario: Copy to put back
 - **WHEN** a moved store is gone
 - **THEN** the message names the newest copy of that store in a whole backup, or says that there is none
-
-#### Scenario: Manifest
-- **WHEN** the migration ended
-- **THEN** each store in the backup has the hash that the manifest gives
 
 ### Requirement: An interrupted run loses nothing and the next one goes on
 After a stop at any point, each record SHALL be in exactly one store that the next run uses, and until then a command SHALL get either the records or an error,

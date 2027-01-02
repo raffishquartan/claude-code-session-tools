@@ -55,12 +55,8 @@ SHALL be delivered as before.
 ### Requirement: `ccst upgrade` does what is left, in the safe order
 `ccst upgrade` SHALL do in this order: the migration; the names in the user's instruction files; the jobs with bare names; the health check. It SHALL end with the
 list of what is left, exit 1 while something is, and be safe to run again. A step that fails SHALL NOT hide the later ones.
-A name that is perhaps in no command SHALL be shown and not count as left. `--dry-run` SHALL change nothing and name
-everything that would stop the command. When the records moved before, the backup of that run SHALL be named.
-
-#### Scenario: Dry run with an older installation
-- **WHEN** a second `ccst` on the PATH is 6.14.1
-- **THEN** the dry run names its path as in the way, and exits 1
+A name that is perhaps in no command SHALL be shown and not count as left. When the records moved before, the
+backup of that run SHALL be named.
 
 #### Scenario: Everything done
 - **WHEN** it runs a second time
@@ -69,6 +65,13 @@ everything that would stop the command. When the records moved before, the backu
 #### Scenario: After a failure
 - **WHEN** an earlier run stopped half way
 - **THEN** it goes on with what is left
+
+### Requirement: The dry run tells what the upgrade will do
+`ccst upgrade --dry-run` SHALL change nothing, and name what would change and everything that would stop the command.
+
+#### Scenario: Dry run with an older installation
+- **WHEN** a second `ccst` on the PATH is 6.14.1
+- **THEN** the dry run names its path as in the way, and exits 1
 
 ### Requirement: The user's files change only after a yes
 `ccst upgrade` SHALL show the change of the files as a diff and write only after `y` or `yes` in a terminal, or with `--write-texts`. It SHALL write nothing while
