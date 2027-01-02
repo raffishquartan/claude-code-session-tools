@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [7.0.0] - 2027-01-02
+
+### Breaking - what to do
+
+- **Every command refuses a name without `project:` or `repo:`**: `ccst pdata list --project alpha` exits 2, reads and changes nothing, and prints the whole
+  command to use instead (both, when a project and a repo have the name). Correct your `CLAUDE.md` files, prompts, skills, scripts and scheduled jobs:
+  `ccst names rewrite` does the instruction files and `ccst names check` lists the rest. See "Names of projects and repos" in the README.
+- **`ccp` takes whole names only.** `ccp alp` for `project-alpha` no longer works. Write `ccp project:<name>`, or `ccp` alone and pick from the list.
+- **Record stores are in `project-db/projects/<name>.db`**, and backups of `ccst pdata init` in `pdata-backups/projects/`. A store of an earlier release at
+  `project-db/<name>.db` is not found there until it is moved. Change a script that opens the file by its path.
+- **`project` in JSON output is `project:<name>`** (`ccst pm due`, `ccst pm overview`, `ccp run`, `ccp status`; new in `ccst projects list`). A program that needs the
+  plain name reads `name`.
+- **Messages are stored with the kind** of the recipient and the sender. Waiting messages of earlier releases are still delivered to their folder; the
+  sender is then shown as `alpha (kind not recorded)`.
+- **Mutes of one result of `ccst doctor` have the kind in their name**: `pm:records:project:alpha` instead of `pm:records:alpha`. Mutes made with
+  `--project` or `--repo` are as before.
+- `claude-code-usage query --project` counts one folder. Sessions of a folder of that name in another place are in no `--project` query any more.
+
+### Changed
+
+- An unattended run reaches the records of its own folder only, also when a repo and a project have the same name.
+- The path of a project, or of a folder inside it, works wherever a name does, when it starts with `/` or `~`.
+
+Ids of records, published dumps, message folders and session names are as in 6.x.
+
 ## [6.26.0] - 2027-01-02
 
 ### Added
